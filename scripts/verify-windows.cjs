@@ -46,6 +46,7 @@ function run() {
     ['upgrade-logic', process.execPath, ['tests/upgrade-runner.cjs']],
   ];
   suites.push(['soak', electron, ['tests/windows-soak.cjs']]);
+  const failedSuites = [];
   for (const [name, executable, args] of suites) {
     console.log('Running ' + name + '... Reports: ' + output);
     const env = { ...process.env, LUME_SOAK_OPTIONS: JSON.stringify(options), LUME_SOAK_REPORT: path.join(output, 'soak.json') };
@@ -60,11 +61,17 @@ function run() {
       catch { passed = false; }
     }
     report.suites.push({ name, passed, exitCode: result.status });
+    if (!passed) {
+      failedSuites.push(name);
+      report.failedSuites = [...failedSuites];
+      report.failedSuite ??= name;
+      console.error(name + ' failed (exitCode=' + result.status + '); continuing remaining suites.');
+    } else {
+      console.log(name + ' passed.');
+    }
     save();
-    if (!passed) { report.status = 'failed'; report.failedSuite = name; break; }
-    console.log(name + ' passed.');
   }
-  if (report.status === 'running') report.status = 'passed';
+  report.status = failedSuites.length ? 'failed' : 'passed';
   report.finishedAt = new Date().toISOString();
   if (report.status === 'passed') report.nextStep = 'Validate the packaged installer, original-path upgrade, tray quit, sleep/resume and actual desktop behavior manually on Windows 11.';
   save(); console.log(report.status.toUpperCase() + ': ' + path.join(output, 'summary.json'));

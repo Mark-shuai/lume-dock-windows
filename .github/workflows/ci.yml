@@ -57,6 +57,29 @@ jobs:
             exit $code
           }
 
+      - name: Run Windows Electron GUI regression suites
+        shell: pwsh
+        run: |
+          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+          $suites = @('test:settings', 'test:launcher', 'test:drop', 'test:stacks', 'test:appearance', 'test:ui', 'test:quit')
+          $failed = @()
+          foreach ($s in $suites) {
+            Write-Host "=== Running npm run $s ==="
+            $out = & npm run $s 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host $_ }
+            if ($code -ne 0) {
+              $failed += $s
+              $tail = (($out | ForEach-Object { "$_" }) -join ' | ')
+              if ($tail.Length -gt 900) { $tail = $tail.Substring($tail.Length - 900) }
+              Write-Host "::error title=$s failed (code $code)::$tail"
+            }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "::error title=Windows Electron GUI suites failed::$($failed -join ', ')"
+            exit 1
+          }
+
   build-windows-installer:
     name: 构建 Windows x64 安装包与便携版
     needs: windows-tests

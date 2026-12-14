@@ -1,7 +1,19 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$targets = @(ConvertFrom-Json ([Console]::In.ReadToEnd()))
+function ConvertFrom-LumeJsonArray([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return ,@() }
+    $parsed = ConvertFrom-Json $Raw
+    if ($null -eq $parsed) { return ,@() }
+    if ($parsed -is [System.Collections.IEnumerable] -and $parsed -isnot [string]) {
+        $items = New-Object System.Collections.Generic.List[object]
+        foreach ($entry in $parsed) { [void]$items.Add($entry) }
+        return ,$items.ToArray()
+    }
+    return ,@($parsed)
+}
+$targets = ConvertFrom-LumeJsonArray ([Console]::In.ReadToEnd())
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
 using System;

@@ -42,6 +42,26 @@ try {
   Check ([IO.File]::Exists((Join-Path $script:captured 'recover.keep'))) 'failure erased recovery files'
   Check ([IO.File]::Exists($source) -and [IO.File]::Exists($sentinel)) 'failure damaged original data'
 
+  # A failed uninstall that never moved any files into staging should clean up its unused copy.
+  $code = Invoke-LumeLegacyUpgrade -Source $source -Directory $installed -ExtraArguments '/currentuser --updated' -Run {
+    param($exe,$argsText,$stage)
+    $script:captured = $stage
+    return 3
+  }
+  Check ($code -eq 20) 'unused-stage failure should still block upgrade'
+  Check (-not [IO.Directory]::Exists($script:captured)) 'unused failure staging was not cleaned'
+
+  # Stale unused .lume-upgrade-* siblings left from older builds are swept on the next successful upgrade.
+  $staleStage = Join-Path ([IO.Directory]::GetParent($installed).FullName) '.lume-upgrade-stale0000'
+  [void][IO.Directory]::CreateDirectory($staleStage)
+  [IO.File]::WriteAllText((Join-Path $staleStage 'old-uninstaller.exe'), 'stale copy')
+  $code = Invoke-LumeLegacyUpgrade -Source $source -Directory $installed -ExtraArguments '/currentuser --updated' -Run {
+    param($exe,$argsText,$stage)
+    return 0
+  }
+  Check ($code -eq 0) 'upgrade with stale sibling failed'
+  Check (-not [IO.Directory]::Exists($staleStage)) 'stale unused staging directory was not swept'
+
   foreach ($bad in @('--delete-app-data','--updated --arbitrary','/allusers /currentuser')) {
     $code = Invoke-LumeLegacyUpgrade -Source $source -Directory $installed -ExtraArguments $bad -Run { throw 'MUST NOT RUN' }
     Check ($code -eq 20) 'invalid arguments accepted'

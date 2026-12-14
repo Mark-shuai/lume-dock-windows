@@ -112,6 +112,17 @@ function sanitizeLastShutdown(raw) {
   return { at, remainingHelpers };
 }
 
+function sanitizeRecentErrors(raw, redaction) {
+  const list = Array.isArray(raw) ? raw.slice(-20) : [];
+  return list.filter(entry => entry && typeof entry === 'object').map(entry => ({
+    at: typeof entry.at === 'string' ? entry.at.slice(0, 64) : '',
+    source: typeof entry.source === 'string' ? entry.source.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 64) : 'unknown',
+    ...(entry.code !== undefined && entry.code !== null && entry.code !== '' ? { code: String(entry.code).slice(0, 40) } : {}),
+    message: redactText(entry.message || '', redaction).slice(0, 320),
+    ...(entry.stderr ? { stderr: redactText(entry.stderr, redaction).slice(0, 320) } : {}),
+  }));
+}
+
 function buildDiagnosticReport({
   version = '0.0.0',
   platform = process.platform,
@@ -131,6 +142,7 @@ function buildDiagnosticReport({
   pendingDesktopImports = 0,
   shortcutsArchiveFiles = 0,
   lastShutdown = null,
+  recentErrors = [],
   redaction = {},
 } = {}) {
   const summary = rendererSummary && typeof rendererSummary === 'object' && !Array.isArray(rendererSummary) ? rendererSummary : {};
@@ -192,6 +204,7 @@ function buildDiagnosticReport({
       shortcutsArchiveFiles: nonNegativeInt(shortcutsArchiveFiles, 10000),
     },
     lastShutdown: sanitizeLastShutdown(lastShutdown),
+    recentErrors: sanitizeRecentErrors(recentErrors, redaction),
     limitations: 'Point-in-time sanitized snapshot exported locally by the user. Personal file paths, app names, lyrics content and custom icons are excluded, and nothing is uploaded automatically. Working sets include shared pages; do not sum them as exclusive RAM.',
   };
 }

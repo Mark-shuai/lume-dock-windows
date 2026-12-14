@@ -2,7 +2,9 @@
 
 Lume Dock 是一个面向 **Windows 11 x64** 的 Electron 桌面程序坞。启动时扫描桌面快捷方式并收录到“全部应用”，由用户点星号选择固定；也支持手动添加程序、文件夹和网址。
 
-当前版本：**0.12.17**
+当前版本：**0.12.18**
+
+0.12.18 基于 Windows 11 实机验收反馈集中修复 3 项关键生产缺陷与 4 项验证/体验问题：根治 Windows PowerShell 5.1 下 `@(ConvertFrom-Json ...)` 将批量数组嵌套为单元素对象的缺陷（覆盖 `resolve-icons.ps1`、`resolve-targets.ps1`、`app-identities.ps1`、`resolve-app-icons.ps1`，彻底恢复 `.lnk` 身份解析、应用/快捷方式分类与运行状态标记，并新增真 Windows PS 5.1 批量回归测试）；为 `list-apps.ps1` 补齐 `$ProgressPreference = 'SilentlyContinue'` 与 `Shell.Application` (`shell:AppsFolder`) COM 兜底，并在 `windows-apps.js` 加入 `-InputFormat None` 与结构化错误记录（不再裸 `catch {}` 吞异常）；加固独立设置窗口在 Windows 11 下的首帧渲染路径（CSS 首帧即显、安全 `nativeImage` 图标、`show` 后置顶、450ms `ready-to-show` 兜底显示、`webContents.invalidate()` 强制重绘、`backgroundThrottling: false` 及脱敏 `runtime-errors.log` + 诊断导出运行期错误）；优化升级脚本自动清理未写入恢复文件的空 `.lume-upgrade-*` 暂存目录；修复非整数 DPI 像素容差、非提权单测跳过 symlink 阻塞、`dock-motion` 精确收敛与 `verify-windows.cjs` 全套汇总，并在 `.github/workflows/ci.yml` 增加 `windows-latest` 真实 Electron GUI 回归套件。详见 [0.12.18 验证说明](docs/verification-0.12.18.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.18.md)。
 
 0.12.17 补齐原创多分辨率 MIT 品牌图标 `build/icon.ico`（16–256px，覆盖主程序 EXE、NSIS 安装/卸载向导、窗口与托盘）并在 GitHub Release 自动附带免安装便携 ZIP 与 `SHA256SUMS.txt`；新增 Dock 停靠屏幕左侧/右侧竖排模式（支持纵轴放大、滚动与侧边自动隐藏，彻底避开底部任务栏）；支持在 Dock 底座上直接拖拽图标实时排序；设置新增启动台全局快捷键自定义（预设 + 按键录制）与按需“检查更新”（仅点击时查询 GitHub Releases，不后台静默联网）；新增可选“显示正在播放媒体”接入 Windows 实时媒体控制 SMTC（显示歌名/歌手并提供上一首/播放暂停/下一首，默认关闭并遵循锁屏与隐藏暂停纪律）。详见 [0.12.17 验证说明](docs/verification-0.12.17.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.17.md)。
 

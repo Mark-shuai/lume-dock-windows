@@ -18,7 +18,7 @@ async function resolveShortcuts(targets) {
     child.stdin.end(JSON.stringify(targets));
   });
 }
-function createWindowsIconLoader({ readIcon, resolve = resolveShortcuts }) {
+function createWindowsIconLoader({ readIcon, resolve = resolveShortcuts, onError = null }) {
   let queue = [];
   let scheduled = false;
   let flushing = false;
@@ -28,7 +28,11 @@ function createWindowsIconLoader({ readIcon, resolve = resolveShortcuts }) {
     flushing = true;
     const batch = queue.splice(0, 64);
     let records = [];
-    try { records = await resolve(batch.map(item => item.target)); } catch { /* Shell fallback. */ }
+    try { records = await resolve(batch.map(item => item.target)); }
+    catch (error) {
+      try { onError?.('resolve-icons', { code: error?.code ?? null, message: String(error?.message || error || '').slice(0, 300) }); } catch {}
+      /* Shell fallback. */
+    }
     const mapped = new Map((Array.isArray(records) ? records : []).filter(item => item && typeof item.source === 'string').map(item => [item.source.toLowerCase(), item]));
     for (const request of batch) {
       const record = mapped.get(request.target.toLowerCase());

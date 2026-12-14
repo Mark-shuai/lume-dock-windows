@@ -87,6 +87,9 @@ test('buildDiagnosticReport reuses reports fields and excludes all private user 
     pendingDesktopImports: 0,
     shortcutsArchiveFiles: 5,
     lastShutdown: { at: '2026-12-12T20:00:00.000Z', helperPids: [4321, 9876] },
+    recentErrors: [
+      { at: '2026-12-13T00:00:00.000Z', source: 'list-apps', code: 1, message: 'Failed in C:\\Users\\Alice\\AppData\\Roaming\\lume-dock', stderr: 'Access denied for C:\\Users\\Alice' },
+    ],
     redaction: {
       homeDir: 'C:\\Users\\Alice',
       userDataDir: 'C:\\Users\\Alice\\AppData\\Roaming\\lume-dock',
@@ -114,6 +117,10 @@ test('buildDiagnosticReport reuses reports fields and excludes all private user 
   assert.equal(report.counts.shortcutsArchiveFiles, 5);
   assert.match(report.counts.desktopIntegrationNote, /<USER_DATA>/);
   assert.deepEqual(report.lastShutdown, { at: '2026-12-12T20:00:00.000Z', remainingHelpers: 2 });
+  assert.equal(report.recentErrors.length, 1);
+  assert.equal(report.recentErrors[0].source, 'list-apps');
+  assert.match(report.recentErrors[0].message, /<USER_DATA>/);
+  assert.match(report.recentErrors[0].stderr, /<HOME>/);
 });
 
 test('serializeDiagnosticReport enforces size cap and helper registry count tracks live children', () => {

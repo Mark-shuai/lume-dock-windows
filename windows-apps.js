@@ -15,6 +15,7 @@ function createAppCatalog({
   debounceMs = 1500,
   later = setTimeout,
   cancel = clearTimeout,
+  onError = null,
 } = {}) {
   let cache = null;
   let cacheDirty = false;
@@ -22,6 +23,7 @@ function createAppCatalog({
   let pending = null;
   let debounceTimer = null;
   let disposed = false;
+  let lastRegisteredError = null;
   const watchers = new Map();
 
   function startMenuRoots() {
@@ -104,13 +106,24 @@ function createAppCatalog({
         const script = await io.readFile(path.join(__dirname, 'scripts', 'list-apps.ps1'), 'utf8');
         const command = Buffer.from(script, 'utf16le').toString('base64');
         const executable = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-        const { stdout } = await run(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', command], {
+        const { stdout } = await run(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-STA', '-EncodedCommand', command], {
           windowsHide: true, timeout: 45000, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8',
         });
         const parsed = JSON.parse(stdout.replace(/^\uFEFF/, '').trim());
         if (!Array.isArray(parsed)) throw new Error('Invalid application catalog');
+        lastRegisteredError = null;
         return parsed.filter((item) => item && typeof item.name === 'string' && item.name.trim() && typeof item.appId === 'string' && item.appId.trim());
-      } catch {
+      } catch (error) {
+        const detail = {
+          at: new Date().toISOString(),
+          code: error?.code ?? null,
+          signal: error?.signal ?? null,
+          killed: Boolean(error?.killed),
+          message: String(error?.message || error || 'unknown error').slice(0, 300),
+          stderr: typeof error?.stderr === 'string' ? error.stderr.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 300) : '',
+        };
+        lastRegisteredError = detail;
+        try { onError?.('list-apps', detail); } catch {}
         warnings.push('Windows 应用列表暂时无法读取，已尝试使用开始菜单');
         return null;
       }
@@ -153,6 +166,12 @@ function createAppCatalog({
       return pending;
     },
     invalidate,
+    diagnostics() {
+      return {
+        cachedItems: Array.isArray(cache?.result?.items) ? cache.result.items.length : 0,
+        lastRegisteredError,
+      };
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

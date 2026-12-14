@@ -1,0 +1,58 @@
+{
+  "version": "0.12.18",
+  "date": "2026-12-14T07:49:24.000Z",
+  "host": "darwin arm64",
+  "node": "v24.14.0",
+  "electron": "44.8.0",
+  "unitTests": {
+    "passed": 140,
+    "total": 144,
+    "skipped": 4,
+    "skipReason": "PowerShell unavailable on macOS host; all 4 Windows PowerShell tests (icon-alpha.test.ps1, session-monitor.ps1 C# compilation, media-session.ps1 syntax parse, windows-ps-scripts.test.cjs PS 5.1 batch array unpacking) run automatically on GitHub Actions windows-latest CI."
+  },
+  "electronUI": [
+    "settings",
+    "drop",
+    "folder-stack",
+    "launcher",
+    "power",
+    "context-menu",
+    "auto-hide",
+    "categories",
+    "dedup",
+    "custom-icons",
+    "library",
+    "material",
+    "appearance",
+    "regressions",
+    "features",
+    "integration",
+    "ui-smoke",
+    "performance (1000 apps, 80 searches, 146.5 ms, searchMerges=0)",
+    "stability (1000 apps, 40 cycles, GC heap 1.89 -> 1.93 MiB)",
+    "quit (app and IPC)",
+    "Windows validation runner synthetic smoke"
+  ],
+  "packagedFilesVerified": 65,
+  "packagedVersion": "0.12.18",
+  "applicationPeMachine": "0x8664",
+  "application": {
+    "file": "dist/win-unpacked/Lume Dock.exe",
+    "bytes": 247122944,
+    "peMachine": "0x8664",
+    "sha256": "cd7ca7e31e3278fcc859d9054f9d1ceae5de5229a80c1c96c2376a05472e7d6f"
+  },
+  "asar": {
+    "file": "dist/win-unpacked/resources/app.asar",
+    "bytes": 1231879,
+    "sha256": "37e0fde987f1550216ac91efae0697dd461206adacafd56fe70d9a0ebdc114a4"
+  },
+  "installer": {
+    "file": "dist/Lume-Dock-Setup-0.12.18-x64.exe",
+    "bytes": 115835073,
+    "peMachine": "0x14c",
+    "targetApplication": "Windows x64",
+    "sha256": "687dc5dd1cfba5dae2ca4f62d65694be66d61fdfd3daac62f6d5df7b59aa66be"
+  },
+  "limitations": "macOS synthetic verification and Windows x64 cross-build via scripts/build-windows.cjs; Windows CI runs native unit tests, PS 5.1 batch script tests, upgrade tests, Electron GUI suites, and NSIS/Portable packaging. Final confirmation of physical Windows 11 desktop UX (142.5% DPI settings window, SMTC with real music players, vertical docking auto-hide, original-path upgrade) awaits Windows 11 re-verification."
+}

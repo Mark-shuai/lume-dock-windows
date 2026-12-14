@@ -2,7 +2,18 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$sources = @([Console]::In.ReadToEnd() | ConvertFrom-Json)
+function ConvertFrom-LumeJsonArray([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return ,@() }
+    $parsed = ConvertFrom-Json $Raw
+    if ($null -eq $parsed) { return ,@() }
+    if ($parsed -is [System.Collections.IEnumerable] -and $parsed -isnot [string]) {
+        $items = New-Object System.Collections.Generic.List[object]
+        foreach ($entry in $parsed) { [void]$items.Add($entry) }
+        return ,$items.ToArray()
+    }
+    return ,@($parsed)
+}
+$sources = ConvertFrom-LumeJsonArray ([Console]::In.ReadToEnd())
 $shell = $null; $explorer = $null; $apps = $null
 $results = @()
 try {

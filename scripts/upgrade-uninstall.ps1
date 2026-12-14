@@ -57,6 +57,35 @@ function Start-LegacyUninstaller([string]$Executable, [string]$Arguments, [strin
   } finally { $child.Dispose() }
 }
 
+function Test-LumeStageOnlyUninstaller([string]$StagePath) {
+  if (-not $StagePath -or -not [IO.Directory]::Exists($StagePath)) { return $false }
+  try {
+    $entries = @([IO.Directory]::GetFileSystemEntries($StagePath))
+    foreach ($entry in $entries) {
+      if ([IO.Directory]::Exists($entry)) { return $false }
+      if (-not [string]::Equals([IO.Path]::GetFileName($entry), 'old-uninstaller.exe', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $true
+  } catch { return $false }
+}
+
+function Clear-LumeStaleStages([string]$StageParent, [string]$SkipPath) {
+  if (-not $StageParent -or -not [IO.Directory]::Exists($StageParent)) { return }
+  try {
+    foreach ($dir in [IO.Directory]::GetDirectories($StageParent, '.lume-upgrade-*')) {
+      if ($SkipPath -and [string]::Equals($dir, $SkipPath, [StringComparison]::OrdinalIgnoreCase)) { continue }
+      if (Test-LumeStageOnlyUninstaller $dir) {
+        try {
+          Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop
+          Write-UpgradeLog ('Cleaned stale staging directory: ' + $dir)
+        } catch {
+          Write-UpgradeLog ('Stale staging cleanup deferred: ' + $dir)
+        }
+      }
+    }
+  } catch {}
+}
+
 function Invoke-LumeLegacyUpgrade {
   param(
     [Parameter(Mandatory=$true)][string]$Source,
@@ -66,6 +95,7 @@ function Invoke-LumeLegacyUpgrade {
     [scriptblock]$StopApp = { param($directory) if ($env:OS -eq 'Windows_NT') { . (Join-Path $script:UpgradeScriptRoot 'stop-installed-app.ps1'); Stop-LumeInstalledApp -Directory $directory } }
   )
   $stage = $null
+  $stageParent = $null
   $success = $false
   try {
     $directoryPath = [IO.Path]::GetFullPath($Directory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
@@ -145,15 +175,26 @@ public static class LumeUpgradeVolume {
     return 0
   } catch {
     Write-UpgradeLog ('ERROR: ' + $_.Exception.Message)
-    if ($stage) { Write-UpgradeLog ('Staging retained for recovery: ' + $stage) }
     [Console]::Error.WriteLine($_.Exception.Message)
     return 20
   } finally {
     # A failed uninstaller may have moved files here before failing to roll back.
-    # Preserve that stage; never erase files required for recovery.
-    if ($success -and $stage) {
-      try { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
-      catch { Write-UpgradeLog ('Staging cleanup deferred: ' + $stage) }
+    # Preserve that stage when recovery files exist; clean up stages containing only our copy.
+    if ($stage) {
+      if ($success) {
+        try { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
+        catch { Write-UpgradeLog ('Staging cleanup deferred: ' + $stage) }
+        Clear-LumeStaleStages $stageParent $stage
+      } elseif (Test-LumeStageOnlyUninstaller $stage) {
+        try {
+          Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop
+          Write-UpgradeLog ('Cleaned unused failure staging: ' + $stage)
+        } catch {
+          Write-UpgradeLog ('Staging cleanup deferred: ' + $stage)
+        }
+      } else {
+        Write-UpgradeLog ('Staging retained for recovery: ' + $stage)
+      }
     }
   }
 }

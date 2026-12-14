@@ -228,3 +228,24 @@ test('Start menu watch errors degrade safely and failed invalidated refresh reta
   assert.ok(calls.length >= 3);
   catalog.dispose();
 });
+
+test('registered app discovery passes -InputFormat None and records diagnostic error details instead of swallowing', async () => {
+  const reported = [];
+  const { options, calls } = fixture({
+    run: async () => {
+      const err = new Error('StartLayout failed');
+      err.code = 1;
+      err.stderr = 'Get-StartApps : Access denied';
+      throw err;
+    },
+  });
+  const catalog = createAppCatalog({ ...options, onError: (src, detail) => reported.push({ src, detail }) });
+  const result = await catalog.list();
+  assert.equal(result.warnings.length, 1);
+  assert.ok(calls[0][1].includes('-InputFormat') && calls[0][1].includes('None'));
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].src, 'list-apps');
+  assert.equal(reported[0].detail.code, 1);
+  assert.match(reported[0].detail.stderr, /Access denied/);
+  assert.equal(catalog.diagnostics().lastRegisteredError.code, 1);
+});

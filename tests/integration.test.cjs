@@ -84,10 +84,21 @@ test('non-desktop paths, program binaries and symbolic links are never collected
   const outside = path.join(f.root, 'Outside.lnk');
   const program = path.join(f.desktop, 'App.exe');
   const symlink = path.join(f.desktop, 'Link.lnk');
-  await fs.writeFile(outside, 'outside'); await fs.writeFile(program, 'binary'); await fs.symlink(outside, symlink);
-  for (const file of [outside, program, symlink, 'relative.lnk']) await assert.rejects(f.service.prepare(file));
+  await fs.writeFile(outside, 'outside'); await fs.writeFile(program, 'binary');
+  const candidates = [outside, program, 'relative.lnk'];
+  let symlinkCreated = false;
+  try {
+    await fs.symlink(outside, symlink);
+    candidates.push(symlink);
+    symlinkCreated = true;
+  } catch (error) {
+    if (process.platform !== 'win32' || error?.code !== 'EPERM') throw error;
+    t.diagnostic('Skipped Windows symlink sub-check: creating file symlinks requires Developer Mode or elevation (EPERM)');
+  }
+  for (const file of candidates) await assert.rejects(f.service.prepare(file));
   assert.equal(f.calls.filter(call => call[0] === 'trash').length, 0);
   assert.equal(await fs.readFile(outside, 'utf8'), 'outside');
+  if (symlinkCreated) assert.equal(await fs.readFile(outside, 'utf8'), 'outside');
 });
 
 test('changed desktop shortcut is kept, archive corruption prevents deletion, public permission failure remains usable', async t => {

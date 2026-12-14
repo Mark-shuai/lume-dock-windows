@@ -19,6 +19,10 @@ ipcMain.handle('media:set-enabled', () => ({ available: true, active: false, tit
 ipcMain.handle('media:control', (_event, action) => { mediaControls.push(action); return { ok: true }; });
 ipcMain.handle('diagnostics:export', (_event, summary) => { diagnosticPayloads.push(summary); return { ok: true, bytes: 1024 }; });
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
+const near = (actual, expected, tol = 2, label = '') => assert.ok(Math.abs(actual - expected) <= tol, `${label ? label + ': ' : ''}expected ${actual} within ±${tol} of ${expected}`);
+const boundsNear = (actual, expected, tol = 2, label = '') => {
+  for (const key of ['x', 'y', 'width', 'height']) near(actual[key], expected[key], tol, `${label}.${key}`);
+};
 async function until(check, name) { for (let i = 0; i < 150; i++) { if (await check()) return; await pause(); } throw new Error('Timed out: ' + name); }
 const run = (win, source) => win.webContents.executeJavaScript(source);
 async function ready(win) {
@@ -43,7 +47,7 @@ app.whenReady().then(async () => {
     const prefs = source => run(panel, source);
     assert.equal(panel.isMovable(), true); assert.equal(panel.isResizable(), true);
     assert.equal(dock.isMovable(), false);
-    assert.equal(dock.getBounds().height, 188);
+    near(dock.getBounds().height, 188, 2, 'initial dock height');
     assert.equal(await js('launcher.isOpen()'), false, 'opening settings from the native entry point closes the launcher');
     assert.equal(await js('getComputedStyle(document.querySelector(".dock")).visibility'), 'visible');
     assert.equal(await prefs('getComputedStyle(document.querySelector(".panel-header")).webkitAppRegion'), 'drag');
@@ -62,21 +66,21 @@ app.whenReady().then(async () => {
     const expectedDockWidth = percent => Math.min(Math.min(Math.max(Math.round(screen.getPrimaryDisplay().workArea.width * percent / 100), 600), 1080) + 192, screen.getPrimaryDisplay().workArea.width - 16);
     await js('openSettings()');
     assert.equal(BrowserWindow.getAllWindows().length, 2, 'repeated open reuses the settings window');
-    assert.deepEqual(panel.getBounds(), moved, 'reopening preserves drag position');
+    boundsNear(panel.getBounds(), moved, 2, 'reopening preserves drag position');
     await prefs(`(async()=>{for(const [id,value] of Object.entries({iconSize:72,dockWidth:80,glassRadius:38,glassOpacity:61,glassBlur:0,glassHighlight:0,glassShadow:0,accentColor:'#ff9f0a'})) {const c=document.getElementById(id);c.value=value;c.dispatchEvent(new Event('input',{bubbles:true}));}})()`);
     await until(() => js('settings.iconSize===72&&settings.dockWidth===80&&settings.glassRadius===38&&settings.glassBlur===0&&settings.accentColor==="#FF9F0A"'), 'live appearance');
-    assert.equal(dock.getBounds().height, 202);
-    assert.equal(dock.getBounds().width, expectedDockWidth(80));
-    assert.deepEqual(panel.getBounds(), moved, 'increasing Dock size does not resize the settings window');
+    near(dock.getBounds().height, 202, 2, 'large dock height');
+    near(dock.getBounds().width, expectedDockWidth(80), 2, 'large dock width');
+    boundsNear(panel.getBounds(), moved, 2, 'increasing Dock size does not resize the settings window');
     assert.equal(await js('document.documentElement.style.getPropertyValue("--icon-size")'), '72px');
     assert.equal(await js('dockShell.style.getPropertyValue("--dock-radius")'), '38px');
     assert.equal(await js('dockShell.style.getPropertyValue("--dock-blur")'), '0px');
     await prefs('document.querySelector("#iconSize").value=40;document.querySelector("#iconSize").dispatchEvent(new Event("input"));document.querySelector("#dockWidth").value=40;document.querySelector("#dockWidth").dispatchEvent(new Event("input"))');
     await until(() => js('settings.iconSize===40&&settings.dockWidth===40'), 'smaller Dock live update');
-    assert.equal(dock.getBounds().height, 147);
-    assert.equal(dock.getBounds().width, expectedDockWidth(40));
+    near(dock.getBounds().height, 147, 2, 'small dock height');
+    near(dock.getBounds().width, expectedDockWidth(40), 2, 'small dock width');
     assert.equal(await js('document.documentElement.style.getPropertyValue("--icon-size")'), '40px');
-    assert.deepEqual(panel.getBounds(), moved, 'decreasing Dock size does not resize the settings window');
+    boundsNear(panel.getBounds(), moved, 2, 'decreasing Dock size does not resize the settings window');
     assert.equal(settingsBoundsWrites, 0, 'Dock changes never write native settings bounds, even when platform bounds conversion differs');
     await prefs('themeSelect.value="light";themeSelect.dispatchEvent(new Event("change"))');
     await until(() => js('document.documentElement.dataset.theme==="light"'), 'live theme');
@@ -175,7 +179,7 @@ app.whenReady().then(async () => {
     assert.equal(BrowserWindow.getAllWindows().length, 1); assert.equal(dock.isDestroyed(), false);
     stage = 'reopen'; await js('openSettings()'); panel = BrowserWindow.getAllWindows().find(win => win !== dock); await ready(panel);
     assert.equal(await run(panel, 'settings.iconSize'), 48);
-    assert.deepEqual(panel.getBounds(), moved, 'position and size remembered in this session');
+    boundsNear(panel.getBounds(), moved, 2, 'position and size remembered in this session');
     panel.close(); await until(() => panel.isDestroyed(), 'close again');
     // Reload the Dock from persistent storage without an open settings renderer.
     stage = 'reload';

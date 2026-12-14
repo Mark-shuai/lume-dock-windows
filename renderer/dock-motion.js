@@ -97,10 +97,15 @@ window.createDockMotion = function createDockMotion(row) {
       prefix += extra[index];
       scales[index] += (wanted[index] - scales[index]) * easing;
       offsets[index] += (targetOffset - offsets[index]) * easing;
+      if (Math.abs(wanted[index] - scales[index]) <= .001 && Math.abs(targetOffset - offsets[index]) <= .05) {
+        scales[index] = wanted[index];
+        offsets[index] = targetOffset;
+      } else {
+        settling = true;
+      }
       cell.style.setProperty('--dock-scale', scales[index].toFixed(4));
       cell.style.setProperty('--dock-shift', `${offsets[index].toFixed(2)}px`);
       cell.style.setProperty('--icon-rise', `${((scales[index] - 1) * metrics[index].cross).toFixed(2)}px`);
-      if (Math.abs(wanted[index] - scales[index]) > .001 || Math.abs(targetOffset - offsets[index]) > .05) settling = true;
     });
     const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - 148) / Math.max(1, rowSpan) / 2;
     dock.style.setProperty('--glass-expansion', `${expansion.toFixed(2)}px`);

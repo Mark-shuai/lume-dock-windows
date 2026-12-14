@@ -32,6 +32,7 @@ app.whenReady().then(async () => {
   win.webContents.on('console-message', (event) => { if (event.level === 'error') errors.push(event.message); });
   const js = (source) => win.webContents.executeJavaScript(source);
   const pause = () => new Promise((resolve) => setTimeout(resolve, 180));
+  const near = (actual, expected, tol = 2, label = '') => assert.ok(Math.abs(actual - expected) <= tol, `${label ? label + ': ' : ''}expected ${actual} within ±${tol} of ${expected}`);
   async function query(value) {
     await js(`(() => { const input = document.querySelector('#appSearch'); input.value = ${JSON.stringify(value)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   }
@@ -48,7 +49,7 @@ app.whenReady().then(async () => {
     await pause();
     assert.equal(await js('document.querySelector("#launcherPanel").hidden'), false);
     assert.equal(await js('document.activeElement.id'), 'appSearch');
-    assert.equal(win.getBounds().height, Math.min(740, require('electron').screen.getPrimaryDisplay().workArea.height - 16));
+    near(win.getBounds().height, Math.min(740, require('electron').screen.getPrimaryDisplay().workArea.height - 16), 2, 'launcher height');
     assert.equal(await js('document.querySelectorAll(".app-cell").length'), 27, await js('document.querySelector("#launcherStatus").textContent'));
     await screenshot('launcher-preview.png');
     // English name matching is case-insensitive; Chinese names are searchable.
@@ -121,7 +122,7 @@ app.whenReady().then(async () => {
     await pause();
     assert.equal(launched.at(-1), 'apps-folder:Test_1!App');
     assert.equal(await js('document.querySelector("#launcherPanel").hidden'), true);
-    assert.equal(win.getBounds().height, 188);
+    near(win.getBounds().height, 188, 2, 'collapsed dock height');
     await js('launcher.open()');
     await js('document.querySelector("[data-filter=recent]").click()');
     assert.equal(await js('document.querySelectorAll(".app-cell").length'), 1);

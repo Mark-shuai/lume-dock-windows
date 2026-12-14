@@ -20,7 +20,7 @@ function identityKeysForRecord(record) {
   return keys;
 }
 
-function createIdentityResolver({ supported = process.platform === 'win32', resolve = targets => runScript('app-identities.ps1', targets), now = Date.now } = {}) {
+function createIdentityResolver({ supported = process.platform === 'win32', resolve = targets => runScript('app-identities.ps1', targets), now = Date.now, onError = null } = {}) {
   const cache = new Map();
   let pending;
   async function inspect(input, refresh) {
@@ -34,7 +34,11 @@ function createIdentityResolver({ supported = process.platform === 'win32', reso
       if (missing.length) {
         let records = [], failed = false;
         try { records = await resolve(missing); if (!Array.isArray(records)) failed = true; }
-        catch { failed = true; /* Unresolved entries stay visible separately. */ }
+        catch (error) {
+          failed = true;
+          try { onError?.('app-identities', { code: error?.code ?? null, message: String(error?.message || error || '').slice(0, 300) }); } catch {}
+          /* Unresolved entries stay visible separately. */
+        }
         const mapped = new Map((Array.isArray(records) ? records : []).filter(record => typeof record?.source === 'string').map(record => [targetKey(record.source), identityKeysForRecord(record)]));
         for (const target of missing) {
           const key = targetKey(target), value = mapped.get(key) || (target.startsWith('apps-folder:') ? [`app:${target.slice(12).toLowerCase()}`] : []);

@@ -1,6 +1,18 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+function ConvertFrom-LumeJsonArray([string]$Raw) {
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return ,@() }
+    $parsed = ConvertFrom-Json $Raw
+    if ($null -eq $parsed) { return ,@() }
+    if ($parsed -is [System.Collections.IEnumerable] -and $parsed -isnot [string]) {
+        $items = New-Object System.Collections.Generic.List[object]
+        foreach ($entry in $parsed) { [void]$items.Add($entry) }
+        return ,$items.ToArray()
+    }
+    return ,@($parsed)
+}
 Add-Type -AssemblyName System.Drawing
 # The Windows Shell supplies the real icon for classic and packaged apps.
 # A missing icon never prevents an application from being listed.
@@ -116,7 +128,7 @@ catch { $hasIcons = $false }
 # The parent ends it after inactivity and enforces timeout/output/queue limits.
 while ($null -ne ($line = [Console]::ReadLine())) {
     $results = @()
-    foreach ($source in @(ConvertFrom-Json $line)) {
+    foreach ($source in (ConvertFrom-LumeJsonArray $line)) {
         if ($source -isnot [string] -or -not $source.StartsWith('apps-folder:') -or $source.Length -gt 4096 -or $source -match '[\x00-\x1f]') { continue }
         $icon = $null
         if ($hasIcons -and $source.Length -gt 12) { $icon = [LumeShellIcon]::Read($source.Substring(12)) }

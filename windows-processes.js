@@ -24,7 +24,7 @@ function eligibleTarget(value) {
   return typeof value === 'string' && value.length <= 4096 && !/[\x00-\x1f]/.test(value) &&
     ((path.win32.isAbsolute(value) && /\.(lnk|exe)$/i.test(value)) || /^[\w.-]+\.exe$/i.test(value));
 }
-function createProcessService({ supported = process.platform === 'win32', query = () => runScript('running-processes.ps1'), resolve = targets => runScript('resolve-targets.ps1', targets), now = Date.now } = {}) {
+function createProcessService({ supported = process.platform === 'win32', query = () => runScript('running-processes.ps1'), resolve = targets => runScript('resolve-targets.ps1', targets), now = Date.now, onError = null } = {}) {
   const cache = new Map();
   let processPaths = new Set();
   let processTime = -Infinity;
@@ -61,7 +61,10 @@ function createProcessService({ supported = process.platform === 'win32', query 
         }
       }
       return { targets: requested.filter(target => processPaths.has(cache.get(target)?.value)), supported: true };
-    } catch { return { targets: [], supported: true, error: '运行状态暂不可用' }; }
+    } catch (error) {
+      try { onError?.('running-processes', { code: error?.code ?? null, message: String(error?.message || error || '').slice(0, 300) }); } catch {}
+      return { targets: [], supported: true, error: '运行状态暂不可用' };
+    }
   }
   return {
     async get(targets, refresh = false) {

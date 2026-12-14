@@ -158,6 +158,15 @@ const dockRow = document.querySelector('#dockRow');
 const customIconStore = window.customIconStore = window.customIcons.createStore(localStorage);
 const isSettingsWindow = new URLSearchParams(location.search).get('view') === 'settings';
 document.body.classList.toggle('settings-window', isSettingsWindow);
+window.addEventListener('error', (event) => {
+  const detail = event?.error?.message || event?.message || 'renderer error';
+  try { window.dockAPI?.reportRuntimeError?.(isSettingsWindow ? 'settings:error' : 'dock:error', detail); } catch {}
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event?.reason;
+  const detail = reason?.message || String(reason || 'unhandled rejection');
+  try { window.dockAPI?.reportRuntimeError?.(isSettingsWindow ? 'settings:rejection' : 'dock:rejection', detail); } catch {}
+});
 const dockShell = document.querySelector('.dock-shell');
 const dropHint = document.querySelector('#dropHint');
 const manageList = document.querySelector('#manageList');
@@ -1517,13 +1526,15 @@ function openSettings() {
     window.dockAPI.setHeight(collapsedHeight());
     return window.dockAPI.openSettings();
   }
-  launcher.close(false);
+  try { launcher.close(false); } catch {}
   settingsPanel.inert = false;
-  window.dockAPI?.setHeight?.(600);
+  if (!isSettingsWindow) window.dockAPI?.setHeight?.(600);
   settingsPanel.classList.add('is-open');
-  syncRunningTimer();
   settingsPanel.setAttribute('aria-hidden', 'false');
-  renderManageList();
+  try { syncRunningTimer(); } catch {}
+  try { renderManageList(); } catch (error) {
+    try { window.dockAPI?.reportRuntimeError?.('settings:renderManageList', error?.message || String(error)); } catch {}
+  }
   void loadIntegrationStatus();
   void loadDisplays();
 }
@@ -1597,7 +1608,8 @@ async function scanDesktop({ automatic = false } = {}) {
       } else if (!automatic) {
         showToast('桌面入口已收录到全部应用，点击星号可固定到程序坞');
       }
-    } catch {
+    } catch (error) {
+      try { window.dockAPI?.reportRuntimeError?.('scan-desktop', error?.message || String(error)); } catch {}
       showToast('桌面扫描失败，可稍后重新扫描或手动添加');
     } finally {
       desktopScanPending = null;

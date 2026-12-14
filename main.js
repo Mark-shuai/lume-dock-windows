@@ -33,8 +33,69 @@ let layout = { iconSize: 64, dockWidth: 56, bottomGap: 8, position: 'bottom' };
 let launcherShortcut = 'CommandOrControl+Alt+Space';
 let displayMode = 'primary';
 let currentDisplayId = null;
+const recentRuntimeErrors = [];
 const displayTarget = require(path.join(__dirname, 'display-target'));
 const fullscreenPolicy = require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenPolicy();
+
+function redactionContext() {
+  let homeDir = '', userDataDir = '', username = '';
+  try { homeDir = app.getPath('home'); } catch {}
+  try { userDataDir = app.getPath('userData'); } catch {}
+  try { username = require('os').userInfo?.().username || ''; } catch {}
+  return { homeDir, userDataDir, appPath: app.getAppPath?.() || __dirname, username };
+}
+
+function recordRuntimeError(source, detail) {
+  try {
+    const { redactText } = require(path.join(__dirname, 'diagnostics'));
+    const ctx = redactionContext();
+    const raw = detail && typeof detail === 'object' ? detail : { message: String(detail || '') };
+    const entry = {
+      at: raw.at || new Date().toISOString(),
+      source: String(source || 'unknown').slice(0, 64),
+      ...(raw.code !== undefined && raw.code !== null && raw.code !== '' ? { code: String(raw.code).slice(0, 40) } : {}),
+      message: redactText(raw.message || '', ctx).slice(0, 320),
+      ...(raw.stderr ? { stderr: redactText(raw.stderr, ctx).slice(0, 320) } : {}),
+    };
+    recentRuntimeErrors.push(entry);
+    while (recentRuntimeErrors.length > 20) recentRuntimeErrors.shift();
+    if (ctx.userDataDir && fs.existsSync?.(ctx.userDataDir)) {
+      const logFile = path.join(ctx.userDataDir, 'runtime-errors.log');
+      let existingSize = 0;
+      try { existingSize = fs.statSync(logFile).size; } catch {}
+      const line = JSON.stringify(entry) + '\n';
+      if (existingSize > 64 * 1024) fs.writeFileSync?.(logFile, line, 'utf8');
+      else fs.appendFileSync?.(logFile, line, 'utf8');
+    }
+  } catch {}
+}
+
+function watchWebContents(target, label, { onCrash = null, onFailLoad = null } = {}) {
+  const wc = target?.webContents;
+  if (!wc || typeof wc.on !== 'function') return;
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (errorCode === -3 || isMainFrame === false) return;
+    recordRuntimeError(`${label}:did-fail-load`, { code: errorCode, message: `${errorDescription} (${validatedURL || ''})` });
+    try { onFailLoad?.(errorCode, errorDescription); } catch {}
+  });
+  wc.on('render-process-gone', (_event, details) => {
+    recordRuntimeError(`${label}:render-process-gone`, { code: details?.exitCode, message: `${details?.reason || 'unknown'}` });
+    try { onCrash?.(details); } catch {}
+  });
+  wc.on('preload-error', (_event, preloadPath, error) => {
+    recordRuntimeError(`${label}:preload-error`, { message: `${preloadPath}: ${error?.message || error}` });
+  });
+  wc.on('console-message', (...args) => {
+    const first = args[0];
+    const isErr = typeof first === 'object' && first !== null
+      ? first.level === 'error'
+      : args[1] === 3;
+    if (!isErr) return;
+    const msg = typeof first === 'object' && first !== null ? first.message : args[2];
+    recordRuntimeError(`${label}:console`, { message: String(msg || '') });
+  });
+  target.on?.('unresponsive', () => recordRuntimeError(`${label}:unresponsive`, { message: 'window unresponsive' }));
+}
 function collapsedHeight() { return Math.round(DOCK_HEIGHT + (layout.iconSize - 64) * 1.7); }
 function applyFullscreenState(active) {
   const wasHidden = fullscreenPolicy.shouldHide;
@@ -208,12 +269,17 @@ ipcMain.handle('desktop-integration:ack', async (_event, id) => {
 });
 
 ipcMain.handle('list-apps', async (_event, options) => {
-  appCatalog ??= require('./windows-apps').createAppCatalog();
-  appIdentities ??= require('./app-identities').createIdentityResolver();
+  appCatalog ??= require('./windows-apps').createAppCatalog({ onError: recordRuntimeError });
+  appIdentities ??= require('./app-identities').createIdentityResolver({ onError: recordRuntimeError });
   const result = await appCatalog.list({ refresh: options?.refresh === true });
   const local = Array.isArray(options?.targets) ? options.targets.slice(0, 3000) : [];
   const identities = await appIdentities.get([...result.items.map(item => item.target), ...local], options?.refresh === true || result.invalidated === true);
   return { ...result, identities };
+});
+
+ipcMain.on?.('diagnostics:runtime-error', (_event, payload) => {
+  if (!payload || typeof payload !== 'object') return;
+  recordRuntimeError(payload.source || 'renderer', { message: String(payload.message || '') });
 });
 
 async function launchDetached(command, args = [], options = {}) {
@@ -390,8 +456,11 @@ function openSettingsWindow() {
   updateDisplayBounds();
   sendToRenderer('settings:preview');
   if (settingsWin && !settingsWin.isDestroyed()) {
-    if (settingsWin.isMinimized()) settingsWin.restore();
-    settingsWin.show(); settingsWin.focus();
+    if (settingsWin.isMinimized?.()) settingsWin.restore?.();
+    settingsWin.show?.();
+    settingsWin.setAlwaysOnTop?.(true, 'floating');
+    settingsWin.focus?.();
+    settingsWin.webContents?.invalidate?.();
     return;
   }
   // Leave room for the largest Dock so every size adjustment stays visible.
@@ -400,27 +469,81 @@ function openSettingsWindow() {
     width: Math.min(1000, area.width - 24), height: Math.min(620, Math.max(240, area.height - 236)),
     x: area.x + Math.round((area.width - Math.min(1000, area.width - 24)) / 2), y: area.y + 12,
   });
+  let settingsIcon;
+  try {
+    const img = nativeImage?.createFromPath?.(path.join(__dirname, 'build', 'icon.png'));
+    if (img && !img.isEmpty?.()) settingsIcon = img;
+  } catch {}
   const panel = settingsWin = new BrowserWindow({
     ...bounds, title: 'Lume Dock · 程序坞设置',
-    icon: path.join(__dirname, 'build', 'icon.png'),
+    ...(settingsIcon ? { icon: settingsIcon } : {}),
     minWidth: Math.min(600, bounds.width), minHeight: Math.min(320, bounds.height),
     frame: false, transparent: false, backgroundColor: '#242428',
     resizable: true, movable: true, maximizable: false, minimizable: false,
     show: false, alwaysOnTop: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
   });
-  panel.setAlwaysOnTop(true, 'floating');
   syncAutoHideTimer();
-  panel.once('ready-to-show', () => { if (!panel.isDestroyed()) panel.show(); });
+  let revealed = false;
+  let revealTimer = null;
+  let repaintTimer = null;
+  let retriedLoad = false;
+  const revealPanel = () => {
+    if (revealed || panel.isDestroyed()) return;
+    revealed = true;
+    clearTimeout(revealTimer);
+    revealTimer = null;
+    panel.show?.();
+    panel.setAlwaysOnTop?.(true, 'floating');
+    panel.focus?.();
+    panel.webContents?.invalidate?.();
+    clearTimeout(repaintTimer);
+    repaintTimer = setTimeout(() => {
+      if (!panel.isDestroyed()) panel.webContents?.invalidate?.();
+    }, 120);
+    repaintTimer.unref?.();
+  };
+  panel.once('ready-to-show', revealPanel);
   panel.on('close', () => { settingsBounds = panel.getBounds(); });
   panel.on('closed', () => {
+    clearTimeout(revealTimer);
+    clearTimeout(repaintTimer);
+    revealTimer = repaintTimer = null;
     if (settingsWin === panel) settingsWin = null;
     autoHidePolicy.reset();
     syncAutoHideTimer();
     if (fullscreenPolicy.shouldHide) setDockVisible(false);
   });
-  panel.webContents.on?.('did-finish-load', () => { if (powerController?.paused) sendPowerState(panel); });
-  panel.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { view: 'settings' } });
+  const loadSettingsPage = () => panel.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { view: 'settings' } });
+  watchWebContents(panel, 'settings', {
+    onFailLoad: () => {
+      if (retriedLoad || panel.isDestroyed()) return;
+      retriedLoad = true;
+      void loadSettingsPage();
+    },
+    onCrash: () => {
+      if (!panel.isDestroyed()) panel.destroy();
+    },
+  });
+  panel.webContents.on?.('did-finish-load', () => {
+    if (powerController?.paused) sendPowerState(panel);
+    if (!revealed && !panel.isDestroyed()) {
+      clearTimeout(revealTimer);
+      revealTimer = setTimeout(() => {
+        if (!revealed && !panel.isDestroyed()) {
+          recordRuntimeError('settings:ready-to-show-fallback', { message: 'ready-to-show delayed; forced show after did-finish-load' });
+          revealPanel();
+        }
+      }, 450);
+      revealTimer.unref?.();
+    }
+  });
+  loadSettingsPage();
 }
 
 ipcMain.handle('settings:open', () => openSettingsWindow());
@@ -453,6 +576,7 @@ function createWindow() {
 
   win.setAlwaysOnTop(true, 'floating');
   win.setIgnoreMouseEvents(false);
+  watchWebContents(win, 'dock');
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.on?.('did-finish-load', () => { if (powerController?.paused) sendPowerState(win); });
   win.once('ready-to-show', () => { if (!fullscreenPolicy.shouldHide) setDockVisible(true); });
@@ -772,6 +896,7 @@ ipcMain.handle('get-icon', async (_event, target) => {
   if (!iconService) {
     iconService = require('./icon-service').createIconService({
       load: require('./windows-icons').createWindowsIconLoader({
+        onError: recordRuntimeError,
         readIcon: async file => {
           if (quitting || powerController?.paused) return null;
           if (file.startsWith('apps-folder:')) {
@@ -873,6 +998,7 @@ ipcMain.handle('diagnostics:export', async (event, rendererSummary) => {
       pendingDesktopImports: pendingCount,
       shortcutsArchiveFiles,
       lastShutdown,
+      recentErrors: recentRuntimeErrors,
       redaction: {
         homeDir,
         userDataDir,
@@ -980,7 +1106,7 @@ ipcMain.handle('dock:set-fullscreen-hide', (_event, enabled) => {
 });
 ipcMain.handle('dock:running-targets', async (_event, targets, refresh) => {
   if (quitting || powerController?.paused || !win || win.isDestroyed() || !win.isVisible() || expanded) return { targets: [] };
-  processService ??= require(path.join(__dirname, 'windows-processes')).createProcessService();
+  processService ??= require(path.join(__dirname, 'windows-processes')).createProcessService({ onError: recordRuntimeError });
   return processService.get(targets, refresh === true);
 });
 

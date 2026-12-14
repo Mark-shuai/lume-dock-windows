@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   getDefaultTargets: () => ipcRenderer.invoke('get-default-targets'),
   exportConfig: (payload) => ipcRenderer.invoke('config:export', payload),
   exportDiagnostics: (summary) => ipcRenderer.invoke('diagnostics:export', summary),
+  reportRuntimeError: (source, message) => ipcRenderer.send('diagnostics:runtime-error', { source, message }),
   importConfig: () => ipcRenderer.invoke('config:import'),
   getBattery: () => ipcRenderer.invoke('system-info:battery'),
   setHeight: (height) => ipcRenderer.invoke('dock:set-height', height),

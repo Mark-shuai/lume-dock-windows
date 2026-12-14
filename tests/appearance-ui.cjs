@@ -6,8 +6,17 @@ const assert = require('node:assert/strict');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-appearance-')));
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1100, height: 760, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  win.webContents.setBackgroundThrottling(false);
   const js = (source) => win.webContents.executeJavaScript(source);
   const pause = (ms = 350) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function until(check, label, timeoutMs = 6000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await check()) return;
+      await pause(100);
+    }
+    assert.fail('Timed out: ' + label);
+  }
   const imagesLoaded = () => js(`Promise.all([...document.images].map(image => image.decode().catch(() => {}))).then(() => [...document.images].every(image => image.naturalWidth > 0))`);
   async function screenshot(name) { await pause(); fs.writeFileSync(path.join(__dirname, '../docs/', name), (await win.capturePage()).toPNG()); }
   try {
@@ -19,7 +28,8 @@ app.whenReady().then(async () => {
     const point = await js(`(() => { const cell = document.querySelectorAll('.dock-item')[4]; const rect = cell.getBoundingClientRect(); return { x: Math.round(rect.x + rect.width/2), y: Math.round(rect.y + 45) }; })()`);
     await js(`document.querySelector('#dockRow').dispatchEvent(new PointerEvent('pointermove', {clientX:${point.x}, clientY:${point.y}, pointerType:'mouse', bubbles:true}))`);
     await js(`document.querySelectorAll('.dock-icon')[4].focus()`);
-    await pause(2400);
+    await until(() => js(`Number(document.querySelectorAll('.dock-item')[4].style.getPropertyValue('--dock-scale')) > 1.5`), 'magnify scale > 1.5');
+    await pause(350);
     const magnified = await js(`(() => { const cells = [...document.querySelectorAll('.dock-item')]; return { scales: cells.map(cell => Number(cell.style.getPropertyValue('--dock-scale'))), offsets: cells.map(cell => parseFloat(cell.style.getPropertyValue('--dock-shift'))), tooltip: getComputedStyle(cells[4].querySelector('.dock-label')).opacity, rows: cells.map(cell => ({left:cell.getBoundingClientRect().left, right:cell.getBoundingClientRect().right})) }; })()`);
     assert.ok(magnified.scales[4] > 1.5, JSON.stringify(magnified));
     assert.ok(magnified.scales[4] > magnified.scales[3] && magnified.scales[3] > magnified.scales[2]);
@@ -28,7 +38,7 @@ app.whenReady().then(async () => {
     assert.ok(magnified.rows[0].left >= 0 && magnified.rows.at(-1).right <= 1100);
     await screenshot('macos-dock-preview.png');
     await js(`document.activeElement.blur(); document.querySelector('#dockRow').dispatchEvent(new PointerEvent('pointerleave'))`);
-    await pause(2400);
+    await until(() => js(`[...document.querySelectorAll('.dock-item')].every(cell => Math.abs(Number(cell.style.getPropertyValue('--dock-scale')) - 1) < .002)`), 'pointerleave reset convergence');
     assert.ok(await js(`[...document.querySelectorAll('.dock-item')].every(cell => Math.abs(Number(cell.style.getPropertyValue('--dock-scale')) - 1) < .002)`));
     await js(`document.body.classList.add('no-magnify'); dockMotion.reset()`);
     await js(`document.querySelector('#dockRow').dispatchEvent(new PointerEvent('pointermove', {clientX:${point.x}, clientY:${point.y}, pointerType:'mouse', bubbles:true}))`);

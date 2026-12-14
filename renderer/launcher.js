@@ -361,7 +361,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
           loaded = true;
           issue = result.warnings?.length ? `${result.warnings.join('；')}，可刷新重试` : '';
         }
-      } catch {
+      } catch (error) {
+        try { window.dockAPI?.reportRuntimeError?.('launcher:load', error?.message || String(error)); } catch {}
         issue = '应用列表读取失败，请刷新重试；也可使用手动添加';
       } finally {
         loading = null;

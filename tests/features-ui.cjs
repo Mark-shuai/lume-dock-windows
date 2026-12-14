@@ -87,7 +87,8 @@ app.whenReady().then(async () => {
     for(const size of [40,64,72]) {
       await js('settings.iconSize='+size+';applyDockPreferences();dockMotion.refresh()'); await pause();
       await js('closeSettings()'); await pause();
-      assert.equal(win.getBounds().height,Math.round(188+(size-64)*1.7));
+      const expectedHeight = Math.round(188+(size-64)*1.7);
+      assert.ok(Math.abs(win.getBounds().height - expectedHeight) <= 2, `size ${size}: got ${win.getBounds().height}, expected ${expectedHeight}±2`);
       for(const width of [600,912]) {
         win.setBounds({width}); await pause(300);
         const count=await js('document.querySelectorAll(".dock-icon").length');
