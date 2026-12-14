@@ -1,0 +1,15 @@
+{
+  "date": "2026-12-14T10:23:29.632Z",
+  "version": "0.12.19",
+  "platform": "darwin",
+  "arch": "arm64",
+  "apps": 1000,
+  "searches": 80,
+  "searchMs": 164.30000007152557,
+  "searchMerges": 0,
+  "preferenceLibrarySerializations": 0,
+  "mountedAfterClose": 0,
+  "pinned": true,
+  "unpinned": true,
+  "limitations": "Synthetic macOS/Electron workload; elapsed time is host-dependent, not a Windows working-set measurement."
+}
