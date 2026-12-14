@@ -331,6 +331,41 @@ const windowPopover = document.querySelector('#windowPopover');
 const windowPopoverTitle = document.querySelector('#windowPopoverTitle');
 const windowPopoverCount = document.querySelector('#windowPopoverCount');
 const windowPopoverList = document.querySelector('#windowPopoverList');
+let recycleBinCount = 0;
+let recycleBinTimer = null;
+let recycleBinLastAt = 0;
+function updateRecycleBinNode() {
+  const article = dockRow?.querySelector('[data-system-id="recycle-bin"]');
+  if (!article) return;
+  const full = recycleBinCount > 0;
+  const label = full ? `回收站（${recycleBinCount}）` : '回收站';
+  const btn = article.querySelector('#recycleBinButton');
+  if (btn) {
+    btn.setAttribute('aria-label', full ? `打开回收站（${recycleBinCount} 项）` : '打开回收站');
+    btn.innerHTML = iconContent({ id: 'recycle-bin', name: '回收站', full });
+  }
+  const labelEl = article.querySelector('.dock-label');
+  if (labelEl) labelEl.textContent = label;
+}
+async function refreshRecycleBinState(force = false) {
+  if (isSettingsWindow || powerPaused || !settings.showRecycleBin || typeof window.dockAPI?.queryRecycleBin !== 'function') return;
+  if (!force && Date.now() - recycleBinLastAt < 8000) return;
+  recycleBinLastAt = Date.now();
+  try {
+    const info = await window.dockAPI.queryRecycleBin();
+    if (!info?.supported) return;
+    const next = Math.max(0, Number(info.items) || 0);
+    if (next !== recycleBinCount) {
+      recycleBinCount = next;
+      updateRecycleBinNode();
+    }
+  } catch {}
+}
+document.addEventListener('click', (event) => {
+  const closeBtn = event.target.closest?.('[data-close-dialog]');
+  if (closeBtn) closeBtn.closest('dialog')?.close();
+});
+
 const windowPopoverNew = document.querySelector('#windowPopoverNew');
 let windowPopoverState = null;
 let windowPopoverOpenTimer = null;
@@ -1722,6 +1757,7 @@ async function handleExternalFileDrop(eventTarget, paths) {
       const result = await window.dockAPI.trashFiles(paths);
       if (result.ok) {
         pulseDockArticle(dockRow.querySelector('[data-system-id="recycle-bin"]'));
+        setTimeout(() => void refreshRecycleBinState(true), 250);
         const extra = [];
         if (result.skipped) extra.push(`${result.skipped} 个受保护路径已跳过`);
         if (result.failed) extra.push(`${result.failed} 个未能移入`);
@@ -1811,8 +1847,8 @@ function renderDock() {
     <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="打开全部应用" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: '全部应用' })}</button>
     <span class="dock-label">全部应用</span>
   </article>` + (settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
-    <button class="dock-icon" id="recycleBinButton" type="button" aria-label="打开回收站">${iconContent({ id: 'recycle-bin', name: '回收站' })}</button>
-    <span class="dock-label">回收站</span>
+    <button class="dock-icon" id="recycleBinButton" type="button" aria-label="${recycleBinCount > 0 ? `打开回收站（${recycleBinCount} 项）` : '打开回收站'}">${iconContent({ id: 'recycle-bin', name: '回收站', full: recycleBinCount > 0 })}</button>
+    <span class="dock-label">${recycleBinCount > 0 ? `回收站（${recycleBinCount}）` : '回收站'}</span>
   </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="分隔线"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" draggable="true">
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${item.type === 'group' ? `打开分组 ${escapeHtml(item.name)}` : `打开 ${escapeHtml(item.name)}`}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
@@ -2435,7 +2471,12 @@ async function emptyRecycleBin() {
   try {
     const result = await window.dockAPI.emptyRecycleBin();
     if (!result.ok) showToast(result.canceled ? '已取消清空' : result.message || '清空回收站失败');
-    else showToast('回收站已清空');
+    else {
+      recycleBinCount = 0;
+      updateRecycleBinNode();
+      setTimeout(() => void refreshRecycleBinState(true), 400);
+      showToast('回收站已清空');
+    }
   } catch { showToast('清空回收站失败，请重试'); }
 }
 
@@ -3512,7 +3553,7 @@ function syncActivityState() {
   syncSystemInfoTimers();
   renderLyrics();
   if (!active) { resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
-  if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); }
+  if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); void refreshRecycleBinState(false); }
 }
 window.dockAPI?.onVisibilityChanged?.(visible => { nativeVisible = visible; syncActivityState(); });
 window.dockAPI?.onPowerStateChanged?.(paused => {
@@ -3525,13 +3566,17 @@ document.addEventListener('visibilitychange', syncRunningTimer);
 new MutationObserver(syncRunningTimer).observe(document.querySelector('#launcherPanel'), {attributes: true, attributeFilter: ['hidden']});
 window.addEventListener('resize', () => scheduleReportHitRects());
 dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
-window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
+window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences(); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
   void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
+  if (typeof window.dockAPI?.queryRecycleBin === 'function') {
+    void refreshRecycleBinState(true);
+    recycleBinTimer = setInterval(() => { if (isForegroundActive()) void refreshRecycleBinState(false); }, 15000);
+  }
   if (settings.mediaBar) void window.dockAPI?.setMediaEnabled?.(true);
   if (settings.launcherShortcut !== defaultSettings.launcherShortcut) {
     void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);

@@ -10,7 +10,7 @@
     const custom = window.customIconStore?.get(item);
     if (custom) return custom;
     if (item.target?.startsWith('preview:')) return `${base}${item.id}.png`;
-    if (item.id === 'recycle-bin') return `${base}recycle-bin.svg`;
+    if (item.id === 'recycle-bin') return `${base}${item.full ? 'recycle-bin-full.svg' : 'recycle-bin.svg'}`;
     if (defaults.has(item.id)) return `${base}${item.id}.png`;
     if (item.icon?.startsWith('data:image/png;base64,')) return item.icon;
     return null;

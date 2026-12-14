@@ -36,9 +36,9 @@ use win_icons::{decode_custom_icon_file, get_icon_cached};
 use win_monitor::{apply_dock_bounds, get_displays_snapshot, set_dock_visible, spawn_background_monitor};
 use win_shell::{
     check_latest_release, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
-    get_battery, open_recycle_bin, open_target, open_target_with, query_media_state, reveal_target,
-    set_desktop_integration, set_login_item, trash_files, BasicResult, BatteryState, MediaState,
-    TrashResult, UpdateCheckResult,
+    get_battery, open_recycle_bin, open_target, open_target_with, query_media_state,
+    query_recycle_bin, reveal_target, set_desktop_integration, set_login_item, trash_files,
+    BasicResult, BatteryState, MediaState, RecycleBinInfo, TrashResult, UpdateCheckResult,
 };
 use win_windows::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
@@ -342,6 +342,17 @@ async fn cmd_show_dock_context_menu(
 #[tauri::command]
 fn cmd_open_recycle_bin() -> BasicResult {
     open_recycle_bin()
+}
+
+#[tauri::command]
+async fn cmd_query_recycle_bin() -> RecycleBinInfo {
+    tauri::async_runtime::spawn_blocking(query_recycle_bin)
+        .await
+        .unwrap_or(RecycleBinInfo {
+            items: 0,
+            bytes: 0,
+            supported: false,
+        })
 }
 
 #[tauri::command]
@@ -1378,6 +1389,7 @@ pub fn run() {
             cmd_list_folder,
             cmd_show_dock_context_menu,
             cmd_open_recycle_bin,
+            cmd_query_recycle_bin,
             cmd_trash_files,
             cmd_empty_recycle_bin,
             cmd_scan_desktop,

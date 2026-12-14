@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="body" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#f7fbff"/><stop offset=".45" stop-color="#cfd9e5"/><stop offset="1" stop-color="#9caabd"/></linearGradient>
+    <linearGradient id="rim" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#fefefe"/><stop offset="1" stop-color="#a7b4c4"/></linearGradient>
+    <linearGradient id="paper1" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#ffffff"/><stop offset="1" stop-color="#dde6f2"/></linearGradient>
+    <linearGradient id="paper2" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#f2f7ff"/><stop offset="1" stop-color="#c9d7ea"/></linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#182638" flood-opacity=".3"/></filter>
+  </defs>
+  <g filter="url(#shadow)">
+    <!-- Crumpled papers peeking above the rim -->
+    <path d="M68 62l16-24 28 7 14-14 26 11 19-9 17 29Z" fill="url(#paper2)" stroke="#8fa0b6" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M84 62l10-19 25 9 20-16 24 14 8 12Z" fill="url(#paper1)" stroke="#95a6bc" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M104 56l14-8 16 7M136 52l14-6" stroke="#b6c4d6" stroke-width="3" stroke-linecap="round" fill="none"/>
+    <!-- Bin body & rim -->
+    <path d="M54 72h148l-11 139a12 12 0 0 1-12 11H77a12 12 0 0 1-12-11L54 72Z" fill="url(#body)" stroke="#8090a4" stroke-width="4"/>
+    <path d="M45 57h166a10 10 0 0 1 10 10v6H35v-6a10 10 0 0 1 10-10Z" fill="url(#rim)" stroke="#7f8da0" stroke-width="4"/>
+    <path d="M91 101v88M128 101v88M165 101v88" stroke="#8797aa" stroke-width="7" stroke-linecap="round" opacity=".7"/>
+    <path d="M63 86h130" stroke="#fff" stroke-opacity=".65" stroke-width="5" stroke-linecap="round"/>
+  </g>
+</svg>

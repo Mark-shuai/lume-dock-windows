@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <script>if (new URLSearchParams(location.search).get('view') === 'settings') document.body.classList.add('settings-window');</script>
+    <script src="./boot-view.js"></script>
     <main class="dock-shell" aria-label="Lume Dock">
       <section class="dock" id="dock">
         <div class="dock-status" id="dockStatus" aria-label="系统信息">
@@ -340,7 +340,7 @@
           </label>
           <p class="form-error" id="profileError"></p>
           <div class="dialog-actions">
-            <button type="button" value="cancel" onclick="this.closest('dialog').close()">取消</button>
+            <button type="button" value="cancel" data-close-dialog>取消</button>
             <button class="primary-button" type="submit">保存</button>
           </div>
         </form>
@@ -352,7 +352,7 @@
           <label>分组名称<input id="groupNameInput" name="name" required maxlength="24" placeholder="例如：办公套件、开发工具、设计创作" /></label>
           <p class="form-error" id="groupError"></p>
           <div class="dialog-actions">
-            <button type="button" value="cancel" onclick="this.closest('dialog').close()">取消</button>
+            <button type="button" value="cancel" data-close-dialog>取消</button>
             <button class="primary-button" type="submit">保存</button>
           </div>
         </form>
@@ -362,14 +362,14 @@
         <form method="dialog" id="addForm">
           <div class="dialog-header">
             <div><p class="panel-kicker">NEW SHORTCUT</p><h2>添加一个入口</h2></div>
-            <button class="icon-button" type="button" onclick="document.querySelector('#addDialog').close()" aria-label="关闭">×</button>
+            <button class="icon-button" type="button" data-close-dialog aria-label="关闭">×</button>
           </div>
           <label class="field-label">名称<input name="name" required maxlength="20" placeholder="例如：工作文件夹" /></label>
           <label class="field-label">打开位置<input name="target" required placeholder="文件夹路径或 https:// 链接" /></label>
           <div class="target-picker"><button class="cancel-button" id="pickFileButton" type="button">选择程序或快捷方式</button><button class="cancel-button" id="pickFolderButton" type="button">选择文件夹</button></div>
           <p class="picker-hint">也可以直接输入路径或网址</p>
           <p class="field-error" id="addError" role="status" aria-live="polite"></p>
-          <div class="dialog-actions"><button class="cancel-button" type="button" onclick="document.querySelector('#addDialog').close()">取消</button><button class="primary-button" type="submit">添加到程序坞</button></div>
+          <div class="dialog-actions"><button class="cancel-button" type="button" data-close-dialog>取消</button><button class="primary-button" type="submit">添加到程序坞</button></div>
         </form>
       </dialog>
 

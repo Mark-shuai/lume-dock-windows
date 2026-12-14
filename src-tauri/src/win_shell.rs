@@ -27,6 +27,14 @@ pub struct TrashResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RecycleBinInfo {
+    pub items: u64,
+    pub bytes: u64,
+    pub supported: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BatteryState {
     pub level: u8,
     pub charging: bool,
@@ -236,9 +244,9 @@ mod platform {
         REG_OPTION_NON_VOLATILE, REG_SZ,
     };
     use windows::Win32::UI::Shell::{
-        SHEmptyRecycleBinW, SHFileOperationW, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-        FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
-        SHERB_NOSOUND, SHFILEOPSTRUCTW,
+        SHEmptyRecycleBinW, SHFileOperationW, SHQueryRecycleBinW, ShellExecuteW, FOF_ALLOWUNDO,
+        FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHERB_NOCONFIRMATION,
+        SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHFILEOPSTRUCTW, SHQUERYRBINFO,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -474,6 +482,28 @@ mod platform {
         }
     }
 
+    pub fn query_recycle_bin() -> RecycleBinInfo {
+        unsafe {
+            let mut info = SHQUERYRBINFO {
+                cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+                ..Default::default()
+            };
+            if SHQueryRecycleBinW(PCWSTR::null(), &mut info).is_ok() {
+                RecycleBinInfo {
+                    items: info.i64NumItems.max(0) as u64,
+                    bytes: info.i64Size.max(0) as u64,
+                    supported: true,
+                }
+            } else {
+                RecycleBinInfo {
+                    items: 0,
+                    bytes: 0,
+                    supported: true,
+                }
+            }
+        }
+    }
+
     pub fn get_battery() -> Option<BatteryState> {
         unsafe {
             let mut st = SYSTEM_POWER_STATUS::default();
@@ -698,8 +728,8 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     control_media, desktop_integration_enabled, empty_recycle_bin_confirmed, get_battery,
-    open_recycle_bin, open_target, open_target_with, query_media_state, reveal_target,
-    set_desktop_integration, set_login_item, trash_files,
+    open_recycle_bin, open_target, open_target_with, query_media_state, query_recycle_bin,
+    reveal_target, set_desktop_integration, set_login_item, trash_files,
 };
 
 #[cfg(not(windows))]
@@ -725,6 +755,10 @@ pub fn trash_files(_paths: &[String], _user_data_dir: &str) -> TrashResult {
 #[cfg(not(windows))]
 pub fn empty_recycle_bin_confirmed() -> BasicResult {
     BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn query_recycle_bin() -> RecycleBinInfo {
+    RecycleBinInfo { items: 0, bytes: 0, supported: false }
 }
 #[cfg(not(windows))]
 pub fn get_battery() -> Option<BatteryState> { None }

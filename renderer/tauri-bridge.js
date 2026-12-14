@@ -39,6 +39,7 @@
     listFolder: (target, options) => invoke('cmd_list_folder', { target, options: options || null }),
     showDockContextMenu: (descriptor) => invoke('cmd_show_dock_context_menu', { descriptor }),
     openRecycleBin: () => invoke('cmd_open_recycle_bin'),
+    queryRecycleBin: () => invoke('cmd_query_recycle_bin'),
     trashFiles: (paths) => invoke('cmd_trash_files', { paths }),
     emptyRecycleBin: () => invoke('cmd_empty_recycle_bin'),
     scanDesktop: () => invoke('cmd_scan_desktop'),
