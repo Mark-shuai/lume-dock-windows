@@ -1,0 +1,648 @@
+use crate::state::{
+    compute_dock_bounds, select_display, DisplayInfo, DisplaySnapshot, Rect, RuntimeState,
+};
+#[cfg(windows)]
+use crate::state::{compute_dock_visual_rect, Point};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR,
+        MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::HiDpi::{
+        GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        MDT_EFFECTIVE_DPI,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongW,
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
+        GWL_EXSTYLE, GWL_STYLE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+
+    pub fn enumerate_displays() -> Vec<DisplayInfo> {
+        struct Ctx {
+            list: Vec<DisplayInfo>,
+        }
+        unsafe extern "system" fn cb(
+            hmon: HMONITOR,
+            _hdc: HDC,
+            _rc: *mut RECT,
+            lparam: LPARAM,
+        ) -> BOOL {
+            let ctx = &mut *(lparam.0 as *mut Ctx);
+            let mut info = MONITORINFOEXW::default();
+            info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+            if GetMonitorInfoW(hmon, &mut info.monitorInfo as *mut _).as_bool() {
+                let mut dpi_x = 96u32;
+                let mut dpi_y = 96u32;
+                let sf = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+                    && dpi_x >= 48
+                {
+                    dpi_x as f64 / 96.0
+                } else {
+                    1.0
+                };
+                let to_dip = |v: i32| (v as f64 / sf).round() as i32;
+                let mr = info.monitorInfo.rcMonitor;
+                let wr = info.monitorInfo.rcWork;
+                let primary = (info.monitorInfo.dwFlags & 1) != 0;
+                let id = (hmon.0 as isize).to_string();
+                let idx = ctx.list.len() + 1;
+                let w_dip = to_dip(mr.right - mr.left);
+                let h_dip = to_dip(mr.bottom - mr.top);
+                let label = if primary {
+                    format!("主显示器 ({w_dip}×{h_dip})")
+                } else {
+                    format!("显示器 {idx} ({w_dip}×{h_dip})")
+                };
+                ctx.list.push(DisplayInfo {
+                    key: format!("id:{id}"),
+                    id,
+                    label,
+                    primary,
+                    scale_factor: sf,
+                    bounds: Rect {
+                        x: to_dip(mr.left),
+                        y: to_dip(mr.top),
+                        width: w_dip,
+                        height: h_dip,
+                    },
+                    work_area: Rect {
+                        x: to_dip(wr.left),
+                        y: to_dip(wr.top),
+                        width: to_dip(wr.right - wr.left),
+                        height: to_dip(wr.bottom - wr.top),
+                    },
+                });
+            }
+            BOOL(1)
+        }
+        let mut ctx = Ctx { list: Vec::new() };
+        unsafe {
+            let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let _ = EnumDisplayMonitors(
+                HDC::default(),
+                None,
+                Some(cb),
+                LPARAM(&mut ctx as *mut Ctx as isize),
+            );
+            if !prev.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev);
+            }
+        }
+        ctx.list.sort_by(|a, b| b.primary.cmp(&a.primary).then_with(|| a.bounds.x.cmp(&b.bounds.x)));
+        ctx.list
+    }
+
+    pub fn cursor_dip_point(displays: &[DisplayInfo]) -> Option<Point> {
+        unsafe {
+            let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let mut pt = POINT::default();
+            let ok = GetCursorPos(&mut pt).is_ok();
+            let hmon = if ok {
+                MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+            } else {
+                HMONITOR::default()
+            };
+            let mut dpi_x = 96u32;
+            let mut dpi_y = 96u32;
+            let sf = if ok && GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok() && dpi_x >= 48 {
+                dpi_x as f64 / 96.0
+            } else {
+                displays.first().map(|d| d.scale_factor).unwrap_or(1.0)
+            };
+            if !prev.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev);
+            }
+            if !ok {
+                return None;
+            }
+            Some(Point {
+                x: (pt.x as f64 / sf).round() as i32,
+                y: (pt.y as f64 / sf).round() as i32,
+            })
+        }
+    }
+
+    fn is_shell_class(cls: &str) -> bool {
+        matches!(
+            cls,
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Shell_InputSwitchTopLevelWindow"
+                | "NotifyIconOverflowWindow"
+        )
+    }
+
+    fn is_cloaked(hwnd: HWND) -> bool {
+        unsafe {
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut _,
+                std::mem::size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+        }
+    }
+
+    fn visual_rect(hwnd: HWND) -> Option<RECT> {
+        unsafe {
+            let mut rc = RECT::default();
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut rc as *mut RECT as *mut _,
+                std::mem::size_of::<RECT>() as u32,
+            )
+            .is_ok()
+            {
+                return Some(rc);
+            }
+            if GetWindowRect(hwnd, &mut rc).is_ok() {
+                return Some(rc);
+            }
+            None
+        }
+    }
+
+    pub struct ProbeOutcome {
+        pub own: bool,
+        pub fullscreen: bool,
+        pub occluded: bool,
+    }
+
+    pub fn probe_foreground_and_dodge(
+        own_pid: u32,
+        target_phys_pt: Point,
+        dock_phys_rect: Option<RECT>,
+    ) -> ProbeOutcome {
+        unsafe {
+            let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let mut own = false;
+            let mut fullscreen = false;
+            let fg = GetForegroundWindow();
+            let target_mon = MonitorFromPoint(
+                POINT {
+                    x: target_phys_pt.x,
+                    y: target_phys_pt.y,
+                },
+                MONITOR_DEFAULTTONEAREST,
+            );
+            if !fg.0.is_null() {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(fg, Some(&mut pid));
+                if pid == own_pid {
+                    own = true;
+                } else {
+                    let mut cls_buf = [0u16; 256];
+                    let len = GetClassNameW(fg, &mut cls_buf);
+                    let cls = String::from_utf16_lossy(&cls_buf[..len.max(0) as usize]);
+                    if !is_shell_class(&cls) {
+                        let mut rc = RECT::default();
+                        let fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                        let mut minfo = MONITORINFOEXW::default();
+                        minfo.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+                        if GetWindowRect(fg, &mut rc).is_ok()
+                            && GetMonitorInfoW(fg_mon, &mut minfo.monitorInfo as *mut _).as_bool()
+                        {
+                            let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+                            let no_caption = (style & WS_CAPTION.0) == 0;
+                            let maximized = IsZoomed(fg).as_bool();
+                            let mon = minfo.monitorInfo.rcMonitor;
+                            let covers = rc.left <= mon.left + 2
+                                && rc.top <= mon.top + 2
+                                && rc.right >= mon.right - 2
+                                && rc.bottom >= mon.bottom - 2;
+                            fullscreen = fg_mon == target_mon && no_caption && !maximized && covers;
+                        }
+                    }
+                }
+            }
+
+            let mut occluded = false;
+            if let Some(dock_rc) = dock_phys_rect {
+                struct Ctx {
+                    own_pid: u32,
+                    dock_rc: RECT,
+                    occluded: bool,
+                }
+                unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+                    let ctx = &mut *(lparam.0 as *mut Ctx);
+                    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                        return BOOL(1);
+                    }
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                    if pid == 0 || pid == ctx.own_pid {
+                        return BOOL(1);
+                    }
+                    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                    if (ex & WS_EX_TOOLWINDOW.0) != 0 && (ex & WS_EX_APPWINDOW.0) == 0 {
+                        return BOOL(1);
+                    }
+                    if (ex & WS_EX_NOACTIVATE.0) != 0 {
+                        return BOOL(1);
+                    }
+                    let mut cls_buf = [0u16; 256];
+                    let len = GetClassNameW(hwnd, &mut cls_buf);
+                    let cls = String::from_utf16_lossy(&cls_buf[..len.max(0) as usize]);
+                    if is_shell_class(&cls) || is_cloaked(hwnd) {
+                        return BOOL(1);
+                    }
+                    if let Some(w) = visual_rect(hwnd) {
+                        if (w.right - w.left) >= 40
+                            && (w.bottom - w.top) >= 40
+                            && w.left < ctx.dock_rc.right
+                            && w.right > ctx.dock_rc.left
+                            && w.top < ctx.dock_rc.bottom
+                            && w.bottom > ctx.dock_rc.top
+                        {
+                            ctx.occluded = true;
+                            return BOOL(0);
+                        }
+                    }
+                    BOOL(1)
+                }
+                let mut ctx = Ctx {
+                    own_pid,
+                    dock_rc,
+                    occluded: false,
+                };
+                let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+                occluded = ctx.occluded;
+            }
+
+            if !prev.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev);
+            }
+            ProbeOutcome {
+                own,
+                fullscreen,
+                occluded,
+            }
+        }
+    }
+}
+
+pub fn get_displays_snapshot(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) -> DisplaySnapshot {
+    let displays = enumerate_all_displays(app);
+    let guard = state.lock().unwrap();
+    let active = select_display(
+        &guard.display_mode,
+        &displays,
+        None,
+        guard.current_display_id.as_deref(),
+    )
+    .map(|d| d.id.clone());
+    DisplaySnapshot {
+        mode: guard.display_mode.clone(),
+        active_id: active,
+        displays,
+    }
+}
+
+pub fn enumerate_all_displays(app: &AppHandle) -> Vec<DisplayInfo> {
+    #[cfg(windows)]
+    {
+        let _ = app;
+        let list = platform::enumerate_displays();
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(monitors) = app.available_monitors() {
+        let primary_name = app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .and_then(|m| m.name().cloned());
+        for (idx, m) in monitors.into_iter().enumerate() {
+            let sf = m.scale_factor();
+            let pos = m.position();
+            let size = m.size();
+            let wa = m.work_area();
+            let is_primary = primary_name
+                .as_ref()
+                .map(|pn| m.name() == Some(pn))
+                .unwrap_or(idx == 0);
+            let w_dip = (size.width as f64 / sf).round() as i32;
+            let h_dip = (size.height as f64 / sf).round() as i32;
+            let id = idx.to_string();
+            out.push(DisplayInfo {
+                key: format!("id:{id}"),
+                id,
+                label: if is_primary {
+                    format!("主显示器 ({w_dip}×{h_dip})")
+                } else {
+                    format!("显示器 {} ({w_dip}×{h_dip})", idx + 1)
+                },
+                primary: is_primary,
+                scale_factor: sf,
+                bounds: Rect {
+                    x: (pos.x as f64 / sf).round() as i32,
+                    y: (pos.y as f64 / sf).round() as i32,
+                    width: w_dip,
+                    height: h_dip,
+                },
+                work_area: Rect {
+                    x: (wa.position.x as f64 / sf).round() as i32,
+                    y: (wa.position.y as f64 / sf).round() as i32,
+                    width: (wa.size.width as f64 / sf).round() as i32,
+                    height: (wa.size.height as f64 / sf).round() as i32,
+                },
+            });
+        }
+    }
+    out
+}
+
+pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, app: &AppHandle) {
+    let displays = enumerate_all_displays(app);
+    let mut guard = state.lock().unwrap();
+    let allow_cursor = !guard.expanded && !guard.context_menu_open && !guard.popover_open;
+    let cursor = if guard.display_mode == "cursor" && allow_cursor {
+        #[cfg(windows)]
+        {
+            platform::cursor_dip_point(&displays)
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    } else {
+        None
+    };
+    let Some(display) = select_display(
+        &guard.display_mode,
+        &displays,
+        cursor,
+        guard.current_display_id.as_deref(),
+    ) else {
+        return;
+    };
+    guard.current_display_id = Some(display.id.clone());
+    let bounds = compute_dock_bounds(
+        display.work_area,
+        &guard.layout,
+        guard.expanded,
+        guard.panel_height,
+        guard.popover_open,
+    );
+    drop(guard);
+    let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));
+    let _ = win.set_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
+}
+
+pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
+    let currently = win.is_visible().unwrap_or(true);
+    if visible != currently {
+        if visible {
+            let _ = win.show();
+        } else {
+            let _ = win.hide();
+        }
+    }
+    let _ = win.emit("dock:visibility", visible);
+}
+
+pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>) {
+    std::thread::spawn(move || {
+        let mut last_probe = Instant::now() - Duration::from_secs(10);
+        let mut last_media = Instant::now() - Duration::from_secs(10);
+        let mut last_media_state = crate::win_shell::MediaState::default();
+        loop {
+            std::thread::sleep(Duration::from_millis(150));
+            let Some(_win) = app.get_webview_window("main") else {
+                break;
+            };
+            #[cfg(windows)]
+            let win = _win;
+            let (paused, expanded, ctx_open, pop_open, settings_open, auto_hide, dodge, fs_hide, display_mode, media_enabled) = {
+                let g = state.lock().unwrap();
+                (
+                    g.power_paused,
+                    g.expanded,
+                    g.context_menu_open,
+                    g.popover_open,
+                    g.settings_open,
+                    g.auto_hide,
+                    g.dodge_window,
+                    g.fullscreen_hide,
+                    g.display_mode.clone(),
+                    g.media_enabled,
+                )
+            };
+            if paused {
+                continue;
+            }
+
+            #[cfg(windows)]
+            {
+                let displays = platform::enumerate_displays();
+                if displays.is_empty() {
+                    continue;
+                }
+                let probe_interval = if dodge {
+                    Duration::from_millis(750)
+                } else {
+                    Duration::from_millis(2000)
+                };
+                if (fs_hide || dodge) && last_probe.elapsed() >= probe_interval {
+                    last_probe = Instant::now();
+                    let (layout, current_id) = {
+                        let g = state.lock().unwrap();
+                        (g.layout.clone(), g.current_display_id.clone())
+                    };
+                    if let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref()) {
+                        let sf = disp.scale_factor;
+                        let target_pt = Point {
+                            x: ((disp.bounds.x + disp.bounds.width / 2) as f64 * sf).round() as i32,
+                            y: ((disp.bounds.y + disp.bounds.height / 2) as f64 * sf).round() as i32,
+                        };
+                        let dodge_rect = if dodge {
+                            let collapsed = compute_dock_bounds(disp.work_area, &layout, false, 600, false);
+                            let pill = compute_dock_visual_rect(collapsed, &layout);
+                            Some(windows::Win32::Foundation::RECT {
+                                left: (pill.x as f64 * sf).round() as i32,
+                                top: (pill.y as f64 * sf).round() as i32,
+                                right: ((pill.x + pill.width) as f64 * sf).round() as i32,
+                                bottom: ((pill.y + pill.height) as f64 * sf).round() as i32,
+                            })
+                        } else {
+                            None
+                        };
+                        let outcome = platform::probe_foreground_and_dodge(
+                            std::process::id(),
+                            target_pt,
+                            dodge_rect,
+                        );
+                        let mut need_show = false;
+                        let mut need_hide = false;
+                        {
+                            let mut g = state.lock().unwrap();
+                            if fs_hide && !outcome.own {
+                                let was_hidden = g.fullscreen_policy.should_hide();
+                                g.fullscreen_policy.update(outcome.fullscreen);
+                                if settings_open {
+                                    need_show = true;
+                                } else if g.fullscreen_policy.should_hide() {
+                                    need_hide = true;
+                                } else if was_hidden {
+                                    g.auto_hide_policy.reset();
+                                    need_show = true;
+                                }
+                            }
+                            if dodge && outcome.occluded != g.dodge_occluded {
+                                g.dodge_occluded = outcome.occluded;
+                                if !g.dodge_occluded
+                                    && !g.auto_hide
+                                    && !g.fullscreen_policy.should_hide()
+                                    && !expanded
+                                    && !settings_open
+                                {
+                                    g.auto_hide_policy.reset();
+                                    need_show = true;
+                                }
+                            }
+                        }
+                        if need_hide {
+                            set_dock_visible(&win, false);
+                        } else if need_show {
+                            set_dock_visible(&win, true);
+                        }
+                    }
+                }
+
+                // Cursor-follow display switching + auto-hide / smart dodge pointer loop
+                if !expanded && !ctx_open && !pop_open && !settings_open {
+                    let effective_auto = {
+                        let g = state.lock().unwrap();
+                        if g.fullscreen_policy.should_hide() {
+                            if win.is_visible().unwrap_or(false) {
+                                set_dock_visible(&win, false);
+                            }
+                            continue;
+                        }
+                        g.is_effective_auto_hide()
+                    };
+                    if effective_auto || display_mode == "cursor" {
+                        if let Some(cursor) = platform::cursor_dip_point(&displays) {
+                            let mut switched_display = None;
+                            {
+                                let mut g = state.lock().unwrap();
+                                if g.display_mode == "cursor" {
+                                    if let Some(chosen) = select_display(
+                                        "cursor",
+                                        &displays,
+                                        Some(cursor),
+                                        g.current_display_id.as_deref(),
+                                    ) {
+                                        if g.current_display_id.as_deref() != Some(chosen.id.as_str()) {
+                                            g.current_display_id = Some(chosen.id.clone());
+                                            g.auto_hide_policy.reset();
+                                            switched_display = Some(chosen.clone());
+                                        }
+                                    }
+                                }
+                            }
+                            if switched_display.is_some() {
+                                apply_dock_bounds(&win, &state, &app);
+                            }
+                            if effective_auto {
+                                let visible = win.is_visible().unwrap_or(true);
+                                let desired = {
+                                    let mut g = state.lock().unwrap();
+                                    let disp = select_display(
+                                        &g.display_mode,
+                                        &displays,
+                                        Some(cursor),
+                                        g.current_display_id.as_deref(),
+                                    )
+                                    .cloned();
+                                    if let Some(d) = disp {
+                                        let bounds = compute_dock_bounds(
+                                            d.work_area,
+                                            &g.layout,
+                                            false,
+                                            g.panel_height,
+                                            false,
+                                        );
+                                        let pos = g.layout.position;
+                                        g.auto_hide_policy.update(
+                                            cursor,
+                                            bounds,
+                                            d.bounds,
+                                            d.work_area,
+                                            visible,
+                                            now_ms(),
+                                            pos,
+                                        )
+                                    } else {
+                                        visible
+                                    }
+                                };
+                                if desired != visible {
+                                    set_dock_visible(&win, desired);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Live SMTC media bar polling (only when enabled, visible and collapsed)
+                if media_enabled
+                    && !expanded
+                    && win.is_visible().unwrap_or(false)
+                    && last_media.elapsed() >= Duration::from_secs(2)
+                {
+                    last_media = Instant::now();
+                    let next = crate::win_shell::query_media_state();
+                    if next != last_media_state {
+                        last_media_state = next.clone();
+                        let _ = win.emit("dock:media-state", next);
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (
+                    &mut last_probe,
+                    &mut last_media,
+                    &mut last_media_state,
+                    auto_hide,
+                    dodge,
+                    fs_hide,
+                    display_mode,
+                    media_enabled,
+                    expanded,
+                    ctx_open,
+                    pop_open,
+                    settings_open,
+                );
+            }
+        }
+    });
+}

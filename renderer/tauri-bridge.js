@@ -1,0 +1,111 @@
+// Thin Tauri v2 adapter implementing the exact window.dockAPI contract used by
+// renderer/app.js and renderer/launcher.js. When running inside Electron (where
+// preload.js already exposes window.dockAPI) or a plain browser preview, this
+// file is a complete no-op.
+(() => {
+  if (window.dockAPI || !window.__TAURI__?.core?.invoke) return;
+
+  const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+  const eventApi = window.__TAURI__.event;
+  const webviewApi = window.__TAURI__.webview;
+
+  function subscribe(eventName, handler) {
+    if (!eventApi?.listen) return () => {};
+    let disposed = false;
+    let unlisten = null;
+    void eventApi.listen(eventName, (event) => {
+      if (!disposed) handler(event?.payload);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      if (typeof unlisten === 'function') {
+        try { unlisten(); } catch {}
+        unlisten = null;
+      }
+    };
+  }
+
+  window.dockAPI = {
+    openSettings: () => invoke('cmd_open_settings'),
+    closeSettings: () => { void invoke('cmd_close_settings').catch(() => {}); },
+    onSettingsPreview: (cb) => subscribe('settings:preview', () => cb()),
+    openTarget: (target) => invoke('cmd_open_target', { target }),
+    openTargetWith: (target, paths) => invoke('cmd_open_target_with', { target, paths }),
+    revealTarget: (target) => invoke('cmd_reveal_target', { target }),
+    listFolder: (target, options) => invoke('cmd_list_folder', { target, options: options || null }),
+    showDockContextMenu: (descriptor) => invoke('cmd_show_dock_context_menu', { descriptor }),
+    openRecycleBin: () => invoke('cmd_open_recycle_bin'),
+    trashFiles: (paths) => invoke('cmd_trash_files', { paths }),
+    emptyRecycleBin: () => invoke('cmd_empty_recycle_bin'),
+    scanDesktop: () => invoke('cmd_scan_desktop'),
+    listApps: (options) => invoke('cmd_list_apps', { options: options || null }),
+    pickTarget: (kind) => invoke('cmd_pick_target', { kind }),
+    getIcon: (target) => invoke('cmd_get_icon', { target }),
+    pickCustomIcon: () => invoke('cmd_pick_custom_icon'),
+    getPathForFile: (file) => (file && typeof file.path === 'string' ? file.path : ''),
+    getDefaultTargets: () => invoke('cmd_get_default_targets'),
+    exportConfig: (payload) => invoke('cmd_export_config', { payload }),
+    exportDiagnostics: (summary) => invoke('cmd_export_diagnostics', { summary: summary || null }),
+    reportRuntimeError: (source, message) => {
+      void invoke('cmd_report_runtime_error', { source: String(source || 'renderer'), message: String(message || '') }).catch(() => {});
+    },
+    importConfig: () => invoke('cmd_import_config'),
+    getBattery: () => invoke('cmd_get_battery'),
+    setHeight: (height) => invoke('cmd_set_height', { height: Number(height) || 188 }),
+    setPopoverOpen: (open) => invoke('cmd_set_popover_open', { open: open === true }),
+    setLayout: (layout) => invoke('cmd_set_layout', { layout }),
+    setFullscreenHide: (enabled) => invoke('cmd_set_fullscreen_hide', { enabled: enabled === true }),
+    setDodgeWindow: (enabled) => invoke('cmd_set_dodge_window', { enabled: enabled === true }),
+    getRunningTargets: (targets) => invoke('cmd_get_running_targets', { targets: Array.isArray(targets) ? targets : [] }),
+    listWindows: () => invoke('cmd_list_windows'),
+    windowAction: (payload) => invoke('cmd_window_action', { payload }),
+    onVisibilityChanged: (cb) => subscribe('dock:visibility', (v) => cb(v === true)),
+    onPowerStateChanged: (cb) => subscribe('dock:power-state', (v) => cb(v === true)),
+    setAutoHide: (enabled) => invoke('cmd_set_auto_hide', { enabled: Boolean(enabled) }),
+    getDisplays: () => invoke('cmd_get_displays'),
+    setDisplayMode: (mode) => invoke('cmd_set_display_mode', { mode: String(mode || 'primary') }),
+    onDisplaysChanged: (cb) => subscribe('displays:changed', (snap) => cb(snap)),
+    setLoginItem: (enabled) => invoke('cmd_set_login_item', { enabled: Boolean(enabled) }),
+    setLauncherShortcut: (accelerator) => invoke('cmd_set_launcher_shortcut', { accelerator: String(accelerator || '') }),
+    checkForUpdates: () => invoke('cmd_check_for_updates'),
+    setMediaEnabled: (enabled) => invoke('cmd_set_media_enabled', { enabled: enabled === true }),
+    controlMedia: (action) => invoke('cmd_control_media', { action: String(action || '') }),
+    onMediaStateChanged: (cb) => subscribe('dock:media-state', (state) => cb(state)),
+    integrationStatus: () => invoke('cmd_integration_status'),
+    setDesktopIntegration: (enabled) => invoke('cmd_set_desktop_integration', { enabled: Boolean(enabled) }),
+    pendingDesktopImports: () => invoke('cmd_pending_desktop_imports'),
+    acknowledgeDesktopImport: (id) => invoke('cmd_acknowledge_desktop_import', { id: String(id || '') }),
+    onTrayOpenSettings: (cb) => subscribe('tray:open-settings', () => cb()),
+    onTrayAutoHide: (cb) => subscribe('tray:auto-hide', (v) => cb(Boolean(v))),
+    onShortcutOpenLauncher: (cb) => subscribe('shortcut:open-launcher', () => cb()),
+    onDesktopImportsChanged: (cb) => subscribe('desktop-imports-changed', () => cb()),
+    quit: () => invoke('cmd_quit'),
+  };
+
+  // Native WebView2 drag-drop events provide full local file paths in Tauri v2.
+  try {
+    const current = webviewApi?.getCurrentWebview?.();
+    if (current?.onDragDropEvent) {
+      void current.onDragDropEvent((event) => {
+        const payload = event?.payload;
+        if (!payload) return;
+        const dpr = window.devicePixelRatio || 1;
+        const pos = payload.position;
+        const target = pos
+          ? document.elementFromPoint(pos.x / dpr, pos.y / dpr)
+          : null;
+        if (payload.type === 'enter' || payload.type === 'over') {
+          window.__lumeExternalDrag?.over(target);
+        } else if (payload.type === 'leave') {
+          window.__lumeExternalDrag?.leave();
+        } else if (payload.type === 'drop') {
+          const paths = Array.isArray(payload.paths) ? payload.paths.filter(Boolean) : [];
+          void window.__lumeExternalDrag?.drop(target, paths);
+        }
+      });
+    }
+  } catch {}
+})();

@@ -1,0 +1,1162 @@
+mod context_menu;
+mod folder_stack;
+mod state;
+mod win_apps;
+mod win_icons;
+mod win_monitor;
+mod win_shell;
+mod win_windows;
+
+use context_menu::{build_context_menu, popup_menu, ContextMenuDescriptor, ContextMenuResult};
+use folder_stack::{list_folder_stack, FolderStackOptions, FolderStackResult};
+use serde::{Deserialize, Serialize};
+use state::{
+    normalize_accelerator, normalize_display_mode, redact_text, DisplaySnapshot, DockLayout,
+    RuntimeState,
+};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder,
+};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListAppsResult, ScanDesktopResult};
+use win_icons::{decode_custom_icon_file, get_icon_cached};
+use win_monitor::{apply_dock_bounds, get_displays_snapshot, set_dock_visible, spawn_background_monitor};
+use win_shell::{
+    check_latest_release, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
+    get_battery, open_recycle_bin, open_target, open_target_with, query_media_state, reveal_target,
+    set_desktop_integration, set_login_item, trash_files, BasicResult, BatteryState, MediaState,
+    TrashResult, UpdateCheckResult,
+};
+use win_windows::{
+    activate_window, close_window, get_running_targets, list_windows, minimize_window,
+    RunningTargetsResult, WindowActionPayload, WindowActionResult, WindowListResult,
+};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingDesktopImport {
+    id: String,
+    name: String,
+    source: String,
+    target: String,
+}
+
+struct SharedApp {
+    state: Arc<Mutex<RuntimeState>>,
+    pending_ctx_tx: Mutex<Option<std::sync::mpsc::Sender<String>>>,
+    pending_imports: Mutex<VecDeque<PendingDesktopImport>>,
+    import_error: Mutex<String>,
+    tray_auto_hide: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+}
+
+fn app_data_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("lume-dock"))
+}
+
+fn queue_desktop_import(app: &AppHandle, shared: &SharedApp, raw_source: &str) {
+    let source = raw_source.trim();
+    if source.is_empty() {
+        return;
+    }
+    let path = PathBuf::from(source);
+    let ext_ok = path
+        .extension()
+        .map(|e| {
+            let s = e.to_string_lossy().to_ascii_lowercase();
+            s == "lnk" || s == "url"
+        })
+        .unwrap_or(false);
+    if !ext_ok || !path.is_file() {
+        if let Ok(mut err) = shared.import_error.lock() {
+            *err = "仅支持通过桌面右键收纳 .lnk 或 .url 快捷方式".into();
+        }
+        let _ = app.emit("desktop-imports-changed", ());
+        return;
+    }
+    let archive_dir = app_data_dir(app).join("Shortcuts");
+    let _ = fs::create_dir_all(&archive_dir);
+    let fname = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "shortcut.lnk".into());
+    let id = format!(
+        "imp-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    );
+    let dest = archive_dir.join(format!("{id}-{fname}"));
+    if fs::copy(&path, &dest).is_err() {
+        if let Ok(mut err) = shared.import_error.lock() {
+            *err = "复制桌面快捷方式失败，原文件已保留".into();
+        }
+        let _ = app.emit("desktop-imports-changed", ());
+        return;
+    }
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| fname.clone());
+    if let Ok(mut q) = shared.pending_imports.lock() {
+        q.push_back(PendingDesktopImport {
+            id,
+            name,
+            source: source.to_string(),
+            target: dest.to_string_lossy().to_string(),
+        });
+    }
+    let _ = app.emit("desktop-imports-changed", ());
+}
+
+fn show_dock_window(app: &AppHandle, shared: &SharedApp, focus: bool) {
+    if let Ok(mut g) = shared.state.lock() {
+        g.fullscreen_policy.reveal();
+        g.auto_hide_policy.reset();
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        set_dock_visible(&win, true);
+        if focus {
+            let _ = win.set_focus();
+        }
+    }
+}
+
+fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("settings") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    if let Ok(mut g) = shared.state.lock() {
+        g.settings_open = true;
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        set_dock_visible(&main_win, true);
+    }
+    let builder = WebviewWindowBuilder::new(
+        app,
+        "settings",
+        WebviewUrl::App("index.html?view=settings".into()),
+    )
+    .title("Lume Dock 设置")
+    .inner_size(1020.0, 660.0)
+    .min_inner_size(760.0, 520.0)
+    .decorations(false)
+    .transparent(false)
+    .resizable(true)
+    .always_on_top(true)
+    .center();
+
+    let win = builder.build().map_err(|e| e.to_string())?;
+    let state_arc = shared.state.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            if let Ok(mut g) = state_arc.lock() {
+                g.settings_open = false;
+                g.auto_hide_policy.reset();
+            }
+        }
+    });
+    let _ = win.show();
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+fn cmd_open_settings(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Result<(), String> {
+    open_settings_window_inner(&app, &shared)
+}
+
+#[tauri::command]
+fn cmd_close_settings(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.close();
+    }
+}
+
+#[tauri::command]
+fn cmd_open_target(target: String) -> BasicResult {
+    open_target(&target)
+}
+
+#[tauri::command]
+fn cmd_open_target_with(target: String, paths: Vec<String>) -> BasicResult {
+    open_target_with(&target, &paths)
+}
+
+#[tauri::command]
+fn cmd_reveal_target(target: String) -> BasicResult {
+    reveal_target(&target)
+}
+
+#[tauri::command]
+fn cmd_list_folder(target: String, options: Option<FolderStackOptions>) -> FolderStackResult {
+    list_folder_stack(&target, options)
+}
+
+#[tauri::command]
+fn cmd_show_dock_context_menu(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    descriptor: ContextMenuDescriptor,
+) -> ContextMenuResult {
+    let Some(win) = app.get_webview_window("main") else {
+        return ContextMenuResult { action: None };
+    };
+    let menu = match build_context_menu(&app, &descriptor) {
+        Ok(Some(m)) => m,
+        _ => return ContextMenuResult { action: None },
+    };
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    {
+        let mut g = shared.state.lock().unwrap();
+        if g.context_menu_open {
+            return ContextMenuResult { action: None };
+        }
+        g.context_menu_open = true;
+    }
+    if let Ok(mut slot) = shared.pending_ctx_tx.lock() {
+        *slot = Some(tx);
+    }
+    let _ = popup_menu(&win, &menu);
+    let action = rx.recv_timeout(std::time::Duration::from_millis(80)).ok();
+    if let Ok(mut slot) = shared.pending_ctx_tx.lock() {
+        *slot = None;
+    }
+    if let Ok(mut g) = shared.state.lock() {
+        g.context_menu_open = false;
+        g.auto_hide_policy.reset();
+    }
+    ContextMenuResult { action }
+}
+
+#[tauri::command]
+fn cmd_open_recycle_bin() -> BasicResult {
+    open_recycle_bin()
+}
+
+#[tauri::command]
+fn cmd_trash_files(app: AppHandle, paths: Vec<String>) -> TrashResult {
+    let dir = app_data_dir(&app).to_string_lossy().to_string();
+    trash_files(&paths, &dir)
+}
+
+#[tauri::command]
+async fn cmd_empty_recycle_bin(app: AppHandle) -> BasicResult {
+    let confirmed = app
+        .dialog()
+        .message("确定永久删除回收站中的所有项目吗？此操作无法撤销。")
+        .title("清空回收站")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "清空回收站".into(),
+            "取消".into(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        return BasicResult {
+            ok: false,
+            message: None,
+            count: None,
+            canceled: Some(true),
+        };
+    }
+    empty_recycle_bin_confirmed()
+}
+
+#[tauri::command]
+fn cmd_scan_desktop() -> ScanDesktopResult {
+    scan_desktop()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListAppsOptions {
+    targets: Option<Vec<String>>,
+}
+
+#[tauri::command]
+fn cmd_list_apps(options: Option<ListAppsOptions>) -> ListAppsResult {
+    let extra = options.and_then(|o| o.targets).unwrap_or_default();
+    list_apps(&extra)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickTargetResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[tauri::command]
+async fn cmd_pick_target(app: AppHandle, kind: String) -> PickTargetResult {
+    let picked = if kind == "folder" {
+        app.dialog().file().set_title("选择文件夹").blocking_pick_folder()
+    } else if kind == "file" {
+        app.dialog()
+            .file()
+            .set_title("选择程序或快捷方式")
+            .add_filter("程序与快捷方式", &["lnk", "url", "exe", "bat", "cmd", "ps1"])
+            .blocking_pick_file()
+    } else {
+        return PickTargetResult {
+            target: None,
+            name: None,
+            canceled: None,
+            error: Some("请选择文件或文件夹".into()),
+        };
+    };
+    let Some(fp) = picked else {
+        return PickTargetResult {
+            target: None,
+            name: None,
+            canceled: Some(true),
+            error: None,
+        };
+    };
+    let target = fp.to_string();
+    let p = PathBuf::from(&target);
+    let name = if kind == "folder" {
+        p.file_name().map(|n| n.to_string_lossy().to_string())
+    } else {
+        p.file_stem().map(|n| n.to_string_lossy().to_string())
+    }
+    .unwrap_or_else(|| target.clone());
+    PickTargetResult {
+        target: Some(target),
+        name: Some(name),
+        canceled: None,
+        error: None,
+    }
+}
+
+#[tauri::command]
+fn cmd_get_icon(target: String) -> Option<String> {
+    get_icon_cached(&target)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickCustomIconResult {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[tauri::command]
+async fn cmd_pick_custom_icon(app: AppHandle) -> PickCustomIconResult {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择自定义图标")
+        .add_filter("图标图片", &["png", "jpg", "jpeg", "ico"])
+        .blocking_pick_file();
+    let Some(fp) = picked else {
+        return PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: Some(true),
+            message: None,
+        };
+    };
+    match decode_custom_icon_file(&fp.to_string()) {
+        Ok(data_url) => PickCustomIconResult {
+            ok: true,
+            icon: Some(data_url),
+            canceled: None,
+            message: None,
+        },
+        Err(msg) => PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: None,
+            message: Some(msg),
+        },
+    }
+}
+
+#[tauri::command]
+fn cmd_get_default_targets() -> DefaultTargets {
+    default_targets()
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigExportResult {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[tauri::command]
+async fn cmd_export_config(app: AppHandle, payload: serde_json::Value) -> ConfigExportResult {
+    let Ok(serialized) = serde_json::to_string_pretty(&payload) else {
+        return ConfigExportResult {
+            ok: false,
+            file_path: None,
+            canceled: None,
+            message: Some("配置序列化失败".into()),
+        };
+    };
+    if serialized.len() > 8_000_000 {
+        return ConfigExportResult {
+            ok: false,
+            file_path: None,
+            canceled: None,
+            message: Some("配置文件过大，无法导出".into()),
+        };
+    }
+    let dest = app
+        .dialog()
+        .file()
+        .set_title("导出 Lume Dock 配置")
+        .set_file_name("lume-dock-config.json")
+        .add_filter("Lume Dock 配置", &["json"])
+        .blocking_save_file();
+    let Some(fp) = dest else {
+        return ConfigExportResult {
+            ok: false,
+            file_path: None,
+            canceled: Some(true),
+            message: None,
+        };
+    };
+    let path_str = fp.to_string();
+    match fs::write(&path_str, serialized) {
+        Ok(_) => ConfigExportResult {
+            ok: true,
+            file_path: Some(path_str),
+            canceled: None,
+            message: None,
+        },
+        Err(e) => ConfigExportResult {
+            ok: false,
+            file_path: None,
+            canceled: None,
+            message: Some(e.to_string()),
+        },
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigImportResult {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[tauri::command]
+async fn cmd_import_config(app: AppHandle) -> ConfigImportResult {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("导入 Lume Dock 配置")
+        .add_filter("Lume Dock 配置", &["json"])
+        .blocking_pick_file();
+    let Some(fp) = picked else {
+        return ConfigImportResult {
+            ok: false,
+            data: None,
+            canceled: Some(true),
+            message: None,
+        };
+    };
+    let path_str = fp.to_string();
+    let Ok(meta) = fs::metadata(&path_str) else {
+        return ConfigImportResult {
+            ok: false,
+            data: None,
+            canceled: None,
+            message: Some("无法读取配置文件".into()),
+        };
+    };
+    if meta.len() > 8_000_000 {
+        return ConfigImportResult {
+            ok: false,
+            data: None,
+            canceled: None,
+            message: Some("配置文件过大，无法导入".into()),
+        };
+    }
+    match fs::read_to_string(&path_str)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    {
+        Some(v) if v.is_object() => ConfigImportResult {
+            ok: true,
+            data: Some(v),
+            canceled: None,
+            message: None,
+        },
+        _ => ConfigImportResult {
+            ok: false,
+            data: None,
+            canceled: None,
+            message: Some("无法读取配置文件，请选择有效的 JSON 配置".into()),
+        },
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagnosticsExportResult {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[tauri::command]
+async fn cmd_export_diagnostics(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    summary: Option<serde_json::Value>,
+) -> Result<DiagnosticsExportResult, String> {
+    let displays = get_displays_snapshot(&app, &shared.state);
+    let report = {
+        let g = shared.state.lock().unwrap();
+        serde_json::json!({
+            "format": "lume-dock-diagnostics",
+            "runtimeEngine": "tauri-v2-rust",
+            "version": env!("CARGO_PKG_VERSION"),
+            "platform": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "displays": displays,
+            "layout": g.layout,
+            "runtime": {
+                "autoHide": g.auto_hide,
+                "dodgeWindow": g.dodge_window,
+                "dodgeOccluded": g.dodge_occluded,
+                "fullscreenHide": g.fullscreen_hide,
+                "expanded": g.expanded,
+                "settingsOpen": g.settings_open,
+                "powerPaused": g.power_paused,
+                "activeHelpers": 0
+            },
+            "rendererSummary": summary,
+            "recentErrors": g.recent_errors
+        })
+    };
+    let serialized = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into());
+    let dest = app
+        .dialog()
+        .file()
+        .set_title("导出 Lume Dock 诊断报告")
+        .set_file_name("lume-dock-diagnostics.json")
+        .add_filter("Lume Dock 诊断报告", &["json"])
+        .blocking_save_file();
+    let Some(fp) = dest else {
+        return Ok(DiagnosticsExportResult {
+            ok: false,
+            bytes: None,
+            canceled: Some(true),
+            message: None,
+        });
+    };
+    let bytes = serialized.len();
+    match fs::write(fp.to_string(), serialized) {
+        Ok(_) => Ok(DiagnosticsExportResult {
+            ok: true,
+            bytes: Some(bytes),
+            canceled: None,
+            message: None,
+        }),
+        Err(e) => Ok(DiagnosticsExportResult {
+            ok: false,
+            bytes: None,
+            canceled: None,
+            message: Some(e.to_string()),
+        }),
+    }
+}
+
+#[tauri::command]
+fn cmd_report_runtime_error(shared: State<'_, Arc<SharedApp>>, source: String, message: String) {
+    if let Ok(mut g) = shared.state.lock() {
+        g.record_error(&source, &redact_text(&message));
+    }
+}
+
+#[tauri::command]
+fn cmd_get_battery() -> Option<BatteryState> {
+    get_battery()
+}
+
+#[tauri::command]
+fn cmd_set_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: f64) {
+    let h = height.round() as i32;
+    {
+        let mut g = shared.state.lock().unwrap();
+        g.expanded = h >= 300;
+        g.popover_open = false;
+        if g.expanded {
+            g.panel_height = h.clamp(300, 760);
+        }
+        g.auto_hide_policy.reset();
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        apply_dock_bounds(&win, &shared.state, &app);
+        let should_focus = {
+            let g = shared.state.lock().unwrap();
+            if !g.fullscreen_policy.should_hide() && !win.is_visible().unwrap_or(true) {
+                set_dock_visible(&win, true);
+            }
+            g.expanded
+        };
+        if should_focus {
+            let _ = win.set_focus();
+        }
+    }
+}
+
+#[tauri::command]
+fn cmd_set_popover_open(app: AppHandle, shared: State<'_, Arc<SharedApp>>, open: bool) {
+    let changed = {
+        let mut g = shared.state.lock().unwrap();
+        if g.expanded {
+            g.popover_open = false;
+            return;
+        }
+        if g.popover_open == open {
+            false
+        } else {
+            g.popover_open = open;
+            g.auto_hide_policy.reset();
+            true
+        }
+    };
+    if changed {
+        if let Some(win) = app.get_webview_window("main") {
+            apply_dock_bounds(&win, &shared.state, &app);
+        }
+    }
+}
+
+#[tauri::command]
+fn cmd_set_layout(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    layout: DockLayout,
+) -> DockLayout {
+    let clean = layout.sanitize();
+    {
+        let mut g = shared.state.lock().unwrap();
+        g.layout = clean.clone();
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        apply_dock_bounds(&win, &shared.state, &app);
+    }
+    clean
+}
+
+#[tauri::command]
+fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
+    let mut reveal = false;
+    {
+        let mut g = shared.state.lock().unwrap();
+        g.fullscreen_hide = enabled;
+        if !enabled {
+            g.fullscreen_policy.update(false);
+            reveal = !g.is_effective_auto_hide();
+        }
+    }
+    if reveal {
+        if let Some(win) = app.get_webview_window("main") {
+            set_dock_visible(&win, true);
+        }
+    }
+}
+
+#[tauri::command]
+fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
+    let mut reveal = false;
+    {
+        let mut g = shared.state.lock().unwrap();
+        g.dodge_window = enabled;
+        if !enabled {
+            g.dodge_occluded = false;
+            g.auto_hide_policy.reset();
+            reveal = !g.auto_hide && !g.fullscreen_policy.should_hide();
+        }
+    }
+    if reveal {
+        if let Some(win) = app.get_webview_window("main") {
+            set_dock_visible(&win, true);
+        }
+    }
+}
+
+#[tauri::command]
+fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
+    let reveal = {
+        let mut g = shared.state.lock().unwrap();
+        g.auto_hide = enabled;
+        g.auto_hide_policy.reset();
+        !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
+    };
+    if let Ok(slot) = shared.tray_auto_hide.lock() {
+        if let Some(item) = slot.as_ref() {
+            let _ = item.set_checked(enabled);
+        }
+    }
+    if reveal {
+        if let Some(win) = app.get_webview_window("main") {
+            set_dock_visible(&win, true);
+        }
+    }
+}
+
+#[tauri::command]
+fn cmd_get_displays(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> DisplaySnapshot {
+    get_displays_snapshot(&app, &shared.state)
+}
+
+#[tauri::command]
+fn cmd_set_display_mode(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    mode: String,
+) -> DisplaySnapshot {
+    {
+        let mut g = shared.state.lock().unwrap();
+        g.display_mode = normalize_display_mode(&mode);
+        g.auto_hide_policy.reset();
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        apply_dock_bounds(&win, &shared.state, &app);
+    }
+    get_displays_snapshot(&app, &shared.state)
+}
+
+#[tauri::command]
+fn cmd_get_running_targets(targets: Vec<String>) -> RunningTargetsResult {
+    get_running_targets(&targets)
+}
+
+#[tauri::command]
+fn cmd_list_windows() -> WindowListResult {
+    let own_exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    list_windows(std::process::id(), &own_exe)
+}
+
+#[tauri::command]
+fn cmd_window_action(payload: WindowActionPayload) -> WindowActionResult {
+    match payload.action.as_str() {
+        "activate" => activate_window(payload.hwnd.as_deref().unwrap_or("")),
+        "minimize" => minimize_window(payload.hwnd.as_deref().unwrap_or("")),
+        "close" => close_window(payload.hwnd.as_deref().unwrap_or("")),
+        "close-all" => {
+            let hwnds = payload.hwnds.unwrap_or_default();
+            let mut closed = 0usize;
+            for h in hwnds.iter().take(32) {
+                if close_window(h).ok {
+                    closed += 1;
+                }
+            }
+            WindowActionResult {
+                ok: closed > 0,
+                action: Some("close-all".into()),
+                closed: Some(closed),
+                total: Some(hwnds.len()),
+                message: if closed > 0 {
+                    None
+                } else {
+                    Some("没有可关闭的窗口".into())
+                },
+            }
+        }
+        _ => WindowActionResult {
+            ok: false,
+            action: None,
+            closed: None,
+            total: None,
+            message: Some("不支持的窗口操作".into()),
+        },
+    }
+}
+
+#[tauri::command]
+fn cmd_set_login_item(enabled: bool) -> bool {
+    set_login_item(enabled)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShortcutResult {
+    ok: bool,
+    accelerator: String,
+    registered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -> ShortcutResult {
+    let current = shared.state.lock().unwrap().launcher_shortcut.clone();
+    let Some(norm) = normalize_accelerator(raw) else {
+        return ShortcutResult {
+            ok: false,
+            accelerator: current,
+            registered: false,
+            disabled: None,
+            message: Some("快捷键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）".into()),
+        };
+    };
+    let _ = app.global_shortcut().unregister_all();
+    if norm.is_empty() {
+        shared.state.lock().unwrap().launcher_shortcut = String::new();
+        return ShortcutResult {
+            ok: true,
+            accelerator: String::new(),
+            registered: false,
+            disabled: Some(true),
+            message: None,
+        };
+    }
+    let tauri_combo = norm.replace("CommandOrControl", "CmdOrCtrl");
+    let shared_clone = shared.clone();
+    match app
+        .global_shortcut()
+        .on_shortcut(tauri_combo.as_str(), move |app_handle, _sc, event| {
+            if event.state == ShortcutState::Pressed {
+                show_dock_window(app_handle, &shared_clone, true);
+                let _ = app_handle.emit("shortcut:open-launcher", ());
+            }
+        }) {
+        Ok(_) => {
+            shared.state.lock().unwrap().launcher_shortcut = norm.clone();
+            ShortcutResult {
+                ok: true,
+                accelerator: norm,
+                registered: true,
+                disabled: None,
+                message: None,
+            }
+        }
+        Err(_) => ShortcutResult {
+            ok: false,
+            accelerator: norm.clone(),
+            registered: false,
+            disabled: None,
+            message: Some(format!(
+                "快捷键 {} 已被其他软件占用",
+                norm.replace("CommandOrControl", "Ctrl")
+            )),
+        },
+    }
+}
+
+#[tauri::command]
+fn cmd_set_launcher_shortcut(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    accelerator: String,
+) -> ShortcutResult {
+    register_launcher_shortcut(&app, &shared, &accelerator)
+}
+
+#[tauri::command]
+fn cmd_check_for_updates() -> UpdateCheckResult {
+    check_latest_release(env!("CARGO_PKG_VERSION"))
+}
+
+#[tauri::command]
+fn cmd_set_media_enabled(shared: State<'_, Arc<SharedApp>>, enabled: bool) -> MediaState {
+    shared.state.lock().unwrap().media_enabled = enabled;
+    if enabled {
+        query_media_state()
+    } else {
+        MediaState::default()
+    }
+}
+
+#[tauri::command]
+fn cmd_control_media(action: String) -> BasicResult {
+    control_media(&action)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IntegrationStatus {
+    supported: bool,
+    enabled: bool,
+}
+
+#[tauri::command]
+fn cmd_integration_status() -> IntegrationStatus {
+    IntegrationStatus {
+        supported: cfg!(windows),
+        enabled: desktop_integration_enabled(),
+    }
+}
+
+#[tauri::command]
+fn cmd_set_desktop_integration(enabled: bool) -> BasicResult {
+    set_desktop_integration(enabled)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingImportsResult {
+    items: Vec<PendingDesktopImport>,
+    error: String,
+}
+
+#[tauri::command]
+fn cmd_pending_desktop_imports(shared: State<'_, Arc<SharedApp>>) -> PendingImportsResult {
+    let items = shared
+        .pending_imports
+        .lock()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default();
+    let error = shared
+        .import_error
+        .lock()
+        .map(|mut e| std::mem::take(&mut *e))
+        .unwrap_or_default();
+    PendingImportsResult { items, error }
+}
+
+#[tauri::command]
+fn cmd_acknowledge_desktop_import(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    id: String,
+) -> BasicResult {
+    let removed = shared.pending_imports.lock().ok().and_then(|mut q| {
+        let idx = q.iter().position(|it| it.id == id)?;
+        q.remove(idx)
+    });
+    let Some(entry) = removed else {
+        return BasicResult { ok: true, message: None, count: None, canceled: None };
+    };
+    let dir = app_data_dir(&app).to_string_lossy().to_string();
+    let trash = trash_files(&[entry.source], &dir);
+    BasicResult {
+        ok: true,
+        message: if trash.ok {
+            None
+        } else {
+            Some("已加入程序坞，但原桌面快捷方式未能移入回收站".into())
+        },
+        count: None,
+        canceled: None,
+    }
+}
+
+#[tauri::command]
+fn cmd_quit(app: AppHandle) {
+    win_icons::clear_negative_cache();
+    app.exit(0);
+}
+
+pub fn run() {
+    let shared = Arc::new(SharedApp {
+        state: Arc::new(Mutex::new(RuntimeState::new())),
+        pending_ctx_tx: Mutex::new(None),
+        pending_imports: Mutex::new(VecDeque::new()),
+        import_error: Mutex::new(String::new()),
+        tray_auto_hide: Mutex::new(None),
+    });
+
+    let shared_single = shared.clone();
+    let shared_setup = shared.clone();
+    let shared_menu = shared.clone();
+
+    tauri::Builder::default()
+        .manage(shared)
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
+            if argv.iter().any(|a| a == "--quit") {
+                app.exit(0);
+                return;
+            }
+            if let Some(pos) = argv.iter().position(|a| a == "--import") {
+                if let Some(src) = argv.get(pos + 1) {
+                    queue_desktop_import(app, &shared_single, src);
+                }
+            }
+            show_dock_window(app, &shared_single, false);
+        }))
+        .on_menu_event(move |app, event| {
+            let id = event.id().as_ref();
+            if let Some(action) = id.strip_prefix("ctx:") {
+                if let Ok(mut slot) = shared_menu.pending_ctx_tx.lock() {
+                    if let Some(tx) = slot.take() {
+                        let _ = tx.send(action.to_string());
+                    }
+                }
+                return;
+            }
+            match id {
+                "tray:show" => show_dock_window(app, &shared_menu, false),
+                "tray:settings" => {
+                    let _ = open_settings_window_inner(app, &shared_menu);
+                }
+                "tray:auto-hide" => {
+                    let next = {
+                        let mut g = shared_menu.state.lock().unwrap();
+                        g.auto_hide = !g.auto_hide;
+                        g.auto_hide_policy.reset();
+                        g.auto_hide
+                    };
+                    if let Ok(slot) = shared_menu.tray_auto_hide.lock() {
+                        if let Some(item) = slot.as_ref() {
+                            let _ = item.set_checked(next);
+                        }
+                    }
+                    if !next {
+                        if let Some(w) = app.get_webview_window("main") {
+                            set_dock_visible(&w, true);
+                        }
+                    }
+                    let _ = app.emit("tray:auto-hide", next);
+                }
+                "tray:quit" => app.exit(0),
+                _ => {}
+            }
+        })
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            if std::env::args().any(|a| a == "--quit") {
+                handle.exit(0);
+                return Ok(());
+            }
+
+            // Build native Windows system tray menu
+            let show_item = MenuItem::with_id(&handle, "tray:show", "打开 Lume Dock", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(&handle)?;
+            let auto_item = CheckMenuItem::with_id(&handle, "tray:auto-hide", "自动隐藏", true, false, None::<&str>)?;
+            let settings_item = MenuItem::with_id(&handle, "tray:settings", "打开设置", true, None::<&str>)?;
+            let sep2 = PredefinedMenuItem::separator(&handle)?;
+            let quit_item = MenuItem::with_id(&handle, "tray:quit", "退出 Lume Dock", true, None::<&str>)?;
+            if let Ok(mut slot) = shared_setup.tray_auto_hide.lock() {
+                *slot = Some(auto_item.clone());
+            }
+            let tray_menu = Menu::with_items(
+                &handle,
+                &[&show_item, &sep1, &auto_item, &settings_item, &sep2, &quit_item],
+            )?;
+            let shared_tray = shared_setup.clone();
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("Lume Dock")
+                .on_tray_icon_event(move |tray, ev| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = ev
+                    {
+                        show_dock_window(tray.app_handle(), &shared_tray, false);
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _ = tray_builder.build(app)?;
+
+            if let Some(win) = app.get_webview_window("main") {
+                apply_dock_bounds(&win, &shared_setup.state, &handle);
+                let _ = win.set_size(LogicalSize::new(1000.0, 188.0));
+                apply_dock_bounds(&win, &shared_setup.state, &handle);
+                set_dock_visible(&win, true);
+            }
+
+            let initial_sc = shared_setup.state.lock().unwrap().launcher_shortcut.clone();
+            let _ = register_launcher_shortcut(&handle, &shared_setup, &initial_sc);
+
+            let args: Vec<String> = std::env::args().collect();
+            if let Some(pos) = args.iter().position(|a| a == "--import") {
+                if let Some(src) = args.get(pos + 1) {
+                    queue_desktop_import(&handle, &shared_setup, src);
+                }
+            }
+
+            spawn_background_monitor(handle, shared_setup.state.clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            cmd_open_settings,
+            cmd_close_settings,
+            cmd_open_target,
+            cmd_open_target_with,
+            cmd_reveal_target,
+            cmd_list_folder,
+            cmd_show_dock_context_menu,
+            cmd_open_recycle_bin,
+            cmd_trash_files,
+            cmd_empty_recycle_bin,
+            cmd_scan_desktop,
+            cmd_list_apps,
+            cmd_pick_target,
+            cmd_get_icon,
+            cmd_pick_custom_icon,
+            cmd_get_default_targets,
+            cmd_export_config,
+            cmd_import_config,
+            cmd_export_diagnostics,
+            cmd_report_runtime_error,
+            cmd_get_battery,
+            cmd_set_height,
+            cmd_set_popover_open,
+            cmd_set_layout,
+            cmd_set_fullscreen_hide,
+            cmd_set_dodge_window,
+            cmd_set_auto_hide,
+            cmd_get_displays,
+            cmd_set_display_mode,
+            cmd_get_running_targets,
+            cmd_list_windows,
+            cmd_window_action,
+            cmd_set_login_item,
+            cmd_set_launcher_shortcut,
+            cmd_check_for_updates,
+            cmd_set_media_enabled,
+            cmd_control_media,
+            cmd_integration_status,
+            cmd_set_desktop_integration,
+            cmd_pending_desktop_imports,
+            cmd_acknowledge_desktop_import,
+            cmd_quit,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Lume Dock Tauri application");
+}

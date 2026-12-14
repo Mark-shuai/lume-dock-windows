@@ -1213,14 +1213,10 @@ dockShell.addEventListener('dragleave', (event) => {
   if (event.relatedTarget && dockShell.contains(event.relatedTarget)) return;
   resetDropHint();
 });
-dockShell.addEventListener('drop', async (event) => {
-  const intent = resolveDropIntent(event.target);
-  const hasFiles = [...event.dataTransfer?.types || []].includes('Files');
-  const paths = hasFiles ? [...(event.dataTransfer?.files || [])].map((file) => window.dockAPI?.getPathForFile?.(file) || file.path || '').filter(Boolean) : [];
+async function handleExternalFileDrop(eventTarget, paths) {
+  const intent = resolveDropIntent(eventTarget);
   resetDropHint();
-  if (!hasFiles) return;
-  event.preventDefault();
-  if (!paths.length) return;
+  if (!Array.isArray(paths) || !paths.length) return;
   if (intent.mode === 'trash') {
     if (!window.dockAPI?.trashFiles) { showToast('请在 Windows 应用中使用回收站'); return; }
     try {
@@ -1238,7 +1234,7 @@ dockShell.addEventListener('drop', async (event) => {
     return;
   }
   if (intent.mode === 'open-with' && intent.item) {
-    if (!window.dockAPI?.openTargetWith) { showToast('请在 Electron 应用中拖入打开文件'); return; }
+    if (!window.dockAPI?.openTargetWith) { showToast('请在桌面应用中使用拖入打开文件'); return; }
     try {
       const result = await window.dockAPI.openTargetWith(intent.item.target, paths);
       if (result.ok) {
@@ -1252,6 +1248,20 @@ dockShell.addEventListener('drop', async (event) => {
     return;
   }
   addDroppedTargets(paths);
+}
+
+window.__lumeExternalDrag = {
+  over: (target) => applyDropVisual(resolveDropIntent(target)),
+  leave: () => resetDropHint(),
+  drop: (target, paths) => handleExternalFileDrop(target, paths),
+};
+
+dockShell.addEventListener('drop', async (event) => {
+  const hasFiles = [...event.dataTransfer?.types || []].includes('Files');
+  const paths = hasFiles ? [...(event.dataTransfer?.files || [])].map((file) => window.dockAPI?.getPathForFile?.(file) || file.path || '').filter(Boolean) : [];
+  if (!hasFiles) { resetDropHint(); return; }
+  event.preventDefault();
+  await handleExternalFileDrop(event.target, paths);
 });
 
 function iconContent(item) {

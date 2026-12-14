@@ -1,0 +1,587 @@
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+pub const DOCK_HEIGHT: i32 = 188;
+pub const DOCK_SIDE_GUTTER: i32 = 96;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockPosition {
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Default for DockPosition {
+    fn default() -> Self {
+        Self::Bottom
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockLayout {
+    pub icon_size: i32,
+    pub dock_width: i32,
+    pub bottom_gap: i32,
+    pub position: DockPosition,
+}
+
+impl Default for DockLayout {
+    fn default() -> Self {
+        Self {
+            icon_size: 64,
+            dock_width: 56,
+            bottom_gap: 8,
+            position: DockPosition::Bottom,
+        }
+    }
+}
+
+impl DockLayout {
+    pub fn sanitize(self) -> Self {
+        Self {
+            icon_size: self.icon_size.clamp(40, 72),
+            dock_width: self.dock_width.clamp(40, 100),
+            bottom_gap: self.bottom_gap.clamp(0, 32),
+            position: self.position,
+        }
+    }
+
+    pub fn collapsed_height(&self) -> i32 {
+        (DOCK_HEIGHT as f64 + (self.icon_size - 64) as f64 * 1.7).round() as i32
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayInfo {
+    pub id: String,
+    pub key: String,
+    pub label: String,
+    pub primary: bool,
+    pub scale_factor: f64,
+    pub bounds: Rect,
+    pub work_area: Rect,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplaySnapshot {
+    pub mode: String,
+    pub active_id: Option<String>,
+    pub displays: Vec<DisplayInfo>,
+}
+
+pub fn normalize_display_mode(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed == "primary" || trimmed == "cursor" {
+        return trimmed.to_string();
+    }
+    if let Some(rest) = trimmed.strip_prefix("id:") {
+        if !rest.is_empty()
+            && rest.len() <= 20
+            && rest
+                .chars()
+                .enumerate()
+                .all(|(i, c)| c.is_ascii_digit() || (i == 0 && c == '-'))
+        {
+            return trimmed.to_string();
+        }
+    }
+    "primary".to_string()
+}
+
+pub fn select_display<'a>(
+    mode: &str,
+    displays: &'a [DisplayInfo],
+    cursor: Option<Point>,
+    current_id: Option<&str>,
+) -> Option<&'a DisplayInfo> {
+    if displays.is_empty() {
+        return None;
+    }
+    let primary = displays.iter().find(|d| d.primary).unwrap_or(&displays[0]);
+    if mode == "primary" {
+        return Some(primary);
+    }
+    if mode == "cursor" {
+        if let Some(pt) = cursor {
+            if let Some(found) = displays.iter().find(|d| {
+                pt.x >= d.bounds.x
+                    && pt.x < d.bounds.x + d.bounds.width
+                    && pt.y >= d.bounds.y
+                    && pt.y < d.bounds.y + d.bounds.height
+            }) {
+                return Some(found);
+            }
+        }
+        if let Some(cid) = current_id {
+            if let Some(found) = displays.iter().find(|d| d.id == cid) {
+                return Some(found);
+            }
+        }
+        return Some(primary);
+    }
+    if let Some(wanted) = mode.strip_prefix("id:") {
+        if let Some(found) = displays.iter().find(|d| d.id == wanted) {
+            return Some(found);
+        }
+    }
+    Some(primary)
+}
+
+pub fn compute_dock_bounds(
+    work_area: Rect,
+    layout: &DockLayout,
+    expanded: bool,
+    panel_height: i32,
+    popover_open: bool,
+) -> Rect {
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = work_area;
+    let is_popover = !expanded && popover_open;
+    if !expanded && matches!(layout.position, DockPosition::Left | DockPosition::Right) {
+        let base_thickness = layout.collapsed_height();
+        let dock_thickness = (if is_popover {
+            base_thickness + 286
+        } else {
+            base_thickness
+        })
+        .min((width - 16).max(120));
+        let shelf_len = ((height as f64 * layout.dock_width as f64 / 100.0).round() as i32)
+            .clamp(460, 960);
+        let dock_len = (shelf_len + DOCK_SIDE_GUTTER * 2).min((height - 16).max(120));
+        let pos_x = match layout.position {
+            DockPosition::Left => (x + layout.bottom_gap).min(x + width - dock_thickness - 8),
+            DockPosition::Right => (x + width - dock_thickness - layout.bottom_gap).max(x + 8),
+            DockPosition::Bottom => x,
+        };
+        return Rect {
+            x: pos_x,
+            y: y + ((height - dock_len) / 2),
+            width: dock_thickness,
+            height: dock_len,
+        };
+    }
+
+    let shelf_width = ((width as f64 * layout.dock_width as f64 / 100.0).round() as i32)
+        .clamp(600, 1080);
+    let inner_width = if expanded {
+        shelf_width.max(720)
+    } else {
+        shelf_width
+    };
+    let dock_width = (inner_width + DOCK_SIDE_GUTTER * 2).min((width - 16).max(120));
+    let base_height = if expanded {
+        panel_height.clamp(300, 760)
+    } else if is_popover {
+        (layout.collapsed_height() + 210).max(380)
+    } else {
+        layout.collapsed_height()
+    };
+    let dock_height = base_height.min((height - 16).max(120));
+    Rect {
+        x: x + ((width - dock_width) / 2),
+        y: (y + height - dock_height - layout.bottom_gap).max(y + 8),
+        width: dock_width,
+        height: dock_height,
+    }
+}
+
+/// Computes the visible glass pill rect (excluding transparent magnification
+/// headroom and 96px side gutters) in DIP coordinates for Smart Dodge overlap.
+pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
+    let icon_size = layout.icon_size.clamp(40, 72);
+    let pill_thickness = (icon_size + 36).min(
+        match layout.position {
+            DockPosition::Bottom => bounds.height,
+            DockPosition::Left | DockPosition::Right => bounds.width,
+        }
+        .max(48),
+    );
+    match layout.position {
+        DockPosition::Left => {
+            let trim_y = if bounds.height > DOCK_SIDE_GUTTER * 2 + 64 {
+                DOCK_SIDE_GUTTER
+            } else {
+                0
+            };
+            Rect {
+                x: bounds.x + 4,
+                y: bounds.y + trim_y,
+                width: pill_thickness,
+                height: (bounds.height - trim_y * 2).max(48),
+            }
+        }
+        DockPosition::Right => {
+            let trim_y = if bounds.height > DOCK_SIDE_GUTTER * 2 + 64 {
+                DOCK_SIDE_GUTTER
+            } else {
+                0
+            };
+            Rect {
+                x: bounds.x + bounds.width - pill_thickness - 4,
+                y: bounds.y + trim_y,
+                width: pill_thickness,
+                height: (bounds.height - trim_y * 2).max(48),
+            }
+        }
+        DockPosition::Bottom => {
+            let trim_x = if bounds.width > DOCK_SIDE_GUTTER * 2 + 64 {
+                DOCK_SIDE_GUTTER
+            } else {
+                0
+            };
+            Rect {
+                x: bounds.x + trim_x,
+                y: bounds.y + bounds.height - pill_thickness - 4,
+                width: (bounds.width - trim_x * 2).max(64),
+                height: pill_thickness,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AutoHidePolicy {
+    pub hide_delay_ms: u64,
+    pub reveal_hold_ms: u64,
+    pub edge_size: i32,
+    pub side_slop: i32,
+    away_since: Option<u64>,
+    hold_until: u64,
+}
+
+impl Default for AutoHidePolicy {
+    fn default() -> Self {
+        Self {
+            hide_delay_ms: 700,
+            reveal_hold_ms: 1000,
+            edge_size: 4,
+            side_slop: 12,
+            away_since: None,
+            hold_until: 0,
+        }
+    }
+}
+
+impl AutoHidePolicy {
+    pub fn reset(&mut self) {
+        self.away_since = None;
+        self.hold_until = 0;
+    }
+
+    pub fn update(
+        &mut self,
+        cursor: Point,
+        bounds: Rect,
+        display: Rect,
+        work_area: Rect,
+        visible: bool,
+        now_ms: u64,
+        position: DockPosition,
+    ) -> bool {
+        let on_display = cursor.x >= display.x
+            && cursor.x < display.x + display.width
+            && cursor.y >= display.y
+            && cursor.y < display.y + display.height;
+
+        let (at_edge, retained) = match position {
+            DockPosition::Left => {
+                let within_y = cursor.y >= bounds.y && cursor.y < bounds.y + bounds.height;
+                let edge = on_display
+                    && within_y
+                    && ((cursor.x - work_area.x).abs() <= self.edge_size
+                        || cursor.x <= display.x + self.edge_size);
+                let ret = visible
+                    && on_display
+                    && cursor.y >= bounds.y - self.side_slop
+                    && cursor.y < bounds.y + bounds.height + self.side_slop
+                    && cursor.x <= bounds.x + bounds.width + self.side_slop;
+                (edge, ret)
+            }
+            DockPosition::Right => {
+                let within_y = cursor.y >= bounds.y && cursor.y < bounds.y + bounds.height;
+                let edge = on_display
+                    && within_y
+                    && ((cursor.x - (work_area.x + work_area.width)).abs() <= self.edge_size
+                        || cursor.x >= display.x + display.width - self.edge_size);
+                let ret = visible
+                    && on_display
+                    && cursor.y >= bounds.y - self.side_slop
+                    && cursor.y < bounds.y + bounds.height + self.side_slop
+                    && cursor.x >= bounds.x - self.side_slop;
+                (edge, ret)
+            }
+            DockPosition::Bottom => {
+                let within_x = cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width;
+                let edge = on_display
+                    && within_x
+                    && ((cursor.y - (work_area.y + work_area.height)).abs() <= self.edge_size
+                        || cursor.y >= display.y + display.height - self.edge_size);
+                let ret = visible
+                    && on_display
+                    && cursor.x >= bounds.x - self.side_slop
+                    && cursor.x < bounds.x + bounds.width + self.side_slop
+                    && cursor.y >= bounds.y - self.side_slop;
+                (edge, ret)
+            }
+        };
+
+        if at_edge || retained {
+            self.away_since = None;
+            if !visible {
+                self.hold_until = now_ms.saturating_add(self.reveal_hold_ms);
+            }
+            return true;
+        }
+        if !visible {
+            self.away_since = None;
+            return false;
+        }
+        let away = *self.away_since.get_or_insert(now_ms);
+        now_ms < self.hold_until || now_ms.saturating_sub(away) < self.hide_delay_ms
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct FullscreenPolicy {
+    active: bool,
+    exempt: bool,
+}
+
+impl FullscreenPolicy {
+    pub fn update(&mut self, active: bool) {
+        self.active = active;
+        if !active {
+            self.exempt = false;
+        }
+    }
+
+    pub fn reveal(&mut self) {
+        if self.active {
+            self.exempt = true;
+        }
+    }
+
+    pub fn should_hide(&self) -> bool {
+        self.active && !self.exempt
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeErrorEntry {
+    pub at: String,
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Debug, Default)]
+pub struct RuntimeState {
+    pub layout: DockLayout,
+    pub expanded: bool,
+    pub popover_open: bool,
+    pub panel_height: i32,
+    pub auto_hide: bool,
+    pub dodge_window: bool,
+    pub dodge_occluded: bool,
+    pub fullscreen_hide: bool,
+    pub context_menu_open: bool,
+    pub settings_open: bool,
+    pub power_paused: bool,
+    pub media_enabled: bool,
+    pub display_mode: String,
+    pub current_display_id: Option<String>,
+    pub launcher_shortcut: String,
+    pub auto_hide_policy: AutoHidePolicy,
+    pub fullscreen_policy: FullscreenPolicy,
+    pub recent_errors: VecDeque<RuntimeErrorEntry>,
+}
+
+impl RuntimeState {
+    pub fn new() -> Self {
+        Self {
+            panel_height: 600,
+            fullscreen_hide: true,
+            display_mode: "primary".to_string(),
+            launcher_shortcut: "CommandOrControl+Alt+Space".to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn is_effective_auto_hide(&self) -> bool {
+        self.auto_hide || (self.dodge_window && self.dodge_occluded)
+    }
+
+    pub fn record_error(&mut self, source: &str, message: &str) {
+        let entry = RuntimeErrorEntry {
+            at: iso_timestamp_now(),
+            source: source.chars().take(64).collect(),
+            message: redact_text(message).chars().take(320).collect(),
+        };
+        self.recent_errors.push_back(entry);
+        while self.recent_errors.len() > 20 {
+            self.recent_errors.pop_front();
+        }
+    }
+}
+
+pub fn iso_timestamp_now() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("unix:{secs}")
+}
+
+pub fn redact_text(raw: &str) -> String {
+    let mut out = raw.replace(['\r', '\n', '\t'], " ");
+    if let Ok(profile) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        if !profile.is_empty() {
+            out = out.replace(&profile, "<USER_HOME>");
+        }
+    }
+    if let Ok(user) = std::env::var("USERNAME").or_else(|_| std::env::var("USER")) {
+        if user.len() >= 2 && !user.eq_ignore_ascii_case("public") {
+            out = out.replace(&format!("\\{user}\\"), "\\<USER>\\");
+        }
+    }
+    out
+}
+
+pub fn normalize_accelerator(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(String::new());
+    }
+    let parts: Vec<&str> = trimmed.split('+').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 || parts.len() > 4 {
+        return None;
+    }
+    let mut mods = Vec::new();
+    for m in &parts[..parts.len() - 1] {
+        let canonical = match m.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" | "commandorcontrol" | "cmdorctrl" => "CommandOrControl",
+            "alt" | "option" => "Alt",
+            "shift" => "Shift",
+            "super" | "meta" | "win" => "Super",
+            _ => return None,
+        };
+        if !mods.contains(&canonical) {
+            mods.push(canonical);
+        }
+    }
+    if mods.is_empty() {
+        return None;
+    }
+    let key_raw = parts.last()?.trim();
+    let key = if key_raw.eq_ignore_ascii_case("space") {
+        "Space".to_string()
+    } else if key_raw.eq_ignore_ascii_case("tab") {
+        "Tab".to_string()
+    } else if key_raw.len() == 1 && key_raw.chars().all(|c| c.is_ascii_alphanumeric()) {
+        key_raw.to_ascii_uppercase()
+    } else if let Some(rest) = key_raw.strip_prefix('F').or_else(|| key_raw.strip_prefix('f')) {
+        let n: u8 = rest.parse().ok()?;
+        if (1..=12).contains(&n) {
+            format!("F{n}")
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+    mods.push(&key);
+    Some(mods.join("+"))
+}
+
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let clean = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
+    let mut parts = clean.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch_str = parts.next()?.split('-').next()?;
+    let patch = patch_str.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dock_bounds_and_visual_rect_handle_all_positions() {
+        let wa = Rect { x: 0, y: 0, width: 1920, height: 1040 };
+        let bottom_layout = DockLayout::default();
+        let b = compute_dock_bounds(wa, &bottom_layout, false, 600, false);
+        assert_eq!(b.height, 188);
+        assert_eq!(b.y + b.height, 1040 - 8);
+        let pill = compute_dock_visual_rect(b, &bottom_layout);
+        assert_eq!(pill.height, 100);
+        assert_eq!(pill.x, b.x + DOCK_SIDE_GUTTER);
+
+        let pop = compute_dock_bounds(wa, &bottom_layout, false, 600, true);
+        assert!(pop.height > b.height);
+        assert_eq!(pop.y + pop.height, b.y + b.height);
+
+        let left_layout = DockLayout { position: DockPosition::Left, ..Default::default() };
+        let lb = compute_dock_bounds(wa, &left_layout, false, 600, false);
+        assert_eq!(lb.x, 8);
+        assert_eq!(lb.width, 188);
+        let lpop = compute_dock_bounds(wa, &left_layout, false, 600, true);
+        assert_eq!(lpop.x, lb.x);
+        assert!(lpop.width > lb.width);
+
+        let right_layout = DockLayout { position: DockPosition::Right, ..Default::default() };
+        let rb = compute_dock_bounds(wa, &right_layout, false, 600, false);
+        let rpop = compute_dock_bounds(wa, &right_layout, false, 600, true);
+        assert_eq!(rpop.x + rpop.width, rb.x + rb.width);
+        assert!(rpop.width > rb.width);
+    }
+
+    #[test]
+    fn auto_hide_policy_reveals_on_edge_and_holds_brief_overshoot() {
+        let mut p = AutoHidePolicy::default();
+        let display = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        let wa = Rect { x: 0, y: 0, width: 1920, height: 1040 };
+        let bounds = Rect { x: 400, y: 844, width: 1120, height: 188 };
+        assert!(!p.update(Point { x: 500, y: 500 }, bounds, display, wa, false, 0, DockPosition::Bottom));
+        assert!(p.update(Point { x: 500, y: 1039 }, bounds, display, wa, false, 100, DockPosition::Bottom));
+        assert!(p.update(Point { x: 0, y: 0 }, bounds, display, wa, true, 120, DockPosition::Bottom));
+        assert!(p.update(Point { x: 0, y: 0 }, bounds, display, wa, true, 900, DockPosition::Bottom));
+        assert!(!p.update(Point { x: 0, y: 0 }, bounds, display, wa, true, 1200, DockPosition::Bottom));
+    }
+
+    #[test]
+    fn accelerator_and_semver_parsers_stay_strict() {
+        assert_eq!(normalize_accelerator("Ctrl+Alt+Space").as_deref(), Some("CommandOrControl+Alt+Space"));
+        assert_eq!(normalize_accelerator("").as_deref(), Some(""));
+        assert_eq!(normalize_accelerator("Space"), None);
+        assert_eq!(parse_semver("v0.14.0"), Some((0, 14, 0)));
+        assert_eq!(parse_semver("bad"), None);
+    }
+}

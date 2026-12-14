@@ -1,0 +1,763 @@
+use serde::Serialize;
+#[cfg(windows)]
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasicResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canceled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashResult {
+    pub ok: bool,
+    pub trashed: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryState {
+    pub level: u8,
+    pub charging: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaState {
+    pub available: bool,
+    pub active: bool,
+    pub title: String,
+    pub artist: String,
+    pub status: String,
+}
+
+impl Default for MediaState {
+    fn default() -> Self {
+        Self {
+            available: false,
+            active: false,
+            title: String::new(),
+            artist: String::new(),
+            status: "Idle".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub ok: bool,
+    pub up_to_date: bool,
+    pub update_available: bool,
+    pub current_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_protected_trash_path(raw: &str, protected_dirs: &[String]) -> bool {
+    let norm = raw.trim().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    if norm.is_empty() || norm.len() <= 3 {
+        return true;
+    }
+    if norm.ends_with(':') {
+        return true;
+    }
+    for dir in protected_dirs {
+        let p = dir.trim().replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+        if !p.is_empty() && norm == p {
+            return true;
+        }
+    }
+    norm == "c:\\windows" || norm.starts_with("c:\\windows\\")
+}
+
+#[cfg(windows)]
+fn fetch_latest_release_json(current_version: &str) -> Result<String, String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Networking::WinHttp::{
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        WINHTTP_FLAG_SECURE,
+    };
+
+    unsafe {
+        let ua = HSTRING::from(format!("Lume-Dock/{current_version}"));
+        let session = WinHttpOpen(
+            PCWSTR(ua.as_ptr()),
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            None,
+            None,
+            0,
+        );
+        if session.is_null() {
+            return Err("WinHttpOpen failed".into());
+        }
+        let host = HSTRING::from("api.github.com");
+        let conn = WinHttpConnect(session, PCWSTR(host.as_ptr()), 443, 0);
+        if conn.is_null() {
+            let _ = WinHttpCloseHandle(session);
+            return Err("WinHttpConnect failed".into());
+        }
+        let verb = HSTRING::from("GET");
+        let path = HSTRING::from("/repos/Mark-shuai/lume-dock-windows/releases/latest");
+        let req = WinHttpOpenRequest(
+            conn,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(path.as_ptr()),
+            None,
+            None,
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        );
+        if req.is_null() {
+            let _ = WinHttpCloseHandle(conn);
+            let _ = WinHttpCloseHandle(session);
+            return Err("WinHttpOpenRequest failed".into());
+        }
+        let headers = HSTRING::from("Accept: application/vnd.github+json\r\n");
+        let sent = WinHttpSendRequest(req, Some(headers.as_wide()), None, 0, 0, 0);
+        let ok = sent.is_ok() && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
+        let mut bytes = Vec::new();
+        if ok {
+            loop {
+                let mut avail = 0u32;
+                if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                    break;
+                }
+                let to_read = (avail as usize).min(16384);
+                let mut chunk = vec![0u8; to_read];
+                let mut read = 0u32;
+                if WinHttpReadData(req, chunk.as_mut_ptr() as *mut _, to_read as u32, &mut read).is_err() || read == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&chunk[..read as usize]);
+                if bytes.len() > 512 * 1024 {
+                    break;
+                }
+            }
+        }
+        let _ = WinHttpCloseHandle(req);
+        let _ = WinHttpCloseHandle(conn);
+        let _ = WinHttpCloseHandle(session);
+        if !ok || bytes.is_empty() {
+            return Err("无法连接 GitHub 检查更新".into());
+        }
+        String::from_utf8(bytes).map_err(|_| "更新响应编码无效".into())
+    }
+}
+
+#[cfg(not(windows))]
+fn fetch_latest_release_json(_current_version: &str) -> Result<String, String> {
+    Err("更新检查仅在 Windows 上启用".into())
+}
+
+pub fn check_latest_release(current_version: &str) -> UpdateCheckResult {
+    let raw = match fetch_latest_release_json(current_version) {
+        Ok(s) => s,
+        Err(_) => {
+            return UpdateCheckResult {
+                ok: false,
+                up_to_date: false,
+                update_available: false,
+                current_version: current_version.into(),
+                latest_version: None,
+                release_url: None,
+                message: Some("无法连接 GitHub 检查更新，请检查网络后重试".into()),
+            };
+        }
+    };
+    let body: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => {
+            return UpdateCheckResult {
+                ok: false,
+                up_to_date: false,
+                update_available: false,
+                current_version: current_version.into(),
+                latest_version: None,
+                release_url: None,
+                message: Some("更新信息解析失败".into()),
+            };
+        }
+    };
+    let tag = body
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let html_url = body
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .filter(|u| u.starts_with("https://github.com/Mark-shuai/lume-dock-windows/"))
+        .map(|s| s.to_string());
+    let cur = crate::state::parse_semver(current_version).unwrap_or((0, 0, 0));
+    let latest = crate::state::parse_semver(&tag);
+    let update_available = latest.map(|l| l > cur).unwrap_or(false);
+    UpdateCheckResult {
+        ok: true,
+        up_to_date: !update_available,
+        update_available,
+        current_version: current_version.into(),
+        latest_version: Some(tag.trim_start_matches('v').to_string()),
+        release_url: html_url,
+        message: None,
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW,
+        RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    use windows::Win32::UI::Shell::{
+        SHEmptyRecycleBinW, SHFileOperationW, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+        FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
+        SHERB_NOSOUND, SHFILEOPSTRUCTW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    const DETACHED_PROCESS: u32 = 0x00000008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn open_target(target: &str) -> BasicResult {
+        let trimmed = target.trim();
+        if trimmed.is_empty() {
+            return BasicResult {
+                ok: false,
+                message: Some("没有设置打开目标".into()),
+                count: None,
+                canceled: None,
+            };
+        }
+        if let Some(app_id) = trimmed.strip_prefix("apps-folder:") {
+            if app_id.is_empty() || app_id.len() > 2048 || app_id.chars().any(|c| c.is_control()) {
+                return BasicResult {
+                    ok: false,
+                    message: Some("无法启动这个 Windows 应用，请刷新应用列表后重试".into()),
+                    count: None,
+                    canceled: None,
+                };
+            }
+            let status = Command::new("explorer.exe")
+                .arg(format!("shell:AppsFolder\\{app_id}"))
+                .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+                .spawn();
+            return match status {
+                Ok(_) => BasicResult { ok: true, message: None, count: None, canceled: None },
+                Err(e) => BasicResult { ok: false, message: Some(e.to_string()), count: None, canceled: None },
+            };
+        }
+
+        let wide_file = HSTRING::from(trimmed);
+        let wide_open = HSTRING::from("open");
+        let hinst = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(wide_open.as_ptr()),
+                PCWSTR(wide_file.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        if (hinst.0 as isize) > 32 {
+            BasicResult { ok: true, message: None, count: None, canceled: None }
+        } else {
+            BasicResult {
+                ok: false,
+                message: Some("暂时无法打开这个位置".into()),
+                count: None,
+                canceled: None,
+            }
+        }
+    }
+
+    pub fn open_target_with(target: &str, files: &[String]) -> BasicResult {
+        let clean_files: Vec<String> = files
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()))
+            .take(50)
+            .collect();
+        if clean_files.is_empty() {
+            return BasicResult {
+                ok: false,
+                message: Some("没有可打开的本地文件".into()),
+                count: None,
+                canceled: None,
+            };
+        }
+        let trimmed = target.trim();
+        let (exe, cwd) = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
+            match crate::win_windows::resolve_lnk_details(trimmed) {
+                Some((t, _, wd)) if t.to_ascii_lowercase().ends_with(".exe") => (t, wd),
+                _ => {
+                    return BasicResult {
+                        ok: false,
+                        message: Some("仅支持拖放到可执行程序图标打开".into()),
+                        count: None,
+                        canceled: None,
+                    };
+                }
+            }
+        } else {
+            (trimmed.to_string(), String::new())
+        };
+        let mut cmd = Command::new(&exe);
+        cmd.args(&clean_files)
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        if !cwd.is_empty() && Path::new(&cwd).is_dir() {
+            cmd.current_dir(&cwd);
+        }
+        match cmd.spawn() {
+            Ok(_) => BasicResult {
+                ok: true,
+                message: None,
+                count: Some(clean_files.len()),
+                canceled: None,
+            },
+            Err(e) => BasicResult {
+                ok: false,
+                message: Some(format!("无法使用该程序打开文件：{e}")),
+                count: None,
+                canceled: None,
+            },
+        }
+    }
+
+    pub fn reveal_target(target: &str) -> BasicResult {
+        let trimmed = target.trim();
+        let resolved = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
+            crate::win_windows::resolve_lnk_details(trimmed)
+                .map(|(t, _, _)| t)
+                .filter(|t| Path::new(t).exists())
+                .unwrap_or_else(|| trimmed.to_string())
+        } else {
+            trimmed.to_string()
+        };
+        if !Path::new(&resolved).exists() {
+            return BasicResult {
+                ok: false,
+                message: Some("找不到该文件或文件夹，可能已被移动或删除".into()),
+                count: None,
+                canceled: None,
+            };
+        }
+        match Command::new("explorer.exe")
+            .arg(format!("/select,{resolved}"))
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+        {
+            Ok(_) => BasicResult { ok: true, message: None, count: None, canceled: None },
+            Err(e) => BasicResult { ok: false, message: Some(e.to_string()), count: None, canceled: None },
+        }
+    }
+
+    pub fn open_recycle_bin() -> BasicResult {
+        match Command::new("explorer.exe")
+            .arg("shell:RecycleBinFolder")
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+        {
+            Ok(_) => BasicResult { ok: true, message: None, count: None, canceled: None },
+            Err(e) => BasicResult { ok: false, message: Some(e.to_string()), count: None, canceled: None },
+        }
+    }
+
+    pub fn trash_files(paths: &[String], user_data_dir: &str) -> TrashResult {
+        let mut protected = vec![user_data_dir.to_string()];
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)", "USERPROFILE", "SystemRoot"] {
+            if let Ok(v) = std::env::var(env_key) {
+                protected.push(v);
+            }
+        }
+        for d in crate::win_apps::desktop_roots() {
+            protected.push(d.to_string_lossy().to_string());
+        }
+        let mut trashed = 0usize;
+        let mut skipped = 0usize;
+        let mut failed = 0usize;
+        for raw in paths.iter().take(50) {
+            let clean = raw.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            if is_protected_trash_path(clean, &protected) {
+                skipped += 1;
+                continue;
+            }
+            let mut from: Vec<u16> = OsStr::new(clean)
+                .encode_wide()
+                .chain([0u16, 0u16])
+                .collect();
+            let mut op = SHFILEOPSTRUCTW {
+                wFunc: FO_DELETE,
+                pFrom: PCWSTR(from.as_ptr()),
+                fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16,
+                ..Default::default()
+            };
+            let rc = unsafe { SHFileOperationW(&mut op) };
+            if rc == 0 && !op.fAnyOperationsAborted.as_bool() {
+                trashed += 1;
+            } else {
+                failed += 1;
+            }
+        }
+        if trashed == 0 && skipped > 0 && failed == 0 {
+            return TrashResult {
+                ok: false,
+                trashed,
+                skipped,
+                failed,
+                message: Some("为避免误删，系统目录、桌面根目录或盘符根目录不能拖入回收站".into()),
+            };
+        }
+        if trashed == 0 {
+            return TrashResult {
+                ok: false,
+                trashed,
+                skipped,
+                failed,
+                message: Some("无法移入回收站，请检查文件权限或是否被占用".into()),
+            };
+        }
+        TrashResult { ok: true, trashed, skipped, failed, message: None }
+    }
+
+    pub fn empty_recycle_bin_confirmed() -> BasicResult {
+        let hr = unsafe {
+            SHEmptyRecycleBinW(
+                None,
+                None,
+                SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+            )
+        };
+        if hr.is_ok() {
+            BasicResult { ok: true, message: None, count: None, canceled: None }
+        } else {
+            BasicResult {
+                ok: false,
+                message: Some("清空回收站失败（回收站可能已为空）".into()),
+                count: None,
+                canceled: None,
+            }
+        }
+    }
+
+    pub fn get_battery() -> Option<BatteryState> {
+        unsafe {
+            let mut st = SYSTEM_POWER_STATUS::default();
+            if GetSystemPowerStatus(&mut st).is_err() {
+                return None;
+            }
+            if st.BatteryFlag == 128 || st.BatteryLifePercent == 255 {
+                return None;
+            }
+            Some(BatteryState {
+                level: st.BatteryLifePercent.min(100),
+                charging: st.ACLineStatus == 1 || (st.BatteryFlag & 8) != 0,
+            })
+        }
+    }
+
+    pub fn set_login_item(enabled: bool) -> bool {
+        let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        let name = to_wide("Lume Dock");
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                0,
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut hkey,
+                None,
+            )
+            .is_err()
+            {
+                return false;
+            }
+            let ok = if enabled {
+                let exe = std::env::current_exe()
+                    .map(|p| format!("\"{}\"", p.to_string_lossy()))
+                    .unwrap_or_default();
+                let val = to_wide(&exe);
+                let bytes = std::slice::from_raw_parts(val.as_ptr() as *const u8, val.len() * 2);
+                RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes)).is_ok()
+            } else {
+                let _ = RegDeleteValueW(hkey, PCWSTR(name.as_ptr()));
+                true
+            };
+            let _ = RegCloseKey(hkey);
+            ok && enabled
+        }
+    }
+
+    pub fn desktop_integration_enabled() -> bool {
+        let subkey = to_wide("Software\\Classes\\lnkfile\\shell\\LumeDockAdd");
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+            .is_ok()
+            {
+                let mut typ = 0u32;
+                let mut size = 0u32;
+                let has = RegQueryValueExW(hkey, None, None, Some(&mut typ), None, Some(&mut size))
+                    .is_ok();
+                let _ = RegCloseKey(hkey);
+                return has;
+            }
+        }
+        false
+    }
+
+    pub fn set_desktop_integration(enabled: bool) -> BasicResult {
+        let classes = ["lnkfile", "InternetShortcut"];
+        let exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        for cls in classes {
+            let base = format!("Software\\Classes\\{cls}\\shell\\LumeDockAdd");
+            let base_w = to_wide(&base);
+            unsafe {
+                if !enabled {
+                    let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(base_w.as_ptr()));
+                    continue;
+                }
+                let mut hkey = HKEY::default();
+                if RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(base_w.as_ptr()),
+                    0,
+                    None,
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_WRITE,
+                    None,
+                    &mut hkey,
+                    None,
+                )
+                .is_err()
+                {
+                    return BasicResult {
+                        ok: false,
+                        message: Some("无法写入桌面右键菜单注册表".into()),
+                        count: None,
+                        canceled: None,
+                    };
+                }
+                let label = to_wide("加入 Lume Dock");
+                let label_bytes =
+                    std::slice::from_raw_parts(label.as_ptr() as *const u8, label.len() * 2);
+                let _ = RegSetValueExW(hkey, None, 0, REG_SZ, Some(label_bytes));
+                let icon_name = to_wide("Icon");
+                let icon_val = to_wide(&format!("\"{exe}\",0"));
+                let icon_bytes =
+                    std::slice::from_raw_parts(icon_val.as_ptr() as *const u8, icon_val.len() * 2);
+                let _ = RegSetValueExW(hkey, PCWSTR(icon_name.as_ptr()), 0, REG_SZ, Some(icon_bytes));
+                let _ = RegCloseKey(hkey);
+
+                let cmd_path = to_wide(&format!("{base}\\command"));
+                let mut cmd_key = HKEY::default();
+                if RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(cmd_path.as_ptr()),
+                    0,
+                    None,
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_WRITE,
+                    None,
+                    &mut cmd_key,
+                    None,
+                )
+                .is_ok()
+                {
+                    let cmd = to_wide(&format!("\"{exe}\" --import \"%1\""));
+                    let cmd_bytes =
+                        std::slice::from_raw_parts(cmd.as_ptr() as *const u8, cmd.len() * 2);
+                    let _ = RegSetValueExW(cmd_key, None, 0, REG_SZ, Some(cmd_bytes));
+                    let _ = RegCloseKey(cmd_key);
+                }
+            }
+        }
+        BasicResult { ok: true, message: None, count: None, canceled: None }
+    }
+
+    pub fn query_media_state() -> MediaState {
+        use windows::Media::Control::{
+            GlobalSystemMediaTransportControlsSessionManager,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+        };
+        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+            return MediaState::default();
+        };
+        let Ok(mgr) = op.get() else {
+            return MediaState::default();
+        };
+        let Ok(session) = mgr.GetCurrentSession() else {
+            return MediaState { available: true, ..Default::default() };
+        };
+        let status = session
+            .GetPlaybackInfo()
+            .ok()
+            .and_then(|i| i.PlaybackStatus().ok())
+            .map(|s| match s {
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing => "Playing",
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused => "Paused",
+                _ => "Idle",
+            })
+            .unwrap_or("Idle")
+            .to_string();
+        let (title, artist) = session
+            .TryGetMediaPropertiesAsync()
+            .ok()
+            .and_then(|p| p.get().ok())
+            .map(|props| {
+                let t = props.Title().map(|s| s.to_string()).unwrap_or_default();
+                let a = props.Artist().map(|s| s.to_string()).unwrap_or_default();
+                (
+                    crate::win_windows::clean_title(&t, 96),
+                    crate::win_windows::clean_title(&a, 64),
+                )
+            })
+            .unwrap_or_default();
+        let active = !title.is_empty() && (status == "Playing" || status == "Paused");
+        MediaState {
+            available: true,
+            active,
+            title,
+            artist,
+            status,
+        }
+    }
+
+    pub fn control_media(action: &str) -> BasicResult {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+            return BasicResult { ok: false, message: Some("系统媒体控制不可用".into()), count: None, canceled: None };
+        };
+        let Ok(mgr) = op.get() else {
+            return BasicResult { ok: false, message: Some("系统媒体控制不可用".into()), count: None, canceled: None };
+        };
+        let Ok(session) = mgr.GetCurrentSession() else {
+            return BasicResult { ok: false, message: Some("当前没有正在播放的媒体".into()), count: None, canceled: None };
+        };
+        let res = match action {
+            "play-pause" => session.TryTogglePlayPauseAsync().and_then(|o| o.get()),
+            "next" => session.TrySkipNextAsync().and_then(|o| o.get()),
+            "previous" => session.TrySkipPreviousAsync().and_then(|o| o.get()),
+            _ => {
+                return BasicResult { ok: false, message: Some("不支持的媒体操作".into()), count: None, canceled: None };
+            }
+        };
+        if res.unwrap_or(false) {
+            BasicResult { ok: true, message: None, count: None, canceled: None }
+        } else {
+            BasicResult { ok: false, message: Some("媒体播放器未响应控制命令".into()), count: None, canceled: None }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use platform::{
+    control_media, desktop_integration_enabled, empty_recycle_bin_confirmed, get_battery,
+    open_recycle_bin, open_target, open_target_with, query_media_state, reveal_target,
+    set_desktop_integration, set_login_item, trash_files,
+};
+
+#[cfg(not(windows))]
+pub fn open_target(_target: &str) -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn open_target_with(_target: &str, _files: &[String]) -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn reveal_target(_target: &str) -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn open_recycle_bin() -> BasicResult {
+    BasicResult { ok: false, message: Some("回收站入口仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn trash_files(_paths: &[String], _user_data_dir: &str) -> TrashResult {
+    TrashResult { ok: false, trashed: 0, skipped: 0, failed: 0, message: Some("仅支持 Windows".into()) }
+}
+#[cfg(not(windows))]
+pub fn empty_recycle_bin_confirmed() -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn get_battery() -> Option<BatteryState> { None }
+#[cfg(not(windows))]
+pub fn set_login_item(_enabled: bool) -> bool { false }
+#[cfg(not(windows))]
+pub fn desktop_integration_enabled() -> bool { false }
+#[cfg(not(windows))]
+pub fn set_desktop_integration(_enabled: bool) -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn query_media_state() -> MediaState { MediaState::default() }
+#[cfg(not(windows))]
+pub fn control_media(_action: &str) -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_trash_guard_blocks_roots_and_system_dirs() {
+        let protected = vec![
+            "C:\\Users\\Demo\\Desktop".into(),
+            "C:\\Program Files".into(),
+        ];
+        assert!(is_protected_trash_path("C:\\", &protected));
+        assert!(is_protected_trash_path("D:", &protected));
+        assert!(is_protected_trash_path("C:\\Windows\\System32\\cmd.exe", &protected));
+        assert!(is_protected_trash_path("C:\\Users\\Demo\\Desktop", &protected));
+        assert!(!is_protected_trash_path("C:\\Users\\Demo\\Desktop\\temp.txt", &protected));
+    }
+}

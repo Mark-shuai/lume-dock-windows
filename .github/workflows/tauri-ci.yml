@@ -1,0 +1,146 @@
+name: Tauri v2 Windows Build & Test
+
+on:
+  push:
+    branches:
+      - tauri-v2
+    tags:
+      - 'v*-tauri*'
+  pull_request:
+    branches:
+      - tauri-v2
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tauri-windows:
+    name: Rust + Tauri v2 Windows x64 测试与精简构建
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 (for prebuilt @tauri-apps/cli)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Run Rust unit tests (Windows native MSVC)
+        shell: pwsh
+        run: |
+          Push-Location src-tauri
+          $out = & cargo test --lib 2>&1
+          $code = $LASTEXITCODE
+          Pop-Location
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $errs = ($out | Where-Object { "$_" -match 'error(\[E\d+\])?:|--> ' } | Select-Object -First 30) -join ' | '
+            if (-not $errs) { $errs = (($out | Select-Object -Last 20) -join ' | ') }
+            if ($errs.Length -gt 1200) { $errs = $errs.Substring(0, 1200) }
+            Write-Host "::error title=cargo test failed::$errs"
+            exit $code
+          }
+
+      - name: Build Windows x64 NSIS Installer (Tauri v2)
+        shell: pwsh
+        run: |
+          $out = & npx --yes @tauri-apps/cli@2 build --bundles nsis 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $errs = ($out | Where-Object { "$_" -match 'error(\[E\d+\])?:|--> |Error ' } | Select-Object -First 30) -join ' | '
+            if (-not $errs) { $errs = (($out | Select-Object -Last 20) -join ' | ') }
+            if ($errs.Length -gt 1200) { $errs = $errs.Substring(0, 1200) }
+            Write-Host "::error title=tauri build failed::$errs"
+            exit $code
+          }
+
+      - name: Package Portable ZIP & SHA256SUMS
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $outDir = Join-Path (Resolve-Path .) "dist-tauri"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          $nsisExe = Get-ChildItem -Path $nsisDir -Filter "*.exe" | Select-Object -First 1
+          if (-not $nsisExe) {
+            Write-Host "::error title=Missing Tauri NSIS installer::No .exe found in $nsisDir"
+            exit 1
+          }
+          $setupName = "Lume-Dock-Tauri-Setup-$version-x64.exe"
+          Copy-Item -LiteralPath $nsisExe.FullName -Destination (Join-Path $outDir $setupName) -Force
+
+          $binPath = "src-tauri/target/release/lume-dock.exe"
+          if (-not (Test-Path $binPath)) {
+            Write-Host "::error title=Missing lume-dock.exe::Expected $binPath"
+            exit 1
+          }
+          $portableStage = Join-Path $outDir "portable-stage"
+          New-Item -ItemType Directory -Force -Path $portableStage | Out-Null
+          Copy-Item -LiteralPath $binPath -Destination (Join-Path $portableStage "Lume Dock.exe") -Force
+          $zipName = "Lume-Dock-Tauri-Portable-$version-x64.zip"
+          Compress-Archive -Path "$portableStage/*" -DestinationPath (Join-Path $outDir $zipName) -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $portableStage
+
+          $files = @($setupName, $zipName)
+          $lines = @()
+          foreach ($f in $files) {
+            $full = Join-Path $outDir $f
+            $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sizeMB = [Math]::Round((Get-Item $full).Length / 1MB, 2)
+            Write-Host "Artifact: $f ($sizeMB MB) SHA256=$hash"
+            $lines += "$hash  $f"
+          }
+          Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Value ($lines -join "`n") -Encoding ascii
+          $setupBytes = (Get-Item (Join-Path $outDir $setupName)).Length
+          $zipBytes = (Get-Item (Join-Path $outDir $zipName)).Length
+          $exeBytes = (Get-Item $binPath).Length
+          Write-Host "::notice title=Tauri Build Summary::setup=$setupName ($setupBytes bytes) | portable=$zipName ($zipBytes bytes) | exe=$exeBytes bytes | sha=$($lines -join ' ; ')"
+
+      - name: Upload Tauri Windows x64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lume-dock-tauri-windows-x64
+          path: |
+            dist-tauri/Lume-Dock-Tauri-Setup-*-x64.exe
+            dist-tauri/Lume-Dock-Tauri-Portable-*-x64.zip
+            dist-tauri/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish GitHub Prerelease on v*-tauri* tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, 'tauri') }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $assets = @(
+            (Resolve-Path "dist-tauri/Lume-Dock-Tauri-Setup-$version-x64.exe").Path,
+            (Resolve-Path "dist-tauri/Lume-Dock-Tauri-Portable-$version-x64.zip").Path,
+            (Resolve-Path "dist-tauri/SHA256SUMS.txt").Path
+          )
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --prerelease --title "Lume Dock $tag (Rust + Tauri v2 精简版)" --generate-notes
+          }
