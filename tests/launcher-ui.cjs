@@ -64,6 +64,15 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelector(".app-name").textContent'), 'Visual Studio Code');
     await query('wt');
     assert.equal(await js('document.querySelector(".app-name").textContent'), 'Windows Terminal');
+    // Chinese pinyin initials and full pinyin search inside Chromium ICU.
+    for (const [term, expected] of [
+      ['wx', '微信'], ['weixin', '微信'], ['txhy', '腾讯会议'], ['wyyyy', '网易云音乐'],
+      ['wyyyl', '网易云音乐'], ['wangyiyun', '网易云音乐'], ['jsq', '计算器'],
+      ['feishu', '飞书'], ['dd', '钉钉'], ['jtgj', '截图工具'],
+    ]) {
+      await query(term);
+      assert.equal(await js('document.querySelector(".app-name").textContent'), expected, `query "${term}" should rank "${expected}" first`);
+    }
     assert.equal(requests, readsBeforeSmartSearch, 'smart searching does not rescan apps');
     await query('微信');
     assert.equal(await js('document.querySelector(".app-name").textContent'), '微信');
@@ -153,8 +162,24 @@ app.whenReady().then(async () => {
     await query('绿色软件');
     assert.equal(await js('document.querySelectorAll(".app-cell").length'), 1);
     assert.equal(await js('document.querySelector(".app-name").textContent'), '绿色软件');
+    await query('lsrj');
+    assert.equal(await js('document.querySelector(".app-name").textContent'), '绿色软件');
+    await query('lvse');
+    assert.equal(await js('document.querySelector(".app-name").textContent'), '绿色软件');
+    // Usage frequency boost elevates a repeatedly launched app among equal-tier matches
+    // and persists launch count across reload.
+    await query('microsoft');
+    const firstBeforeBoost = await js('document.querySelector(".app-name").textContent');
+    assert.notEqual(firstBeforeBoost, 'Microsoft Word');
+    await js(`(() => {
+      const target = 'apps-folder:Test_9!App';
+      for (let i = 0; i < 4; i++) recordRecent({ id: 'test-app-9', name: 'Microsoft Word', target });
+    })()`);
+    await query('microsoft');
+    assert.equal(await js('document.querySelector(".app-name").textContent'), 'Microsoft Word');
+    assert.equal(await js('recentItems.find(item => item.target === "apps-folder:Test_9!App")?.count'), 4);
     assert.deepEqual(errors, []);
-    console.log('Launcher UI passed: button, grid, Chinese/English search, empty, IME, pin, filters, keyboard, refresh recovery, failed/successful launch, persistence and 720px layout');
+    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, empty, IME, pin, filters, keyboard, refresh recovery, failed/successful launch, persistence and 720px layout');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });

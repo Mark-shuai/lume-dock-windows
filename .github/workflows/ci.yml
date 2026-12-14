@@ -1,0 +1,75 @@
+name: Windows CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      build_installer:
+        description: 'Build and upload Windows x64 NSIS installer artifact'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-tests:
+    name: Windows 单元测试与升级脚本验证
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests (including Windows PowerShell icon tests)
+        run: npm test
+
+      - name: Run Windows upgrade/install script tests
+        run: npm run test:upgrade
+
+  build-windows-installer:
+    name: 构建 Windows x64 安装包
+    needs: windows-tests
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_installer == true }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows x64 NSIS installer via scripts/build-windows.cjs
+        run: npm run dist
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lume-dock-windows-x64-installer
+          path: dist/Lume-Dock-Setup-*-x64.exe
+          retention-days: 14
+          if-no-files-found: error

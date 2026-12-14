@@ -5,6 +5,11 @@ function createIconService({ load, concurrency = 4, maxEntries = 256, maxBytes =
   const queue = [];
   let bytes = 0;
   let active = 0;
+  let paused = false;
+  let epoch = 0;
+  function validIcon(value) {
+    return typeof value === 'string' && value.length <= 128 * 1024 && /^data:image\/png;base64,[a-z\d+/=]+$/i.test(value) ? value : null;
+  }
   function remove(key) {
     const entry = cache.get(key);
     if (!entry) return;
@@ -12,7 +17,7 @@ function createIconService({ load, concurrency = 4, maxEntries = 256, maxBytes =
     cache.delete(key);
   }
   function store(key, value) {
-    const icon = typeof value === 'string' && value.length <= 128 * 1024 && /^data:image\/png;base64,[a-z\d+/=]+$/i.test(value) ? value : null;
+    const icon = validIcon(value);
     remove(key);
     cache.set(key, { value: icon, time: now() });
     bytes += (icon?.length || 0) * 2;
@@ -20,14 +25,15 @@ function createIconService({ load, concurrency = 4, maxEntries = 256, maxBytes =
     return icon;
   }
   function pump() {
-    while (active < concurrency && queue.length) {
-      const { key, target, resolve } = queue.shift();
+    while (!paused && active < concurrency && queue.length) {
+      const entry = queue.shift();
       active++;
-      Promise.resolve().then(() => load(target)).catch(() => null).then(value => {
-        const icon = store(key, value);
-        pending.delete(key);
+      Promise.resolve().then(() => load(entry.target)).catch(() => null).then(value => {
+        // Never persist negative cache entries from requests interrupted by power pause/resume.
+        const icon = !paused && entry.epoch === epoch ? store(entry.key, value) : validIcon(value);
+        if (pending.get(entry.key) === entry.request) pending.delete(entry.key);
         active--;
-        resolve(icon);
+        entry.resolve(icon);
         pump();
       });
     }
@@ -43,12 +49,27 @@ function createIconService({ load, concurrency = 4, maxEntries = 256, maxBytes =
         return Promise.resolve(cached.value);
       }
       remove(key);
+      if (paused) return Promise.resolve(null);
       if (pending.has(key)) return pending.get(key);
       if (queue.length >= 1024) return Promise.resolve(null);
-      const request = new Promise(resolve => queue.push({ key, target, resolve }));
-      pending.set(key, request);
+      const entry = { key, target, epoch, resolve: null, request: null };
+      entry.request = new Promise(resolve => { entry.resolve = resolve; });
+      queue.push(entry);
+      pending.set(key, entry.request);
       pump();
-      return request;
+      return entry.request;
+    },
+    setPaused(value) {
+      const desired = value === true;
+      if (paused === desired) return;
+      paused = desired;
+      epoch++;
+      if (paused) {
+        pending.clear();
+        for (const entry of queue.splice(0)) entry.resolve(null);
+      } else {
+        for (const [key, entry] of [...cache]) if (entry.value === null) remove(key);
+      }
     },
   };
 }

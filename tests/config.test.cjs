@@ -40,16 +40,25 @@ test('malformed recent records, duplicate paths and executable data URLs are fil
   const read = config();
   assert.equal(read(`normalizeRecent([null, {target:'C:\\\\Tools\\\\App.exe'}, {target:'c:/tools/app.exe'}, {target: {}}, {target:'javascript:alert(1)'}]).length`), 1);
   assert.equal(read(`normalizeRecent([{target:'C:\\\\Tools\\\\App.exe'}])[0].name`), 'App');
+  assert.equal(read(`normalizeRecent([{target:'C:\\\\Tools\\\\App.exe'}])[0].count`), 1);
+  assert.equal(read(`normalizeRecent([{target:'C:\\\\Tools\\\\App.exe', count: 12.9}])[0].count`), 12);
+  assert.equal(read(`normalizeRecent([{target:'C:\\\\Tools\\\\App.exe', count: 99999}])[0].count`), 9999);
+  assert.equal(read(`normalizeRecent([{target:'C:\\\\Tools\\\\App.exe', count: -3}])[0].count`), 1);
   assert.equal(read(`normalizeItems([{name:'One',target:'a',id:'duplicate'}, {name:'Two',target:'b',id:'duplicate'}]).map(item => item.id).every((id, i, all) => all.indexOf(id) === i)`), true);
 });
 
 test('Dock preferences and separators survive validation without becoming launch targets', () => {
   const read = config(); const defaults = read('normalizeSettings({})');
   assert.equal(defaults.runningIndicators,true); assert.equal(defaults.hideOnFullscreen,true);
+  assert.equal(defaults.displayMode,'primary');
   assert.equal(defaults.iconSize,64); assert.equal(defaults.dockWidth,56);
-  const settings = read("normalizeSettings({iconSize:100,dockWidth:20,accentColor:'#abcdef',runningIndicators:false,hideOnFullscreen:false})");
+  const settings = read("normalizeSettings({iconSize:100,dockWidth:20,accentColor:'#abcdef',runningIndicators:false,hideOnFullscreen:false,displayMode:'cursor'})");
   assert.equal(settings.iconSize,72); assert.equal(settings.dockWidth,40); assert.equal(settings.accentColor,'#ABCDEF');
   assert.equal(settings.runningIndicators,false); assert.equal(settings.hideOnFullscreen,false);
+  assert.equal(settings.displayMode,'cursor');
+  assert.equal(read("normalizeSettings({displayMode:'id:2528732444'}).displayMode"),'id:2528732444');
+  assert.equal(read("normalizeSettings({displayMode:'id:-1'}).displayMode"),'id:-1');
+  assert.equal(read("normalizeSettings({displayMode:'invalid-screen'}).displayMode"),'primary');
   assert.equal(read("normalizeSettings({accentColor:'red'}).accentColor"),'#0A84FF');
   const items = read("normalizeItems([{id:'same',type:'separator'},{id:'same',name:'App',target:'wt.exe'}])");
   assert.equal(items.length,2); assert.equal(items[0].target,undefined); assert.notEqual(items[0].id,items[1].id);

@@ -8,7 +8,7 @@ function createAppIconReader({ supported = process.platform === 'win32', spawnPr
   readScript = () => fs.readFileSync(path.join(__dirname, 'scripts/resolve-app-icons.ps1'), 'utf8'),
   idleMs = 2000, timeoutMs = 15000, later = setTimeout, cancel = clearTimeout } = {}) {
   let child, command, timer, idle;
-  let buffer = '', active = [], queue = [], scheduled = false, disposed = false;
+  let buffer = '', active = [], queue = [], scheduled = false, paused = false, disposed = false;
   function stop(source = child) {
     if (source !== child) return;
     const previous = child;
@@ -60,7 +60,7 @@ function createAppIconReader({ supported = process.platform === 'win32', spawnPr
   }
   function pump() {
     scheduled = false;
-    if (disposed || active.length || !queue.length) return;
+    if (disposed || paused || active.length || !queue.length) return;
     cancel(idle); idle = null;
     try {
       if (!child) start();
@@ -72,12 +72,18 @@ function createAppIconReader({ supported = process.platform === 'win32', spawnPr
   }
   return {
     get(target) {
-      if (disposed || !supported || typeof target !== 'string' || !target.startsWith('apps-folder:') ||
+      if (disposed || paused || !supported || typeof target !== 'string' || !target.startsWith('apps-folder:') ||
         target.length <= 12 || target.length > 4096 || /[\x00-\x1f]/.test(target) || active.length + queue.length >= 256) return Promise.resolve(null);
       cancel(idle); idle = null;
       return new Promise(done => { queue.push({ target, done }); schedule(); });
     },
-    dispose() { disposed = true; stop(); },
+    setPaused(value) {
+      const desired = value === true;
+      if (paused === desired) return;
+      paused = desired;
+      if (paused) stop();
+    },
+    dispose() { disposed = true; paused = false; stop(); },
   };
 }
 module.exports = { createAppIconReader };

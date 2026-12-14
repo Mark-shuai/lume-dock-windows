@@ -9,33 +9,42 @@ function entry(name, directory = false) {
   return { name, isFile: () => !directory, isSymbolicLink: () => false };
 }
 
-function harness({ spawnError = false, readDesktop, selection, pickerError, confirmation = true, argv = [], ownsInstance = true, importService, catalogService, identityService, appIconReader } = {}) {
+function harness({ spawnError = false, readDesktop, selection, pickerError, confirmation = true, argv = [], ownsInstance = true, importService, catalogService, identityService, appIconReader, displays: initialDisplays } = {}) {
   const handlers = {};
   const calls = [];
   const events = {};
   const intervals = new Set();
+  const screenEvents = new EventEmitter();
   let tick;
   let cursor = { x: -1, y: -1 };
   let now = 0;
   let window;
   let fullscreenState;
+  let fullscreenPaused = [];
   let trayOptions;
+  let shortcutAction;
+  let idleState = 'active';
+  const powerMonitor = new EventEmitter();
+  powerMonitor.getSystemIdleState = () => idleState;
   const processRequests = [];
   const processService = { get: async (...args) => { processRequests.push(args); return { targets: args[0] }; }, invalidate: () => calls.push(['invalidate']), clear() {} };
   const area = { x: 100, y: 50, width: 1920, height: 1040 };
+  let activeDisplays = initialDisplays || [{ id: 1, label: 'Primary', scaleFactor: 1.25, workArea: area, bounds: { ...area, height: 1080 } }];
   class Window {
-    constructor(bounds) { this.bounds = bounds; this.visible = true; this.visibilityChanges = []; this.webContents = { isLoading: () => false, send: (...args) => calls.push(['send', ...args]) }; window = this; }
+    constructor(bounds) { this.bounds = bounds; this.visible = true; this.visibilityChanges = []; this.boundsWrites = 0; this.windowEvents = new EventEmitter(); this.webContents = { isLoading: () => false, send: (...args) => calls.push(['send', ...args]) }; window = this; }
     setAlwaysOnTop() {}
     setIgnoreMouseEvents() {}
     loadFile() {}
-    once() {}
+    on(name, fn) { this.windowEvents.on(name, fn); }
+    once(name, fn) { this.windowEvents.once(name, fn); }
     isDestroyed() { return this.destroyed === true; }
     destroy() { this.destroyed = true; this.visible = false; }
     getBounds() { return this.bounds; }
-    setBounds(bounds) { this.bounds = bounds; }
+    setBounds(bounds) { this.bounds = bounds; this.boundsWrites++; }
     isVisible() { return this.visible; }
     showInactive() { this.visible = true; this.visibilityChanges.push(true); }
     hide() { this.visible = false; this.visibilityChanges.push(false); }
+    focus() {}
   }
   const electron = {
     app: {
@@ -43,23 +52,53 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
       whenReady: () => ({ then: (fn) => fn() }), on: (name, fn) => { events[name] = fn; }, quit: () => calls.push(['quit']),
       exit: code => calls.push(['exit',code]),
       getPath: (key) => `C:\\Users\\Demo\\${key}`,
+      getAppPath: () => 'C:\\Apps\\Lume Dock',
+      getAppMetrics: () => [{ pid: 999, type: 'Browser', cpu: { percentCPUUsage: 0.2 }, memory: { workingSetSize: 32000, privateBytes: 21000 } }],
       setLoginItemSettings() {}, getLoginItemSettings: () => ({ openAtLogin: true }),
     },
     BrowserWindow: Window,
     ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
     screen: {
-      getPrimaryDisplay: () => ({ workArea: area, bounds: { ...area, height: 1080 } }),
-      getCursorScreenPoint: () => cursor, on() {},
+      getPrimaryDisplay: () => activeDisplays[0],
+      getAllDisplays: () => activeDisplays,
+      getCursorScreenPoint: () => cursor,
+      on: (name, fn) => screenEvents.on(name, fn),
+      removeListener: (name, fn) => screenEvents.removeListener(name, fn),
     },
     shell: {
       openExternal: async (target) => { calls.push(['external', target]); },
       openPath: async (target) => { calls.push(['path', target]); return ''; },
+      showItemInFolder: (target) => { calls.push(['reveal', target]); },
+      trashItem: async (target) => { calls.push(['trash', target]); },
+      readShortcutLink: (target) => {
+        if (target.endsWith('Bad.lnk')) return { target: 'C:\\Tools\\script.bat', args: '' };
+        return { target: 'C:\\Apps\\Editor.exe', args: '--open "Work Dir"', cwd: 'C:\\Apps' };
+      },
+    },
+    Menu: {
+      buildFromTemplate: (template) => {
+        const menu = {
+          template,
+          closed: false,
+          closePopup: () => { menu.closed = true; },
+          popup: (opts) => { calls.push(['menu-popup', template, opts, menu]); },
+        };
+        return menu;
+      },
     },
     dialog: { showMessageBox: async (_win, options) => { calls.push(['message', options]); return { response: confirmation ? 1 : 0 }; }, showOpenDialog: async (_win, options) => {
       calls.push(['dialog', options]);
       if (pickerError) throw new Error('picker unavailable');
       return selection || { canceled: true, filePaths: [] };
+    }, showSaveDialog: async (_win, options) => {
+      calls.push(['save-dialog', options]);
+      return selection?.savePath ? { canceled: false, filePath: selection.savePath } : { canceled: true };
     } },
+    globalShortcut: {
+      register: (_accelerator, fn) => { shortcutAction = fn; return true; },
+      unregisterAll: () => { shortcutAction = null; },
+    },
+    powerMonitor,
   };
   const context = {
     __dirname: path.resolve(__dirname, '..'), process: { argv, execPath: 'C:\\Apps\\Lume Dock.exe', platform: 'win32', env: { PUBLIC: 'C:\\Users\\Public' } },
@@ -69,18 +108,30 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
       if (name === 'electron') return electron;
       if (name === './icon-service' || name === './windows-icons') return require(path.join('..',name));
       if (name === './auto-hide') return require('../auto-hide');
-      if (name === './helper-processes') return {track:child=>child,stop:()=>{calls.push(['helpers-stop']);return Promise.resolve([]);}};
+      if (name === './helper-processes') return { track: child => child, count: () => 0, stop: () => { calls.push(['helpers-stop']); return Promise.resolve([]); } };
       if (name === './windows-apps' && catalogService) return { createAppCatalog: () => catalogService };
       if (name === './app-icon-reader' && appIconReader) return { createAppIconReader: () => appIconReader };
       if (name === './app-identities' && identityService) return { createIdentityResolver: () => identityService };
       if (name === path.resolve(__dirname, '../fullscreen-monitor')) return {
         createFullscreenPolicy: require('../fullscreen-monitor').createFullscreenPolicy,
-        createFullscreenMonitor: ({ onState }) => { fullscreenState = onState; return { setEnabled: value => { if (!value) onState(false); }, dispose() {} }; },
+        createFullscreenMonitor: ({ onState }) => { fullscreenState = onState; return { setEnabled: value => { if (!value) onState(false); }, setPaused: value => fullscreenPaused.push(value), dispose() {} }; },
       };
+      if (name === path.resolve(__dirname, '../power-state')) return require('../power-state');
+      if (name === path.resolve(__dirname, '../dock-drop')) return require('../dock-drop');
+      if (name === path.resolve(__dirname, '../dock-context-menu')) return require('../dock-context-menu');
+      if (name === path.resolve(__dirname, '../diagnostics')) return require('../diagnostics');
+      if (name === path.resolve(__dirname, '../system-info')) return { getBattery: async () => { calls.push(['battery']); return { level: 80, charging: false }; } };
       if (name === path.resolve(__dirname, '../windows-processes')) return { createProcessService: () => processService };
       if (name === path.resolve(__dirname, '../tray')) return { createTrayController: options => { trayOptions = options; return { refresh() {}, destroy() {} }; } };
       if (name === path.resolve(__dirname, '../windows-integration') && importService) return { cliImport: require('../windows-integration').cliImport, createIntegration: () => importService };
-      if (name === 'fs') return { promises: { readdir: readDesktop || (async (directory) => directory.includes('Public') ? [] : [entry('Editor.lnk'), entry('readme.txt')]) } };
+      if (name === 'fs') return {
+        existsSync: (file) => !String(file).includes('Missing'),
+        promises: {
+          readdir: readDesktop || (async (directory) => directory.includes('Public') ? [] : [entry('Editor.lnk'), entry('readme.txt')]),
+          readFile: async (file) => file.endsWith('shutdown-last.json') ? JSON.stringify({ at: '2026-12-12T10:00:00.000Z', helperPids: [777] }) : '{}',
+          writeFile: async (file, content) => { calls.push(['writeFile', file, content]); },
+        },
+      };
       if (name === 'child_process') return { execFile: (target, args, options, callback) => { calls.push(['execFile', target, args]); callback?.(null); }, spawn: (target, args) => {
         calls.push(['spawn', target]);
         calls.push(['args', args]);
@@ -96,6 +147,11 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
   return {
     invoke: (name, ...args) => handlers[name](null, ...args), calls, window, events, processRequests,
     fullscreen: value => fullscreenState(value), reveal: () => trayOptions.onShow(),
+    triggerShortcut: () => shortcutAction?.(),
+    powerMonitor, fullscreenPaused, setIdleState: value => { idleState = value; },
+    setDisplays: next => { activeDisplays = next; },
+    emitScreen: event => screenEvents.emit(event),
+    screenListeners: () => ['display-metrics-changed', 'display-added', 'display-removed'].reduce((sum, name) => sum + screenEvents.listenerCount(name), 0),
     activeTimers: () => intervals.size,
     tick: (point, time) => { cursor = point; now = time; tick(); },
   };
@@ -103,12 +159,22 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
 
 test('application list resolves both catalog and local shortcut identities and forwards explicit refresh', async () => {
   const targets = [], refreshes = [];
-  const h = harness({ catalogService: { list:async options=>{refreshes.push(options.refresh);return {items:[{name:'App',target:'apps-folder:Vendor.App'}]};} },
-    identityService: {get:async (input,refresh)=>{targets.push(...input);assert.equal(refresh,true);return [{source:input[0],identity:['app:vendor.app']}];}} });
-  const result = await h.invoke('list-apps',{refresh:true,targets:['C:/Desktop/App.lnk']});
-  assert.deepEqual([...targets],['apps-folder:Vendor.App','C:/Desktop/App.lnk']);
-  assert.deepEqual(refreshes,[true]);
-  assert.equal(result.identities[0].source,'apps-folder:Vendor.App');
+  let disposed = 0;
+  const h = harness({ catalogService: {
+    list: async options => { refreshes.push(options.refresh); return { items: [{ name: 'App', target: 'apps-folder:Vendor.App' }], ...(options.refresh ? {} : { invalidated: true }) }; },
+    dispose: () => { disposed++; },
+  },
+    identityService: { get: async (input, refresh) => { targets.push(...input); refreshes.push(['id', refresh]); return [{ source: input[0], identity: ['app:vendor.app'] }]; } } });
+  const result = await h.invoke('list-apps', { refresh: true, targets: ['C:/Desktop/App.lnk'] });
+  assert.deepEqual([...targets], ['apps-folder:Vendor.App', 'C:/Desktop/App.lnk']);
+  assert.deepEqual(refreshes, [true, ['id', true]]);
+  assert.equal(result.identities[0].source, 'apps-folder:Vendor.App');
+  // An invalidated catalog rescan also refreshes shortcut identities without explicit UI refresh.
+  await h.invoke('list-apps', { refresh: false });
+  assert.deepEqual(refreshes.slice(-2), [false, ['id', true]]);
+  h.events['before-quit']({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(disposed, 1, 'quit disposes Start menu catalog watchers');
 });
 
 test('quit is idempotent, destroys the Dock, cancels polling and waits for helper shutdown', async () => {
@@ -387,4 +453,235 @@ test('cursor on a display below the primary does not reveal its Dock', async () 
   h.tick({x:-1,y:-1},0);h.tick({x:-1,y:-1},900);
   const b=h.window.getBounds();h.tick({x:b.x+50,y:1300},1000);
   assert.equal(h.window.visible,false);
+});
+
+test('lock-screen and suspend uniformly pause polling, fullscreen, running targets, battery and icons until unlock', async () => {
+  let readerPaused = [];
+  let iconReads = 0;
+  const artwork = 'data:image/png;base64,AAAA';
+  const h = harness({
+    appIconReader: {
+      get: async () => { iconReads++; return artwork; },
+      setPaused: value => readerPaused.push(value),
+      dispose() {},
+    },
+  });
+  await h.invoke('dock:set-auto-hide', true);
+  await h.invoke('dock:set-fullscreen-hide', true);
+  assert.equal(h.activeTimers(), 1);
+  assert.equal(await h.invoke('get-icon', 'apps-folder:Initial.App'), artwork);
+  assert.equal(iconReads, 1);
+
+  // Move cursor away just before locking so awaySince would expire across sleep unless reset.
+  h.tick({ x: -1, y: -1 }, 100);
+  h.setIdleState('locked');
+  h.powerMonitor.emit('lock-screen');
+  assert.equal(h.activeTimers(), 0, 'auto-hide polling stops on lock');
+  assert.deepEqual(h.fullscreenPaused, [true]);
+  assert.deepEqual(readerPaused, [true]);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'send' && c[1] === 'dock:power-state').map(c => c[2]), [true]);
+
+  // Suspend + wake onto lock screen stays paused.
+  h.powerMonitor.emit('suspend');
+  h.powerMonitor.emit('resume');
+  assert.equal(h.activeTimers(), 0);
+  await h.invoke('dock:set-auto-hide', true);
+  assert.equal(h.activeTimers(), 0, 'settings changes cannot restart polling while paused');
+  assert.deepEqual(Array.from((await h.invoke('dock:running-targets', ['C:\\Tools\\App.exe'])).targets), []);
+  assert.equal(h.processRequests.length, 0);
+  assert.equal(await h.invoke('system-info:battery'), null);
+  assert.equal(h.calls.filter(c => c[0] === 'battery').length, 0);
+  assert.equal(await h.invoke('get-icon', 'apps-folder:WhileLocked.App'), null);
+  assert.equal(iconReads, 1, 'paused icon request never hits reader');
+
+  // Unlock resumes all background monitors, invalidates running cache and restores icon loading.
+  h.setIdleState('active');
+  h.powerMonitor.emit('unlock-screen');
+  assert.equal(h.activeTimers(), 1);
+  assert.deepEqual(h.fullscreenPaused, [true, false]);
+  assert.deepEqual(readerPaused, [true, false]);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'send' && c[1] === 'dock:power-state').map(c => c[2]), [true, false]);
+  // Freshly resumed auto-hide must not immediately hide using a pre-sleep timestamp.
+  h.tick({ x: -1, y: -1 }, 999999);
+  assert.equal(h.window.visible, true);
+  assert.equal(await h.invoke('get-icon', 'apps-folder:WhileLocked.App'), artwork, 'pre-unlock miss was not negatively cached');
+  assert.equal(iconReads, 2);
+  await h.invoke('dock:running-targets', ['C:\\Tools\\App.exe']);
+  assert.equal(h.processRequests.length, 1);
+  assert.deepEqual(await h.invoke('system-info:battery'), { level: 80, charging: false });
+
+  // Missed unlock-screen recovers on interactive tray/shortcut activation when host is active.
+  h.powerMonitor.emit('lock-screen');
+  assert.equal(h.activeTimers(), 0);
+  h.setIdleState('locked');
+  h.reveal();
+  assert.equal(h.activeTimers(), 0, 'still locked host does not recover');
+  h.setIdleState('active');
+  h.triggerShortcut();
+  assert.equal(h.activeTimers(), 1, 'shortcut on unlocked host recovers stale pause');
+
+  // Quit disposes power listeners so late resume events cannot restart timers.
+  h.powerMonitor.emit('suspend');
+  h.events['before-quit']({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  h.powerMonitor.emit('resume');
+  assert.equal(h.activeTimers(), 0);
+});
+
+test('open-target-with resolves executables and .lnk shortcuts cleanly and invalidates running cache', async () => {
+  const h = harness();
+  await h.invoke('dock:running-targets', ['C:\\Tools\\Editor.exe']);
+  const res1 = await h.invoke('open-target-with', 'C:\\Tools\\Editor.exe', ['C:\\Users\\Demo\\doc 1.txt', 'D:\\note.md']);
+  assert.equal(res1.ok, true);
+  assert.equal(res1.count, 2);
+  assert.deepEqual(h.calls.at(-3), ['spawn', 'C:\\Tools\\Editor.exe']);
+  assert.deepEqual(Array.from(h.calls.at(-2)[1]), ['C:\\Users\\Demo\\doc 1.txt', 'D:\\note.md']);
+  assert.deepEqual(h.calls.at(-1), ['invalidate']);
+
+  const res2 = await h.invoke('open-target-with', 'C:\\Users\\Demo\\Desktop\\Editor.lnk', ['D:\\readme.md']);
+  assert.equal(res2.ok, true);
+  assert.deepEqual(h.calls.at(-3), ['spawn', 'C:\\Apps\\Editor.exe']);
+  assert.deepEqual(Array.from(h.calls.at(-2)[1]), ['--open', 'Work Dir', 'D:\\readme.md']);
+
+  assert.equal((await h.invoke('open-target-with', 'C:\\Users\\Demo\\Desktop\\Bad.lnk', ['D:\\readme.md'])).ok, false);
+  assert.equal((await h.invoke('open-target-with', 'https://example.com', ['D:\\readme.md'])).ok, false);
+  assert.equal((await h.invoke('open-target-with', 'C:\\Tools\\Editor.exe', ['https://example.com'])).ok, false);
+});
+
+test('recycle-bin:trash moves normal files to trash while blocking system and root directories', async () => {
+  const h = harness();
+  const blocked = await h.invoke('recycle-bin:trash', ['C:\\', 'C:\\Windows\\System32\\cmd.exe', 'C:\\Users\\Demo\\desktop']);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.trashed, 0);
+  assert.equal(blocked.skipped, 3);
+  assert.equal(h.calls.filter(c => c[0] === 'trash').length, 0);
+
+  const mixed = await h.invoke('recycle-bin:trash', ['C:\\Users\\Demo\\desktop\\temp.txt', 'C:\\', 'D:\\old.log']);
+  assert.equal(mixed.ok, true);
+  assert.equal(mixed.trashed, 2);
+  assert.equal(mixed.skipped, 1);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'trash'), [
+    ['trash', 'C:\\Users\\Demo\\desktop\\temp.txt'],
+    ['trash', 'D:\\old.log'],
+  ]);
+});
+
+test('diagnostics:export writes a sanitized local report and honors save cancellation', async () => {
+  const canceled = await harness().invoke('diagnostics:export', { preferences: { theme: 'dark' }, counts: { pinnedItems: 3 } });
+  assert.equal(canceled.ok, false);
+  assert.equal(canceled.canceled, true);
+
+  const h = harness({ selection: { savePath: 'D:\\Temp\\diag.json' } });
+  const res = await h.invoke('diagnostics:export', {
+    preferences: { theme: 'dark', glassBlur: 0, lyricsText: 'SHOULD_NOT_LEAK' },
+    counts: { pinnedItems: 5, customIcons: 2 },
+  });
+  assert.equal(res.ok, true);
+  assert.ok(res.bytes > 0 && res.bytes < 32 * 1024);
+  const written = h.calls.find(c => c[0] === 'writeFile');
+  assert.equal(written[1], 'D:\\Temp\\diag.json');
+  assert.equal(written[2].includes('SHOULD_NOT_LEAK'), false);
+  assert.equal(written[2].includes('777'), false, 'raw helper PIDs are not exported');
+  const parsed = JSON.parse(written[2]);
+  assert.equal(parsed.format, 'lume-dock-diagnostics');
+  assert.equal(parsed.displays[0].scaleFactor, 1.25);
+  assert.equal(parsed.processes[0].memory.workingSetSize, 32000);
+  assert.equal(parsed.counts.pinnedItems, 5);
+  assert.deepEqual(parsed.lastShutdown, { at: '2026-12-12T10:00:00.000Z', remainingHelpers: 1 });
+});
+
+test('reveal-target opens resolved .lnk target or file folder and rejects missing or URL targets', async () => {
+  const h = harness();
+  assert.equal((await h.invoke('reveal-target', 'C:\\Users\\Demo\\Desktop\\Editor.lnk')).ok, true);
+  assert.deepEqual(h.calls.at(-1), ['reveal', 'C:\\Apps\\Editor.exe']);
+  assert.equal((await h.invoke('reveal-target', 'D:\\Work\\doc.txt')).ok, true);
+  assert.deepEqual(h.calls.at(-1), ['reveal', 'D:\\Work\\doc.txt']);
+  assert.equal((await h.invoke('reveal-target', 'D:\\Missing\\file.txt')).ok, false);
+  assert.equal((await h.invoke('reveal-target', 'https://example.com')).ok, false);
+});
+
+test('dock:context-menu suspends auto-hide while open, prevents reentry and restores on close or selection', async () => {
+  const h = harness();
+  await h.invoke('dock:set-auto-hide', true);
+  assert.equal(h.activeTimers(), 1);
+
+  const pending = h.invoke('dock:context-menu', { kind: 'item', target: 'C:\\Tools\\Editor.exe', x: 120, y: 80 });
+  assert.equal(h.activeTimers(), 0, 'auto-hide pauses while native context menu is open');
+  assert.equal((await h.invoke('dock:context-menu', { kind: 'separator' })).action, null, 'reentrant menu request is ignored');
+
+  const [, template] = h.calls.find(c => c[0] === 'menu-popup');
+  template.find(entry => entry.label === '取消固定').click();
+  assert.equal((await pending).action, 'unpin');
+  assert.equal(h.activeTimers(), 1, 'auto-hide resumes after selection');
+
+  // Dismissing without clicking resolves null and restores auto-hide.
+  const dismissed = h.invoke('dock:context-menu', { kind: 'recycle-bin', x: 50, y: 50 });
+  assert.equal(h.activeTimers(), 0);
+  const [, , opts] = h.calls.filter(c => c[0] === 'menu-popup').at(-1);
+  opts.callback();
+  assert.equal((await dismissed).action, null);
+  assert.equal(h.activeTimers(), 1);
+
+  // Quit closes any active popup menu cleanly.
+  const openDuringQuit = h.invoke('dock:context-menu', { kind: 'apps', x: 10, y: 10 });
+  const [, , , menuRef] = h.calls.filter(c => c[0] === 'menu-popup').at(-1);
+  h.events['before-quit']({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(menuRef.closed, true);
+  void openDuringQuit;
+});
+
+test('multi-monitor display selection supports specific screen, unplug fallback, cursor following and clean listener teardown', async () => {
+  const mainScreen = { id: 1, label: 'Primary', scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const leftScreen = { id: 2, label: 'Left 4K', scaleFactor: 2, bounds: { x: -2560, y: 0, width: 2560, height: 1440 }, workArea: { x: -2560, y: 0, width: 2560, height: 1400 } };
+  const h = harness({ displays: [mainScreen, leftScreen] });
+
+  assert.equal(h.activeTimers(), 0, 'primary mode without auto-hide starts zero timers');
+  const snap = await h.invoke('dock:get-displays');
+  assert.equal(snap.mode, 'primary');
+  assert.equal(snap.displays.length, 2);
+  assert.equal(snap.displays[1].key, 'id:2');
+
+  // Pin Dock to left negative-x monitor
+  await h.invoke('dock:set-display-mode', 'id:2');
+  assert.equal(h.activeTimers(), 0, 'specific monitor without auto-hide starts zero timers');
+  assert.ok(h.window.bounds.x < 0 && h.window.bounds.x >= -2560, 'Dock moves into negative-x left monitor workArea');
+  assert.equal(h.window.bounds.y + h.window.bounds.height, 1400 - 8);
+
+  // Unplugging the selected monitor falls back cleanly to primary and notifies renderer
+  h.setDisplays([mainScreen]);
+  h.emitScreen('display-removed');
+  assert.ok(h.window.bounds.x >= 0 && h.window.bounds.x < 1920, 'unplugged monitor falls back to primary');
+  assert.ok(h.calls.some(c => c[0] === 'send' && c[1] === 'displays:changed'));
+
+  // Reconnect left monitor and switch to cursor-follow mode
+  h.setDisplays([mainScreen, leftScreen]);
+  h.emitScreen('display-added');
+  await h.invoke('dock:set-display-mode', 'cursor');
+  assert.equal(h.activeTimers(), 1, 'cursor mode uses a single timer');
+
+  // Move cursor to left monitor -> Dock jumps once; stationary cursor does not rewrite bounds
+  h.tick({ x: -800, y: 500 }, 1000);
+  assert.ok(h.window.bounds.x < 0, 'Dock follows cursor to left monitor');
+  const writesAfterMove = h.window.boundsWrites;
+  h.tick({ x: -750, y: 500 }, 1250);
+  assert.equal(h.window.boundsWrites, writesAfterMove, 'staying on the same monitor avoids redundant setBounds');
+
+  // Expanding launcher pauses cursor switching so the launcher does not jump screens mid-use
+  await h.invoke('dock:set-height', 600);
+  assert.equal(h.activeTimers(), 0, 'expanded launcher suspends cursor timer');
+  assert.ok(h.window.bounds.x < 0, 'launcher remains on the monitor where it opened');
+  await h.invoke('dock:set-height', 188);
+  assert.equal(h.activeTimers(), 1);
+
+  // Lock screen pauses cursor timer; unlock resumes it
+  h.powerMonitor.emit('lock-screen');
+  assert.equal(h.activeTimers(), 0);
+  h.powerMonitor.emit('unlock-screen');
+  assert.equal(h.activeTimers(), 1);
+
+  // Closing the Dock window removes all display topology listeners
+  assert.equal(h.screenListeners(), 3);
+  h.window.windowEvents.emit('closed');
+  assert.equal(h.screenListeners(), 0);
 });

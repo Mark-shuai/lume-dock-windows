@@ -6,6 +6,7 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
   intervalMs = 2000, timeoutMs = 15000, now = Date.now, setTimer = setInterval, clearTimer = clearInterval,
   later = setTimeout, cancelLater = clearTimeout } = {}) {
   let enabled = false;
+  let paused = false;
   let command;
   let child;
   let timer;
@@ -63,7 +64,7 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
     current.on('exit', () => fail(current));
   }
   function probe() {
-    if (!enabled || !supported || waiting || now() < retryAt) return;
+    if (!enabled || !supported || paused || waiting || now() < retryAt) return;
     if (!child) start();
     const current = child;
     if (!current) return;
@@ -78,10 +79,26 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
       enabled = desired;
       clearTimer(timer); timer = null;
       if (!enabled) { drop(); lastState = false; failures = 0; retryAt = 0; onState(false); return; }
+      if (paused) return;
       probe(); timer = setTimer(probe, intervalMs);
       timer?.unref?.();
     },
-    dispose() { enabled = false; clearTimer(timer); timer = null; drop(); },
+    setPaused(value) {
+      const desired = value === true;
+      if (paused === desired) return;
+      paused = desired;
+      clearTimer(timer); timer = null;
+      failures = 0; retryAt = 0;
+      if (paused) {
+        // Release the PowerShell helper without flashing the Dock out of fullscreen.
+        drop();
+        return;
+      }
+      if (!enabled || !supported) return;
+      probe(); timer = setTimer(probe, intervalMs);
+      timer?.unref?.();
+    },
+    dispose() { enabled = false; paused = false; clearTimer(timer); timer = null; drop(); },
   };
 }
 function createFullscreenPolicy() {

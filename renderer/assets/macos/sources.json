@@ -1,70 +1,24 @@
 {
-  "apps": {
-    "source": "/System/Applications/Apps.app/Contents/Resources/AppIcon.icns",
-    "file": "apps.png"
-  },
-  "browser": {
-    "source": "/Applications/Safari.app/Contents/Resources/AppIconUpdated.icns",
-    "file": "browser.png"
-  },
-  "files": {
-    "source": "/System/Library/CoreServices/Finder.app/Contents/Resources/Finder.icns",
-    "file": "files.png"
-  },
-  "terminal": {
-    "source": "/System/Applications/Utilities/Terminal.app/Contents/Resources/Terminal.icns",
-    "file": "terminal.png"
-  },
-  "music": {
-    "source": "/System/Applications/Music.app/Contents/Resources/AppIcon.icns",
-    "file": "music.png"
-  },
-  "notes": {
-    "source": "/System/Applications/Notes.app/Contents/Resources/AppIcon.icns",
-    "file": "notes.png"
-  },
-  "calendar": {
-    "source": "/System/Applications/Calendar.app/Contents/Resources/AppIcon.icns",
-    "file": "calendar.png"
-  },
-  "downloads": {
-    "source": "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/DownloadsFolder.icns",
-    "file": "downloads.png"
-  },
-  "generic": {
-    "source": "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns",
-    "file": "generic.png"
-  },
-  "folder": {
-    "source": "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns",
-    "file": "folder.png"
-  },
-  "calculator": {
-    "source": "/System/Applications/Calculator.app/Contents/Resources/AppIcon.icns",
-    "file": "calculator.png"
-  },
-  "photos": {
-    "source": "/System/Applications/Photos.app/Contents/Resources/AppIcon.icns",
-    "file": "photos.png"
-  },
-  "mail": {
-    "source": "/System/Applications/Mail.app/Contents/Resources/ApplicationIcon.icns",
-    "file": "mail.png"
-  },
-  "maps": {
-    "source": "/System/Applications/Maps.app/Contents/Resources/AppIcon.icns",
-    "file": "maps.png"
-  },
-  "clock": {
-    "source": "/System/Applications/Clock.app/Contents/Resources/AppIcon.icns",
-    "file": "clock.png"
-  },
-  "reminders": {
-    "source": "/System/Applications/Reminders.app/Contents/Resources/AppIcon.icns",
-    "file": "reminders.png"
-  },
-  "settings": {
-    "source": "/System/Applications/System Settings.app/Contents/Resources/Settings.icns",
-    "file": "settings.png"
+  "license": "MIT",
+  "origin": "Original geometric vector artwork authored for Lume Dock (256x256 RGBA PNG)",
+  "icons": {
+    "apps": { "file": "apps.png", "license": "MIT", "origin": "original-vector" },
+    "browser": { "file": "browser.png", "license": "MIT", "origin": "original-vector" },
+    "files": { "file": "files.png", "license": "MIT", "origin": "original-vector" },
+    "terminal": { "file": "terminal.png", "license": "MIT", "origin": "original-vector" },
+    "music": { "file": "music.png", "license": "MIT", "origin": "original-vector" },
+    "notes": { "file": "notes.png", "license": "MIT", "origin": "original-vector" },
+    "calendar": { "file": "calendar.png", "license": "MIT", "origin": "original-vector" },
+    "downloads": { "file": "downloads.png", "license": "MIT", "origin": "original-vector" },
+    "generic": { "file": "generic.png", "license": "MIT", "origin": "original-vector" },
+    "folder": { "file": "folder.png", "license": "MIT", "origin": "original-vector" },
+    "calculator": { "file": "calculator.png", "license": "MIT", "origin": "original-vector" },
+    "photos": { "file": "photos.png", "license": "MIT", "origin": "original-vector" },
+    "mail": { "file": "mail.png", "license": "MIT", "origin": "original-vector" },
+    "maps": { "file": "maps.png", "license": "MIT", "origin": "original-vector" },
+    "clock": { "file": "clock.png", "license": "MIT", "origin": "original-vector" },
+    "reminders": { "file": "reminders.png", "license": "MIT", "origin": "original-vector" },
+    "settings": { "file": "settings.png", "license": "MIT", "origin": "original-vector" },
+    "recycle-bin": { "file": "recycle-bin.svg", "license": "MIT", "origin": "original-vector" }
   }
 }

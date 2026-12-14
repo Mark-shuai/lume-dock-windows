@@ -14,6 +14,7 @@ function createHelperRegistry({ timeoutMs = 1500 } = {}) {
       if (closed) { try { child.kill('SIGKILL'); } catch {} }
       return child;
     },
+    count() { return children.size; },
     stop() {
       if (stopping) return stopping;
       closed = true;
@@ -37,4 +38,4 @@ execFile[promisify.custom] = (...args) => new Promise((resolve, reject) => {
   execFile(...args, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));
 });
 function spawn(...args) { registry.assertOpen(); return registry.track(childProcess.spawn(...args)); }
-module.exports = { createHelperRegistry, execFile, spawn, track: child => registry.track(child), stop: () => registry.stop() };
+module.exports = { createHelperRegistry, execFile, spawn, track: child => registry.track(child), count: () => registry.count(), stop: () => registry.stop() };

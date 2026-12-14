@@ -1,20 +1,85 @@
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('./helper-processes');
 const { promisify } = require('node:util');
 
 // Read only the Windows app catalog and Start menu, never crawl drive contents.
-function createAppCatalog({ platform = process.platform, env = process.env, io = fs,
-  run = promisify(execFile), now = Date.now } = {}) {
+function createAppCatalog({
+  platform = process.platform,
+  env = process.env,
+  io = fs,
+  run = promisify(execFile),
+  now = Date.now,
+  watch = platform === 'win32' && process.platform === 'win32' ? fsSync.watch : null,
+  debounceMs = 1500,
+  later = setTimeout,
+  cancel = clearTimeout,
+} = {}) {
   let cache = null;
+  let cacheDirty = false;
+  let scanGeneration = 0;
   let pending = null;
+  let debounceTimer = null;
+  let disposed = false;
+  const watchers = new Map();
+
+  function startMenuRoots() {
+    return [env.APPDATA, env.ProgramData || env.PROGRAMDATA]
+      .filter(Boolean)
+      .map((root) => path.win32.join(root, 'Microsoft', 'Windows', 'Start Menu', 'Programs'));
+  }
+
+  function closeWatcher(root) {
+    const watcher = watchers.get(root);
+    if (!watcher) return;
+    watchers.delete(root);
+    try { watcher.close?.(); } catch {}
+  }
+
+  function invalidate() {
+    if (disposed) return;
+    cancel(debounceTimer);
+    debounceTimer = null;
+    scanGeneration++;
+    cacheDirty = true;
+  }
+
+  function scheduleInvalidate() {
+    // Storm guard: once already marked dirty, ignore further FS bursts in O(1)
+    // until the next list() consumes the invalidation. Never scan proactively in background.
+    if (disposed || (!cache && !pending)) return;
+    if (cacheDirty && !pending) return;
+    cancel(debounceTimer);
+    debounceTimer = later(() => {
+      debounceTimer = null;
+      if (disposed) return;
+      scanGeneration++;
+      cacheDirty = true;
+    }, debounceMs);
+    debounceTimer?.unref?.();
+  }
+
+  function ensureWatchers() {
+    if (disposed || platform !== 'win32' || typeof watch !== 'function') return;
+    for (const root of new Set(startMenuRoots())) {
+      if (watchers.has(root)) continue;
+      try {
+        const watcher = watch(root, { recursive: true, persistent: false }, () => scheduleInvalidate());
+        if (!watcher) continue;
+        watcher.on?.('error', () => closeWatcher(root));
+        watchers.set(root, watcher);
+      } catch {
+        // Missing or inaccessible Start Menu directory falls back cleanly to manual refresh and TTL.
+      }
+    }
+  }
 
   async function scan() {
     if (platform !== 'win32') return { items: [], warnings: [], error: '全部应用需要在 Windows 11 上读取，可先手动添加入口' };
     const warnings = [];
     const records = new Map();
-    const roots = [env.APPDATA, env.ProgramData || env.PROGRAMDATA]
-      .filter(Boolean).map((root) => path.win32.join(root, 'Microsoft', 'Windows', 'Start Menu', 'Programs'));
+    const roots = startMenuRoots();
     let readable = 0;
     async function walk(directory, depth = 0) {
       if (depth > 12) return;
@@ -67,17 +132,33 @@ function createAppCatalog({ platform = process.platform, env = process.env, io =
       ...(!readable && registered === null ? { error: '无法读取应用列表，请重试或手动添加' } : {}),
     };
   }
+
   return {
     list({ refresh = false } = {}) {
       if (pending) return pending;
-      if (!refresh && cache && now() - cache.time < 60000) return Promise.resolve(cache.result);
+      const wasInvalidated = cacheDirty;
+      if (!refresh && !cacheDirty && cache && now() - cache.time < 60000) return Promise.resolve(cache.result);
+      ensureWatchers();
+      const startedGeneration = scanGeneration;
       pending = scan().then((result) => {
         // A failed refresh must not erase an already usable catalog.
         if (result.error && cache) return { ...cache.result, warnings: [result.error], stale: true };
-        if (!result.error) cache = { result, time: now() };
+        if (!result.error) {
+          cache = { result, time: now() };
+          cacheDirty = startedGeneration !== scanGeneration;
+          if (wasInvalidated && !refresh) return { ...result, invalidated: true };
+        }
         return result;
       }).finally(() => { pending = null; });
       return pending;
+    },
+    invalidate,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      cancel(debounceTimer);
+      debounceTimer = null;
+      for (const root of [...watchers.keys()]) closeWatcher(root);
     },
   };
 }

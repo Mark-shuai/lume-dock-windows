@@ -1,0 +1,57 @@
+{
+  "version": "0.12.15",
+  "date": "2026-12-14T02:24:07.000Z",
+  "host": "darwin arm64",
+  "node": "v24.14.0",
+  "electron": "44.8.0",
+  "unitTests": {
+    "passed": 122,
+    "total": 123,
+    "skipped": 1,
+    "skipReason": "PowerShell unavailable on macOS host; production C# alpha converter unchanged from 0.12.14, executed automatically by GitHub Actions windows-latest CI."
+  },
+  "electronUI": [
+    "power (lock/suspend/resume/unlock, timers, launcher & Dock icon recovery)",
+    "drop (open-with executable/.lnk, URL/folder fallback, recycle-bin drop, launch bounce)",
+    "context-menu (native Menu.popup for pinned items, separators, recycle bin, apps & settings; unpin retention)",
+    "settings (multi-monitor displayMode sync, one-click appearance presets, live Dock preview, sanitized diagnostics export)",
+    "launcher (Chinese pinyin initials/full pinyin, polyphones, usage frequency boost, IME)",
+    "auto-hide",
+    "categories",
+    "dedup",
+    "custom-icons",
+    "library",
+    "material",
+    "appearance (17 original MIT 256x256 PNG icons verified)",
+    "regressions",
+    "features",
+    "integration",
+    "ui-smoke",
+    "performance (1000 apps, 80 searches, 158.2 ms, searchMerges=0)",
+    "stability (1000 apps, 40 cycles, GC heap 1.80 -> 1.84 MiB)",
+    "quit (app and IPC)",
+    "Windows validation runner synthetic smoke"
+  ],
+  "packagedFilesVerified": 58,
+  "packagedVersion": "0.12.15",
+  "applicationPeMachine": "0x8664",
+  "application": {
+    "file": "dist/win-unpacked/Lume Dock.exe",
+    "bytes": 247033344,
+    "peMachine": "0x8664",
+    "sha256": "9d3a4c92f62b98d798b742a002f63df27751fa41847a2d9ede1a01359c6dfdf8"
+  },
+  "asar": {
+    "file": "dist/win-unpacked/resources/app.asar",
+    "bytes": 930810,
+    "sha256": "02d8e2b39dc528848da0ca76b3847df6d4b4026a80857d86cc41973c88b31bf5"
+  },
+  "installer": {
+    "file": "dist/Lume-Dock-Setup-0.12.15-x64.exe",
+    "bytes": 115207767,
+    "peMachine": "0x14c",
+    "targetApplication": "Windows x64",
+    "sha256": "1e13a594d88c2590d368d1c582e0af49cc290518defc64415696992687cf3058"
+  },
+  "limitations": "macOS synthetic verification and Windows x64 cross-build via scripts/build-windows.cjs. Real Windows 11 lock/sleep/S0ix resume, Start Menu ReadDirectoryChangesW watch, multi-monitor physical hot-plug, native context menu reveal, Explorer drag-and-drop readShortcutLink/trashItem, native AppsFolder icons, 60-minute soak and original-path NSIS upgrade remain unverified on a Windows host. No signing certificate configured."
+}

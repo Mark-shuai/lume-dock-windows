@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, shell, dialog, Menu, Tray, nativeImage, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell, dialog, Menu, Tray, nativeImage, globalShortcut, powerMonitor } = require('electron');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +14,8 @@ let expanded = false;
 let panelHeight = 600;
 let autoHide = false;
 let hideTimer;
+let contextMenuOpen = false;
+let activeContextMenu = null;
 const autoHidePolicy = require('./auto-hide').createAutoHidePolicy();
 let appCatalog;
 let appIdentities;
@@ -24,7 +26,11 @@ let iconService;
 let appIconReader;
 let processService;
 let fullscreenMonitor;
+let powerController;
 let layout = { iconSize: 64, dockWidth: 56 };
+let displayMode = 'primary';
+let currentDisplayId = null;
+const displayTarget = require(path.join(__dirname, 'display-target'));
 const fullscreenPolicy = require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenPolicy();
 function collapsedHeight() { return Math.round(DOCK_HEIGHT + (layout.iconSize - 64) * 1.7); }
 function applyFullscreenState(active) {
@@ -77,13 +83,43 @@ function sendToRenderer(channel, ...args) {
   }
 }
 
+function sendPowerState(target) {
+  if (!target || target.isDestroyed()) return;
+  const deliver = () => {
+    if (!target.isDestroyed()) target.webContents.send('dock:power-state', Boolean(powerController?.paused));
+  };
+  if (target.webContents.isLoading?.()) target.webContents.once?.('did-finish-load', deliver);
+  else deliver();
+}
+
+function applyPowerState(paused) {
+  if (quitting) return;
+  if (paused) {
+    syncAutoHideTimer();
+    fullscreenMonitor?.setPaused?.(true);
+    iconService?.setPaused?.(true);
+    appIconReader?.setPaused?.(true);
+    processService?.invalidate?.();
+  } else {
+    iconService?.setPaused?.(false);
+    appIconReader?.setPaused?.(false);
+    processService?.invalidate?.();
+    handleDisplayMetricsChanged();
+    syncAutoHideTimer();
+    fullscreenMonitor?.setPaused?.(false);
+  }
+  sendPowerState(win);
+  sendPowerState(settingsWin);
+}
+
 function createTray() {
   trayController = require(path.join(__dirname, 'tray')).createTrayController({
     Tray, Menu, nativeImage,
     getAutoHide: () => autoHide,
-    onShow: () => showDock(),
-    onSettings: () => openSettingsWindow(),
+    onShow: () => { powerController?.recoverIfActive?.(); showDock(); },
+    onSettings: () => { powerController?.recoverIfActive?.(); openSettingsWindow(); },
     onToggleAutoHide: () => {
+      powerController?.recoverIfActive?.();
       autoHide = !autoHide;
       syncAutoHideTimer();
       autoHidePolicy.reset();
@@ -99,6 +135,7 @@ function registerShortcuts() {
   if (typeof globalShortcut?.register !== 'function') return;
   try {
     globalShortcut.register('CommandOrControl+Alt+Space', () => {
+      powerController?.recoverIfActive?.();
       showDock({ focus: true });
       sendToRenderer('shortcut:open-launcher');
     });
@@ -139,20 +176,72 @@ ipcMain.handle('list-apps', async (_event, options) => {
   appIdentities ??= require('./app-identities').createIdentityResolver();
   const result = await appCatalog.list({ refresh: options?.refresh === true });
   const local = Array.isArray(options?.targets) ? options.targets.slice(0, 3000) : [];
-  const identities = await appIdentities.get([...result.items.map(item => item.target), ...local], options?.refresh === true);
+  const identities = await appIdentities.get([...result.items.map(item => item.target), ...local], options?.refresh === true || result.invalidated === true);
   return { ...result, identities };
 });
 
-async function launchDetached(command, args = []) {
+async function launchDetached(command, args = [], options = {}) {
+  const spawnOptions = { detached: true, stdio: 'ignore', windowsHide: false };
+  if (typeof options?.cwd === 'string' && options.cwd.trim()) {
+    try { if (fs.existsSync?.(options.cwd)) spawnOptions.cwd = options.cwd; } catch {}
+  }
   await new Promise((resolve, reject) => {
-    const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: false });
+    const child = spawn(command, args, spawnOptions);
     child.once('error', reject);
     child.once('spawn', () => { child.unref(); resolve(); });
   });
 }
 
-function dockBounds() {
-  const display = screen.getPrimaryDisplay();
+function getAllDisplaysSafe(primary) {
+  const all = screen.getAllDisplays?.();
+  if (Array.isArray(all) && all.length) return all;
+  return primary ? [primary] : [];
+}
+
+function targetDisplay({ allowCursorSwitch = true } = {}) {
+  const primary = screen.getPrimaryDisplay();
+  const displays = getAllDisplaysSafe(primary);
+  let effectiveMode = displayMode;
+  if (displayMode === 'cursor' && !allowCursorSwitch) {
+    const locked = currentDisplayId !== null && displays.find(display => String(display.id) === String(currentDisplayId));
+    if (locked) return locked;
+    effectiveMode = 'primary';
+  }
+  const cursorPoint = effectiveMode === 'cursor' ? screen.getCursorScreenPoint?.() : null;
+  const chosen = displayTarget.selectTargetDisplay({
+    mode: effectiveMode,
+    displays,
+    primaryDisplay: primary,
+    cursorPoint,
+    currentDisplayId,
+  }) || primary;
+  if (chosen && chosen.id !== undefined) currentDisplayId = String(chosen.id);
+  return chosen;
+}
+
+function displaySnapshot() {
+  const primary = screen.getPrimaryDisplay();
+  const displays = getAllDisplaysSafe(primary);
+  return {
+    mode: displayMode,
+    activeId: currentDisplayId || (primary?.id !== undefined ? String(primary.id) : null),
+    displays: displayTarget.describeDisplays(displays, primary?.id),
+  };
+}
+
+function notifyDisplaysChanged() {
+  const snapshot = displaySnapshot();
+  sendToRenderer('displays:changed', snapshot);
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    const deliver = () => {
+      if (!settingsWin.isDestroyed()) settingsWin.webContents.send('displays:changed', snapshot);
+    };
+    if (settingsWin.webContents.isLoading?.()) settingsWin.webContents.once?.('did-finish-load', deliver);
+    else deliver();
+  }
+}
+
+function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !contextMenuOpen })) {
   const { x, y, width, height } = display.workArea;
   const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), 1080);
   const dockWidth = Math.min((expanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, width - 16);
@@ -169,17 +258,39 @@ function syncAutoHideTimer() {
   autoHidePolicy.reset();
   clearInterval(hideTimer);
   hideTimer = null;
-  if (quitting || !autoHide || expanded || settingsWin || !win || win.isDestroyed()) return;
+  if (quitting || powerController?.paused || contextMenuOpen || (!autoHide && displayMode !== 'cursor') || expanded || settingsWin || !win || win.isDestroyed()) return;
   hideTimer = setInterval(() => {
-    if (!autoHide || expanded || !win || win.isDestroyed()) return;
+    if (expanded || contextMenuOpen || !win || win.isDestroyed()) return;
     if (fullscreenPolicy.shouldHide) { if (win.isVisible()) setDockVisible(false); return; }
     const cursor = screen.getCursorScreenPoint();
+    let activeDisplay;
+    if (displayMode === 'cursor') {
+      const primary = screen.getPrimaryDisplay();
+      const displays = getAllDisplaysSafe(primary);
+      const previousId = currentDisplayId;
+      activeDisplay = displayTarget.selectTargetDisplay({
+        mode: 'cursor',
+        displays,
+        primaryDisplay: primary,
+        cursorPoint: cursor,
+        currentDisplayId,
+      }) || primary;
+      const nextId = activeDisplay?.id !== undefined ? String(activeDisplay.id) : null;
+      if (nextId !== null && nextId !== previousId) {
+        currentDisplayId = nextId;
+        autoHidePolicy.reset();
+        win.setBounds(dockBounds(activeDisplay));
+      }
+    } else {
+      activeDisplay = targetDisplay({ allowCursorSwitch: false });
+    }
+    if (!autoHide) return;
     const bounds = win.getBounds();
-    const { bounds: display, workArea } = screen.getPrimaryDisplay();
+    const { bounds: display, workArea } = activeDisplay;
     const visible = win.isVisible();
     const desired = autoHidePolicy.update({ cursor, bounds, display, workArea, visible, now: Date.now() });
     if (desired !== visible) setDockVisible(desired);
-  }, 150);
+  }, autoHide ? 150 : 250);
 }
 
 function updateDisplayBounds() {
@@ -190,6 +301,7 @@ function updateDisplayBounds() {
 function handleDisplayMetricsChanged() {
   autoHidePolicy.reset();
   updateDisplayBounds();
+  notifyDisplaysChanged();
   if (!settingsWin || settingsWin.isDestroyed()) return;
   const current = settingsWin.getBounds();
   const next = clampSettingsBounds(current);
@@ -197,7 +309,7 @@ function handleDisplayMetricsChanged() {
 }
 
 function clampSettingsBounds(previous) {
-  const display = (previous && screen.getDisplayMatching?.(previous)) || screen.getPrimaryDisplay();
+  const display = (previous && screen.getDisplayMatching?.(previous)) || targetDisplay({ allowCursorSwitch: false });
   const area = display.workArea;
   const width = Math.min(previous?.width || 1000, area.width - 24);
   const height = Math.min(previous?.height || 620, area.height - 24);
@@ -219,7 +331,7 @@ function openSettingsWindow() {
     return;
   }
   // Leave room for the largest Dock so every size adjustment stays visible.
-  const area = screen.getPrimaryDisplay().workArea;
+  const area = targetDisplay({ allowCursorSwitch: false }).workArea;
   const bounds = clampSettingsBounds(settingsBounds || {
     width: Math.min(1000, area.width - 24), height: Math.min(620, Math.max(240, area.height - 236)),
     x: area.x + Math.round((area.width - Math.min(1000, area.width - 24)) / 2), y: area.y + 12,
@@ -242,6 +354,7 @@ function openSettingsWindow() {
     syncAutoHideTimer();
     if (fullscreenPolicy.shouldHide) setDockVisible(false);
   });
+  panel.webContents.on?.('did-finish-load', () => { if (powerController?.paused) sendPowerState(panel); });
   panel.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { view: 'settings' } });
 }
 
@@ -276,21 +389,30 @@ function createWindow() {
   win.setAlwaysOnTop(true, 'floating');
   win.setIgnoreMouseEvents(false);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.on?.('did-finish-load', () => { if (powerController?.paused) sendPowerState(win); });
   win.once('ready-to-show', () => { if (!fullscreenPolicy.shouldHide) setDockVisible(true); });
   win.on?.('show', () => sendToRenderer('dock:visibility', true));
   win.on?.('hide', () => sendToRenderer('dock:visibility', false));
   syncAutoHideTimer();
   screen.on('display-metrics-changed', handleDisplayMetricsChanged);
+  screen.on('display-added', handleDisplayMetricsChanged);
+  screen.on('display-removed', handleDisplayMetricsChanged);
   win.on?.('closed', () => {
     settingsWin?.destroy();
     clearInterval(hideTimer);
     screen.removeListener?.('display-metrics-changed', handleDisplayMetricsChanged);
+    screen.removeListener?.('display-added', handleDisplayMetricsChanged);
+    screen.removeListener?.('display-removed', handleDisplayMetricsChanged);
     win = null;
   });
 }
 
 if (ownsInstance && !exitRequest) app.whenReady().then(() => {
   if (quitting) return;
+  powerController = require(path.join(__dirname, 'power-state')).createPowerController({
+    powerMonitor,
+    onChange: applyPowerState,
+  });
   createWindow();
   registerShortcuts();
   if (process.platform === 'win32') {
@@ -305,12 +427,19 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
+  powerController?.dispose();
+  powerController = null;
   clearInterval(hideTimer);
   globalShortcut?.unregisterAll?.();
   trayController?.destroy();
   trayController = null;
+  activeContextMenu?.closePopup?.();
+  activeContextMenu = null;
+  contextMenuOpen = false;
   fullscreenMonitor?.dispose();
+  iconService?.setPaused?.(true);
   appIconReader?.dispose();
+  appCatalog?.dispose?.();
   processService?.clear();
   // Destroy both renderers before waiting; their close callbacks must not restart work.
   settingsWin?.destroy();
@@ -354,6 +483,82 @@ ipcMain.handle('open-target', async (_event, target) => {
   }
 });
 
+ipcMain.handle('open-target-with', async (_event, target, rawPaths) => {
+  if (quitting) return { ok: false, message: '程序坞正在退出' };
+  const dockDrop = require(path.join(__dirname, 'dock-drop'));
+  const files = dockDrop.normalizeDropPaths(rawPaths, { platform: process.platform });
+  if (!files.length) return { ok: false, message: '没有可打开的本地文件' };
+  const resolved = dockDrop.resolveOpenWithTarget(target, {
+    platform: process.platform,
+    readShortcutLink: typeof shell.readShortcutLink === 'function' ? file => shell.readShortcutLink(file) : null,
+  });
+  if (!resolved.ok) return resolved;
+  try {
+    await launchDetached(resolved.command, [...resolved.args, ...files], resolved.cwd ? { cwd: resolved.cwd } : undefined);
+    processService?.invalidate();
+    return { ok: true, count: files.length };
+  } catch (error) {
+    return { ok: false, message: error.message || '无法使用该程序打开文件' };
+  }
+});
+
+ipcMain.handle('reveal-target', async (_event, target) => {
+  if (quitting) return { ok: false, message: '程序坞正在退出' };
+  const contextMenu = require(path.join(__dirname, 'dock-context-menu'));
+  const resolved = contextMenu.resolveRevealPath(target, {
+    platform: process.platform,
+    readShortcutLink: typeof shell.readShortcutLink === 'function' ? file => shell.readShortcutLink(file) : null,
+    existsSync: file => fs.existsSync(file),
+  });
+  if (!resolved.ok) return resolved;
+  try {
+    shell.showItemInFolder(resolved.path);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error.message || '无法打开文件所在位置' };
+  }
+});
+
+ipcMain.handle('dock:context-menu', async (_event, descriptor) => {
+  if (quitting || contextMenuOpen || !win || win.isDestroyed() || typeof Menu?.buildFromTemplate !== 'function') {
+    return { action: null };
+  }
+  const { buildDockContextMenuTemplate } = require(path.join(__dirname, 'dock-context-menu'));
+  return new Promise((resolve) => {
+    let selected = null;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      activeContextMenu = null;
+      contextMenuOpen = false;
+      autoHidePolicy.reset();
+      syncAutoHideTimer();
+      resolve({ action: selected });
+    };
+    const template = buildDockContextMenuTemplate(descriptor, {
+      platform: process.platform,
+      onSelect: (action) => { selected = action; finish(); },
+    });
+    if (!template.length) { resolve({ action: null }); return; }
+    contextMenuOpen = true;
+    syncAutoHideTimer();
+    try {
+      const menu = Menu.buildFromTemplate(template);
+      activeContextMenu = menu;
+      const x = Number(descriptor?.x);
+      const y = Number(descriptor?.y);
+      menu.popup({
+        window: win,
+        ...(Number.isFinite(x) && Number.isFinite(y) ? { x: Math.round(x), y: Math.round(y) } : {}),
+        callback: () => (typeof setImmediate === 'function' ? setImmediate(finish) : Promise.resolve().then(finish)),
+      });
+    } catch {
+      finish();
+    }
+  });
+});
+
 ipcMain.handle('recycle-bin:open', async () => {
   if (process.platform !== 'win32') return { ok: false, message: '回收站入口仅支持 Windows' };
   try {
@@ -363,6 +568,45 @@ ipcMain.handle('recycle-bin:open', async () => {
   } catch (error) {
     return { ok: false, message: error.message };
   }
+});
+
+ipcMain.handle('recycle-bin:trash', async (_event, rawPaths) => {
+  if (quitting) return { ok: false, message: '程序坞正在退出' };
+  if (process.platform !== 'win32') return { ok: false, message: '回收站入口仅支持 Windows' };
+  const dockDrop = require(path.join(__dirname, 'dock-drop'));
+  const files = dockDrop.normalizeDropPaths(rawPaths, { platform: process.platform, limit: 50 });
+  if (!files.length) return { ok: false, trashed: 0, skipped: 0, failed: 0, message: '没有可移入回收站的本地文件' };
+  const protectedDirs = [
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    app.getPath('home'),
+    app.getPath('userData'),
+    path.win32.join(app.getPath('userData'), 'Shortcuts'),
+    ...desktopRoots(),
+  ].filter(Boolean);
+  const systemRoots = [process.env.SystemRoot || 'C:\\Windows'].filter(Boolean);
+  let trashed = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (const file of files) {
+    if (dockDrop.isProtectedTrashPath(file, { platform: process.platform, protectedDirs, systemRoots })) {
+      skipped++;
+      continue;
+    }
+    try {
+      await shell.trashItem(file);
+      trashed++;
+    } catch {
+      failed++;
+    }
+  }
+  if (!trashed && skipped && !failed) {
+    return { ok: false, trashed, skipped, failed, message: '为避免误删，系统目录、桌面根目录或盘符根目录不能拖入回收站' };
+  }
+  if (!trashed) {
+    return { ok: false, trashed, skipped, failed, message: '无法移入回收站，请检查文件权限或是否被占用' };
+  }
+  return { ok: true, trashed, skipped, failed };
 });
 
 ipcMain.handle('recycle-bin:empty', async () => {
@@ -452,19 +696,26 @@ ipcMain.handle('pick-custom-icon', async (event) => {
 });
 
 ipcMain.handle('get-icon', async (_event, target) => {
-  if (quitting || process.platform !== 'win32') return null;
-  iconService ??= require('./icon-service').createIconService({
-    load: require('./windows-icons').createWindowsIconLoader({
-      readIcon: async file => {
-        if (file.startsWith('apps-folder:')) {
-          appIconReader ??= require('./app-icon-reader').createAppIconReader();
-          return appIconReader.get(file);
-        }
-        const icon = await app.getFileIcon(file, { size: 'large' });
-        return icon.isEmpty() ? null : icon.toDataURL();
-      },
-    }),
-  });
+  if (quitting || process.platform !== 'win32' || (powerController?.paused && !iconService)) return null;
+  if (!iconService) {
+    iconService = require('./icon-service').createIconService({
+      load: require('./windows-icons').createWindowsIconLoader({
+        readIcon: async file => {
+          if (quitting || powerController?.paused) return null;
+          if (file.startsWith('apps-folder:')) {
+            if (!appIconReader) {
+              appIconReader = require('./app-icon-reader').createAppIconReader();
+              if (powerController?.paused) appIconReader.setPaused?.(true);
+            }
+            return appIconReader.get(file);
+          }
+          const icon = await app.getFileIcon(file, { size: 'large' });
+          return icon.isEmpty() ? null : icon.toDataURL();
+        },
+      }),
+    });
+    if (powerController?.paused) iconService.setPaused?.(true);
+  }
   return iconService.get(target);
 });
 
@@ -493,6 +744,86 @@ ipcMain.handle('config:export', async (_event, payload) => {
   }
 });
 
+ipcMain.handle('diagnostics:export', async (event, rendererSummary) => {
+  if (quitting) return { ok: false, message: '程序坞正在退出' };
+  try {
+    const os = require('os');
+    const diagnostics = require(path.join(__dirname, 'diagnostics'));
+    const pkgVersion = (() => { try { return require(path.join(__dirname, 'package.json')).version; } catch { return '0.0.0'; } })();
+    const userDataDir = app.getPath('userData');
+    let homeDir = '';
+    try { homeDir = app.getPath('home'); } catch {}
+    let username = '';
+    try { username = os.userInfo?.().username || ''; } catch {}
+    let integrationStatus = null;
+    let pendingCount = 0;
+    try {
+      integrationStatus = integration().status();
+      pendingCount = (await integration().pending()).length;
+    } catch {}
+    let shortcutsArchiveFiles = 0;
+    try {
+      const archived = await fs.promises.readdir(path.join(userDataDir, 'Shortcuts'));
+      shortcutsArchiveFiles = Array.isArray(archived) ? archived.length : 0;
+    } catch {}
+    let lastShutdown = null;
+    try {
+      lastShutdown = JSON.parse(await fs.promises.readFile(path.join(userDataDir, 'shutdown-last.json'), 'utf8'));
+    } catch {}
+    const primary = screen.getPrimaryDisplay?.();
+    const displays = screen.getAllDisplays?.() || (primary ? [primary] : []);
+    const report = diagnostics.buildDiagnosticReport({
+      version: pkgVersion,
+      platform: process.platform,
+      arch: process.arch,
+      osRelease: os.release?.() || '',
+      electron: process.versions?.electron || '',
+      node: process.versions?.node || '',
+      isPackaged: app.isPackaged === true,
+      uptimeSeconds: typeof process.uptime === 'function' ? process.uptime() : 0,
+      displays,
+      primaryDisplayId: primary?.id,
+      appMetrics: app.getAppMetrics?.() || [],
+      runtime: {
+        power: {
+          paused: Boolean(powerController?.paused),
+          locked: Boolean(powerController?.locked),
+          suspended: Boolean(powerController?.suspended),
+        },
+        activeHelpers: helperProcesses.count?.() || 0,
+        dockVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
+        dockExpanded: expanded,
+        settingsWindowOpen: Boolean(settingsWin && !settingsWin.isDestroyed()),
+        layout,
+      },
+      rendererSummary,
+      integrationStatus,
+      pendingDesktopImports: pendingCount,
+      shortcutsArchiveFiles,
+      lastShutdown,
+      redaction: {
+        homeDir,
+        userDataDir,
+        appPath: app.getAppPath?.() || __dirname,
+        username,
+      },
+    });
+    const packed = diagnostics.serializeDiagnosticReport(report);
+    if (!packed.ok) return { ok: false, message: packed.message };
+    const stamp = String(report.generatedAt || '').replace(/[:.]/g, '-').slice(0, 19) || 'snapshot';
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents?.(event?.sender) || win, {
+      title: '导出 Lume Dock 诊断报告',
+      defaultPath: `lume-dock-diagnostics-${stamp}.json`,
+      filters: [{ name: 'Lume Dock 诊断报告', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    await fs.promises.writeFile(result.filePath, packed.serialized, 'utf8');
+    return { ok: true, bytes: packed.bytes };
+  } catch (error) {
+    return { ok: false, message: error.message || '导出诊断报告失败' };
+  }
+});
+
 ipcMain.handle('config:import', async (_event) => {
   try {
     const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents?.(_event?.sender) || win, {
@@ -512,6 +843,7 @@ ipcMain.handle('config:import', async (_event) => {
 });
 
 ipcMain.handle('system-info:battery', async () => {
+  if (quitting || powerController?.paused) return null;
   try { return await require(path.join(__dirname, 'system-info')).getBattery(); }
   catch { return null; }
 });
@@ -536,6 +868,17 @@ ipcMain.handle('dock:set-auto-hide', (_event, enabled) => {
   if (!fullscreenPolicy.shouldHide && win && !win.isDestroyed() && !win.isVisible()) setDockVisible(true);
 });
 
+ipcMain.handle('dock:get-displays', () => displaySnapshot());
+
+ipcMain.handle('dock:set-display-mode', (_event, mode) => {
+  displayMode = displayTarget.normalizeDisplayMode(mode);
+  const chosen = targetDisplay({ allowCursorSwitch: !expanded && !contextMenuOpen });
+  autoHidePolicy.reset();
+  if (win && !win.isDestroyed() && chosen) win.setBounds(dockBounds(chosen));
+  syncAutoHideTimer();
+  return displaySnapshot();
+});
+
 ipcMain.handle('dock:set-layout', (_event, value) => {
   if (!value || typeof value !== 'object') return layout;
   const size = Number(value.iconSize), width = Number(value.dockWidth);
@@ -545,11 +888,14 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
   return layout;
 });
 ipcMain.handle('dock:set-fullscreen-hide', (_event, enabled) => {
-  fullscreenMonitor ??= require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenMonitor({ onState: applyFullscreenState });
+  if (!fullscreenMonitor) {
+    fullscreenMonitor = require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenMonitor({ onState: applyFullscreenState });
+    if (powerController?.paused) fullscreenMonitor.setPaused?.(true);
+  }
   fullscreenMonitor.setEnabled(enabled === true);
 });
 ipcMain.handle('dock:running-targets', async (_event, targets, refresh) => {
-  if (!win || win.isDestroyed() || !win.isVisible() || expanded) return { targets: [] };
+  if (quitting || powerController?.paused || !win || win.isDestroyed() || !win.isVisible() || expanded) return { targets: [] };
   processService ??= require(path.join(__dirname, 'windows-processes')).createProcessService();
   return processService.get(targets, refresh === true);
 });

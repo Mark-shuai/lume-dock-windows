@@ -9,7 +9,11 @@ contextBridge.exposeInMainWorld('dockAPI', {
     return () => ipcRenderer.removeListener('settings:preview', listener);
   },
   openTarget: (target) => ipcRenderer.invoke('open-target', target),
+  openTargetWith: (target, paths) => ipcRenderer.invoke('open-target-with', target, paths),
+  revealTarget: (target) => ipcRenderer.invoke('reveal-target', target),
+  showDockContextMenu: (descriptor) => ipcRenderer.invoke('dock:context-menu', descriptor),
   openRecycleBin: () => ipcRenderer.invoke('recycle-bin:open'),
+  trashFiles: (paths) => ipcRenderer.invoke('recycle-bin:trash', paths),
   emptyRecycleBin: () => ipcRenderer.invoke('recycle-bin:empty'),
   scanDesktop: () => ipcRenderer.invoke('scan-desktop'),
   listApps: (options) => ipcRenderer.invoke('list-apps', options),
@@ -21,6 +25,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   },
   getDefaultTargets: () => ipcRenderer.invoke('get-default-targets'),
   exportConfig: (payload) => ipcRenderer.invoke('config:export', payload),
+  exportDiagnostics: (summary) => ipcRenderer.invoke('diagnostics:export', summary),
   importConfig: () => ipcRenderer.invoke('config:import'),
   getBattery: () => ipcRenderer.invoke('system-info:battery'),
   setHeight: (height) => ipcRenderer.invoke('dock:set-height', height),
@@ -32,7 +37,19 @@ contextBridge.exposeInMainWorld('dockAPI', {
     ipcRenderer.on('dock:visibility', listener);
     return () => ipcRenderer.removeListener('dock:visibility', listener);
   },
+  onPowerStateChanged: (callback) => {
+    const listener = (_event, paused) => callback(paused === true);
+    ipcRenderer.on('dock:power-state', listener);
+    return () => ipcRenderer.removeListener('dock:power-state', listener);
+  },
   setAutoHide: (enabled) => ipcRenderer.invoke('dock:set-auto-hide', enabled),
+  getDisplays: () => ipcRenderer.invoke('dock:get-displays'),
+  setDisplayMode: (mode) => ipcRenderer.invoke('dock:set-display-mode', mode),
+  onDisplaysChanged: (callback) => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on('displays:changed', listener);
+    return () => ipcRenderer.removeListener('displays:changed', listener);
+  },
   setLoginItem: (enabled) => ipcRenderer.invoke('dock:set-login-item', enabled),
   integrationStatus: () => ipcRenderer.invoke('desktop-integration:status'),
   setDesktopIntegration: (enabled) => ipcRenderer.invoke('desktop-integration:set', enabled),

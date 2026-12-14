@@ -5,13 +5,14 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-settings-'))
 require('../main');
 let stage = 'startup';
 setTimeout(() => { console.error('Settings test watchdog', stage, BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), loading: win.webContents.isLoading() }))); app.exit(1); }, 45000).unref();
-let scans = 0, batteries = 0, pendingReads = 0;
-for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps']) ipcMain.removeHandler(key);
+let scans = 0, batteries = 0, pendingReads = 0, diagnosticPayloads = [];
+for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export']) ipcMain.removeHandler(key);
 ipcMain.handle('list-apps', () => ({ items: [] }));
 ipcMain.handle('scan-desktop', () => { scans++; return { items: [] }; });
 ipcMain.handle('system-info:battery', () => { batteries++; return { level: 80 }; });
 ipcMain.handle('desktop-integration:pending', () => { pendingReads++; return { items: [] }; });
 ipcMain.handle('get-icon', () => null);
+ipcMain.handle('diagnostics:export', (_event, summary) => { diagnosticPayloads.push(summary); return { ok: true, bytes: 1024 }; });
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, name) { for (let i = 0; i < 150; i++) { if (await check()) return; await pause(); } throw new Error('Timed out: ' + name); }
 const run = (win, source) => win.webContents.executeJavaScript(source);
@@ -74,6 +75,32 @@ app.whenReady().then(async () => {
     assert.equal(settingsBoundsWrites, 0, 'Dock changes never write native settings bounds, even when platform bounds conversion differs');
     await prefs('themeSelect.value="light";themeSelect.dispatchEvent(new Event("change"))');
     await until(() => js('document.documentElement.dataset.theme==="light"'), 'live theme');
+    // One-click appearance presets update theme, accent and glass material live across both windows
+    // without touching Dock size or settings window bounds.
+    await prefs('document.querySelector(\'[data-preset="liquid-glass"]\').click()');
+    await until(() => js('settings.glassRadius===28&&settings.glassOpacity===20&&settings.glassBlur===38&&settings.glassHighlight===90&&settings.glassShadow===16&&settings.accentColor==="#64D2FF"&&settings.theme==="system"'), 'liquid-glass preset live sync');
+    assert.equal(await prefs('document.querySelector(\'[data-preset="liquid-glass"]\').getAttribute("aria-pressed")'), 'true');
+    assert.equal(await js('settings.iconSize===40&&settings.dockWidth===40'), true, 'preset preserves user Dock size');
+    assert.equal(settingsBoundsWrites, 0, 'applying a preset never mutates settings window bounds');
+    await prefs('document.querySelector("#glassBlur").value=12;document.querySelector("#glassBlur").dispatchEvent(new Event("input"))');
+    await until(() => js('settings.glassBlur===12'), 'custom slider tweak after preset');
+    assert.equal(await prefs('[...document.querySelectorAll("[data-preset]")].every(b => b.getAttribute("aria-pressed") === "false")'), true, 'manual tweak deselects active preset');
+    await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
+    await until(() => js('document.documentElement.dataset.theme==="light"&&settings.glassOpacity===46&&settings.accentColor==="#0A84FF"'), 'macos-light preset live sync');
+    // Multi-monitor display target selection populates displays and syncs live without moving settings window.
+    await until(() => prefs('document.querySelector("#displayModeSelect").options.length >= 3'), 'display list populated');
+    await prefs('(()=>{const sel=document.querySelector("#displayModeSelect");sel.value="cursor";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.displayMode==="cursor"'), 'displayMode cursor live sync');
+    assert.equal(settingsBoundsWrites, 0, 'switching display mode never writes settings window bounds');
+    await prefs('(()=>{const sel=document.querySelector("#displayModeSelect");sel.value="primary";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.displayMode==="primary"'), 'displayMode primary restore');
+    // One-click diagnostics export sends sanitized summary without private lyrics or app paths.
+    await prefs('settings.lyricsText="SECRET LYRIC";document.querySelector("#exportDiagnosticsButton").click()');
+    await until(() => diagnosticPayloads.length === 1, 'diagnostics export triggered');
+    assert.equal(JSON.stringify(diagnosticPayloads[0]).includes('SECRET LYRIC'), false);
+    assert.equal(typeof diagnosticPayloads[0].counts?.pinnedItems, 'number');
+    assert.equal(diagnosticPayloads[0].preferences?.theme, 'light');
+    assert.equal(diagnosticPayloads[0].preferences?.displayMode, 'primary');
     await prefs('document.querySelector("#addSeparator").click()');
     await until(() => js('items.at(-1).type==="separator"'), 'separator sync');
     await js('addDroppedTargets(["C:/Apps/FromDock.exe"])');

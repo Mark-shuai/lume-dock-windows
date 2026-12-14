@@ -1,5 +1,5 @@
-# Icon provenance
+# Icon provenance & license
 
-These PNG files were converted from locally installed Apple macOS icon resources using sips. See sources.json for the original resource locations. They are used here at the user's request as default functional-entry icons and browser appearance previews. Third-party installed applications retain their own native icons.
+All 17 default PNG icons (`apps.png`, `browser.png`, `calculator.png`, `calendar.png`, `clock.png`, `downloads.png`, `files.png`, `folder.png`, `generic.png`, `mail.png`, `maps.png`, `music.png`, `notes.png`, `photos.png`, `reminders.png`, `settings.png`, `terminal.png`) and `recycle-bin.svg` in this directory are original geometric vector artwork created specifically for Lume Dock and rasterized at 256×256 RGBA PNG.
 
-Apple icon artwork remains the property of its respective rights holder and is excluded from the project code's MIT license. This project is independent of Apple. Animation, layout, shadows and material rendering are implemented by this project.
+No Apple macOS icon resources or third-party proprietary icon assets are included in this repository. All icon files in this directory are distributed under the project's **MIT License** (see `LICENSE`). Third-party installed Windows applications continue to display their own native icons extracted locally on the user's machine.

@@ -20,6 +20,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let visibleRange = '';
   let entryIndex = null;
   let iconGeneration = 0;
+  let powerPaused = false;
   const nameOrder = new Intl.Collator('zh-CN', { numeric: true });
   const iconCache = new Map();
   const iconPending = new Map();
@@ -32,7 +33,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let activeIcons = 0;
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
-      if (!entry.isIntersecting || panel.hidden || !entry.target.isConnected) continue;
+      if (!entry.isIntersecting || panel.hidden || powerPaused || !entry.target.isConnected) continue;
       observer.unobserve(entry.target);
       const index = Number(entry.target.dataset.index);
       const item = filtered[index];
@@ -60,15 +61,15 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }, { root: grid, rootMargin: '80px' });
 
   function pumpIcons() {
-    while (activeIcons < 4 && iconQueue.length) {
+    while (!powerPaused && activeIcons < 4 && iconQueue.length) {
       const { item, node } = iconQueue.shift();
       const key = keyForTarget(item.target);
       queuedIconKeys.delete(key);
-      if (panel.hidden || !node.isConnected || !window.dockAPI?.getIcon) continue;
+      if (panel.hidden || powerPaused || !node.isConnected || !window.dockAPI?.getIcon) continue;
       activeIcons++;
       getIcon(key, item.target)
         .then((icon) => {
-          if (icon && node.isConnected && !window.customIconStore?.get(item)) setIcon(node, icon);
+          if (icon && !powerPaused && node.isConnected && !window.customIconStore?.get(item)) setIcon(node, icon);
         }).catch(() => {}).finally(() => { activeIcons--; pumpIcons(); });
     }
   }
@@ -143,9 +144,15 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       item.searchIndex = window.launcherSearch.indexNames(item.searchNames);
     }
     const recentKeys = recent.map(item => keyForTarget(item.target));
+    const recentBoost = new Map();
+    recent.forEach((item, index) => {
+      const key = keyForTarget(item.target);
+      const boost = window.launcherSearch.usageBoost ? window.launcherSearch.usageBoost(item.count || 1, index) : 0;
+      recentBoost.set(key, Math.max(recentBoost.get(key) || 0, boost));
+    });
     return entryIndex = { catalog, identities, pinned, library: [...library], recent: [...recent], entries: merged, counts,
       pinnedTargets: new Set(pinned.map(item => keyForTarget(item.target))),
-      recentTargets: new Set(recentKeys), recentOrder: new Map(recentKeys.map((target, index) => [target, index])) };
+      recentTargets: new Set(recentKeys), recentOrder: new Map(recentKeys.map((target, index) => [target, index])), recentBoost };
   }
 
   const matches = (item, targets) => item.aliases.some(target => targets.has(target));
@@ -187,10 +194,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         <button class="app-edit-icon" type="button" title="更换图标" aria-label="更换 ${escape(item.name)} 的图标">⋯</button>
       </div>`;
     }).join('') + spacer(rows - lastRow);
-    grid.querySelectorAll('.app-cell').forEach(node => {
-      const item = filtered[Number(node.dataset.index)];
-      if (!window.dockIcons.preferred(item) && !iconCache.has(keyForTarget(item.target))) observer.observe(node);
-    });
+    if (!powerPaused) {
+      grid.querySelectorAll('.app-cell').forEach(node => {
+        const item = filtered[Number(node.dataset.index)];
+        if (!window.dockIcons.preferred(item) && !iconCache.has(keyForTarget(item.target))) observer.observe(node);
+      });
+    }
     if (focused !== undefined) grid.querySelector(`[data-index="${focused}"] .${focusedAction}`)?.focus({ preventScroll: true });
   }
 
@@ -201,7 +210,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (panel.hidden) return;
     if (!preserveScroll) grid.scrollTop = 0;
     const query = window.launcherSearch.prepareQuery(search.value);
-    const { entries, counts, pinnedTargets: pinned, recentTargets, recentOrder } = getEntryIndex();
+    const { entries, counts, pinnedTargets: pinned, recentTargets, recentOrder, recentBoost } = getEntryIndex();
     const label = kind === 'apps' ? '应用' : '快捷方式';
     panel.querySelectorAll('[data-kind]').forEach(button => {
       const count = counts[button.dataset.kind] || 0;
@@ -215,6 +224,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     panel.querySelector('.launcher-filters').setAttribute('aria-label', `筛选${label}`);
     const inFilter = item => (filter !== 'pinned' || matches(item, pinned)) && (filter !== 'recent' || matches(item, recentTargets));
     const scores = new Map();
+    const boostFor = item => Math.max(0, ...item.aliases.map(target => recentBoost.get(target) || 0));
     const inSearch = item => {
       const score = window.launcherSearch.score(item.searchIndex, query);
       scores.set(item, score);
@@ -223,7 +233,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     filtered = entries.filter((item) => {
       return item.kind === kind && inFilter(item) && inSearch(item);
     });
-    if (query.text) filtered.sort((a, b) => scores.get(b) - scores.get(a));
+    if (query.text) filtered.sort((a, b) => (scores.get(b) + boostFor(b)) - (scores.get(a) + boostFor(a)));
     else if (filter === 'recent') {
       const order = item => Math.min(...item.aliases.map(target => recentOrder.get(target) ?? Infinity));
       filtered.sort((a, b) => order(a) - order(b));
@@ -323,6 +333,39 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     }
   }
 
+  function setPaused(paused) {
+    const desired = paused === true;
+    if (powerPaused === desired) return;
+    powerPaused = desired;
+    if (powerPaused) {
+      if (scrollFrame !== null) { cancelAnimationFrame(scrollFrame); scrollFrame = null; }
+      observer.disconnect();
+      iconQueue.length = 0;
+      queuedIconKeys.clear();
+      iconGeneration++;
+      iconPending.clear();
+      return;
+    }
+    // Drop cached misses before re-observing visible cells so interrupted loads recover cleanly.
+    for (const [key, value] of [...iconCache]) {
+      if (value === null) iconCache.delete(key);
+    }
+    if (!panel.hidden) {
+      grid.querySelectorAll('.app-cell').forEach(node => {
+        const item = filtered[Number(node.dataset.index)];
+        if (!item) return;
+        const key = keyForTarget(item.target);
+        if (window.dockIcons.preferred(item)) return;
+        if (iconCache.has(key)) {
+          const cached = iconCache.get(key);
+          if (cached && node.querySelector('.app-art img')?.getAttribute('src') !== cached) setIcon(node, cached);
+          return;
+        }
+        observer.observe(node);
+      });
+    }
+  }
+
   function syncFilters() {
     panel.querySelectorAll('[data-filter]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
   }
@@ -382,10 +425,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     }
   });
   grid.addEventListener('scroll', () => {
-    if (panel.hidden || filtered.length <= 120 || scrollFrame !== null) return;
+    if (panel.hidden || powerPaused || filtered.length <= 120 || scrollFrame !== null) return;
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = null;
-      if (!panel.hidden) renderGrid();
+      if (!panel.hidden && !powerPaused) renderGrid();
     });
   }, { passive: true });
   window.addEventListener('resize', () => { if (!panel.hidden) renderGrid(true); });
@@ -406,5 +449,5 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   refresh.addEventListener('click', () => void load(true));
   document.querySelector('#closeLauncher').addEventListener('click', () => close());
   document.querySelector('#launcherAdd').addEventListener('click', openAdd);
-  return { open, close, render, refresh: () => load(true), isOpen: () => !panel.hidden };
+  return { open, close, render, refresh: () => load(true), isOpen: () => !panel.hidden, setPaused };
 };

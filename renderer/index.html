@@ -97,6 +97,13 @@
             </label>
             <label class="setting-row"><span><strong>运行中的应用标记</strong><small>正在运行的桌面程序下显示圆点</small></span><input class="switch" id="runningIndicatorsToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>主屏游戏或视频全屏时避让，默认开启</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
+            <label class="setting-row theme-setting">
+              <span><strong>停靠显示器</strong><small>选择主屏幕、指定显示器，或跟随鼠标所在屏幕</small></span>
+              <select id="displayModeSelect" aria-label="停靠显示器">
+                <option value="primary">主显示器</option>
+                <option value="cursor">跟随鼠标所在显示器</option>
+              </select>
+            </label>
             <div class="material-section" aria-labelledby="dockSizeTitle">
               <div class="section-heading"><p class="section-title" id="dockSizeTitle">程序坞尺寸</p><button class="text-button" id="resetDockSize" type="button">恢复默认</button></div>
               <label class="range-row"><span>图标 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="40" max="72" step="1" /></label>
@@ -123,6 +130,20 @@
               <span><strong>显示回收站图标</strong><small>单击打开；右键可在确认后清空回收站</small></span>
               <input class="switch" id="recycleBinToggle" type="checkbox" />
             </label>
+            <div class="material-section preset-section" role="group" aria-labelledby="presetTitle">
+              <div class="section-heading material-heading">
+                <div>
+                  <p class="section-title" id="presetTitle">外观预设</p>
+                  <p class="section-description">一键切换成套磨砂与主题，仍可继续微调</p>
+                </div>
+              </div>
+              <div class="preset-grid">
+                <button class="preset-card" type="button" data-preset="macos-dark" aria-pressed="true"><span class="preset-swatch swatch-dark" aria-hidden="true"></span><span>默认深灰</span></button>
+                <button class="preset-card" type="button" data-preset="macos-light" aria-pressed="false"><span class="preset-swatch swatch-light" aria-hidden="true"></span><span>银灰浅色</span></button>
+                <button class="preset-card" type="button" data-preset="liquid-glass" aria-pressed="false"><span class="preset-swatch swatch-liquid" aria-hidden="true"></span><span>通透玻璃</span></button>
+                <button class="preset-card" type="button" data-preset="crisp-contrast" aria-pressed="false"><span class="preset-swatch swatch-contrast" aria-hidden="true"></span><span>沉稳高对比</span></button>
+              </div>
+            </div>
             <div class="material-section" aria-labelledby="materialTitle">
               <div class="section-heading material-heading">
                 <div>
@@ -166,7 +187,10 @@
         </div>
         <div class="panel-bottom">
           <span class="storage-note"><span class="saved-dot"></span>更改会自动保存在这台电脑上</span>
-          <button class="quit-button" id="quitButton" type="button">退出 Lume Dock</button>
+          <div class="panel-bottom-actions">
+            <button class="text-button" id="exportDiagnosticsButton" type="button" title="导出已脱敏的运行状态与设置摘要，不上传任何数据">导出诊断</button>
+            <button class="quit-button" id="quitButton" type="button">退出 Lume Dock</button>
+          </div>
         </div>
       </section>
 

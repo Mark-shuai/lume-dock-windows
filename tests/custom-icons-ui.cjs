@@ -24,6 +24,13 @@ ipcMain.handle('list-apps', () => ({ items: records.map(item => ({ ...item, icon
 ] }));
 ipcMain.removeHandler('scan-desktop'); ipcMain.handle('scan-desktop', () => ({ items: [] }));
 ipcMain.removeHandler('get-icon'); ipcMain.handle('get-icon', async () => { await new Promise(resolve => setTimeout(resolve, 160)); return artwork; });
+let contextMenuCount = 0;
+ipcMain.removeHandler('dock:context-menu');
+ipcMain.handle('dock:context-menu', async () => {
+  contextMenuCount++;
+  await new Promise(resolve => setTimeout(resolve, 25));
+  return { action: 'edit-icon' };
+});
 app.whenReady().then(async () => {
   const win = BrowserWindow.getAllWindows()[0];
   const errors = [];
@@ -135,6 +142,7 @@ app.whenReady().then(async () => {
     await js('Storage.prototype.setItem=originalSet;void 0');
     await js(`document.querySelector('[data-id="shortcut-a"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));document.querySelector('[data-id="shortcut-a"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));void 0`);
     await until(()=>js('iconDialog.open'));
+    assert.equal(contextMenuCount, 1, 'rapid duplicate right-click opens only one context menu');
     assert.ok(win.getBounds().height>=300,'Dock editor expands to a usable height');
     win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
     win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});
