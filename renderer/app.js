@@ -335,6 +335,71 @@ const windowPopoverNew = document.querySelector('#windowPopoverNew');
 let windowPopoverState = null;
 let windowPopoverOpenTimer = null;
 let windowPopoverCloseTimer = null;
+let windowThumbGeneration = 0;
+const windowThumbCache = new Map();
+let hitRectsFrame = null;
+let lastHitRectsKey = '';
+function reportHitRectsNow() {
+  hitRectsFrame = null;
+  if (isSettingsWindow || !window.dockAPI?.setHitRects) return;
+  const rects = [];
+  const rowEl = document.querySelector('#dockRow');
+  if (rowEl) {
+    const rowBox = rowEl.getBoundingClientRect();
+    let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
+    for (const child of rowEl.querySelectorAll('.dock-item')) {
+      const r = child.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (r.left < minL) minL = r.left;
+      if (r.top < minT) minT = r.top;
+      if (r.right > maxR) maxR = r.right;
+      if (r.bottom > maxB) maxB = r.bottom;
+    }
+    if (Number.isFinite(minL) && maxR > minL && maxB > minT) {
+      const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+      const padX = vertical ? 14 : 20;
+      const padY = vertical ? 20 : 14;
+      const clipL = Math.max(rowBox.left - 12, minL - padX);
+      const clipT = Math.max(rowBox.top - 12, minT - padY);
+      const clipR = Math.min(rowBox.right + 12, maxR + padX);
+      const clipB = Math.min(rowBox.bottom + 12, maxB + padY);
+      const x = Math.max(0, Math.floor(clipL));
+      const y = Math.max(0, Math.floor(clipT));
+      const width = Math.max(0, Math.ceil(clipR - x));
+      const height = Math.max(0, Math.ceil(clipB - y));
+      if (width > 0 && height > 0) rects.push({ x, y, width, height });
+    }
+  }
+  const statusEl = document.querySelector('#dockStatus');
+  if (statusEl && !statusEl.hidden) {
+    const sr = statusEl.getBoundingClientRect();
+    if (sr.width > 4 && sr.height > 4) {
+      rects.push({
+        x: Math.max(0, Math.floor(sr.left - 4)),
+        y: Math.max(0, Math.floor(sr.top - 4)),
+        width: Math.ceil(sr.width + 8),
+        height: Math.ceil(sr.height + 8),
+      });
+    }
+  }
+  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext']) {
+    const btn = document.querySelector(scrollId);
+    if (btn && !btn.hidden) {
+      const br = btn.getBoundingClientRect();
+      if (br.width > 0 && br.height > 0) {
+        rects.push({ x: Math.max(0, Math.floor(br.left)), y: Math.max(0, Math.floor(br.top)), width: Math.ceil(br.width), height: Math.ceil(br.height) });
+      }
+    }
+  }
+  const key = rects.map(r => `${r.x},${r.y},${r.width},${r.height}`).join('|');
+  if (key === lastHitRectsKey) return;
+  lastHitRectsKey = key;
+  window.dockAPI.setHitRects(rects);
+}
+function scheduleReportHitRects() {
+  if (isSettingsWindow || !window.dockAPI?.setHitRects || hitRectsFrame !== null) return;
+  hitRectsFrame = requestAnimationFrame(reportHitRectsNow);
+}
 let nativeVisible = true;
 let powerPaused = false;
 let iconRequestGeneration = 0;
@@ -355,6 +420,7 @@ function applyDockPreferences() {
   if (!isSettingsWindow) document.body.dataset.dockPosition = settings.dockPosition;
   if (typeof dockMotion !== 'undefined') dockMotion.setMaxScale?.(settings.magnifyScale / 100);
   if (!isSettingsWindow) void window.dockAPI?.setLayout?.({ iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition });
+  scheduleReportHitRects();
 }
 const APPEARANCE_PRESETS = {
   'macos-dark': { label: '默认深灰', theme: 'dark', accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
@@ -657,8 +723,24 @@ function syncRunningTimer() {
     }
   } else {
     void refreshOpenWindows();
-    if (window.dockAPI?.listWindows) windowsTimer = setInterval(() => void refreshOpenWindows(), 3000);
+    const pollMs = typeof window.dockAPI?.onWindowsDirty === 'function' ? 12000 : 3000;
+    if (window.dockAPI?.listWindows) windowsTimer = setInterval(() => void refreshOpenWindows(), pollMs);
   }
+}
+let windowsDirtyTimer = null;
+let lastDirtyRunningAt = 0;
+if (!isSettingsWindow && typeof window.dockAPI?.onWindowsDirty === 'function') {
+  window.dockAPI.onWindowsDirty(() => {
+    clearTimeout(windowsDirtyTimer);
+    windowsDirtyTimer = setTimeout(() => {
+      windowsDirtyTimer = null;
+      if (canRefreshWindows()) void refreshOpenWindows();
+      if (canRefreshRunning() && Date.now() - lastDirtyRunningAt >= 1500) {
+        lastDirtyRunningAt = Date.now();
+        void refreshRunningIndicators();
+      }
+    }, 55);
+  });
 }
 const glassControls = [
   ['glassRadius', 'glassRadiusValue', 'px'],
@@ -956,6 +1038,7 @@ function renderMediaBar() {
     mediaPlayBtn.textContent = playing ? '❚❚' : '▶';
     mediaPlayBtn.setAttribute('aria-label', playing ? '暂停播放' : '继续播放');
   }
+  scheduleReportHitRects();
 }
 document.querySelector('#mediaPrevBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('previous'));
 document.querySelector('#mediaPlayBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('play-pause'));
@@ -1737,6 +1820,7 @@ function renderDock() {
   dockMotion.refresh();
   paintRunningIndicators();
   hydrateDockIcons();
+  scheduleReportHitRects();
 }
 
 let draggingDockId = null;
@@ -1951,20 +2035,64 @@ function positionWindowPopover(article) {
   const rect = article.getBoundingClientRect();
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   if (vertical) {
-    const centerY = Math.max(120, Math.min(window.innerHeight - 120, rect.top + rect.height / 2));
+    const halfH = Math.max(120, Math.round((windowPopover.offsetHeight || 220) / 2) + 12);
+    const centerY = Math.max(halfH, Math.min(window.innerHeight - halfH, rect.top + rect.height / 2));
     windowPopover.style.setProperty('--popover-y', `${Math.round(centerY)}px`);
   } else {
-    const centerX = Math.max(162, Math.min(window.innerWidth - 162, rect.left + rect.width / 2));
+    const halfW = Math.max(162, Math.round((windowPopover.offsetWidth || 300) / 2) + 12);
+    const centerX = Math.max(halfW, Math.min(window.innerWidth - halfW, rect.left + rect.width / 2));
     windowPopover.style.setProperty('--popover-x', `${Math.round(centerX)}px`);
+  }
+}
+
+function hydrateWindowThumbnails(generation) {
+  if (typeof window.dockAPI?.captureWindowThumbnail !== 'function' || !windowPopoverList) return;
+  const frames = [...windowPopoverList.querySelectorAll('.window-thumb-frame[data-thumb-hwnd]')];
+  for (const frame of frames) {
+    const hwnd = frame.dataset.thumbHwnd;
+    if (!hwnd) continue;
+    const cached = windowThumbCache.get(hwnd);
+    if (cached && Date.now() - cached.at < 1500) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      img.src = cached.src;
+      img.classList.add('is-loaded');
+      frame.replaceChildren(img);
+      continue;
+    }
+    window.dockAPI.captureWindowThumbnail(hwnd).then((src) => {
+      if (generation !== windowThumbGeneration || !frame.isConnected) return;
+      if (!src) {
+        const ph = frame.querySelector('.window-thumb-placeholder');
+        if (ph) ph.textContent = '点击切换到窗口';
+        return;
+      }
+      windowThumbCache.set(hwnd, { at: Date.now(), src });
+      while (windowThumbCache.size > 24) windowThumbCache.delete(windowThumbCache.keys().next().value);
+      const img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      img.onload = () => img.classList.add('is-loaded');
+      img.src = src;
+      frame.replaceChildren(img);
+    }).catch(() => {
+      if (generation !== windowThumbGeneration || !frame.isConnected) return;
+      const ph = frame.querySelector('.window-thumb-placeholder');
+      if (ph) ph.textContent = '点击切换到窗口';
+    });
   }
 }
 
 function renderWindowPopover(group) {
   if (!windowPopover || !windowPopoverState || !group) return;
+  const supportsThumbs = typeof window.dockAPI?.captureWindowThumbnail === 'function';
+  windowPopover.classList.toggle('has-thumbs', supportsThumbs);
   windowPopoverTitle.textContent = windowPopoverState.name || group.appName || '窗口';
   windowPopoverCount.textContent = String(group.windows.length);
   windowPopoverNew.hidden = !windowPopoverState.target;
   windowPopoverList.replaceChildren();
+  const thumbGen = ++windowThumbGeneration;
   for (const w of group.windows) {
     const row = document.createElement('div');
     row.className = `window-row${w.active ? ' is-active' : ''}${w.minimized ? ' is-minimized' : ''}`;
@@ -1980,12 +2108,26 @@ function renderWindowPopover(group) {
     const titleSpan = document.createElement('span');
     titleSpan.className = 'window-row-title';
     titleSpan.textContent = w.title;
-    mainBtn.append(dot, titleSpan);
-    if (w.active || w.minimized) {
-      const tag = document.createElement('span');
-      tag.className = 'window-row-tag';
-      tag.textContent = w.active ? '当前' : '最小化';
-      mainBtn.appendChild(tag);
+    if (supportsThumbs) {
+      const head = document.createElement('div');
+      head.className = 'window-row-head';
+      head.append(dot, titleSpan);
+      const frame = document.createElement('div');
+      frame.className = 'window-thumb-frame';
+      const placeholder = document.createElement('span');
+      placeholder.className = 'window-thumb-placeholder';
+      placeholder.textContent = w.minimized ? '已最小化' : '加载预览…';
+      frame.appendChild(placeholder);
+      if (!w.minimized) frame.dataset.thumbHwnd = w.hwnd;
+      mainBtn.append(head, frame);
+    } else {
+      mainBtn.append(dot, titleSpan);
+      if (w.active || w.minimized) {
+        const tag = document.createElement('span');
+        tag.className = 'window-row-tag';
+        tag.textContent = w.active ? '当前' : '最小化';
+        mainBtn.appendChild(tag);
+      }
     }
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -1996,6 +2138,7 @@ function renderWindowPopover(group) {
     row.append(mainBtn, closeBtn);
     windowPopoverList.appendChild(row);
   }
+  if (supportsThumbs) hydrateWindowThumbnails(thumbGen);
 }
 
 function openWindowPopover(ctx) {
@@ -2013,6 +2156,7 @@ function openWindowPopover(ctx) {
 }
 
 function closeWindowPopover({ notify = true } = {}) {
+  windowThumbGeneration++;
   clearTimeout(windowPopoverOpenTimer);
   clearTimeout(windowPopoverCloseTimer);
   windowPopoverOpenTimer = null;
@@ -3108,6 +3252,7 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
     if (key === 'systemInfo') {
       document.querySelector('.dock-shell').classList.toggle('system-info-disabled', !toggle.checked);
       syncSystemInfoTimers();
+      scheduleReportHitRects();
     }
   });
 });
@@ -3378,7 +3523,9 @@ window.dockAPI?.onPowerStateChanged?.(paused => {
 });
 document.addEventListener('visibilitychange', syncRunningTimer);
 new MutationObserver(syncRunningTimer).observe(document.querySelector('#launcherPanel'), {attributes: true, attributeFilter: ['hidden']});
-window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); });
+window.addEventListener('resize', () => scheduleReportHitRects());
+dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
+window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences(); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);

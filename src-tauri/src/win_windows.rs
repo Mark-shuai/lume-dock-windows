@@ -143,6 +143,54 @@ pub fn fallback_app_name(exe: &str, class_name: &str) -> String {
         .unwrap_or_else(|| file.to_string())
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn compute_thumbnail_size(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> Option<(u32, u32)> {
+    if src_w < 16 || src_h < 16 || max_w < 16 || max_h < 16 {
+        return None;
+    }
+    let sx = max_w as f64 / src_w as f64;
+    let sy = max_h as f64 / src_h as f64;
+    let scale = sx.min(sy).min(1.0);
+    let w = ((src_w as f64 * scale).round() as u32).clamp(16, max_w);
+    let h = ((src_h as f64 * scale).round() as u32).clamp(16, max_h);
+    Some((w, h))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn encode_bgra_thumbnail_jpeg(width: u32, height: u32, bgra: &[u8]) -> Option<String> {
+    use base64::Engine;
+    use image::codecs::jpeg::JpegEncoder;
+    use image::RgbImage;
+
+    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+    if bgra.len() < expected || width == 0 || height == 0 {
+        return None;
+    }
+
+    // Reject completely blank/black captures (e.g. DRM or suspended surfaces)
+    let mut non_zero_samples = 0usize;
+    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+    for (idx, px) in bgra[..expected].chunks_exact(4).enumerate() {
+        let (b, g, r) = (px[0], px[1], px[2]);
+        if (idx & 15) == 0 && (r > 6 || g > 6 || b > 6) {
+            non_zero_samples += 1;
+        }
+        rgb.push(r);
+        rgb.push(g);
+        rgb.push(b);
+    }
+    if non_zero_samples < 4 {
+        return None;
+    }
+
+    let img = RgbImage::from_raw(width, height, rgb)?;
+    let mut encoded = Vec::with_capacity(8192);
+    let mut encoder = JpegEncoder::new_with_quality(&mut encoded, 78);
+    encoder.encode_image(&img).ok()?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&encoded);
+    Some(format!("data:image/jpeg;base64,{b64}"))
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -150,7 +198,7 @@ mod platform {
     use std::os::windows::ffi::OsStrExt;
     use std::sync::Mutex;
     use windows::core::{Interface, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -561,6 +609,146 @@ mod platform {
         }
     }
 
+    pub fn capture_window_thumbnail(raw_hwnd: &str, max_w: u32, max_h: u32) -> Option<String> {
+        use std::ffi::c_void;
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+            GetDC, ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO,
+            BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, HGDIOBJ, SRCCOPY,
+        };
+        use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT};
+
+        static THUMB_CACHE: std::sync::OnceLock<
+            Mutex<HashMap<String, (std::time::Instant, String)>>,
+        > = std::sync::OnceLock::new();
+
+        let key = raw_hwnd.trim().to_string();
+        if !is_valid_hwnd(&key) {
+            return None;
+        }
+        let cache = THUMB_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some((at, data)) = guard.get(&key) {
+                if at.elapsed() < std::time::Duration::from_millis(1500) {
+                    return Some(data.clone());
+                }
+            }
+        }
+
+        let hwnd = parse_hwnd(&key)?;
+        let pixels_and_dims: Option<(u32, u32, Vec<u8>)> = unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return None;
+            }
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_err() {
+                return None;
+            }
+            let src_w = rect.right - rect.left;
+            let src_h = rect.bottom - rect.top;
+            if src_w < 16 || src_h < 16 || src_w > 16384 || src_h > 16384 {
+                return None;
+            }
+            let (dst_w, dst_h) = compute_thumbnail_size(
+                src_w as u32,
+                src_h as u32,
+                max_w.clamp(64, 360),
+                max_h.clamp(48, 240),
+            )?;
+
+            let screen_dc = GetDC(HWND::default());
+            if screen_dc.is_invalid() {
+                return None;
+            }
+            let src_dc = CreateCompatibleDC(screen_dc);
+            if src_dc.is_invalid() {
+                ReleaseDC(HWND::default(), screen_dc);
+                return None;
+            }
+            let src_bmp = CreateCompatibleBitmap(screen_dc, src_w, src_h);
+            if src_bmp.is_invalid() {
+                let _ = DeleteDC(src_dc);
+                ReleaseDC(HWND::default(), screen_dc);
+                return None;
+            }
+            let old_src = SelectObject(src_dc, HGDIOBJ(src_bmp.0));
+            let mut printed = PrintWindow(hwnd, src_dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
+            if !printed {
+                printed = PrintWindow(hwnd, src_dc, PRINT_WINDOW_FLAGS(0)).as_bool();
+            }
+
+            let mut captured = None;
+            if printed {
+                let dst_dc = CreateCompatibleDC(screen_dc);
+                if !dst_dc.is_invalid() {
+                    let bmi = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: dst_w as i32,
+                            biHeight: -(dst_h as i32), // top-down DIB
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB.0,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    let mut bits: *mut c_void = std::ptr::null_mut();
+                    if let Ok(dst_bmp) =
+                        CreateDIBSection(dst_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+                    {
+                        if !bits.is_null() {
+                            let old_dst = SelectObject(dst_dc, HGDIOBJ(dst_bmp.0));
+                            let _ = SetStretchBltMode(dst_dc, HALFTONE);
+                            let blt_ok = StretchBlt(
+                                dst_dc,
+                                0,
+                                0,
+                                dst_w as i32,
+                                dst_h as i32,
+                                src_dc,
+                                0,
+                                0,
+                                src_w,
+                                src_h,
+                                SRCCOPY,
+                            )
+                            .as_bool();
+                            if blt_ok {
+                                let len = (dst_w as usize) * (dst_h as usize) * 4;
+                                let slice = std::slice::from_raw_parts(bits as *const u8, len);
+                                captured = Some((dst_w, dst_h, slice.to_vec()));
+                            }
+                            SelectObject(dst_dc, old_dst);
+                        }
+                        let _ = DeleteObject(HGDIOBJ(dst_bmp.0));
+                    }
+                    let _ = DeleteDC(dst_dc);
+                }
+            }
+
+            SelectObject(src_dc, old_src);
+            let _ = DeleteObject(HGDIOBJ(src_bmp.0));
+            let _ = DeleteDC(src_dc);
+            ReleaseDC(HWND::default(), screen_dc);
+            captured
+        };
+
+        let (w, h, bgra) = pixels_and_dims?;
+        let data_url = encode_bgra_thumbnail_jpeg(w, h, &bgra)?;
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 24 {
+                guard.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_millis(1500));
+                if guard.len() >= 24 {
+                    guard.clear();
+                }
+            }
+            guard.insert(key, (std::time::Instant::now(), data_url.clone()));
+        }
+        Some(data_url)
+    }
+
     pub fn resolve_lnk_details(lnk_path: &str) -> Option<(String, String, String)> {
         let cache = LNK_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let key = lnk_path.trim().to_ascii_lowercase();
@@ -671,8 +859,8 @@ mod platform {
 
 #[cfg(windows)]
 pub use platform::{
-    activate_window, close_window, get_running_targets, list_windows, minimize_window,
-    resolve_lnk_details,
+    activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
+    minimize_window, resolve_lnk_details,
 };
 
 #[cfg(not(windows))]
@@ -732,6 +920,11 @@ pub fn resolve_lnk_details(_lnk_path: &str) -> Option<(String, String, String)> 
     None
 }
 
+#[cfg(not(windows))]
+pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -747,5 +940,26 @@ mod tests {
         assert!(!is_noise_executable("C:\\Apps\\Code.exe", "Chrome_WidgetWin_1", "C:\\Apps\\Lume Dock.exe"));
         assert_eq!(fallback_app_name("C:\\Windows\\explorer.exe", "CabinetWClass"), "文件资源管理器");
         assert_eq!(fallback_app_name("C:\\Apps\\Code.exe", "Chrome_WidgetWin_1"), "Code");
+    }
+
+    #[test]
+    fn thumbnail_scaling_and_jpeg_encoding_reject_blank_frames() {
+        assert_eq!(compute_thumbnail_size(1920, 1080, 240, 150), Some((240, 135)));
+        assert_eq!(compute_thumbnail_size(800, 1200, 240, 150), Some((100, 150)));
+        assert_eq!(compute_thumbnail_size(10, 10, 240, 150), None);
+
+        let blank = vec![0u8; 32 * 24 * 4];
+        assert!(encode_bgra_thumbnail_jpeg(32, 24, &blank).is_none());
+
+        let mut colorful = vec![0u8; 32 * 24 * 4];
+        for px in colorful.chunks_exact_mut(4) {
+            px[0] = 220; // B
+            px[1] = 140; // G
+            px[2] = 48;  // R
+            px[3] = 255; // A
+        }
+        let encoded = encode_bgra_thumbnail_jpeg(32, 24, &colorful).expect("valid jpeg");
+        assert!(encoded.starts_with("data:image/jpeg;base64,"));
+        assert!(encoded.len() > 100);
     }
 }

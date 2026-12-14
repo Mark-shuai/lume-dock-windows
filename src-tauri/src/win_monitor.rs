@@ -2,7 +2,8 @@ use crate::state::{
     compute_dock_bounds, select_display, DisplayInfo, DisplaySnapshot, Rect, RuntimeState,
 };
 #[cfg(windows)]
-use crate::state::{compute_dock_visual_rect, Point};
+use crate::state::{compute_dock_visual_rect, should_ignore_cursor_events, Point};
+use crate::win_events::WindowEventSignal;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
@@ -32,6 +33,7 @@ mod platform {
         GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         MDT_EFFECTIVE_DPI,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongW,
         GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
@@ -327,6 +329,21 @@ mod platform {
         }
     }
 
+    pub fn cursor_phys_point() -> Option<(i32, i32)> {
+        unsafe {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                Some((pt.x, pt.y))
+            } else {
+                None
+            }
+        }
+    }
+
+    pub fn is_left_mouse_down() -> bool {
+        unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
+    }
+
     pub fn show_window_no_activate(win: &WebviewWindow) -> bool {
         use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
         let Ok(raw_hwnd) = win.hwnd() else {
@@ -447,6 +464,8 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         guard.panel_height,
         guard.popover_open,
     );
+    guard.dock_bounds_dip = Some(bounds);
+    guard.hit_rects_version = guard.hit_rects_version.wrapping_add(1);
     let _display = display.clone();
     drop(guard);
     #[cfg(windows)]
@@ -485,19 +504,45 @@ pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
     let _ = win.emit("dock:visibility", visible);
 }
 
-pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>) {
+pub fn spawn_background_monitor(
+    app: AppHandle,
+    state: Arc<Mutex<RuntimeState>>,
+    events: Arc<WindowEventSignal>,
+) {
     std::thread::spawn(move || {
         let mut last_probe = Instant::now() - Duration::from_secs(10);
         let mut last_media = Instant::now() - Duration::from_secs(10);
+        let mut last_displays_at = Instant::now() - Duration::from_secs(10);
+        let mut last_dirty_emit = Instant::now() - Duration::from_secs(10);
+        let mut cached_displays: Vec<DisplayInfo> = Vec::new();
+        let mut last_fg_seq: u64 = 0;
+        let mut last_list_seq: u64 = 0;
+        let mut last_cursor_phys: Option<(i32, i32)> = None;
+        let mut last_lbutton: bool = false;
+        let mut last_hit_version: u64 = u64::MAX;
+        let mut last_modal_open: bool = false;
+        let mut last_ignore_cursor: Option<bool> = None;
         let mut last_media_state = crate::win_shell::MediaState::default();
         loop {
-            std::thread::sleep(Duration::from_millis(150));
+            std::thread::sleep(Duration::from_millis(45));
             let Some(_win) = app.get_webview_window("main") else {
                 break;
             };
             #[cfg(windows)]
             let win = _win;
-            let (paused, expanded, ctx_open, pop_open, settings_open, _auto_hide, dodge, fs_hide, display_mode, media_enabled) = {
+            let (
+                paused,
+                expanded,
+                ctx_open,
+                pop_open,
+                settings_open,
+                _auto_hide,
+                dodge,
+                fs_hide,
+                display_mode,
+                media_enabled,
+                hit_version,
+            ) = {
                 let g = state.lock().unwrap();
                 (
                     g.power_paused,
@@ -510,6 +555,7 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
                     g.fullscreen_hide,
                     g.display_mode.clone(),
                     g.media_enabled,
+                    g.hit_rects_version,
                 )
             };
             if paused {
@@ -518,22 +564,51 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
 
             #[cfg(windows)]
             {
-                let displays = platform::enumerate_displays();
-                if displays.is_empty() {
+                let fg_seq = events.fg_seq();
+                let list_seq = events.list_seq();
+                let fg_changed = fg_seq != last_fg_seq;
+                let list_changed = list_seq != last_list_seq;
+
+                // Push OS-driven window list invalidations to renderer (<80ms latency, replaces fast polling)
+                if list_changed && last_dirty_emit.elapsed() >= Duration::from_millis(80) {
+                    last_list_seq = list_seq;
+                    last_dirty_emit = Instant::now();
+                    let _ = win.emit("dock:windows-dirty", list_seq);
+                }
+
+                // Refresh display geometry only every 2s or when foreground changes (avoids 20Hz EnumDisplayMonitors)
+                if cached_displays.is_empty()
+                    || last_displays_at.elapsed() >= Duration::from_secs(2)
+                    || fg_changed
+                {
+                    let fresh = platform::enumerate_displays();
+                    if !fresh.is_empty() {
+                        cached_displays = fresh;
+                        last_displays_at = Instant::now();
+                    }
+                }
+                if cached_displays.is_empty() {
                     continue;
                 }
-                let probe_interval = if dodge {
+                let displays = &cached_displays;
+
+                // Event-driven foreground & Smart Dodge probe (with slow safety heartbeat)
+                let fallback_interval = if events.is_hook_active() {
+                    Duration::from_millis(4000)
+                } else if dodge {
                     Duration::from_millis(750)
                 } else {
                     Duration::from_millis(2000)
                 };
-                if (fs_hide || dodge) && last_probe.elapsed() >= probe_interval {
+                let event_triggered = fg_changed && last_probe.elapsed() >= Duration::from_millis(45);
+                if (fs_hide || dodge) && (event_triggered || last_probe.elapsed() >= fallback_interval) {
+                    last_fg_seq = fg_seq;
                     last_probe = Instant::now();
                     let (layout, current_id) = {
                         let g = state.lock().unwrap();
                         (g.layout.clone(), g.current_display_id.clone())
                     };
-                    if let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref()) {
+                    if let Some(disp) = select_display(&display_mode, displays, None, current_id.as_deref()) {
                         let sf = disp.scale_factor.max(0.5);
                         let target_pt = if let Some(bp) = disp.bounds_phys {
                             Point {
@@ -607,96 +682,152 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
                         }
                         if need_hide {
                             set_dock_visible(&win, false);
+                            last_ignore_cursor = None;
                         } else if need_show {
                             set_dock_visible(&win, true);
                         }
                     }
                 }
 
-                // Cursor-follow display switching + auto-hide / smart dodge pointer loop
-                if !expanded && !ctx_open && !pop_open && !settings_open {
-                    let effective_auto = {
-                        let g = state.lock().unwrap();
-                        if g.fullscreen_policy.should_hide() {
-                            if win.is_visible().unwrap_or(false) {
-                                set_dock_visible(&win, false);
-                            }
-                            continue;
+                // Cursor check: pixel-accurate transparent click-through + cursor display switch + auto-hide
+                let modal_open = expanded || ctx_open || pop_open || settings_open;
+                let cursor_phys = platform::cursor_phys_point();
+                let lbutton = platform::is_left_mouse_down();
+                let cursor_moved = cursor_phys != last_cursor_phys;
+                let inputs_changed = cursor_moved
+                    || lbutton != last_lbutton
+                    || hit_version != last_hit_version
+                    || modal_open != last_modal_open;
+                last_cursor_phys = cursor_phys;
+                last_lbutton = lbutton;
+                last_hit_version = hit_version;
+                last_modal_open = modal_open;
+
+                let visible = win.is_visible().unwrap_or(true);
+                let effective_auto = {
+                    let g = state.lock().unwrap();
+                    if !modal_open && g.fullscreen_policy.should_hide() {
+                        if visible {
+                            set_dock_visible(&win, false);
+                            last_ignore_cursor = None;
                         }
-                        g.is_effective_auto_hide()
-                    };
-                    if effective_auto || display_mode == "cursor" {
-                        if let Some(cursor) = platform::cursor_dip_point(&displays) {
-                            let mut switched_display = None;
+                        continue;
+                    }
+                    g.is_effective_auto_hide()
+                };
+
+                let need_cursor_dip = (!modal_open && (effective_auto || display_mode == "cursor"))
+                    || (visible && (inputs_changed || last_ignore_cursor.is_none()));
+                let cursor_dip = if need_cursor_dip {
+                    platform::cursor_dip_point(displays)
+                } else {
+                    None
+                };
+
+                if !modal_open && (effective_auto || display_mode == "cursor") {
+                    if let Some(cursor) = cursor_dip {
+                        let mut switched_display = None;
+                        {
+                            let mut g = state.lock().unwrap();
+                            if g.display_mode == "cursor" {
+                                if let Some(chosen) = select_display(
+                                    "cursor",
+                                    displays,
+                                    Some(cursor),
+                                    g.current_display_id.as_deref(),
+                                ) {
+                                    if g.current_display_id.as_deref() != Some(chosen.id.as_str()) {
+                                        g.current_display_id = Some(chosen.id.clone());
+                                        g.auto_hide_policy.reset();
+                                        switched_display = Some(chosen.clone());
+                                    }
+                                }
+                            }
+                        }
+                        if switched_display.is_some() {
                             {
                                 let mut g = state.lock().unwrap();
-                                if g.display_mode == "cursor" {
-                                    if let Some(chosen) = select_display(
-                                        "cursor",
-                                        &displays,
-                                        Some(cursor),
-                                        g.current_display_id.as_deref(),
-                                    ) {
-                                        if g.current_display_id.as_deref() != Some(chosen.id.as_str()) {
-                                            g.current_display_id = Some(chosen.id.clone());
-                                            g.auto_hide_policy.reset();
-                                            switched_display = Some(chosen.clone());
-                                        }
-                                    }
-                                }
+                                g.dodge_occluded = false;
                             }
-                            if switched_display.is_some() {
-                                {
-                                    let mut g = state.lock().unwrap();
-                                    g.dodge_occluded = false;
-                                }
-                                last_probe = Instant::now() - Duration::from_secs(10);
-                                apply_dock_bounds(&win, &state, &app);
-                                let should_show_now = {
-                                    let g = state.lock().unwrap();
-                                    !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
-                                };
-                                if should_show_now && !win.is_visible().unwrap_or(true) {
-                                    set_dock_visible(&win, true);
-                                }
+                            last_probe = Instant::now() - Duration::from_secs(10);
+                            apply_dock_bounds(&win, &state, &app);
+                            let should_show_now = {
+                                let g = state.lock().unwrap();
+                                !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
+                            };
+                            if should_show_now && !win.is_visible().unwrap_or(true) {
+                                set_dock_visible(&win, true);
                             }
-                            if effective_auto {
-                                let visible = win.is_visible().unwrap_or(true);
-                                let desired = {
-                                    let mut g = state.lock().unwrap();
-                                    let disp = select_display(
-                                        &g.display_mode,
-                                        &displays,
-                                        Some(cursor),
-                                        g.current_display_id.as_deref(),
+                        }
+                        if effective_auto {
+                            let cur_vis = win.is_visible().unwrap_or(true);
+                            let desired = {
+                                let mut g = state.lock().unwrap();
+                                let disp = select_display(
+                                    &g.display_mode,
+                                    displays,
+                                    Some(cursor),
+                                    g.current_display_id.as_deref(),
+                                )
+                                .cloned();
+                                if let Some(d) = disp {
+                                    let bounds = compute_dock_bounds(
+                                        d.work_area,
+                                        &g.layout,
+                                        false,
+                                        g.panel_height,
+                                        false,
+                                    );
+                                    let pos = g.layout.position;
+                                    g.auto_hide_policy.update(
+                                        cursor,
+                                        bounds,
+                                        d.bounds,
+                                        d.work_area,
+                                        cur_vis,
+                                        now_ms(),
+                                        pos,
                                     )
-                                    .cloned();
-                                    if let Some(d) = disp {
-                                        let bounds = compute_dock_bounds(
-                                            d.work_area,
-                                            &g.layout,
-                                            false,
-                                            g.panel_height,
-                                            false,
-                                        );
-                                        let pos = g.layout.position;
-                                        g.auto_hide_policy.update(
-                                            cursor,
-                                            bounds,
-                                            d.bounds,
-                                            d.work_area,
-                                            visible,
-                                            now_ms(),
-                                            pos,
-                                        )
-                                    } else {
-                                        visible
-                                    }
-                                };
-                                if desired != visible {
-                                    set_dock_visible(&win, desired);
+                                } else {
+                                    cur_vis
+                                }
+                            };
+                            if desired != cur_vis {
+                                set_dock_visible(&win, desired);
+                                if !desired {
+                                    last_ignore_cursor = None;
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Pixel-accurate click-through for transparent Dock magnification headroom & margins
+                if win.is_visible().unwrap_or(false) && (inputs_changed || last_ignore_cursor.is_none()) {
+                    let desired_ignore = if modal_open {
+                        false
+                    } else if let Some(cursor) = cursor_dip {
+                        let currently_interactive = last_ignore_cursor == Some(false);
+                        let g = state.lock().unwrap();
+                        if let Some(dock_bounds) = g.dock_bounds_dip {
+                            should_ignore_cursor_events(
+                                cursor,
+                                dock_bounds,
+                                &g.hit_rects_dip,
+                                &g.layout,
+                                currently_interactive,
+                                lbutton,
+                                false,
+                            )
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if last_ignore_cursor != Some(desired_ignore) {
+                        if win.set_ignore_cursor_events(desired_ignore).is_ok() {
+                            last_ignore_cursor = Some(desired_ignore);
                         }
                     }
                 }
@@ -718,8 +849,19 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
             #[cfg(not(windows))]
             {
                 let _ = (
+                    &events,
                     &mut last_probe,
                     &mut last_media,
+                    &mut last_displays_at,
+                    &mut last_dirty_emit,
+                    &mut cached_displays,
+                    &mut last_fg_seq,
+                    &mut last_list_seq,
+                    &mut last_cursor_phys,
+                    &mut last_lbutton,
+                    &mut last_hit_version,
+                    &mut last_modal_open,
+                    &mut last_ignore_cursor,
                     &mut last_media_state,
                     _auto_hide,
                     dodge,
@@ -730,6 +872,7 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
                     ctx_open,
                     pop_open,
                     settings_open,
+                    hit_version,
                 );
             }
         }

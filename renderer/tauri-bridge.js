@@ -57,11 +57,16 @@
     getBattery: () => invoke('cmd_get_battery'),
     setHeight: (height) => invoke('cmd_set_height', { height: Number(height) || 188 }),
     setPopoverOpen: (open) => invoke('cmd_set_popover_open', { open: open === true }),
+    setHitRects: (rects) => {
+      void invoke('cmd_set_hit_rects', { rects: Array.isArray(rects) ? rects : [] }).catch(() => {});
+    },
     setLayout: (layout) => invoke('cmd_set_layout', { layout }),
     setFullscreenHide: (enabled) => invoke('cmd_set_fullscreen_hide', { enabled: enabled === true }),
     setDodgeWindow: (enabled) => invoke('cmd_set_dodge_window', { enabled: enabled === true }),
     getRunningTargets: (targets) => invoke('cmd_get_running_targets', { targets: Array.isArray(targets) ? targets : [] }),
     listWindows: () => invoke('cmd_list_windows'),
+    captureWindowThumbnail: (hwnd) => invoke('cmd_capture_window_thumbnail', { hwnd: String(hwnd || '') }),
+    onWindowsDirty: (cb) => subscribe('dock:windows-dirty', (seq) => cb(seq)),
     windowAction: (payload) => invoke('cmd_window_action', { payload }),
     onVisibilityChanged: (cb) => subscribe('dock:visibility', (v) => cb(v === true)),
     onPowerStateChanged: (cb) => subscribe('dock:power-state', (v) => cb(v === true)),

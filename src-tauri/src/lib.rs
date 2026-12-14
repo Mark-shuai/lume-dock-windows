@@ -3,6 +3,7 @@ mod folder_stack;
 mod state;
 mod win_apps;
 mod win_backdrop;
+mod win_events;
 mod win_icons;
 mod win_migration;
 mod win_monitor;
@@ -16,7 +17,7 @@ use folder_stack::{list_folder_stack, FolderStackOptions, FolderStackResult};
 use serde::{Deserialize, Serialize};
 use state::{
     normalize_accelerator, normalize_display_mode, redact_text, DisplaySnapshot, DockLayout,
-    DockPosition, RuntimeState,
+    DockPosition, Rect, RuntimeState,
 };
 use std::collections::VecDeque;
 use std::fs;
@@ -40,8 +41,9 @@ use win_shell::{
     TrashResult, UpdateCheckResult,
 };
 use win_windows::{
-    activate_window, close_window, get_running_targets, list_windows, minimize_window,
-    RunningTargetsResult, WindowActionPayload, WindowActionResult, WindowListResult,
+    activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
+    minimize_window, RunningTargetsResult, WindowActionPayload, WindowActionResult,
+    WindowListResult,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -162,6 +164,7 @@ fn show_dock_window(app: &AppHandle, shared: &SharedApp, focus: bool) {
         g.auto_hide_policy.reset();
     }
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_ignore_cursor_events(false);
         set_dock_visible(&win, true);
         if focus {
             let _ = win.set_focus();
@@ -303,6 +306,7 @@ async fn cmd_show_dock_context_menu(
         }
         g.context_menu_open = true;
     }
+    let _ = win.set_ignore_cursor_events(false);
     let (action_tx, action_rx) = std::sync::mpsc::channel::<String>();
     if let Ok(mut slot) = shared_arc.pending_ctx_tx.lock() {
         *slot = Some(action_tx);
@@ -724,6 +728,7 @@ fn cmd_set_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: f64
         g.auto_hide_policy.reset();
     }
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_ignore_cursor_events(false);
         apply_dock_bounds(&win, &shared.state, &app);
         let should_focus = {
             let g = shared.state.lock().unwrap();
@@ -756,7 +761,25 @@ fn cmd_set_popover_open(app: AppHandle, shared: State<'_, Arc<SharedApp>>, open:
     };
     if changed {
         if let Some(win) = app.get_webview_window("main") {
+            if open {
+                let _ = win.set_ignore_cursor_events(false);
+            }
             apply_dock_bounds(&win, &shared.state, &app);
+        }
+    }
+}
+
+#[tauri::command]
+fn cmd_set_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) {
+    let clean: Vec<Rect> = rects
+        .into_iter()
+        .filter(|r| r.width > 0 && r.height > 0 && r.width <= 4096 && r.height <= 4096)
+        .take(8)
+        .collect();
+    if let Ok(mut g) = shared.state.lock() {
+        if g.hit_rects_dip != clean {
+            g.hit_rects_dip = clean;
+            g.hit_rects_version = g.hit_rects_version.wrapping_add(1);
         }
     }
 }
@@ -867,6 +890,14 @@ fn cmd_list_windows() -> WindowListResult {
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
     list_windows(std::process::id(), &own_exe)
+}
+
+#[tauri::command]
+async fn cmd_capture_window_thumbnail(hwnd: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || capture_window_thumbnail(&hwnd, 240, 150))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
@@ -1331,8 +1362,10 @@ pub fn run() {
                 }
             }
 
+            let win_events_signal = Arc::new(win_events::WindowEventSignal::new());
+            win_events::spawn_win_event_hook(win_events_signal.clone());
             win_power::spawn_power_monitor(handle.clone(), shared_setup.state.clone());
-            spawn_background_monitor(handle, shared_setup.state.clone());
+            spawn_background_monitor(handle, shared_setup.state.clone(), win_events_signal);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1360,6 +1393,7 @@ pub fn run() {
             cmd_get_battery,
             cmd_set_height,
             cmd_set_popover_open,
+            cmd_set_hit_rects,
             cmd_set_layout,
             cmd_set_fullscreen_hide,
             cmd_set_dodge_window,
@@ -1368,6 +1402,7 @@ pub fn run() {
             cmd_set_display_mode,
             cmd_get_running_targets,
             cmd_list_windows,
+            cmd_capture_window_thumbnail,
             cmd_window_action,
             cmd_set_login_item,
             cmd_set_launcher_shortcut,
