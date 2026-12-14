@@ -13,6 +13,15 @@ function Write-UpgradeLog([string]$Message) {
   }
 }
 
+function Get-LumeFileSha256([string]$Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose() }
+  } finally { $sha.Dispose() }
+}
+
 function New-LegacyProcessInfo([string]$Executable, [string]$Arguments, [string]$Stage) {
   $info = New-Object System.Diagnostics.ProcessStartInfo
   $info.FileName = $Executable
@@ -114,8 +123,8 @@ public static class LumeUpgradeVolume {
     }
     $copy = Join-Path $stage 'old-uninstaller.exe'
     [IO.File]::Copy($sourcePath, $copy, $false)
-    $before = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
-    if ($before -ne (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash) { throw 'Uninstaller copy verification failed' }
+    $before = Get-LumeFileSha256 $sourcePath
+    if ($before -ne (Get-LumeFileSha256 $copy)) { throw 'Uninstaller copy verification failed' }
     $arguments = '/S /KEEP_APP_DATA ' + $mode + ' --updated'
     if ($tokens -contains '--keep-shortcuts') { $arguments += ' --keep-shortcuts' }
     # NSIS _?= must be last and intentionally consumes the remaining path including spaces.
