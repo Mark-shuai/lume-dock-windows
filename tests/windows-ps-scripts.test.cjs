@@ -40,6 +40,9 @@ test('batch PowerShell scripts never use PS 5.1 nested @(ConvertFrom-Json) array
   assert.match(listApps, /\$ProgressPreference\s*=\s*'SilentlyContinue'/);
   assert.match(listApps, /Shell\.Application/);
   assert.match(listApps, /shell:AppsFolder/);
+  const runningProcs = fs.readFileSync(path.join(root, 'scripts/running-processes.ps1'), 'utf8');
+  assert.match(runningProcs, /\[System\.Diagnostics\.Process\]::GetProcesses\(\)/);
+  assert.match(runningProcs, /Get-CimInstance Win32_Process/);
 });
 
 test('Windows PowerShell 5.1 batch scripts unpack 0, 1, and multi-element JSON arrays accurately', { skip: process.platform !== 'win32' }, () => {
@@ -105,6 +108,12 @@ $b = $s.CreateShortcut(${JSON.stringify(lnkB)}); $b.TargetPath = ${JSON.stringif
     const listSrc = fs.readFileSync(path.join(root, 'scripts/list-apps.ps1'), 'utf8');
     const catalog = JSON.parse(runPs51(listSrc, '', ['-InputFormat', 'None']));
     assert.equal(Array.isArray(catalog), true);
+
+    // 6. running-processes.ps1 returns non-empty array of absolute exe paths without WMI failure
+    const runProcSrc = fs.readFileSync(path.join(root, 'scripts/running-processes.ps1'), 'utf8');
+    const running = JSON.parse(runPs51(runProcSrc, '', ['-InputFormat', 'None']));
+    assert.equal(Array.isArray(running), true);
+    assert.ok(running.length > 0 && running.some(p => /powershell\.exe$/i.test(p)), JSON.stringify(running.slice(0, 10)));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

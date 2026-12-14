@@ -6,15 +6,27 @@ async function runScript(name, input, execute = execFile) {
   if (!scripts.has(name)) scripts.set(name, fs.readFile(path.join(__dirname, 'scripts', name), 'utf8'));
   const command = Buffer.from(await scripts.get(name), 'utf16le').toString('base64');
   const executable = path.win32.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const hasInput = input !== undefined;
+  const args = hasInput
+    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', command]
+    : ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-EncodedCommand', command];
   return new Promise((resolve, reject) => {
-    const child = execute(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
+    const child = execute(executable, args, {
       windowsHide: true, timeout: 8000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8',
-    }, (error, stdout) => {
-      if (error) return reject(error);
-      try { resolve(JSON.parse(stdout.replace(/^\uFEFF/, '').trim())); } catch (error) { reject(error); }
+    }, (error, stdout, stderr) => {
+      if (error) {
+        error.script = name;
+        if (typeof stderr === 'string' && stderr && !error.stderr) error.stderr = stderr;
+        return reject(error);
+      }
+      try { resolve(JSON.parse(stdout.replace(/^\uFEFF/, '').trim())); } catch (parseError) {
+        parseError.script = name;
+        reject(parseError);
+      }
     });
     child.stdin?.on('error', () => {});
-    child.stdin?.end(JSON.stringify(input ?? []));
+    if (hasInput) child.stdin?.end(JSON.stringify(input ?? []));
+    else child.stdin?.end?.();
   });
 }
 function executableKey(value) {
@@ -62,7 +74,15 @@ function createProcessService({ supported = process.platform === 'win32', query 
       }
       return { targets: requested.filter(target => processPaths.has(cache.get(target)?.value)), supported: true };
     } catch (error) {
-      try { onError?.('running-processes', { code: error?.code ?? null, message: String(error?.message || error || '').slice(0, 300) }); } catch {}
+      try {
+        onError?.(error?.script || 'running-processes', {
+          code: error?.code ?? null,
+          signal: error?.signal ?? null,
+          killed: Boolean(error?.killed),
+          message: String(error?.message || error || ''),
+          stderr: typeof error?.stderr === 'string' ? error.stderr : '',
+        });
+      } catch {}
       return { targets: [], supported: true, error: '运行状态暂不可用' };
     }
   }

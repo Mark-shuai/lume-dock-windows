@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { safeCaptureToFile } = require('./safe-capture.cjs');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-appearance-')));
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1100, height: 760, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
@@ -18,7 +19,7 @@ app.whenReady().then(async () => {
     assert.fail('Timed out: ' + label);
   }
   const imagesLoaded = () => js(`Promise.all([...document.images].map(image => image.decode().catch(() => {}))).then(() => [...document.images].every(image => image.naturalWidth > 0))`);
-  async function screenshot(name) { await pause(); fs.writeFileSync(path.join(__dirname, '../docs/', name), (await win.capturePage()).toPNG()); }
+  async function screenshot(name) { await pause(); await safeCaptureToFile(win, path.join(__dirname, '../docs/', name), name); }
   try {
     await win.loadFile(path.join(__dirname, '../renderer/index.html'));
     win.showInactive();

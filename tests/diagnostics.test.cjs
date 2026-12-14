@@ -33,6 +33,10 @@ test('redactText masks home, userData, app directory and OS usernames while keep
     'POSIX /Users/<USER>/docs and /home/<USER>/app'
   );
   assert.equal(redactText('Error in D:\\Apps\\Lume Dock\\resources\\app.asar\\main.js', opts), 'Error in <APP_DIR>\\main.js');
+  const longCmd = `Command failed: C:\\Windows\\powershell.exe -EncodedCommand ${'A'.repeat(1004)}\nAccess denied in C:\\Users\\Alice\\file`;
+  const redactedCmd = redactText(longCmd, opts);
+  assert.match(redactedCmd, /-EncodedCommand <base64>/);
+  assert.match(redactedCmd, /Access denied in <HOME>\\file/);
 });
 
 test('buildDiagnosticReport reuses reports fields and excludes all private user content', () => {

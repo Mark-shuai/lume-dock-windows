@@ -36,7 +36,15 @@ function createIdentityResolver({ supported = process.platform === 'win32', reso
         try { records = await resolve(missing); if (!Array.isArray(records)) failed = true; }
         catch (error) {
           failed = true;
-          try { onError?.('app-identities', { code: error?.code ?? null, message: String(error?.message || error || '').slice(0, 300) }); } catch {}
+          try {
+            onError?.('app-identities', {
+              code: error?.code ?? null,
+              signal: error?.signal ?? null,
+              killed: Boolean(error?.killed),
+              message: String(error?.message || error || ''),
+              stderr: typeof error?.stderr === 'string' ? error.stderr : '',
+            });
+          } catch {}
           /* Unresolved entries stay visible separately. */
         }
         const mapped = new Map((Array.isArray(records) ? records : []).filter(record => typeof record?.source === 'string').map(record => [targetKey(record.source), identityKeysForRecord(record)]));

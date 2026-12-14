@@ -54,8 +54,10 @@ function recordRuntimeError(source, detail) {
       at: raw.at || new Date().toISOString(),
       source: String(source || 'unknown').slice(0, 64),
       ...(raw.code !== undefined && raw.code !== null && raw.code !== '' ? { code: String(raw.code).slice(0, 40) } : {}),
+      ...(raw.signal ? { signal: String(raw.signal).slice(0, 32) } : {}),
+      ...(raw.killed === true ? { killed: true } : {}),
       message: redactText(raw.message || '', ctx).slice(0, 320),
-      ...(raw.stderr ? { stderr: redactText(raw.stderr, ctx).slice(0, 320) } : {}),
+      stderr: raw.stderr ? redactText(raw.stderr, ctx).slice(0, 400) : '',
     };
     recentRuntimeErrors.push(entry);
     while (recentRuntimeErrors.length > 20) recentRuntimeErrors.shift();

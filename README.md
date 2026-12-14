@@ -2,7 +2,9 @@
 
 Lume Dock 是一个面向 **Windows 11 x64** 的 Electron 桌面程序坞。启动时扫描桌面快捷方式并收录到“全部应用”，由用户点星号选择固定；也支持手动添加程序、文件夹和网址。
 
-当前版本：**0.12.18**
+当前版本：**0.12.19**
+
+0.12.19 收口第二轮 Windows 11 实机复检暴露的全部剩余瑕疵：将 `scripts/running-processes.ps1` 切换为优先使用零 WMI / 零 `Add-Type` 的 `.NET` `[System.Diagnostics.Process]::GetProcesses()` 枚举（约 15ms，彻底规避部分 Windows 11 环境下 `Get-CimInstance` 退出码 5 `ERROR_ACCESS_DENIED` 问题，同时保留 `Get-CimInstance` 兜底与 `-InputFormat None`）；在 `diagnostics.js` 与 `main.js` 中对 `-EncodedCommand <base64>` 自动折叠后再截断，并完整透传 `stderr` / `signal` / `killed` 字段，避免 `runtime-errors.log` 截断丢失真实报错；将 `safeCaptureToFile` 抽取为公共测试辅助模块覆盖 `launcher-ui` / `settings-ui` / `appearance-ui` / `features-ui` / `ui-smoke`；补齐 `folder-stack-ui.cjs` 的 ±2px DPI 容差与 `settings-ui.cjs` 非整数缩放（如 142.5%）下的动态无边框窗口容差；将 `windows-soak.cjs` 的空闲进程退出检查改为最长 6 秒轮询等待。另提示：图形安装向导正常支持含空格的安装路径；若使用 NSIS 静默命令行 `/S /D=...`，需按 NSIS 规则在末尾使用不含空格的路径。详见 [0.12.19 验证说明](docs/verification-0.12.19.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.19.md)。
 
 0.12.18 基于 Windows 11 实机验收反馈集中修复 3 项关键生产缺陷与 4 项验证/体验问题：根治 Windows PowerShell 5.1 下 `@(ConvertFrom-Json ...)` 将批量数组嵌套为单元素对象的缺陷（覆盖 `resolve-icons.ps1`、`resolve-targets.ps1`、`app-identities.ps1`、`resolve-app-icons.ps1`，彻底恢复 `.lnk` 身份解析、应用/快捷方式分类与运行状态标记，并新增真 Windows PS 5.1 批量回归测试）；为 `list-apps.ps1` 补齐 `$ProgressPreference = 'SilentlyContinue'` 与 `Shell.Application` (`shell:AppsFolder`) COM 兜底，并在 `windows-apps.js` 加入 `-InputFormat None` 与结构化错误记录（不再裸 `catch {}` 吞异常）；加固独立设置窗口在 Windows 11 下的首帧渲染路径（CSS 首帧即显、安全 `nativeImage` 图标、`show` 后置顶、450ms `ready-to-show` 兜底显示、`webContents.invalidate()` 强制重绘、`backgroundThrottling: false` 及脱敏 `runtime-errors.log` + 诊断导出运行期错误）；优化升级脚本自动清理未写入恢复文件的空 `.lume-upgrade-*` 暂存目录；修复非整数 DPI 像素容差、非提权单测跳过 symlink 阻塞、`dock-motion` 精确收敛与 `verify-windows.cjs` 全套汇总，并在 `.github/workflows/ci.yml` 增加 `windows-latest` 真实 Electron GUI 回归套件。详见 [0.12.18 验证说明](docs/verification-0.12.18.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.18.md)。
 

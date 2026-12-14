@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const assert = require('node:assert/strict');
+const { safeCaptureToFile } = require('./safe-capture.cjs');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-features-')));
 require('../main');
 const requests = [], icons = [], launches = [], fullscreen = [], acknowledgements = [];
@@ -49,7 +50,7 @@ app.whenReady().then(async () => {
     await reload();
     assert.deepEqual(await js('[settings.iconSize,settings.dockWidth,settings.accentColor,settings.runningIndicators,settings.hideOnFullscreen,items[0].type]'),[72,80,'#AABBCC',false,false,'separator']);
     await js('openSettings()'); await pause(350);
-    fs.writeFileSync(path.join(__dirname,'../docs/features-settings.png'),(await BrowserWindow.getAllWindows().find(panel=>panel!==win).capturePage()).toPNG());
+    await safeCaptureToFile(BrowserWindow.getAllWindows().find(panel=>panel!==win), path.join(__dirname,'../docs/features-settings.png'), 'features-settings');
     await js('document.querySelector("#resetDockSize").click()'); assert.deepEqual(await js('[settings.iconSize,settings.dockWidth]'),[64,56]);
     config={settings:{iconSize:40,dockWidth:100,accentColor:'#30D158',hideOnFullscreen:true,runningIndicators:true},items:[{type:'separator',id:'imported-group'}]};
     await js('importConfig()');
@@ -103,7 +104,7 @@ app.whenReady().then(async () => {
         }
       }
       await js('document.activeElement.blur();dockMotion.reset()'); await pause(300);
-      fs.writeFileSync(path.join(__dirname,'../docs/dock-size-'+size+'.png'),(await win.capturePage()).toPNG());
+      await safeCaptureToFile(win, path.join(__dirname,'../docs/dock-size-'+size+'.png'), 'dock-size-'+size);
     }
     await js('openSettings();renderManageList();document.querySelector("#manageList .manage-item .remove-item").click()');
     assert.equal(await js('items[0].id'),'alpha'); await reload(); assert.equal(await js('items[0].id'),'alpha');

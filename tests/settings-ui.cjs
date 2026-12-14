@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const assert = require('node:assert/strict');
+const { safeCaptureToFile } = require('./safe-capture.cjs');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-settings-')));
 require('../main');
 let stage = 'startup';
@@ -177,15 +178,17 @@ app.whenReady().then(async () => {
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
     panel.setBounds(moved); await pause(250);
     const docs = path.join(__dirname, '../docs');
-    fs.writeFileSync(path.join(docs, 'floating-settings.png'), (await panel.capturePage()).toPNG());
-    fs.writeFileSync(path.join(docs, 'floating-settings-dock.png'), (await dock.capturePage()).toPNG());
+    await safeCaptureToFile(panel, path.join(docs, 'floating-settings.png'), 'floating-settings');
+    await safeCaptureToFile(dock, path.join(docs, 'floating-settings-dock.png'), 'floating-settings-dock');
     const panelContents = panel.webContents;
     stage = 'close'; await prefs('setTimeout(()=>document.getElementById("closeSettings").click(),0)'); await until(() => panel.isDestroyed(), 'close destroys renderer');
     assert.equal(panelContents.isDestroyed(), true);
     assert.equal(BrowserWindow.getAllWindows().length, 1); assert.equal(dock.isDestroyed(), false);
     stage = 'reopen'; await js('openSettings()'); panel = BrowserWindow.getAllWindows().find(win => win !== dock); await ready(panel);
     assert.equal(await run(panel, 'settings.iconSize'), 48);
-    boundsNear(panel.getBounds(), moved, 2, 'position and size remembered in this session');
+    const sf = screen.getPrimaryDisplay().scaleFactor || 1;
+    const reopenTol = Number.isInteger(sf) ? 2 : Math.max(2, Math.ceil(sf * 8));
+    boundsNear(panel.getBounds(), moved, reopenTol, 'position and size remembered in this session');
     panel.close(); await until(() => panel.isDestroyed(), 'close again');
     // Reload the Dock from persistent storage without an open settings renderer.
     stage = 'reload';

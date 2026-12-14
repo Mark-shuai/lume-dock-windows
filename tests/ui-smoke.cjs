@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { safeCaptureToFile } = require('./safe-capture.cjs');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lume-smoke-'));
 app.setPath('userData', temp);
 require('../main');
@@ -26,26 +27,7 @@ app.whenReady().then(async () => {
   win.webContents.on('console-message', (details) => {
     if (details.level === 'error') errors.push(details.message);
   });
-  async function safeCapture(targetWin, outFile, label) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        targetWin.webContents.invalidate?.();
-        await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 120 : 300));
-        const img = await targetWin.capturePage();
-        fs.mkdirSync(path.dirname(outFile), { recursive: true });
-        fs.writeFileSync(outFile, img.toPNG());
-        return;
-      } catch (err) {
-        if (attempt === 2) {
-          if (/UnknownVizError/i.test(String(err?.message || err))) {
-            console.warn(`Skipped screenshot (${label}) due to transient Viz capture error: ${err.message}`);
-            return;
-          }
-          throw err;
-        }
-      }
-    }
-  }
+  const safeCapture = (targetWin, outFile, label) => safeCaptureToFile(targetWin, outFile, label);
   try {
     await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
     await win.webContents.executeJavaScript('window.dockReady');

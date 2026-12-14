@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { safeCaptureToFile } = require('./safe-capture.cjs');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-launcher-')));
 require('../main');
 let fail = false;
@@ -38,8 +39,7 @@ app.whenReady().then(async () => {
   }
   async function screenshot(name) {
     await pause();
-    fs.mkdirSync(path.join(__dirname, '../docs'), { recursive: true });
-    fs.writeFileSync(path.join(__dirname, '../docs', name), (await win.capturePage()).toPNG());
+    await safeCaptureToFile(win, path.join(__dirname, '../docs', name), name);
   }
   try {
     await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));

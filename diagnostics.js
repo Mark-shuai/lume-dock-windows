@@ -28,7 +28,10 @@ function boundedNumber(value, decimals = 2) {
 
 // Sanitize paths and usernames so exported diagnostics never leak personal account names or folders.
 function redactText(input, { homeDir = '', userDataDir = '', appPath = '', username = '' } = {}) {
-  let text = String(input ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 500);
+  let text = String(input ?? '')
+    .replace(/(-EncodedCommand\s+)[A-Za-z0-9+/=]{24,}/gi, (_m, prefix) => `${prefix}<base64>`)
+    .replace(/[\x00-\x1f\x7f]/g, ' ')
+    .slice(0, 500);
   const replacements = [
     [userDataDir, '<USER_DATA>'],
     [homeDir, '<HOME>'],
@@ -118,8 +121,10 @@ function sanitizeRecentErrors(raw, redaction) {
     at: typeof entry.at === 'string' ? entry.at.slice(0, 64) : '',
     source: typeof entry.source === 'string' ? entry.source.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 64) : 'unknown',
     ...(entry.code !== undefined && entry.code !== null && entry.code !== '' ? { code: String(entry.code).slice(0, 40) } : {}),
+    ...(entry.signal ? { signal: String(entry.signal).slice(0, 32) } : {}),
+    ...(entry.killed === true ? { killed: true } : {}),
     message: redactText(entry.message || '', redaction).slice(0, 320),
-    ...(entry.stderr ? { stderr: redactText(entry.stderr, redaction).slice(0, 320) } : {}),
+    ...(entry.stderr ? { stderr: redactText(entry.stderr, redaction).slice(0, 400) } : {}),
   }));
 }
 

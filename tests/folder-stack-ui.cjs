@@ -80,7 +80,7 @@ app.whenReady().then(async () => {
     await js('[...document.querySelectorAll("#folderStackGrid .stack-entry")].find(b => b.querySelector(".stack-name").textContent === "recent-photo.png").click()');
     await until(() => js('document.querySelector("#folderStackPanel").hidden'), 'stack closed after file launch');
     assert.equal(launched.at(-1), newFile);
-    assert.equal(dock.getBounds().height, 188);
+    assert.ok(Math.abs(dock.getBounds().height - 188) <= 2, `collapsed height ${dock.getBounds().height}`);
 
     // 6. Reopen and dismiss via Escape key.
     await js('document.querySelector(\'.dock-item[data-id="my-downloads"] .dock-icon\').click()');

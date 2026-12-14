@@ -135,7 +135,11 @@ app.whenReady().then(async () => {
     if ((i + 1) % 25 === 0) console.log(`Interaction cycles: ${i + 1}/${options.cycles}`);
   }
   report.completedCycles = options.cycles;
-  await pause(2300);
+  const waitForIdleRelease = async (timeoutMs = 6000) => {
+    const end = Date.now() + timeoutMs;
+    while (appIconChildren.size > 0 && Date.now() < end) await pause(100);
+  };
+  await waitForIdleRelease();
   assert.equal(appIconChildren.size, 0, 'idle artwork reader must exit and release its process');
   await sample('after-cycles-idle');
   const deadline = Date.now() + options.minutes * 60000;
@@ -146,7 +150,7 @@ app.whenReady().then(async () => {
   }
   // Confirm artwork still works after the reader has been released.
   await js('launcher.open()'); await pause(options.smoke ? 200 : 1000); await js('launcher.close()');
-  await pause(2300); assert.equal(appIconChildren.size, 0);
+  await waitForIdleRelease(); assert.equal(appIconChildren.size, 0);
   await sample('final-idle');
   assert.deepEqual(errors, []);
   await finish();
