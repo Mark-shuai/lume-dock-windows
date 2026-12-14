@@ -1,462 +1,169 @@
+<div align="center">
+
 # Lume Dock
 
-Lume Dock 是一个面向 **Windows 11 x64** 的 Electron 桌面程序坞。启动时扫描桌面快捷方式并收录到“全部应用”，由用户点星号选择固定；也支持手动添加程序、文件夹和网址。
+**冷静、克制、极速的 Windows 11 桌面程序坞与启动台**
 
-当前版本：**0.13.0**
+**4.14 MB 安装包 · 2.60 MB 便携版 · Rust + Tauri v2 · 0 PowerShell · 原生 Win32 / DWM**
 
-0.13.0 迎来面向日常多任务的核心升级——补齐**智能避让窗口（Dodge Window）**与**窗口级交互 + 动态运行中应用区**：新增“智能避让窗口”模式（复用既有 `session-monitor.ps1` 常驻前景辅助进程，零额外后台常驻进程；通过 Per-Monitor V2 DPI 与 DWM 可视窗口边框实时检测普通/最大化窗口是否与 Dock 可视玻璃底座重叠，空桌面常驻可见、有窗口遮挡时丝滑自动躲避、鼠标贴边即唤出、窗口移开或最小化立即恢复）；新增轻量常驻 Win32 窗口管理辅助进程（`scripts/window-manager.ps1` + `windows-windows.js`，遵循锁屏/休眠暂停与空闲自动回收纪律，兼容 UWP `ApplicationFrameHost` 真进程解析），支持点击已运行图标直接聚焦/最小化/多窗口轮换（按住 `Shift`、鼠标中键或右键“新建窗口”强制开新实例）、悬停运行中图标弹出窗口切换卡片（列表展示标题/当前/最小化状态，一键切窗、逐个优雅关闭 `WM_CLOSE` 或 `+ 新建`，兼容底部/左侧/右侧停靠且不抢焦点）、右键菜单新增窗口列表与“关闭全部窗口”；并在程序坞右侧新增可开关的“未固定运行中应用”动态区（按首次出现顺序稳定排列不跳动，自动读取原生图标，支持右键一键“固定到程序坞”及直接拖入文件用该程序打开）。详见 [0.13.0 验证说明](docs/verification-0.13.0.md) 及 [Windows 实机步骤](docs/windows-validation-0.13.0.md)。
+[简体中文](./README.md) · [English](./README.en.md) · [下载预体验版 (Releases)](https://github.com/Mark-shuai/lume-dock-windows/releases)
 
-0.12.19 收口第二轮 Windows 11 实机复检暴露的全部剩余瑕疵：将 `scripts/running-processes.ps1` 切换为优先使用零 WMI / 零 `Add-Type` 的 `.NET` `[System.Diagnostics.Process]::GetProcesses()` 枚举（约 15ms，彻底规避部分 Windows 11 环境下 `Get-CimInstance` 退出码 5 `ERROR_ACCESS_DENIED` 问题，同时保留 `Get-CimInstance` 兜底与 `-InputFormat None`）；在 `diagnostics.js` 与 `main.js` 中对 `-EncodedCommand <base64>` 自动折叠后再截断，并完整透传 `stderr` / `signal` / `killed` 字段，避免 `runtime-errors.log` 截断丢失真实报错；将 `safeCaptureToFile` 抽取为公共测试辅助模块覆盖 `launcher-ui` / `settings-ui` / `appearance-ui` / `features-ui` / `ui-smoke`；补齐 `folder-stack-ui.cjs` 的 ±2px DPI 容差与 `settings-ui.cjs` 非整数缩放（如 142.5%）下的动态无边框窗口容差；将 `windows-soak.cjs` 的空闲进程退出检查改为最长 6 秒轮询等待。另提示：图形安装向导正常支持含空格的安装路径；若使用 NSIS 静默命令行 `/S /D=...`，需按 NSIS 规则在末尾使用不含空格的路径。详见 [0.12.19 验证说明](docs/verification-0.12.19.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.19.md)。
+![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0A84FF?style=flat-square&logo=windows11)
+![Rust + Tauri v2](https://img.shields.io/badge/Rust%20%2B-Tauri%20v2-F97316?style=flat-square&logo=tauri)
+![Installer 4.14 MB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-4.14%20MB-30D158?style=flat-square)
+![Portable 2.60 MB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-2.60%20MB-30D158?style=flat-square)
+![Zero PowerShell](https://img.shields.io/badge/PowerShell%20%E5%AD%90%E8%BF%9B%E7%A8%8B-0-6366F1?style=flat-square)
+![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
 
-0.12.18 基于 Windows 11 实机验收反馈集中修复 3 项关键生产缺陷与 4 项验证/体验问题：根治 Windows PowerShell 5.1 下 `@(ConvertFrom-Json ...)` 将批量数组嵌套为单元素对象的缺陷（覆盖 `resolve-icons.ps1`、`resolve-targets.ps1`、`app-identities.ps1`、`resolve-app-icons.ps1`，彻底恢复 `.lnk` 身份解析、应用/快捷方式分类与运行状态标记，并新增真 Windows PS 5.1 批量回归测试）；为 `list-apps.ps1` 补齐 `$ProgressPreference = 'SilentlyContinue'` 与 `Shell.Application` (`shell:AppsFolder`) COM 兜底，并在 `windows-apps.js` 加入 `-InputFormat None` 与结构化错误记录（不再裸 `catch {}` 吞异常）；加固独立设置窗口在 Windows 11 下的首帧渲染路径（CSS 首帧即显、安全 `nativeImage` 图标、`show` 后置顶、450ms `ready-to-show` 兜底显示、`webContents.invalidate()` 强制重绘、`backgroundThrottling: false` 及脱敏 `runtime-errors.log` + 诊断导出运行期错误）；优化升级脚本自动清理未写入恢复文件的空 `.lume-upgrade-*` 暂存目录；修复非整数 DPI 像素容差、非提权单测跳过 symlink 阻塞、`dock-motion` 精确收敛与 `verify-windows.cjs` 全套汇总，并在 `.github/workflows/ci.yml` 增加 `windows-latest` 真实 Electron GUI 回归套件。详见 [0.12.18 验证说明](docs/verification-0.12.18.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.18.md)。
+</div>
 
-0.12.17 补齐原创多分辨率 MIT 品牌图标 `build/icon.ico`（16–256px，覆盖主程序 EXE、NSIS 安装/卸载向导、窗口与托盘）并在 GitHub Release 自动附带免安装便携 ZIP 与 `SHA256SUMS.txt`；新增 Dock 停靠屏幕左侧/右侧竖排模式（支持纵轴放大、滚动与侧边自动隐藏，彻底避开底部任务栏）；支持在 Dock 底座上直接拖拽图标实时排序；设置新增启动台全局快捷键自定义（预设 + 按键录制）与按需“检查更新”（仅点击时查询 GitHub Releases，不后台静默联网）；新增可选“显示正在播放媒体”接入 Windows 实时媒体控制 SMTC（显示歌名/歌手并提供上一首/播放暂停/下一首，默认关闭并遵循锁屏与隐藏暂停纪律）。详见 [0.12.17 验证说明](docs/verification-0.12.17.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.17.md)。
+<p align="center">
+  <img src="./docs/macos-dock-preview.png" alt="Lume Dock 磨砂程序坞预览" width="88%" />
+</p>
 
-0.12.16 修复 Windows PowerShell 升级脚本在 `windows-latest` CI 下的点源脚本目录解析问题，并为 `.github/workflows/ci.yml` 增加 `v*` Tag 自动构建安装包、生成 `SHA256SUMS.txt` 与发布 GitHub Release；全屏自动隐藏升级为按 Dock 当前停靠显示器物理坐标检测（支持多显示器副屏全屏避让）；新增 macOS Stacks 风格的 Dock 文件夹堆栈预览（最近修改/名称排序、子目录钻取返回、过滤系统隐藏噪点、点击打开文件、右键直开文件夹）；新增 Dock 放大倍率（`1.20×–2.00×`）与底部边距（`0–32px`）调节，并在可选系统信息栏补充 Wi-Fi / 蓝牙 / 显示快捷入口；启动台搜索新增无 `eval` 安全算式计算（回车复制结果）、常用 Windows 系统快捷指令及 `http(s)://` 网址直达。详见 [0.12.16 验证说明](docs/verification-0.12.16.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.16.md)。
+---
 
-0.12.15 完成全部 P1 稳定性优化并补齐多项高频桌面交互与开源发布合规改造：接入 `powerMonitor` 统一锁屏与休眠后台暂停/恢复（覆盖自动隐藏、全屏监控、运行标记、时钟/电池、歌词及图标请求防负缓存污染）；新增开始菜单目录变更 1.5 秒防抖惰性失效与风暴短路；在设置底部提供本地“导出诊断”脱敏报告（限制 256 KiB、绝不上传）；新增零依赖 ICU 中文全拼/首字母搜索与有界常用频次加权排序；新增文件拖到程序图标直接打开、拖到回收站图标安全移入回收站（拦截盘符根/系统/桌面根目录）、点击启动轻弹动效、Dock 图标轻量原生右键菜单、4 套一键外观预设及多显示器停靠选择（主显示器 / 指定显示器 / 跟随鼠标所在显示器）；将 `renderer/assets/macos/` 下全部 17 张默认 PNG 图标替换为原创 256×256 苹果风格 MIT 矢量渲染资产，并新增 GitHub Actions `windows-latest` 自动 CI。详见 [0.12.15 验证说明](docs/verification-0.12.15.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.15.md)。
+## 为什么选择 Lume Dock（`v0.14` Tauri v2 精简架构）
 
-0.12.14 将应用清单与图标读取拆开：扫描只返回名称和入口，全部应用按可见区域请求图标。AppsFolder 原生读取复用一个短时辅助进程，空闲2秒退出，失败有超时、输出和队列限制。新增 `Windows实机检查.cmd` 与 `npm run verify:windows`：隔离配置下检查原生图标、100轮交互、退出和升级脚本，并默认采样常驻60分钟。详见 [0.12.14 优化与验证](docs/verification-0.12.14.md) 及 [Windows 实机步骤](docs/windows-validation-0.12.14.md)。
+旧版 Electron 主线（`v0.13.0`）虽功能完整，但安装包超过 **110 MB** 且需依赖多个 PowerShell 辅助脚本。
+在 `tauri-v2` 架构升级中，我们将底层全面重写为 **纯 Rust + 原生 Win32 / COM / DWM / WinRT / WinHTTP + Tauri v2（复用系统内置 WebView2）**，在体积缩小 **96%+** 的同时补齐了旗舰级原生桌面体验：
 
-0.12.13 参考 Flow Launcher 的名称匹配思路，新增英文首字母、驼峰词和紧凑字母搜索：`vsc` → Visual Studio Code、`wt` → Windows Terminal、`gchr` → Google Chrome。完整名称和前缀优先；中文保持包含匹配，支持全角输入与原有别名。复用应用索引，没有新增依赖、后台进程或轮询。修复列表重绘与图标缓存完成之间的时序问题，避免偶尔一直显示默认图标。研究来源见 [GitHub 同类项目评估](docs/github-reference-review-0.12.13.md)，验证见 [0.12.13 说明](docs/verification-0.12.13.md)。
+| 对比维度 | Electron 稳定版 (`v0.13.0`) | **Rust + Tauri v2 (`v0.14.0-tauri.5`)** |
+| :--- | :--- | :--- |
+| **NSIS 安装包体积** | `110.42 MiB` | **`4.14 MiB`**（缩小 **96.2%**） |
+| **免安装便携版体积** | `156.57 MiB` | **`2.60 MiB`**（缩小 **98.3%**） |
+| **PowerShell 辅助进程** | 7 个 `.ps1` 脚本 | **`0` 个**（100% 原生 Win32 / COM / WinRT） |
+| **透明留白区点击穿透** | 否 | **像素级精准穿透**（留白不挡点击、放大/拖拽不丢焦） |
+| **前窗避让与状态响应** | 750ms–3000ms 定时轮询 | **`SetWinEventHook` 事件驱动（`<80ms` 瞬时响应）** |
+| **悬停窗口预览** | 文字标题列表 | **按需 `PrintWindow` 实景缩略图卡片 + 一键切窗/关闭** |
+| **Windows 任务栏联动** | 手动切换 | **自动隐藏系统任务栏 + 关闭/退出无损恢复** |
+| **设置窗口系统材质** | 半透明深灰 | **Win11 原生云母（Mica）/ 亚克力（Acrylic）+ 圆角** |
+| **旧版配置迁移** | 手动导出/导入 JSON | **纯 Rust LevelDB + Snappy 自动检测并一键无损迁移** |
+| **语言支持** | 简体中文 | **简体中文 / English / 跟随系统** |
 
-0.12.12 简化应用索引、图标查找和事件处理，搜索复用合并/排序结果，设置变更只保存偏好。关闭全部应用释放列表、索引和动态图标缓存，隐藏Dock停止动画帧，恢复后重新测量布局。修复快速关闭再打开时旧图标请求影响新面板的问题。保留既有分类、固定、自定义图标和自动隐藏。性能对比与Windows验证步骤见 [0.12.12 代码与资源优化](docs/verification-0.12.12.md)。
+---
 
-0.12.11 修复自动隐藏快速唤出时的边界反复显隐：将 Dock 下方空隙与任务栏区域纳入连续停留范围，增加12px边界容差，边缘唤出后至少保持1秒可见。真正离开停留范围约700ms后收起，全屏隐藏仍优先。轮询保持150ms，不增加定时器，停留时不反复发送显示通知。见 [0.12.11 自动隐藏修复](docs/verification-0.12.11.md)。
+## 核心特性
 
-0.12.10 将启动台分为“应用 / 快捷方式”两类，默认打开应用。系统注册程序、EXE/COM、ClickOnce 启动文件，以及确认指向程序的快捷方式归入应用；网址、文件、文件夹和未识别的快捷方式单独显示。相同程序的已识别入口合并为一个应用。搜索、已固定、最近使用只显示当前分类，切换分类保留搜索词和筛选，无结果时提示另一类是否有匹配项。分类不移动文件，也不改变原有固定、自定义图标和启动目标。见 [0.12.10 分类说明](docs/verification-0.12.10.md)。
+### 1. 原生 Win32 顺滑交互与多任务管理
+- **透明留白区精准点击穿透**：动态上报真实可见玻璃胶囊包围盒，上方放大预留区与窄 Dock 两侧点击直达背后窗口；鼠标滑入胶囊瞬间捕获并在放大方向扩展防抖缓冲带，外部拖拽文件全程无阻。
+- **`SetWinEventHook` 事件驱动智能避让（Dodge Window）**：空桌面常驻、仅在普通或最大化窗口遮挡可视化玻璃底座时瞬时躲避，贴边以 `SW_SHOWNOACTIVATE` 无抢焦唤出；全屏游戏/视频自动隐藏。
+- **悬停窗口实景缩略图 + 动态运行区**：点击已运行应用直接聚焦/最小化/轮换多窗口（`Shift` 或中键新建）；悬停按需调用 Win32 `PrintWindow` 展示实景画面缩略图；右侧动态列出未固定但正在运行的窗口，支持右键一键固定。
+- **原生任务栏自动隐藏联动**：通过 `SHAppBarMessage` 联动隐藏 Windows 任务栏，接管前持久化原始状态，关闭开关或退出 Lume Dock（含异常退出恢复）自动还原用户原设置。
+- **高刷与非整数 HiDPI 适配**：基于 `MONITORINFOEXW.rcWork` 物理坐标直接对齐 `125%` / `142.5%` / `150%` 等非整数缩放与多屏负坐标；支持底部横排、左侧/右侧竖排停靠，以及主屏 / 指定屏 / 跟随鼠标所在屏幕自动切换。
 
-0.12.9 将“全部应用”的黑色面板改为中性灰色磨砂风格，配套浅色主题，并压缩顶部留白。新增应用自定义图标：右键图标或点击悬停时的“⋯”，选择本地 PNG/JPG/ICO，可随时恢复默认；程序坞、全部应用与设置同步，未固定应用也能修改。缩小后的图片嵌入配置，移动原图后仍保留，导入/导出时一并携带。使用方法与验证见 [0.12.9 外观与自定义图标](docs/verification-0.12.9.md)。
+### 2. 高效应用组织与启动台
+- **Dock 虚拟应用分组（App Groups）**：支持把同类应用收进一个 **2×2 微缩图标方格**，继承组内运行指示点；支持右键「移入分组」、拖文件进分组、浮层内一键启动/移出/重命名/解散。
+- **多场景模式（Dock Profiles）**：最多 6 套独立固定方案（办公 / 开发 / 游戏 / 日常），设置页一键切换，右键 Dock「设置」图标也可快速切换。
+- **文件夹堆叠预览（Folder Stacks）**：点击固定在 Dock 上的文件夹弹出近期内容浮层，支持 **网格 / 列表** 视图切换、真实 Windows 图标异步渲染、最近修改/名称排序与子目录钻取。
+- **智能启动台（默认 `Ctrl + Alt + Space`）**：读取开始菜单、已注册应用与 UWP（`AppsFolder`），内置**中文全拼/首字母搜索**、英文驼峰缩写搜索（如 `vsc`、`wt`）、常用频次加权、无 `eval` 安全算式计算器（回车复制结果）、Windows 系统快捷指令与网址直达。
 
-0.12.8 修复 Windows 注册应用图标转换丢失透明通道的问题：保留透明边角、半透明边缘和图标本身的黑色内容；旧版图标缓存自动失效并重新读取，固定项及收纳副本保留。底座改为连续渐变，并取消玻璃层的横向缩放，减少中间接缝。保留圆角、透明度、模糊、高光和阴影调节。验证结果与 Windows 检查步骤见 [0.12.8 图标与玻璃修复](docs/verification-0.12.8.md)。
+### 3. 外观自定义、旧版迁移与安全克制
+- **Win11 原生材质与细粒度玻璃调节**：独立悬浮设置窗口支持原生 **Mica / Acrylic** 与深浅色自动同步；4 套一键外观预设 + 圆角/透明度/模糊/高光/阴影/强调色/图标尺寸（40–72px）/放大倍率（1.20×–2.00×）实时预览。
+- **零依赖旧版 Electron 一键迁移**：内置纯 Rust Snappy 解压器与 Chromium LevelDB 解析器，只读检测旧版 `%APPDATA%\Lume Dock` 数据并一键同步固定应用、外观、自定义图标及 `Shortcuts\` 收纳副本（不删除旧版原件）。
+- **动态回收站 & 媒体控制**：通过 `SHQueryRecycleBinW` 动态展示空/满回收站图标与项数，拖入安全删除（拦截盘符与系统关键目录），右键二次确认清空；可选 Windows 实时播放媒体（SMTC）与系统信息栏（时间/电池/网络/蓝牙/显示/音频）。
+- **严格隐私与卸载零残留**：启用严格本地 CSP、100% 离线本地存储（仅用户手动点「检查更新」时经 WinHTTP 查询 GitHub Releases）；NSIS 卸载钩子自动清理开机自启与桌面右键收纳注册表项。
 
-0.12.7 修复退出与升级：托盘“退出”会销毁 Dock 和设置窗口、停止轮询并等待本程序的辅助进程结束；通过 Dock 打开的其他软件继续运行。安装前先请求原目录的旧版退出，再按路径与进程创建时间定向清理。旧卸载器已经丢失时改走修复安装，由安装器重写自身安装信息，保留配置和收纳副本。退出后卸载注册信息、已启用的右键菜单仍存在是正常的，无需手动删除注册表。详情与实机检查见 [0.12.7 退出与升级修复](docs/verification-0.12.7.md)。
+<p align="center">
+  <img src="./docs/floating-settings-dock.png" alt="独立浮动设置与实时预览" width="46%" />
+  &nbsp;&nbsp;
+  <img src="./docs/launcher-preview.png" alt="全部应用启动台预览" width="46%" />
+</p>
 
-0.12.6 为“全部应用”增加程序身份去重：识别快捷方式的实际 EXE、启动参数、工作目录及 Windows 应用 ID，将同一程序的桌面/开始菜单/注册入口合并展示，优先使用带真实图标的入口；保留别名搜索、已固定与最近使用状态。仅名称相同不合并，无法确认、不同版本/参数的入口保守保留。整理只影响列表展示，不删除桌面快捷方式。升级后打开“全部应用”，必要时点击“刷新列表”。见 [0.12.6 应用去重说明](docs/verification-0.12.6.md)。
+---
 
-0.12.5 修复调整程序坞尺寸时设置窗口被反复重设边界的问题。图标大小、底座宽度只更新底部 Dock，独立设置窗口保持用户拖动后的大小和位置；滑块增大、减小均即时生效。仅在显示器工作区变化时校正设置窗口边界。验证与 Windows 实机步骤见 [0.12.5 尺寸修复](docs/verification-0.12.5.md)。
+## 下载与安装（Windows 11 x64）
 
-0.12.4 将桌面扫描与固定列表分开：自动扫描、重新扫描和全部应用的刷新都不会自动向 Dock 添加入口。点击 ☆ 固定，再点 ★ 取消固定；取消后仍保留在全部应用中，可再次固定。入口过多时在玻璃底座内部横向滚动，支持鼠标滚轮、触控板、左右按钮及键盘聚焦。旧版 `desktop-*` 自动扫描入口会迁移到全部应用，手动入口、明确固定入口及右键收纳副本保留；保存失败时保留原列表，下次重启重试迁移。验证说明见 [0.12.4 扫描与固定修复](docs/verification-0.12.4.md)。
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases) 下载最新 **`v0.14.0-tauri.*`** 预体验版（或稳定主线 `v0.13.0` Electron 版）：
 
-0.12.3 将设置改为独立可拖动、可调整大小的窗口。拖动顶部标题栏移动窗口，调图标大小、宽度、玻璃和主题时，底部程序坞保持显示并实时更新。设置打开期间暂时停用自动隐藏，关闭后恢复；更改自动保存，关闭设置会释放该窗口的渲染进程。窗口位置与大小在本次运行期间记住，重新启动后恢复默认位置。
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.14.0-x64.exe`（`~4.14 MiB`，含开始菜单快捷方式与卸载清理钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.14.0-x64.zip`（`~2.60 MiB`，解压运行 `lume-dock.exe`）
+- **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 
-0.12.2 修复安装到 E: / D: 等非系统盘时，旧版升级可能因跨盘移动失败而误报“无法关闭”及卸载失败代码 2。
+> **关于 Windows SmartScreen 提示**：由于开源个人项目尚未购买商业代码签名证书，首次运行 `.exe` 时 Windows 可能提示「已保护你的电脑」，核对 SHA-256 一致后点击 **「更多信息 → 仍要运行」** 即可。
 
-本项目已在当前源码补齐 Windows 侧 README 提到的运行中标记、分隔线、强调色、全屏隐藏和尺寸调节，同时保留快捷方式图标、透明边角及放大裁切修复。后续直接在本项目继续开发，不需要合并旧版源码。安装与实机检查见 [Windows 交接说明](docs/windows-handoff.md)，安装修复说明见 [0.12.2 安装说明](docs/install-fix-0.12.2.md)，功能验证见 [0.12.1 验证记录](docs/verification-0.12.1.md)。
+---
 
-使用和验证说明见 [0.12.3 浮动设置说明](docs/verification-0.12.3.md)。
+## 从源码构建与测试
 
-## 在 Windows 11 上继续开发
+### 1. 构建 Rust + Tauri v2 精简版（推荐）
 
-### 环境要求
-
-- Windows 11 x64（Windows 10 未做完整验证）
-- [Node.js](https://nodejs.org/) 22.12.0 或更高版本（当前锁文件中的 Electron 44 依赖要求 `>=22.12.0`）
-- npm（随 Node.js 一起安装）
-- Git（如果要继续使用版本管理）
-
-PowerShell 和 Windows Explorer 是系统自带依赖。应用读取 Windows 开始菜单时会调用系统 PowerShell；不需要另外安装 Electron 或 electron-builder。
-
-### 获取项目并安装依赖
-
-把整个 `Windows程序坞` 文件夹复制到 Windows 电脑后，在 PowerShell 中进入项目目录：
+需要 Rust stable 工具链（含 `x86_64-pc-windows-msvc`）与 Node.js 22+（仅用于调用 `@tauri-apps/cli`）：
 
 ```powershell
-cd "D:\你的目录\Windows程序坞"
+# 运行 Rust 单元测试（18 项，跨平台可跑）
+cd src-tauri
+cargo test --lib
+
+# 在 Windows x64 上构建精简 NSIS 安装包
+cd ..
+npx --yes @tauri-apps/cli@2 build --bundles nsis
+```
+
+### 2. 运行前端与 Electron 防回归测试套件
+
+```powershell
 npm ci
-```
-
-`npm ci` 会按照 `package-lock.json` 安装与当前项目一致的依赖。首次安装需要网络；如果之前没有安装依赖，不要直接删除 `package-lock.json`。
-
-### 启动开发版
-
-```powershell
-npm start
-# 或
-npm run dev
-```
-
-开发版可用于修改界面、程序坞行为、全部应用搜索和桌面扫描。修改 JavaScript/CSS 后重启 Electron 即可看到结果。
-
-开发模式不会注册 Windows 右键“加入 Lume Dock”菜单，因为右键菜单必须指向已打包的 Windows 可执行文件。需要验证右键收纳时，请先打包并安装 NSIS 安装包。
-
-## 常用命令
-
-在项目根目录执行：
-
-```powershell
-# 单元与主进程逻辑测试
-npm test
-
-# Electron 界面冒烟检查，并更新 docs/ 中的预览图
-npm run test:ui
-
-# 全部应用启动台、搜索、固定和键盘操作检查
-npm run test:launcher
-
-# 扫描只进应用库、星号取消、旧数据迁移、滚轮/按钮/键盘及底座裁切
-npm run test:dedup
-npm run test:library
-
-# 自定义图片、取消/恢复、别名同步、重启和配置导入导出
-npm run test:custom-icons
-
-# Dock 外观、放大、邻近让位和动效检查
-npm run test:appearance
-
-# 仅 Windows：真实 PowerShell / COM / DLL 图标资源验收（其他平台会跳过）
-npm run test:windows-icons
-
-# Windows 截图缺陷回归：拖放提示、透明边角、不同宽度及长列表两端放大
-npm run test:regressions
-
-# 浮动设置：独立窗口、实时预览、双向同步及关闭释放
-npm run test:settings
-
-# 新增功能：保存重启、分隔线、运行标记、尺寸、主题色与容量检查
-npm run test:features
-
-# 桌面扫描、右键收纳和 Electron 集成检查
-npm run test:integration
-
-# 搜索索引、设置保存与快速重开图标回归
-npm run test:performance
-
-# 锁屏/休眠后台暂停恢复与图标时序回归
-npm run test:power
-
-# 拖文件到应用图标打开、拖入回收站护栏与启动轻弹回归
-npm run test:drop
-
-# Dock 图标轻量原生右键菜单回归
+npm test                 # 147 项 Node 单元测试
+npm run test:windows     # 智能避让、切窗、动态运行区、场景模式、虚拟分组
+npm run test:stacks      # 文件夹堆叠排序、钻取与网格/列表切换
 npm run test:context-menu
-
-# Dock 文件夹堆栈预览、排序与子目录钻取回归
-npm run test:stacks
-
-# 智能避让开关、.lnk 窗口匹配、点击切窗/新建、悬停窗口列表与动态运行区固定回归
-npm run test:windows
-
-# 大应用清单、异常配置、后台任务和内存回归检查
-npm run test:stability
-
-# 真实辅助进程退出、双窗口销毁及用户打开的程序保留
-npm run test:quit
-
-# 升级包装脚本 fixture（Windows 原生，其他平台可用 LUME_TEST_POWERSHELL 指定运行时）
-npm run test:upgrade
-
-# 生成 Windows x64 安装包
-npm run dist
+npm run test:settings
+npm run test:launcher
+npm run test:drop
 ```
 
-`test:custom-icons`、`test:ui`、`test:launcher`、`test:appearance`、`test:integration`、`test:regressions`、`test:features`、`test:dedup`、`test:library`、`test:settings`、`test:power`、`test:drop`、`test:context-menu`、`test:stacks`、`test:quit` 和 `test:stability` 会启动 Electron，需要图形桌面环境。部分自动化检查使用模拟的 Windows 数据，因此通过测试不等于已经完成 Windows 11 实机验证。原生窗口测试建议逐个运行，避免其他测试窗口抢占焦点。
+---
 
-## 打包与安装
-
-```powershell
-npm run dist
-```
-
-该命令通过 scripts/build-windows.cjs 保留 electron-builder 的默认安装/卸载生成流程，并在构建进程内替换旧版卸载调用；不要绕过这个命令直接执行 electron-builder，否则会漏掉跨盘升级修复。上游模板变化时补丁会拒绝构建，需重新审查后适配。不会修改 node_modules。
-
-成功后安装包位于：
+## 项目目录概览
 
 ```text
-dist\Lume-Dock-Setup-0.12.17-x64.exe
+├── src-tauri/                     # Rust + Tauri v2 原生后端（~4MB 精简架构）
+│   ├── tauri.conf.json            # 透明主窗、严格 CSP、NSIS 配置与钩子
+│   ├── nsis/hooks.nsh             # 卸载自动清理开机启动与桌面右键注册表
+│   └── src/
+│       ├── lib.rs                 # Tauri 命令桥接、双窗管理、托盘菜单与退出恢复
+│       ├── state.rs               # 布局/DPI 计算、点击穿透、自动隐藏与全屏状态机
+│       ├── win_events.rs          # Win32 SetWinEventHook 事件驱动引擎（零 DLL 注入）
+│       ├── win_monitor.rs         # 光标穿透调度、多屏跟随、智能避让与 SMTC 轮询
+│       ├── win_windows.rs         # 顶层窗口枚举、切窗控制与 PrintWindow 实景缩略图
+│       ├── win_taskbar.rs         # SHAppBarMessage 系统任务栏自动隐藏联动与恢复
+│       ├── win_migration.rs       # 零依赖 Snappy + LevelDB 旧版 Electron 配置迁移
+│       ├── win_backdrop.rs        # Win11 DWM Mica / Acrylic 原生材质与圆角
+│       ├── win_power.rs           # WTS 锁屏与 WM_POWERBROADCAST 休眠监听
+│       ├── win_apps.rs            # Start Menu / 注册表 / AppsFolder 应用目录扫描
+│       ├── win_icons.rs           # IShellItemImageFactory 透明通道原生图标提取
+│       ├── win_shell.rs           # ShellExecute、SHQueryRecycleBinW、WinHTTP 更新
+│       ├── folder_stack.rs        # 文件夹堆叠枚举与噪点过滤
+│       └── context_menu.rs        # 原生 Win32 右键菜单（窗口列表/分组/场景）
+├── renderer/                      # 零框架原生 HTML/CSS/JS 前端（双端共用）
+│   ├── boot-view.js               # 首帧视图标记（兼容严格 CSP）
+│   ├── i18n.js                    # 轻量中英双语（zh-CN / en-US / 跟随系统）
+│   ├── tauri-bridge.js            # Tauri v2 window.dockAPI 薄适配层
+│   ├── app.js / launcher.js       # 程序坞主逻辑、分组/堆叠/场景/设置与启动台
+│   ├── dock-motion.js             # 悬停放大与邻近让位物理动效
+│   └── assets/macos/              # 原创 MIT 矢量渲染图标资产（含空/满回收站）
+├── main.js / preload.js           # 旧版 Electron 稳定主线入口与 IPC 回归基准
+└── tests/                         # Node 单测与 Electron GUI 自动化测试套件
 ```
 
-双击安装包，在向导中选择安装目录即可。构建目标是 Windows x64，安装程序会创建桌面快捷方式和开始菜单快捷方式。当前没有配置代码签名证书，Windows 可能显示“未知发布者”提示。
+---
 
-`dist/` 和 `node_modules/` 已写入 `.gitignore`，复制源码或提交版本库时不会依赖这些生成文件。
+<details>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.14.0-tauri.5）</strong></summary>
 
-### 旧版升级、退出或安装到 E: / D: 盘时报错
+- **`v0.14.0-tauri.5`**：新增 NSIS 卸载注册表零残留钩子、Win32 `SHQueryRecycleBinW` 回收站满/空动态状态与图标、启用严格本地 CSP（零内联脚本）。
+- **`v0.14.0-tauri.4`**：新增透明留白区像素级点击穿透、Win32 `SetWinEventHook` 事件驱动引擎、悬停窗口 `PrintWindow` 实景缩略图卡片预览。
+- **`v0.14.0-tauri.3`**：新增 Dock 虚拟应用分组（2×2 缩略图标 + 浮层管理）、文件夹堆叠网格/列表视图与真实系统图标、Win32 任务栏自动隐藏联动与退出无损恢复、零依赖 Snappy+LevelDB 旧版 Electron 一键迁移、托盘快捷控制增强。
+- **`v0.14.0-tauri.2`**：新增多场景模式（Dock Profiles）、原生 Win32 锁屏/休眠监听、Win11 设置窗口原生 Mica/Acrylic 材质、`SW_SHOWNOACTIVATE` 无抢焦显示、非整数 HiDPI 物理坐标对齐与纯净标签 CI 隔离。
+- **`v0.14.0-tauri.1`**：完成 Rust + Tauri v2 底层重构，NSIS 安装包由 `110.42 MiB` 缩至 `4.09 MiB`，彻底清零 PowerShell 子进程。
+- **`v0.13.0`**：Electron 主线补齐智能避让窗口（Dodge Window）、窗口级聚焦/切换卡片与右侧未固定运行中应用动态区。
+- **`v0.12.15 – v0.12.19`**：完成原创 MIT 矢量图标、中文全拼/首字母搜索、计算器、文件夹堆叠、SMTC 实时媒体栏、多屏与侧边停靠及两轮 Windows 11 实机验收收口。
 
-先取消并关闭旧的安装窗口，再运行 **0.12.17** 安装程序，选择原安装路径。安装前会请求该目录的旧版退出，并只清理准确匹配该路径的应用进程及已识别的辅助进程；不会全局按软件名称终止进程。旧卸载器丢失时继续修复安装，无需清除注册表。升级会在旧安装目录所在卷创建独立临时目录，将旧卸载器复制并校验后运行；只有它的子进程使用该临时目录，不更改系统 TEMP/TMP。旧版卸载失败会停止安装并保留恢复文件，日志写入 `%LOCALAPPDATA%\Lume Dock\InstallerLogs`。用户配置和收纳快捷方式副本仍保留在 `%APPDATA%\lume-dock`。
+</details>
 
-同时提供免安装运行包：解压到一个新文件夹，运行其中的 `Lume Dock.exe`。它可绕过旧版安装器，但不会替你卸载旧版或自动创建开始菜单入口；保持该文件夹路径不变，并且每次只运行一个版本。
+---
 
-退出不会删除卸载注册信息，也不会关闭已启用的桌面右键菜单。要移除右键菜单，请关闭设置中的对应开关；卸载时也会移除该菜单。若退出清理超时，会尝试在 `%APPDATA%\lume-dock\shutdown-last.json` 记录未结束辅助进程的 PID，供排查。
+## 开源许可
 
-## Windows 系统托盘验证
-
-安装并启动之后，Windows 任务栏通知区域会出现 Lume Dock 图标。右键图标可以：
-
-- 打开或显示程序坞；
-- 打开设置面板；
-- 开关自动隐藏；
-- 退出 Lume Dock。
-
-托盘里的“自动隐藏”复选状态会和设置面板同步。托盘只在 Windows 上创建，macOS/Linux 开发环境不会显示该图标；因此需要在 Windows 11 实机上检查通知区域图标、菜单点击和退出行为。
-
-## Windows 右键收纳实机验证
-
-1. 运行安装后的 Lume Dock。
-2. 打开设置，开启“桌面右键收纳”。该开关默认关闭，不需要管理员权限。
-3. 在桌面上找到一个 `.lnk` 或 `.url` 快捷方式。
-4. 右键该快捷方式，选择 **显示更多选项 → 加入 Lume Dock**。
-5. 确认程序坞出现新入口，并且启动目标和图标正确。
-6. 保存成功后，原桌面快捷方式会被移入回收站；程序本体不会被删除。
-
-右键收纳支持个人桌面（包括 OneDrive 重定向）和公共桌面，只处理桌面根目录中的 `.lnk`、`.url` 文件。菜单调用时如果 Lume Dock 尚未运行，Windows 会先启动它；已运行时会把请求转发给现有实例。
-
-如果程序坞保存失败、快捷方式内容在操作期间发生变化、权限不足或副本校验失败，桌面原文件会保留。可以从回收站恢复原件。关闭开关只会移除右键菜单，已收纳的入口和备份仍会保留。
-
-## 主要功能
-
-- macOS 风格磨砂程序坞、苹果风格“全部应用”按钮、悬停放大和邻近图标让位动效。
-- 自动扫描个人桌面和公共桌面的快捷方式，只收录到全部应用；支持重新扫描，点击星号后固定。
-- 设置中手动添加程序、快捷方式、文件夹和网址。
-- “全部应用”读取 Windows 已注册应用和个人/公共开始菜单快捷方式。
-- 应用名称搜索、已固定筛选、刷新列表、Enter 启动和方向键导航；星号支持固定和取消固定。
-- Windows 原生图标读取；读取失败时使用通用图标。
-- 自定义应用图标（PNG/JPG/ICO）、恢复默认；同步到 Dock、全部应用、设置列表，可导入/导出。
-- 自动隐藏、**智能避让窗口（Dodge Window）**（空桌面常驻、仅当普通或最大化窗口遮挡程序坞可视底座时自动隐藏、鼠标贴边唤出）、多显示器停靠选择（主显示器 / 指定显示器 / 跟随鼠标所在显示器，拔屏自动回退主屏）、停靠位置切换（屏幕底部横排 / 左侧竖排 / 右侧竖排）、登录 Windows 后启动、放大效果开关。
-- **窗口级交互与动态运行中应用区**：点击已运行图标优先聚焦/最小化/多窗口轮换（`Shift`+左键、鼠标中键或右键“新建窗口”新建实例）；悬停运行中图标弹出窗口列表卡片（切窗、优雅关闭或新建，支持底/左/右停靠且不抢焦点）；程序坞右侧可选动态显示未固定但正在运行的窗口应用（稳定排序不跳动，支持右键一键固定到程序坞与文件拖入打开）。
-- Dock 底座直接拖拽排序（横排左右 / 竖排上下所见即所得，与外部文件拖入互不冲突）。
-- Dock 文件夹堆栈预览（macOS Stacks 风格）：点击固定在 Dock 上的本地文件夹（如“下载”），在程序坞上方弹出近期文件预览，支持按最近修改/名称排序、子目录钻取与返回、一键打开资源管理器；右键菜单“打开”仍可直接打开文件夹。
-- Dock 图标轻量原生右键菜单：固定项支持打开、在文件夹中显示、更改图标与取消固定；分隔线支持移除；回收站支持打开与确认后清空；全部应用与设置支持快捷操作。
-- 运行中应用圆点标记和当前停靠显示器全屏自动隐藏，均默认开启，可单独关闭。
-- 分隔线分组；图标 40–72px、底座宽度 40%–100%、放大倍率 1.20×–2.00×、底部边距 0–32px 调节；六组预设、自定义强调色与 4 套一键外观预设。
-- Windows 系统托盘菜单：打开 Dock、打开设置、切换自动隐藏和退出程序。
-- 系统信息区：显示当前时间；Windows 笔记本显示电池电量和充电状态，并提供 Wi-Fi、蓝牙、显示和音频系统设置快捷入口。
-- 设置中可开启系统信息栏；该功能默认关闭，适合使用 Windows 自带任务栏的布局。没有电池或系统接口不可用时会自动隐藏对应信息。
-- 可选状态栏歌词（手动轮播）与可选 Windows 实时正在播放媒体（SMTC，读取歌名/歌手并提供上一首/播放暂停/下一首控制，默认关闭，隐藏/锁屏自动释放辅助进程）。
-- 外观主题支持浅色、深色和跟随 Windows 外观，并自动保存选择。
-- 玻璃底座支持独立调节圆角、透明度、模糊、高光和阴影强度；拖动滑块会即时预览，并自动保存到本机。
-- 可选的回收站入口；单击打开 Windows 回收站，拖入文件安全移入回收站，右键后经过确认可以清空回收站。
-- 桌面右键收纳开关；保存成功后才移入回收站。
-- 支持把文件、文件夹、程序或快捷方式直接拖到程序坞添加，或直接拖到固定程序图标上用该程序打开；重复入口会自动跳过。
-- 支持从设置导出和导入 JSON 配置，迁移固定入口、已收录应用、外观、歌词和其他偏好；支持本地一键导出脱敏诊断报告（不上传）及按需手动检查 GitHub 新版本。
-- 支持自定义启动台全局快捷键（默认 `Ctrl + Alt + Space`，支持预设与按键录制，也可禁用），打开“全部应用”并自动聚焦搜索框。
-- 启动台提供英文缩写/中文全拼与首字母搜索、常用频次加权排序、安全算式快捷计算（回车复制）、常用 Windows 系统快捷指令（任务管理器/设置/控制面板/Wi-Fi/蓝牙等）、`http(s)://` 网址直达，以及“最近使用”筛选（记录最近打开的 20 个应用或入口）。
-
-### 运行中标记、全屏隐藏与尺寸
-
-“显示运行中标记”默认开启。在 Windows 中以实际可执行文件路径匹配进程；`.lnk` 会先解析真实目标，解析缓存最多 512 条、5 分钟过期。每 12 秒刷新，成功启动应用后约 1.5 秒额外刷新一次；隐藏窗口、打开设置或启动台时暂停轮询。进程查询串行、快照缓存 10 秒；失败清空标记并在后续刷新重试。网址、`.url`、系统协议和 UWP / Microsoft Store 入口不显示圆点；权限受限或启动器转交给其他可执行文件时也可能无法匹配。
-
-“全屏时自动隐藏”默认开启。使用一个常驻 PowerShell 辅助进程，每 2 秒查询一次主显示器前台窗口：覆盖整屏、无标题栏，且不是普通最大化窗口、桌面、任务栏或 Dock 自身时隐藏。退出全屏后恢复；在全屏中通过托盘或全局快捷键主动唤出后，本次全屏期间保持可用。脚本文本通过 Electron 读取后编码传给 PowerShell，兼容安装包内的 app.asar 路径。关闭该设置会停止定时器并结束辅助进程。检测失败时保留上次状态，超时后清理并退避重试。边框特殊的窗口或独占全屏程序仍需实机验证。
-
-在设置中点击“+ 分隔线”，拖动右侧管理列表调整位置，点击移除按钮删除。分隔线随配置保存与导入，不参与启动、搜索、最近使用或运行检测。固定入口与分隔线合计最多 500 个；达到上限时拒绝新增，右键收纳不会确认删除桌面原件。导入会去重合并，合并后最多保留 500 个。
-
-图标大小范围 40–72px，默认 64px；宽度范围为主显示器工作区宽度的 40%–100%，默认 56%。底座目标宽度限制在 600–1080px，原生窗口还增加两侧各 96px 的放大留白，总宽度受可用工作区限制。小屏或入口较多时横向滚动，保留选择的图标尺寸。支持即时预览、自动保存和恢复默认尺寸。
-
-强调色支持六组预设或自定义 `#RRGGBB`，用于交互选中及控件颜色，文字按颜色亮度选择黑色或白色。玻璃材质、主题、尺寸与强调色均可通过 JSON 配置迁移。
-
-### 状态栏歌词
-
-状态栏歌词默认关闭，不会改变现有 Dock 布局。打开“程序坞设置 → 显示状态栏歌词”后，点击“编辑歌词”输入歌曲名、歌手和歌词文本（每行一句），保存后歌词会显示在程序坞上方。开启“逐行播放”即可按 1–12 秒的间隔自动切换歌词，也可以关闭后只显示第一行。歌词设置保存在当前 Windows 用户的本地应用数据中。
-
-当前版本使用手动歌词文本，Windows 的系统媒体会话不会提供统一的歌词内容接口；后续可以在此基础上接入具体播放器或歌词服务。
-
-### 拖拽添加与配置迁移
-
-将 Windows Explorer 中的文件、文件夹、`.lnk` 或 `.url` 快捷方式拖到程序坞底座，看到“释放以添加到程序坞”提示后松开即可。程序坞只保存入口路径，不会移动或删除原文件。设置面板中的“导出配置”会生成 JSON 文件；在另一台电脑打开“导入配置”即可合并固定入口并恢复外观、歌词和其他偏好。导入会跳过已存在的相同路径。
-
-### 快捷键与最近使用
-
-在 Windows 安装版中按 `Ctrl + Alt + Space` 可以从任意应用打开“全部应用”启动台，搜索框会自动获得焦点。每次成功启动应用后，启动台会记录最近使用的入口；切换到“最近使用”即可按最近启动顺序查看。快捷键由 Windows 全局注册，若被其他软件占用，程序坞会保持可用但该组合键不会生效。
-
-Windows 没有覆盖所有磁盘中 `.exe` 文件的统一应用清单。本项目只读取系统注册应用和开始菜单，不做全盘扫描。绿色软件或没有开始菜单快捷方式的程序，请使用“手动添加”。
-
-## 项目结构
-
-```text
-Windows程序坞/
-├─ main.js                         # Electron 主进程、窗口、IPC、桌面扫描与电源协调
-├─ display-target.js               # 多显示器停靠目标解析、拓扑描述与拔屏回退
-├─ dock-context-menu.js            # Dock 图标原生右键菜单模板构建
-├─ power-state.js                  # 锁屏/休眠统一暂停与解锁唤醒自愈状态机
-├─ dock-drop.js                    # 拖拽路径校验、.lnk 目标解析与回收站安全护栏
-├─ folder-stack.js                 # Dock 文件夹堆栈安全枚举、噪点过滤与排序
-├─ update-check.js                 # 快捷键规范化校验与按需 GitHub Release 检查更新
-├─ windows-media.js                # Windows SMTC 实时播放媒体辅助进程协调与控制
-├─ diagnostics.js                  # 本地脱敏诊断报告构建与体积上限校验
-├─ app-icon-reader.js              # 按需读取 AppsFolder 图标，空闲结束辅助进程
-├─ icon-service.js                 # 原生图标请求合并、并发控制、暂停防污染和容量限制
-├─ windows-icons.js                # 快捷方式图标来源、资源索引与批量解析
-├─ windows-processes.js            # 进程匹配、快捷方式目标缓存与串行查询
-├─ fullscreen-monitor.js           # 全屏辅助进程生命周期与主动唤出策略
-├─ custom-icon-image.js           # 有界读取 PNG/JPG/ICO、保留透明通道、缩小图片
-├─ preload.js                      # 安全地向渲染进程暴露 dockAPI
-├─ windows-apps.js                 # Windows 应用清单、开始菜单扫描与目录变更防抖失效
-├─ windows-integration.js          # 注册表右键菜单、快捷方式备份和回收站流程
-├─ tray.js                         # Windows 系统托盘图标和菜单
-├─ system-info.js                  # Windows 电池信息读取与安全降级
-├─ .github/workflows/ci.yml        # GitHub Actions Windows CI（单测、升级脚本与手动出包）
-├─ scripts/
-│  ├─ list-apps.ps1                # 仅名称与入口的应用清单
-│  ├─ resolve-app-icons.ps1         # 按需读取真实图标，保留透明通道
-│  ├─ verify-windows.cjs           # Windows 原生回归与长测入口
-│  ├─ process-memory.ps1           # 测试进程组内存采样
-│  ├─ resolve-icons.ps1            # 原生快捷方式图标及资源索引解析
-│  ├─ resolve-targets.ps1          # JSON stdin 批量解析 .lnk / exe 真实路径
-│  ├─ running-processes.ps1        # CIM 读取可执行文件路径
-│  ├─ session-monitor.ps1          # 常驻前台窗口全屏检测（支持多显示器物理坐标）
-│  ├─ media-session.ps1            # Windows SMTC 实时媒体读取与播放控制辅助脚本
-│  ├─ build-windows.cjs            # Windows 构建入口，保留默认卸载器生成
-│  ├─ prepare-nsis.cjs             # 有边界检查的旧版卸载调用补丁
-│  ├─ upgrade-uninstall.ps1        # 同卷临时目录、旧卸载器校验、隔离环境与日志
-│  └─ installer.nsh                # 卸载时清理右键菜单注册表
-├─ renderer/
-│  ├─ index.html                   # Dock、启动台、设置面板和手动添加对话框
-│  ├─ app.js                       # 固定入口、扫描、设置和右键收纳 UI
-│  ├─ app-search.js                # 名称标准化、首字母、中文拼音与频次加权匹配
-│  ├─ quick-tools.js               # 启动台无 eval 安全算式计算、网址直达与系统快捷指令
-│  ├─ launcher.js                  # 全部应用、搜索、筛选、固定和键盘操作
-│  ├─ custom-icons.js              # 自定义图标、应用别名与跨窗口存储
-│  ├─ icon-editor.js               # 图片选择、预览和恢复默认
-│  ├─ icons.js                     # 默认图标、苹果风格原创图标和预览图标
-│  ├─ dock-motion.js               # 悬停放大和邻近让位
-│  ├─ styles.css                   # 磨砂底座、布局、光影和动效
-│  └─ assets/macos/                # 原创 MIT 256×256 苹果风格默认图标及授权声明
-├─ build/                          # 原创 MIT 多分辨率应用图标（icon.ico / icon.png）
-├─ tests/                          # Node 测试和 Electron UI 测试
-├─ docs/                           # 自动化生成的界面预览图
-├─ DESIGN.md                       # 视觉和交互约定
-├─ PRODUCT.md                      # 产品范围和核心流程
-├─ package.json                    # 脚本、Electron 和打包配置
-├─ package-lock.json               # 固定依赖版本
-└─ dist/                           # 本地生成的安装包（不会提交）
-```
-
-## 外部产品参考
-
-对用户提供的 MyDockFinder 安装包做了功能清单和实现优先级分析，见 [docs/mydockfinder-feature-inventory.md](docs/mydockfinder-feature-inventory.md)。该安装包没有提供源码或明确的开源许可证，因此项目只参考功能与交互，不直接复制其中的代码、DLL、主题或图标资源。
-
-## 数据和配置位置
-
-程序运行时通过 Electron 的 `app.getPath('userData')` 获取当前用户数据目录。Windows 通常是：
-
-```text
-%APPDATA%\lume-dock\
-```
-
-固定入口、设置、自动扫描去重记录和启动台数据目前保存在窗口的 `localStorage` 中。自定义图标另存于 `lume-dock-custom-icons-v1`：最多100组、图片最长边128px、单图PNG数据不超过48KiB，存储JSON按UTF-16估算不超过1MiB；不新增轮询。输入仅支持8MB以内、边长1–4096px的PNG/JPG或有效ICO。传统ICO支持未压缩24/32位与内嵌PNG，其他ICO请先转PNG。导出/导入JSON上限8,000,000字节。右键收纳的主进程数据位于：
-
-```text
-<userData>\desktop-integration.json
-<userData>\Shortcuts\
-```
-
-`Shortcuts` 保存收纳后的快捷方式副本；桌面入口加入程序坞并确认保存成功后，原文件才会移入 Windows 回收站。卸载程序会移除右键菜单，但不会主动删除用户数据。
-
-## 修改后的建议验证流程
-
-修改主进程或 Node 文件后，先检查语法：
-
-```powershell
-node --check main.js
-node --check preload.js
-node --check windows-apps.js
-node --check windows-integration.js
-node --check tray.js
-node --check system-info.js
-node --check windows-icons.js
-node --check windows-processes.js
-node --check fullscreen-monitor.js
-```
-
-然后按改动范围运行测试：
-
-1. `npm test`：确认主进程、应用清单和右键收纳逻辑。
-2. 修改渲染界面后运行 `npm run test:ui`、`npm run test:launcher` 或 `npm run test:appearance`。
-3. 修改桌面扫描或右键收纳后运行 `npm run test:integration`。
-4. 在 Windows 11 上执行 `npm start`，检查原生图标、文件选择器、应用启动和任务栏边缘唤出。
-5. 修改 `windows-integration.js`、`scripts/installer.nsh` 或安装相关配置后，重新执行 `npm run dist` 并安装新包，再验证右键菜单。
-
-建议每次实机验证使用一个测试用 `.lnk` 或 `.url` 文件，避免误操作真实工作文件。
-
-## Windows 一键实机检查
-
-开发包解压后双击根目录的 `Windows实机检查.cmd`，首次会安装依赖（需 Node.js 与网络）。默认读取本机程序清单和真实图标，执行100轮打开/搜索/关闭，再空闲采样60分钟；使用独立临时配置，不修改日常配置，不启动列表中的应用。报告保存在 `reports/windows-日期时间/`。
-
-也可以在终端运行：
-
-```powershell
-npm ci
-npm run verify:windows
-# 先跑短检查：不等待60分钟，仍含100轮交互与原生回归
-npm run verify:windows -- --quick
-# 自定义时长、交互次数和采样间隔（秒）
-npm run verify:windows -- --minutes 120 --cycles 200 --interval 60
-```
-
-它检查开发模式的原生接口和资源变化；真实安装、旧目录升级、托盘退出及睡眠唤醒需按 [Windows 实机步骤](docs/windows-validation-0.12.17.md) 继续检查。报告有 `passed/failed` 状态，失败时保留对应日志；短测通过不表示长期无泄漏。
-
-## GitHub Actions Windows CI
-
-仓库内置 `.github/workflows/ci.yml`：
-
-- 每次向 `main` 分支推送或提交 PR 时，会在 GitHub 托管的 `windows-latest`（Node 22）运行 `npm ci`、`npm test`（含真实 Windows PowerShell C# 透明通道、多屏全屏监测编译与 SMTC 语法校验）与 `npm run test:upgrade`（升级/退出 PowerShell 脚本测试）。
-- 推送 `v*` 版本 Tag（或在 Actions 页面手动触发 `workflow_dispatch` 并勾选 `build_installer`）时，会自动通过 `npm run dist`（即 `scripts/build-windows.cjs`）构建 Windows x64 NSIS 安装包与免安装便携 ZIP、生成 `SHA256SUMS.txt` 并上传为 Artifact；推送 `v*` Tag 时自动发布 GitHub Release。
-
-## 已知限制
-
-- 右键菜单、回收站、多显示器物理热插拔与副屏全屏避让、OneDrive 桌面、PowerShell 应用清单、Windows 原生图标和快捷方式启动仍需 Windows 11 实机验证。
-- 开发模式不会注册右键收纳菜单。
-- 托盘菜单目前只在 Windows 上创建；托盘图标和菜单仍需 Windows 11 实机验证。
-- 尚未实现代码签名。
-- 运行标记和全屏检测依赖 Windows PowerShell；本机 macOS 模拟测试没有运行这些原生系统接口。
-- 运行标记仅覆盖可解析为 exe 路径的入口；UWP、受限进程和特殊启动器可能不显示。
-- 清空回收站需要 Windows PowerShell；取消确认或命令失败时不会删除任何文件。
-- 便签和日历入口依赖 Windows 的 `ms-stickynotes:`、`ms-calendar:` 协议关联；没有对应应用时请手动替换入口。
-- 终端默认入口依赖 `wt.exe`（Windows Terminal）。
-- `renderer/assets/macos/` 下全部 17 张默认 PNG 图标与 `recycle-bin.svg` 已替换为本项目原创矢量渲染资产，随代码一并遵循 MIT 许可证（详见 `renderer/assets/macos/NOTICE.md`）。
-
-## 稳定性与资源占用
-
-目前针对长期常驻做了这些处理：
-
-- 运行标记在窗口不可见或面板展开时停止轮询；全屏辅助进程关闭功能后销毁，异常时有超时与退避，不会每两秒启动一个新 PowerShell。
-- 超过 120 个入口的启动台只创建可见行及附近的缓冲行，滚动和方向键仍可访问完整清单；关闭启动台后移除列表节点、释放应用索引和动态图标缓存，并停止排队的图标读取。应用清单由主进程缓存供下次打开读取。
-- 应用索引在目录、固定入口、已收录列表或最近使用变化时重建；搜索和滚动复用合并、排序与标准化文本。Dock动画复用尺寸与计算数组，仅布局变化时重测，隐藏时取消动画帧。
-- 原生图标请求由主进程合并，最多同时读取 4 个；主进程和启动台各自的动态图标缓存最多 256 条、按字符串估算不超过 4 MiB。应用清单不再携带整批原生图标；固定项中已保存的图片、自定义图标、解码图片、GPU 和 Electron 本身另外占用内存。
-- 自动隐藏关闭或设置/启动台展开时停止鼠标位置轮询；系统信息关闭时停止时钟和电池定时器；窗口隐藏时暂停系统信息刷新和歌词轮播；由主进程显式发送可见状态，避免原生事件或网页可见状态延迟导致后台继续运行。
-- 玻璃、主题、歌词和行为开关只保存设置字段；共享状态避免重复序列化同一份数据。Dock点击和右键使用固定的事件委托，重建图标时不逐项重新绑定。
-- 启动和导入时校验数据类型、合并重复路径、整理最近使用记录，保留逐行歌词和数值 0；配置保存失败会提示，并在可行时回滚已经写入的字段，右键收纳不会确认删除桌面原件。
-- 文件拖拽使用当前 Electron 的 `webUtils.getPathForFile` 接口；原生图标和入口打开失败可正常降级。
-
-`npm run test:stability` 使用模拟的 1,000 个应用检查滚动、键盘跨行、异常配置、部分保存失败、窗口隐藏，以及预热后连续 40 轮启动台打开/搜索/关闭。它会生成 [docs/stability-report.json](docs/stability-report.json)，记录宿主系统、测试轮数、回收后的 JavaScript 堆和各进程工作集。报告中的堆内存只覆盖渲染进程 JavaScript，**不能当作整个软件的内存占用**；进程工作集包含共享内存，也不应直接相加当作独占内存。
-
-随开发包提供的报告在 macOS 开发机上生成，属于短时间、模拟数据的回归检查。它无法证明 Windows 上长期运行没有泄漏，也无法预测目标电脑的实际占用。Electron 使用多个进程，存在固定内存开销；严格要求极小内存时，需要另行评估原生 Windows 技术方案。
-
-在 Windows 11 安装版上建议补充以下实测：
-
-1. 在任务管理器中观察 Lume Dock 整个进程组，分别记录启动后、空闲 10 分钟、反复打开启动台后和空闲 1 小时的内存与 CPU；检查是否持续上升。
-2. 分别测试默认设置，以及系统信息、歌词和自动隐藏开启后的空闲占用；鼠标不操作时 CPU 应恢复空闲状态。
-3. 连续打开/关闭启动台、搜索和设置至少 100 次，检查图标、最后一个应用、键盘移动、休眠唤醒和退出重启。
-4. 验证 OneDrive 桌面、公共桌面、失效快捷方式和右键收纳；安装新应用后刷新清单。
-5. 在目标 Windows 电脑运行 `npm run test:stability`，保留新报告。不要用任务管理器中单个渲染进程的数据代表整个软件。
-
-## 版本记录
-
-- **0.12.17**：新增原创多分辨率 MIT 品牌图标 `build/icon.ico`（16–256px，覆盖 EXE/安装器/卸载器/托盘）与 GitHub Release 免安装便携 ZIP 自动打包；支持 Dock 停靠屏幕左侧/右侧竖排模式（纵轴放大、滚动与侧边自动隐藏）；支持 Dock 底座直接拖拽图标排序；支持自定义启动台全局快捷键（预设 + 按键录制）与设置内按需“检查更新”；新增可选 Windows SMTC 实时播放媒体状态与切歌控制（默认关闭，严格遵守锁屏/隐藏/退出暂停清理纪律）。
-- **0.12.16**：修复 Windows 升级脚本点源路径问题并增加 `v*` Tag 自动发布 GitHub Release（附 `SHA256SUMS.txt`）；多显示器全屏自动隐藏升级为按 Dock 当前停靠屏幕物理坐标检测；新增 macOS Stacks 风格的 Dock 文件夹堆栈预览（最近修改/名称排序、子目录钻取与返回）；新增 Dock 放大倍率（`1.20×–2.00×`）与底部边距（`0–32px`）调节，并在可选系统信息栏补充 Wi-Fi / 蓝牙 / 显示快捷入口；启动台新增无 `eval` 安全算式计算、常用 Windows 系统快捷指令与 `http(s)://` 网址直达。
-- **0.12.15**：统一锁屏/休眠后台暂停与解锁唤醒恢复（覆盖自动隐藏、全屏监控、运行标记、时钟/电池、歌词与图标请求防负缓存污染）；新增开始菜单目录变更防抖惰性失效与风暴短路；新增设置内“导出诊断”本地脱敏导出（上限 256 KiB、不上传）；新增零依赖 ICU 中文全拼/首字母搜索与有界常用频次加权；新增文件拖至应用图标直接打开、拖至回收站安全移入回收站、轻量启动弹跳动效、Dock 图标轻量原生右键菜单、4 套一键外观预设及多显示器停靠选择（主屏 / 指定屏 / 跟随鼠标）；全部 17 张默认图标替换为原创 MIT 苹果风格 256×256 PNG，并新增 GitHub Actions Windows CI。
-- **0.12.14**：应用清单不再批量提取/携带图标；AppsFolder按需批量读取、复用短时进程，空闲释放；增加Windows原生检查、100轮交互与60分钟进程组采样入口。
-- **0.12.13**：增加英文缩写与紧凑字母搜索、按匹配程度排序，修复缓存完成与列表重绘交错时的默认图标残留；无新增运行依赖。
-- **0.12.12**：复用应用搜索索引、减少设置序列化与事件绑定，关闭面板释放临时缓存，隐藏时停止动画，补充性能及快速重开图标回归。
-
-- **0.12.9**：全部应用改为中性灰色磨砂风格，支持浅色主题；添加本地自定义图标、恢复默认、应用别名与双窗口同步、保存重启和配置导入导出。
-- **0.12.8**：修复Windows注册应用图标的alpha转换与旧缓存，连续渐变底座减少接缝。
-
-- **0.12.7**：统一清理本程序辅助进程与窗口，退出期间阻止新任务；安装前按原安装目录请求退出和清理，缺失旧卸载器时支持保留数据的修复安装。
-- **0.12.2**：修复旧版本安装到非系统盘时，升级卸载将文件跨卷移动到系统临时目录失败的问题；旧卸载器在同卷独立临时目录运行，子进程隔离 TEMP/TMP，复制后校验 SHA-256，始终保留用户数据。失败后停止覆盖并保留恢复目录、记录日志；附免安装运行包及升级脚本测试。
-
-- **0.12.1**：在当前源码补齐运行中标记、分隔线、强调色、主显示器全屏隐藏、图标与宽度调节，支持保存重启及导入；新增批量进程解析、缓存/并发控制、全屏失败清理、主动唤出豁免和界面回归。修复启动后运行标记被旧快照阻挡、未全屏时唤出错误豁免下一次全屏，以及超过 500 个入口后重启丢失新增项的问题；补上程序隐藏时的显式可见通知，修复时钟/电池/歌词未及时暂停，并修复安装包内全屏脚本不能用外部路径读取的问题。延续 0.11.2 的图标、拖放、透明与裁切修复。
-
-- **0.11.2**：修复拖放提示初始显示和取消后残留；解析 Windows 快捷方式自定义图标资源、索引和真实目标，失败时回退；为放大留出水平空间，仅在布局超宽时启用滚动裁剪；关闭设置面板时同时隐藏其磨砂层，显式关闭窗口阴影；补充截图缺陷回归和 Windows 交接说明。Windows 原生 PowerShell、桌面透明效果仍须在目标电脑复核。
-
-- **0.11.1**：稳定性与资源优化；启动台可见行渲染、图标并发和缓存限制、关闭/隐藏时清理后台工作、配置校验及保存失败回退；修复玻璃效果无法设置为 0 和新版 Electron 拖拽路径问题，新增稳定性与内存回归测试。
-- **0.11.0**：增加 `Ctrl + Alt + Space` 全局启动台快捷键和“最近使用”筛选。
-- **0.10.0**：增加文件拖拽添加入口，以及固定入口、外观和歌词配置的 JSON 导入导出。
-- **0.9.1**：增加可选状态栏歌词，支持歌词编辑、逐行轮播和显示间隔设置。
-- **0.9.0**：增加可开关的回收站入口，支持打开回收站和确认后清空回收站。
-- **0.8.0**：增加玻璃底座自定义设置，可调圆角、透明度、模糊、高光和阴影，并在重启后恢复。
-- **0.6.1**：系统信息栏改为默认关闭，可在设置中开启，避免与 Windows 自带任务栏重复。
-- **0.7.0**：增加浅色、深色和跟随 Windows 外观三种主题模式。
-- **0.5.0**：增加 Windows 系统托盘菜单，支持打开 Dock、打开设置、切换自动隐藏和退出程序，并与设置面板同步自动隐藏状态。
-- **0.6.0**：增加可开关的系统信息区，显示时间、电池状态和系统声音设置入口。
-- **0.4.0**：增加可开关的 Windows 桌面右键“加入 Lume Dock”，保存快捷方式副本后将桌面原件移入回收站，并支持冷启动和已有实例转发。
-- **0.3.0**：增加 macOS 风格图标、磨砂底座、悬停放大、邻近让位动效和“全部应用”启动台。
+本项目采用 [MIT License](./LICENSE) 开源，所有默认图标均为原创矢量渲染资产，可放心商用与二次分发。

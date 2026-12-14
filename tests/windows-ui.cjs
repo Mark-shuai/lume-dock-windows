@@ -172,7 +172,21 @@ app.whenReady().then(async () => {
     await js(`ungroupItem(${JSON.stringify(groupId)})`);
     await until(`!items.some(i => i.type === 'group') && items.some(i => i.id === 'vscode')`, 'ungroup restores apps cleanly');
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles and Virtual App Groups.');
+    // 9. Bilingual UI toggle: switch to en-US and verify live DOM + Dock built-in labels, then restore zh-CN
+    await js(`(() => {
+      const sel = document.querySelector('#languageSelect');
+      sel.value = 'en-US';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await until(`document.documentElement.lang === 'en-US' && document.querySelector('#settingsPanel .panel-header h1').textContent === 'Dock Settings' && document.querySelector('.launcher-dock-item .dock-label').textContent === 'All Apps'`, 'UI translates live to en-US');
+    await js(`(() => {
+      const sel = document.querySelector('#languageSelect');
+      sel.value = 'zh-CN';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await until(`document.documentElement.lang === 'zh-CN' && document.querySelector('#settingsPanel .panel-header h1').textContent === '程序坞设置' && document.querySelector('.launcher-dock-item .dock-label').textContent === '全部应用'`, 'UI restores cleanly to zh-CN');
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles, Virtual App Groups and bilingual i18n.');
     app.exit(0);
   } catch (error) {
     console.error(error);

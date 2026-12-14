@@ -56,13 +56,39 @@ struct PendingDesktopImport {
 }
 
 struct TrayControls {
+    show: MenuItem<tauri::Wry>,
     auto_hide: CheckMenuItem<tauri::Wry>,
     dodge_window: CheckMenuItem<tauri::Wry>,
+    pos_submenu: Submenu<tauri::Wry>,
     pos_bottom: CheckMenuItem<tauri::Wry>,
     pos_left: CheckMenuItem<tauri::Wry>,
     pos_right: CheckMenuItem<tauri::Wry>,
+    disp_submenu: Submenu<tauri::Wry>,
     disp_primary: CheckMenuItem<tauri::Wry>,
     disp_cursor: CheckMenuItem<tauri::Wry>,
+    settings: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn apply_tray_language(shared: &SharedApp, lang: &str) {
+    let is_en = lang == "en-US";
+    let tr = |zh: &'static str, en: &'static str| if is_en { en } else { zh };
+    if let Ok(slot) = shared.tray_controls.lock() {
+        if let Some(ctrl) = slot.as_ref() {
+            let _ = ctrl.show.set_text(tr("打开 Lume Dock", "Show Lume Dock"));
+            let _ = ctrl.auto_hide.set_text(tr("自动隐藏", "Auto-Hide Dock"));
+            let _ = ctrl.dodge_window.set_text(tr("智能避让窗口", "Smart Window Dodge"));
+            let _ = ctrl.pos_submenu.set_text(tr("停靠位置", "Dock Position"));
+            let _ = ctrl.pos_bottom.set_text(tr("屏幕底部（横排）", "Bottom (Horizontal)"));
+            let _ = ctrl.pos_left.set_text(tr("屏幕左侧（竖排）", "Left (Vertical)"));
+            let _ = ctrl.pos_right.set_text(tr("屏幕右侧（竖排）", "Right (Vertical)"));
+            let _ = ctrl.disp_submenu.set_text(tr("停靠显示器", "Dock Monitor"));
+            let _ = ctrl.disp_primary.set_text(tr("主显示器", "Primary Display"));
+            let _ = ctrl.disp_cursor.set_text(tr("跟随鼠标所在屏幕", "Follow Cursor Display"));
+            let _ = ctrl.settings.set_text(tr("打开设置", "Dock Settings"));
+            let _ = ctrl.quit.set_text(tr("退出 Lume Dock", "Quit Lume Dock"));
+        }
+    }
 }
 
 struct SharedApp {
@@ -232,6 +258,11 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     let _ = win.show();
     let _ = win.set_focus();
     Ok(())
+}
+
+#[tauri::command]
+fn cmd_set_language(shared: State<'_, Arc<SharedApp>>, lang: String) {
+    apply_tray_language(&shared, lang.trim());
 }
 
 #[tauri::command]
@@ -1314,13 +1345,18 @@ pub fn run() {
             let quit_item = MenuItem::with_id(&handle, "tray:quit", "退出 Lume Dock", true, None::<&str>)?;
             if let Ok(mut slot) = shared_setup.tray_controls.lock() {
                 *slot = Some(TrayControls {
+                    show: show_item.clone(),
                     auto_hide: auto_item.clone(),
                     dodge_window: dodge_item.clone(),
+                    pos_submenu: pos_submenu.clone(),
                     pos_bottom: pos_bottom.clone(),
                     pos_left: pos_left.clone(),
                     pos_right: pos_right.clone(),
+                    disp_submenu: disp_submenu.clone(),
                     disp_primary: disp_primary.clone(),
                     disp_cursor: disp_cursor.clone(),
+                    settings: settings_item.clone(),
+                    quit: quit_item.clone(),
                 });
             }
             let tray_menu = Menu::with_items(
@@ -1383,6 +1419,7 @@ pub fn run() {
             cmd_open_settings,
             cmd_close_settings,
             cmd_set_window_backdrop,
+            cmd_set_language,
             cmd_open_target,
             cmd_open_target_with,
             cmd_reveal_target,

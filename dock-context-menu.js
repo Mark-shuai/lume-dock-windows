@@ -42,51 +42,53 @@ function resolveRevealPath(target, { platform = process.platform, readShortcutLi
 
 function buildDockContextMenuTemplate(descriptor, { platform = process.platform, onSelect = () => {} } = {}) {
   const kind = descriptor?.kind;
+  const isEn = descriptor?.lang === 'en-US';
+  const L = (zh, en) => (isEn ? en : zh);
   const pick = action => () => onSelect(action);
 
   if (kind === 'separator') {
-    return [{ label: '移除分隔线', click: pick('remove-separator') }];
+    return [{ label: L('移除分隔线', 'Remove Divider'), click: pick('remove-separator') }];
   }
   if (kind === 'group') {
     return [
-      { label: '打开分组', click: pick('open-group') },
-      { label: '重命名分组…', click: pick('rename-group') },
-      { label: '解散分组（移回程序坞）', click: pick('ungroup') },
+      { label: L('打开分组', 'Open Group'), click: pick('open-group') },
+      { label: L('重命名分组…', 'Rename Group…'), click: pick('rename-group') },
+      { label: L('解散分组（移回程序坞）', 'Ungroup (Return to Dock)'), click: pick('ungroup') },
       { type: 'separator' },
-      { label: '更换图标…', click: pick('edit-icon') },
-      { label: '移除分组', click: pick('unpin') },
+      { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
+      { label: L('移除分组', 'Remove Group'), click: pick('unpin') },
     ];
   }
   if (kind === 'recycle-bin') {
     return [
-      { label: '打开回收站', click: pick('open-recycle-bin') },
-      { label: '清空回收站…', click: pick('empty-recycle-bin') },
+      { label: L('打开回收站', 'Open Recycle Bin'), click: pick('open-recycle-bin') },
+      { label: L('清空回收站…', 'Empty Recycle Bin…'), click: pick('empty-recycle-bin') },
       { type: 'separator' },
-      { label: '更换图标…', click: pick('edit-icon') },
+      { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
     ];
   }
   if (kind === 'apps') {
     return [
-      { label: '打开全部应用', click: pick('open-apps') },
+      { label: L('打开全部应用', 'Open All Apps'), click: pick('open-apps') },
       { type: 'separator' },
-      { label: '更换图标…', click: pick('edit-icon') },
+      { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
     ];
   }
   if (kind === 'settings') {
     const items = [
-      { label: '打开程序坞设置', click: pick('open-settings') },
+      { label: L('打开程序坞设置', 'Open Dock Settings'), click: pick('open-settings') },
     ];
     const profiles = Array.isArray(descriptor?.profiles) ? descriptor.profiles.filter(p => p && typeof p.id === 'string' && typeof p.name === 'string').slice(0, 6) : [];
     if (profiles.length > 1) {
       items.push({ type: 'separator' });
       for (const p of profiles) {
         const prefix = p.active ? '● ' : '  ';
-        items.push({ label: `${prefix}场景：${p.name.slice(0, 24)}`, click: pick(`switch-profile:${p.id}`) });
+        items.push({ label: `${prefix}${L('场景：', 'Profile: ')}${p.name.slice(0, 24)}`, click: pick(`switch-profile:${p.id}`) });
       }
     }
     items.push(
       { type: 'separator' },
-      { label: '更换图标…', click: pick('edit-icon') },
+      { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
     );
     return items;
   }
@@ -97,23 +99,33 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
     if (windows.length) {
       for (const w of windows) {
         const rawTitle = typeof w.title === 'string' ? w.title.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
-        const clipped = rawTitle.length > 42 ? rawTitle.slice(0, 41) + '…' : (rawTitle || '未命名窗口');
+        const clipped = rawTitle.length > 42 ? rawTitle.slice(0, 41) + '…' : (rawTitle || L('未命名窗口', 'Untitled Window'));
         const prefix = w.active ? '● ' : (w.minimized ? '○ ' : '  ');
-        items.push({ label: `${prefix}${clipped}${w.minimized ? '（已最小化）' : ''}`, click: pick(`focus-window:${w.hwnd}`) });
+        items.push({ label: `${prefix}${clipped}${w.minimized ? L('（已最小化）', ' (Minimized)') : ''}`, click: pick(`focus-window:${w.hwnd}`) });
       }
       items.push({ type: 'separator' });
     }
-    items.push({ label: '固定到程序坞', click: pick('pin-running') });
+    items.push({ label: L('固定到程序坞', 'Pin to Dock'), click: pick('pin-running') });
     if (target) {
-      items.push({ label: '新建窗口', click: pick('open-running') });
+      items.push({ label: L('新建窗口', 'New Window'), click: pick('open-running') });
     }
     if (canRevealTarget(target, { platform })) {
-      items.push({ label: platform === 'win32' ? '在资源管理器中显示' : '打开文件所在位置', click: pick('reveal-running') });
+      items.push({
+        label: platform === 'win32'
+          ? L('在资源管理器中显示', 'Show in Explorer')
+          : L('打开文件所在位置', 'Reveal in Folder'),
+        click: pick('reveal-running'),
+      });
     }
     if (windows.length) {
       items.push(
         { type: 'separator' },
-        { label: windows.length > 1 ? `关闭全部窗口 (${windows.length})` : '关闭窗口', click: pick('close-all-windows') },
+        {
+          label: windows.length > 1
+            ? (isEn ? `Close All Windows (${windows.length})` : `关闭全部窗口 (${windows.length})`)
+            : L('关闭窗口', 'Close Window'),
+          click: pick('close-all-windows'),
+        },
       );
     }
     return items;
@@ -125,17 +137,22 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
     if (windows.length) {
       for (const w of windows) {
         const rawTitle = typeof w.title === 'string' ? w.title.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
-        const clipped = rawTitle.length > 42 ? rawTitle.slice(0, 41) + '…' : (rawTitle || '未命名窗口');
+        const clipped = rawTitle.length > 42 ? rawTitle.slice(0, 41) + '…' : (rawTitle || L('未命名窗口', 'Untitled Window'));
         const prefix = w.active ? '● ' : (w.minimized ? '○ ' : '  ');
-        items.push({ label: `${prefix}${clipped}${w.minimized ? '（已最小化）' : ''}`, click: pick(`focus-window:${w.hwnd}`) });
+        items.push({ label: `${prefix}${clipped}${w.minimized ? L('（已最小化）', ' (Minimized)') : ''}`, click: pick(`focus-window:${w.hwnd}`) });
       }
       items.push({ type: 'separator' });
-      items.push({ label: '新建窗口', click: pick('open') });
+      items.push({ label: L('新建窗口', 'New Window'), click: pick('open') });
     } else {
-      items.push({ label: '打开', click: pick('open') });
+      items.push({ label: L('打开', 'Open'), click: pick('open') });
     }
     if (canRevealTarget(target, { platform })) {
-      items.push({ label: platform === 'win32' ? '在资源管理器中显示' : '打开文件所在位置', click: pick('reveal') });
+      items.push({
+        label: platform === 'win32'
+          ? L('在资源管理器中显示', 'Show in Explorer')
+          : L('打开文件所在位置', 'Reveal in Folder'),
+        click: pick('reveal'),
+      });
     }
     items.push({ type: 'separator' });
     if (Array.isArray(descriptor?.groups)) {
@@ -147,17 +164,22 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
         click: pick(`move-to-group:${g.id}`),
       }));
       if (groupSubmenu.length) groupSubmenu.push({ type: 'separator' });
-      groupSubmenu.push({ label: '新建分组并移入…', click: pick('move-to-new-group') });
-      items.push({ label: '移入分组', submenu: groupSubmenu });
+      groupSubmenu.push({ label: L('新建分组并移入…', 'New Group & Move…'), click: pick('move-to-new-group') });
+      items.push({ label: L('移入分组', 'Move to Group'), submenu: groupSubmenu });
     }
     items.push(
-      { label: '更换图标…', click: pick('edit-icon') },
-      { label: '取消固定', click: pick('unpin') },
+      { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
+      { label: L('取消固定', 'Unpin'), click: pick('unpin') },
     );
     if (windows.length) {
       items.push(
         { type: 'separator' },
-        { label: windows.length > 1 ? `关闭全部窗口 (${windows.length})` : '关闭窗口', click: pick('close-all-windows') },
+        {
+          label: windows.length > 1
+            ? (isEn ? `Close All Windows (${windows.length})` : `关闭全部窗口 (${windows.length})`)
+            : L('关闭窗口', 'Close Window'),
+          click: pick('close-all-windows'),
+        },
       );
     }
     return items;

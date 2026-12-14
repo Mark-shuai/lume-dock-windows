@@ -1,0 +1,94 @@
+<div align="center">
+
+# Lume Dock
+
+**A calm, ultra-compact Windows 11 desktop dock and app launcher.**
+
+**4.14 MB Installer · 2.60 MB Portable · Rust + Tauri v2 · 0 PowerShell · Native Win32 / DWM**
+
+[简体中文](./README.md) · [English](./README.en.md) · [Download Releases](https://github.com/Mark-shuai/lume-dock-windows/releases)
+
+![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0A84FF?style=flat-square&logo=windows11)
+![Rust + Tauri v2](https://img.shields.io/badge/Rust%20%2B-Tauri%20v2-F97316?style=flat-square&logo=tauri)
+![Installer 4.14 MB](https://img.shields.io/badge/NSIS%20Installer-4.14%20MB-30D158?style=flat-square)
+![Portable 2.60 MB](https://img.shields.io/badge/Portable%20ZIP-2.60%20MB-30D158?style=flat-square)
+![Zero PowerShell](https://img.shields.io/badge/PowerShell%20Helpers-0-6366F1?style=flat-square)
+![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
+
+</div>
+
+<p align="center">
+  <img src="./docs/macos-dock-preview.png" alt="Lume Dock Preview" width="88%" />
+</p>
+
+---
+
+## Why Lume Dock (`v0.14` Tauri v2)
+
+Rebuilt from a `110 MB` Electron app into a **pure Rust + Win32 / COM / DWM / WinRT / WinHTTP + Tauri v2** desktop dock that reuses Windows 11's built-in WebView2 runtime — cutting installer size by **96.2%** while eliminating every PowerShell background helper:
+
+| Dimension | Legacy Electron (`v0.13.0`) | **Rust + Tauri v2 (`v0.14.0-tauri.5`)** |
+| :--- | :--- | :--- |
+| **NSIS Installer** | `110.42 MiB` | **`4.14 MiB`** (**-96.2%**) |
+| **Portable ZIP** | `156.57 MiB` | **`2.60 MiB`** (**-98.3%**) |
+| **PowerShell Helpers** | 7 `.ps1` scripts | **`0`** (100% native Win32 / COM / WinRT) |
+| **Transparent Click-Through** | No | **Pixel-aware click-through** (zero dead-zone blocking) |
+| **Window / Dodge Detection** | 750ms–3000ms polling | **Win32 `SetWinEventHook` event-driven (`<80ms`)** |
+| **Hover Window Preview** | Text title list | **On-demand `PrintWindow` live thumbnail cards** |
+| **Windows Taskbar Sync** | Manual | **Native `SHAppBarMessage` auto-hide + auto-restore on exit** |
+| **Settings Backdrop** | Translucent dark | **Native Win11 Mica / Acrylic + DWM rounded corners** |
+| **Legacy Config Migration** | Manual JSON export/import | **Zero-dep Rust LevelDB + Snappy auto-detect & 1-click migrate** |
+| **Languages** | Simplified Chinese | **Simplified Chinese / English / Follow System** |
+
+---
+
+## Key Features
+
+- **Pixel-Aware Click-Through & Magnification**: Transparent headroom and margins around the floating glass pill pass clicks straight through to windows behind; hovering smoothly activates an asymmetric cushion so magnified icons and external file drag-and-drop never jitter or miss.
+- **Event-Driven Smart Dodge & Window Management**: Uses `SetWinEventHook` (zero DLL injection) for instant occlusion dodging, fullscreen auto-hide, and `SW_SHOWNOACTIVATE` edge reveals without stealing keyboard focus. Click running icons to focus/minimize/cycle windows, hover for live `PrintWindow` thumbnail cards, and see unpinned running apps in a dynamic section.
+- **Native Windows Taskbar Auto-Hide Sync**: Optionally hides the native Windows taskbar while Lume Dock runs and automatically restores your exact prior taskbar setting when disabled or on app exit.
+- **Virtual App Groups, Folder Stacks & Dock Profiles**:
+  - Group apps into **2×2 mini-tile folders** on the Dock with inherited running dots, drag-to-group, right-click "Move to Group", and instant ungrouping.
+  - Browse pinned local folders in **Grid or List view** with async native file icons and subfolder drill-down.
+  - Switch between up to **6 independent Dock Profiles** (Work / Dev / Gaming / Daily) from Settings or the right-click Settings menu.
+- **Fast App Launcher (`Ctrl + Alt + Space`)**: Discovers Start Menu, registered desktop apps, and UWP `AppsFolder` apps with camel-case/initials search, Chinese pinyin search, built-in safe math calculator, quick Windows commands, and URL launching.
+- **Customizable Glass & Native Win11 Materials**: Independent floating Settings window with live Dock preview, Win11 Mica / Acrylic backdrops, Light / Dark / System themes, 4 presets, custom PNG/JPG/ICO icons, dynamic empty/full Recycle Bin (`SHQueryRecycleBinW`), optional SMTC media bar, and strict local CSP.
+- **Clean Uninstall & Privacy**: Local-only storage with zero telemetry (update check runs only when clicked via native WinHTTP); NSIS post-uninstall hook cleanly removes startup and desktop context-menu registry entries.
+
+---
+
+## Download (Windows 11 x64)
+
+Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases):
+
+- **Installer**: `Lume-Dock-Tauri-Setup-0.14.0-x64.exe` (`~4.14 MiB`)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.14.0-x64.zip` (`~2.60 MiB`)
+- **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
+
+> **Windows SmartScreen note**: Because this open-source build is not yet code-signed with a commercial certificate, Windows may show a SmartScreen warning on first launch. Verify the SHA-256 hash, then choose **More info → Run anyway**.
+
+---
+
+## Building from Source
+
+Requires Rust stable (`x86_64-pc-windows-msvc` on Windows) and Node.js 22+:
+
+```powershell
+# Run Rust unit tests (18 tests)
+cd src-tauri
+cargo test --lib
+
+# Build the Windows x64 NSIS installer
+cd ..
+npx --yes @tauri-apps/cli@2 build --bundles nsis
+
+# Run Node & Electron regression tests
+npm ci
+npm test
+```
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE). All built-in Dock icons are original vector-rendered assets under MIT.

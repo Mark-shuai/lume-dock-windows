@@ -27,6 +27,7 @@ const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
   autoHide: false, dodgeWindow: false, hideTaskbar: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
+  language: 'zh-CN',
   nativeBackdrop: 'mica', folderStackView: 'grid',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space',
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
@@ -134,6 +135,7 @@ function normalizeSettings(value) {
   const result = { ...defaultSettings };
   for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
+  result.language = ['zh-CN', 'en-US', 'system'].includes(source.language) ? source.language : defaultSettings.language;
   result.nativeBackdrop = ['mica', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
   result.folderStackView = source.folderStackView === 'list' ? 'list' : 'grid';
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
@@ -304,6 +306,14 @@ function rememberDockIcon(target, icon) {
   dockIconCache.set(key, icon);
   while (dockIconCache.size > 200) dockIconCache.delete(dockIconCache.keys().next().value);
 }
+const i18n = window.lumeI18n;
+function tr(key, vars) {
+  return i18n ? i18n.t(key, vars) : key;
+}
+function activeLocale() {
+  return i18n ? i18n.resolveLocale(settings.language) : 'zh-CN';
+}
+const languageSelect = document.querySelector('#languageSelect');
 const displayModeSelect = document.querySelector('#displayModeSelect');
 const dockPositionSelect = document.querySelector('#dockPositionSelect');
 const launcherShortcutSelect = document.querySelector('#launcherShortcutSelect');
@@ -338,11 +348,11 @@ function updateRecycleBinNode() {
   const article = dockRow?.querySelector('[data-system-id="recycle-bin"]');
   if (!article) return;
   const full = recycleBinCount > 0;
-  const label = full ? `回收站（${recycleBinCount}）` : '回收站';
+  const label = full ? tr('dock.recycleBinCount', { count: recycleBinCount }) : tr('dock.recycleBin');
   const btn = article.querySelector('#recycleBinButton');
   if (btn) {
-    btn.setAttribute('aria-label', full ? `打开回收站（${recycleBinCount} 项）` : '打开回收站');
-    btn.innerHTML = iconContent({ id: 'recycle-bin', name: '回收站', full });
+    btn.setAttribute('aria-label', full ? tr('dock.openRecycleCountAria', { count: recycleBinCount }) : tr('dock.openRecycleAria'));
+    btn.innerHTML = iconContent({ id: 'recycle-bin', name: tr('dock.recycleBin'), full });
   }
   const labelEl = article.querySelector('.dock-label');
   if (labelEl) labelEl.textContent = label;
@@ -540,6 +550,7 @@ function syncPreferenceControls() {
     if (el) el.checked = settings[key];
   }
   if (dockPositionSelect) dockPositionSelect.value = settings.dockPosition;
+  if (languageSelect) languageSelect.value = settings.language;
   if (nativeBackdropSelect) nativeBackdropSelect.value = settings.nativeBackdrop;
   syncShortcutSelect();
   syncDisplaySelect();
@@ -834,14 +845,44 @@ function applyNativeBackdrop(dark = document.documentElement.dataset.theme !== '
   });
 }
 
+function applyLanguage({ rerender = true } = {}) {
+  const resolved = i18n ? i18n.applyDOM(settings.language) : 'zh-CN';
+  if (languageSelect) languageSelect.value = settings.language;
+  if (displayModeSelect) {
+    const primOpt = displayModeSelect.querySelector('option[value="primary"]');
+    const curOpt = displayModeSelect.querySelector('option[value="cursor"]');
+    if (primOpt) primOpt.textContent = tr('display.primary');
+    if (curOpt) curOpt.textContent = tr('display.cursor');
+  }
+  if (!isSettingsWindow) window.dockAPI?.setLanguage?.(resolved);
+  statusCopy.textContent = tr('dock.statusPinned', { count: items.filter(item => item.type !== 'separator').length });
+  if (rerender) {
+    renderDock();
+    if (settingsPanel.classList.contains('is-open')) renderManageList();
+    if (groupPopoverState) renderGroupPopover();
+    if (windowPopoverState) {
+      const liveGroup = openWindowsByExe.get(windowPopoverState.exeKey);
+      if (liveGroup) renderWindowPopover(liveGroup);
+    }
+  }
+}
+
 themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
+if (languageSelect) languageSelect.value = settings.language;
 if (nativeBackdropSelect) nativeBackdropSelect.value = settings.nativeBackdrop;
 applyTheme();
+applyLanguage({ rerender: false });
 themeSelect.addEventListener('change', () => {
   settings.theme = themeSelect.value;
   applyTheme();
   syncPresetButtons();
   persistPreferences();
+});
+languageSelect?.addEventListener('change', () => {
+  settings.language = normalizeSettings({ ...settings, language: languageSelect.value }).language;
+  applyLanguage();
+  persistPreferences();
+  showToast(tr('toast.languageChanged'));
 });
 nativeBackdropSelect?.addEventListener('change', () => {
   settings.nativeBackdrop = normalizeSettings({ ...settings, nativeBackdrop: nativeBackdropSelect.value }).nativeBackdrop;
@@ -1491,6 +1532,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   }
   themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
   applyTheme();
+  applyLanguage({ rerender: false });
   applyGlassSettings();
   applyDockPreferences();
   syncPreferenceControls();
@@ -1844,15 +1886,15 @@ function renderDock() {
     }).join('')
     : '';
   dockRow.innerHTML = `<article class="dock-item launcher-dock-item">
-    <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="打开全部应用" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: '全部应用' })}</button>
-    <span class="dock-label">全部应用</span>
+    <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="${escapeHtml(tr('dock.openAppsAria'))}" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: tr('dock.apps') })}</button>
+    <span class="dock-label">${escapeHtml(tr('dock.apps'))}</span>
   </article>` + (settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
-    <button class="dock-icon" id="recycleBinButton" type="button" aria-label="${recycleBinCount > 0 ? `打开回收站（${recycleBinCount} 项）` : '打开回收站'}">${iconContent({ id: 'recycle-bin', name: '回收站', full: recycleBinCount > 0 })}</button>
-    <span class="dock-label">${recycleBinCount > 0 ? `回收站（${recycleBinCount}）` : '回收站'}</span>
-  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="分隔线"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" draggable="true">
-    <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${item.type === 'group' ? `打开分组 ${escapeHtml(item.name)}` : `打开 ${escapeHtml(item.name)}`}">${iconContent(item)}</button>
+    <button class="dock-icon" id="recycleBinButton" type="button" aria-label="${escapeHtml(recycleBinCount > 0 ? tr('dock.openRecycleCountAria', { count: recycleBinCount }) : tr('dock.openRecycleAria'))}">${iconContent({ id: 'recycle-bin', name: tr('dock.recycleBin'), full: recycleBinCount > 0 })}</button>
+    <span class="dock-label">${escapeHtml(recycleBinCount > 0 ? tr('dock.recycleBinCount', { count: recycleBinCount }) : tr('dock.recycleBin'))}</span>
+  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" draggable="true">
+    <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
-  </article>`).join('') + runningSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="打开设置">${iconContent({id:'settings',name:'设置'})}</button><span class="dock-label">设置</span></article>`;
+  </article>`).join('') + runningSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>`;
   dockMotion.refresh();
   paintRunningIndicators();
   hydrateDockIcons();
@@ -2422,7 +2464,7 @@ dockRow.addEventListener('contextmenu', async event => {
   contextMenuPending = true;
   let action = null;
   try {
-    const result = await window.dockAPI.showDockContextMenu(descriptor);
+    const result = await window.dockAPI.showDockContextMenu({ ...descriptor, lang: activeLocale() });
     action = result?.action || null;
   } catch { action = null; }
   finally { contextMenuPending = false; }
@@ -2483,8 +2525,8 @@ async function emptyRecycleBin() {
 function renderManageList() {
   const byId = new Map(items.map(item => [item.id, item]));
   manageList.innerHTML = items.map((item) => `<div class="manage-item${item.type === 'group' ? ' is-group' : ''}" draggable="true" data-id="${escapeHtml(item.id)}">
-    <div class="manage-left"><span class="manage-icon" style="${stylesFor(item)}">${item.type === 'separator' ? '│' : iconContent(item)}</span><div class="manage-name"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.type === 'separator' ? '拖动调整分组位置' : item.type === 'group' ? `${(item.children || []).length} 个应用 · 应用分组` : item.target || '等待设置打开位置')}</small></div></div>
-    <div class="manage-actions">${item.type === 'group' ? `<button class="text-button rename-group" type="button" aria-label="重命名分组 ${escapeHtml(item.name)}">重命名</button><button class="text-button ungroup-item" type="button" aria-label="解散分组 ${escapeHtml(item.name)}">解散</button>` : ''}${item.type !== 'separator' ? `<button class="change-icon" type="button" aria-label="更换 ${escapeHtml(item.name)} 的图标">图标</button>` : ''}<button class="remove-item" type="button" aria-label="移除 ${escapeHtml(item.name)}">×</button></div>
+    <div class="manage-left"><span class="manage-icon" style="${stylesFor(item)}">${item.type === 'separator' ? '│' : iconContent(item)}</span><div class="manage-name"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.type === 'separator' ? tr('manage.separatorSub') : item.type === 'group' ? tr('group.manageSub', { count: (item.children || []).length }) : item.target || tr('manage.pendingTarget'))}</small></div></div>
+    <div class="manage-actions">${item.type === 'group' ? `<button class="text-button rename-group" type="button" aria-label="${escapeHtml(tr('manage.rename'))} ${escapeHtml(item.name)}">${escapeHtml(tr('manage.rename'))}</button><button class="text-button ungroup-item" type="button" aria-label="${escapeHtml(tr('manage.ungroup'))} ${escapeHtml(item.name)}">${escapeHtml(tr('manage.ungroup'))}</button>` : ''}${item.type !== 'separator' ? `<button class="change-icon" type="button" aria-label="${escapeHtml(tr('manage.icon'))} ${escapeHtml(item.name)}">${escapeHtml(tr('manage.icon'))}</button>` : ''}<button class="remove-item" type="button" aria-label="移除 ${escapeHtml(item.name)}">×</button></div>
   </div>`).join('');
   manageList.querySelectorAll('.rename-group').forEach(button => button.addEventListener('click', () => {
     openGroupDialog({ mode: 'rename', groupId: button.closest('.manage-item').dataset.id });
@@ -3622,6 +3664,7 @@ function syncSharedState() {
   if (profilesChanged) profileState = incomingProfiles;
   savedState.set(PROFILES_KEY, profilesJSON);
   syncPreferenceControls(); applyDockPreferences(); applyGlassSettings(); applyTheme();
+  if (previous.language !== settings.language) applyLanguage();
   if (profilesChanged || itemsChanged) renderProfileBar();
   themeSelect.value = settings.theme;
   for (const [id, outputId, unit] of glassControls) {

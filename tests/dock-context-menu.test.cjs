@@ -131,4 +131,14 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
   moveMenu.submenu[0].click();
   moveMenu.submenu[2].click();
   assert.deepEqual(subPicked, ['move-to-group:g1', 'move-to-new-group']);
+
+  // English context menu labels when lang === 'en-US'
+  assert.deepEqual(collect({ kind: 'group', name: 'Dev', lang: 'en-US' }), {
+    labels: ['Open Group', 'Rename Group…', 'Ungroup (Return to Dock)', '---', 'Change Icon…', 'Remove Group'],
+    actions: ['open-group', 'rename-group', 'ungroup', 'edit-icon', 'unpin'],
+  });
+  assert.deepEqual(collect({ kind: 'recycle-bin', lang: 'en-US' }), {
+    labels: ['Open Recycle Bin', 'Empty Recycle Bin…', '---', 'Change Icon…'],
+    actions: ['open-recycle-bin', 'empty-recycle-bin', 'edit-icon'],
+  });
 });

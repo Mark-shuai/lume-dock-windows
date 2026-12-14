@@ -34,6 +34,7 @@ pub struct ContextMenuDescriptor {
     pub windows: Option<Vec<ContextWindowEntry>>,
     pub profiles: Option<Vec<ContextProfileEntry>>,
     pub groups: Option<Vec<ContextGroupEntry>>,
+    pub lang: Option<String>,
     pub x: Option<f64>,
     pub y: Option<f64>,
 }
@@ -61,10 +62,10 @@ fn can_reveal(target: &str) -> bool {
         || t.starts_with('/')
 }
 
-fn clip_title(raw: &str) -> String {
+fn clip_title(raw: &str, is_en: bool) -> String {
     let clean = crate::win_windows::clean_title(raw, 42);
     if clean.is_empty() {
-        "未命名窗口".into()
+        if is_en { "Untitled Window" } else { "未命名窗口" }.into()
     } else if clean.chars().count() >= 42 {
         format!("{}…", clean.chars().take(41).collect::<String>())
     } else {
@@ -76,6 +77,10 @@ pub fn build_context_menu(
     app: &AppHandle,
     descriptor: &ContextMenuDescriptor,
 ) -> tauri::Result<Option<Menu<tauri::Wry>>> {
+    let is_en = descriptor.lang.as_deref() == Some("en-US");
+    let tr = |zh: &'static str, en: &'static str| -> &'static str {
+        if is_en { en } else { zh }
+    };
     let menu = Menu::new(app)?;
     let add = |id: &str, label: &str| -> tauri::Result<()> {
         let item = MenuItem::with_id(app, id, label, true, None::<&str>)?;
@@ -98,40 +103,40 @@ pub fn build_context_menu(
 
     match descriptor.kind.as_str() {
         "separator" => {
-            add("ctx:remove-separator", "移除分隔线")?;
+            add("ctx:remove-separator", tr("移除分隔线", "Remove Divider"))?;
         }
         "group" => {
-            add("ctx:open-group", "打开分组")?;
-            add("ctx:rename-group", "重命名分组…")?;
-            add("ctx:ungroup", "解散分组（移回程序坞）")?;
+            add("ctx:open-group", tr("打开分组", "Open Group"))?;
+            add("ctx:rename-group", tr("重命名分组…", "Rename Group…"))?;
+            add("ctx:ungroup", tr("解散分组（移回程序坞）", "Ungroup (Return to Dock)"))?;
             sep()?;
-            add("ctx:edit-icon", "更换图标…")?;
-            add("ctx:unpin", "移除分组")?;
+            add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
+            add("ctx:unpin", tr("移除分组", "Remove Group"))?;
         }
         "recycle-bin" => {
-            add("ctx:open-recycle-bin", "打开回收站")?;
-            add("ctx:empty-recycle-bin", "清空回收站…")?;
+            add("ctx:open-recycle-bin", tr("打开回收站", "Open Recycle Bin"))?;
+            add("ctx:empty-recycle-bin", tr("清空回收站…", "Empty Recycle Bin…"))?;
             sep()?;
-            add("ctx:edit-icon", "更换图标…")?;
+            add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
         }
         "apps" => {
-            add("ctx:open-apps", "打开全部应用")?;
+            add("ctx:open-apps", tr("打开全部应用", "Open All Apps"))?;
             sep()?;
-            add("ctx:edit-icon", "更换图标…")?;
+            add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
         }
         "settings" => {
-            add("ctx:open-settings", "打开程序坞设置")?;
+            add("ctx:open-settings", tr("打开程序坞设置", "Open Dock Settings"))?;
             let profiles = descriptor.profiles.as_deref().unwrap_or(&[]);
             if profiles.len() > 1 {
                 sep()?;
                 for p in profiles.iter().take(6) {
                     let prefix = if p.active == Some(true) { "● " } else { "  " };
-                    let label = format!("{prefix}场景：{}", clip_title(&p.name));
+                    let label = format!("{prefix}{}{}", tr("场景：", "Profile: "), clip_title(&p.name, is_en));
                     add(&format!("ctx:switch-profile:{}", p.id), &label)?;
                 }
             }
             sep()?;
-            add("ctx:edit-icon", "更换图标…")?;
+            add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
         }
         "running-app" => {
             if !windows.is_empty() {
@@ -144,11 +149,11 @@ pub fn build_context_menu(
                         "  "
                     };
                     let suffix = if w.minimized == Some(true) {
-                        "（已最小化）"
+                        tr("（已最小化）", " (Minimized)")
                     } else {
                         ""
                     };
-                    let title = clip_title(w.title.as_deref().unwrap_or(""));
+                    let title = clip_title(w.title.as_deref().unwrap_or(""), is_en);
                     add(
                         &format!("ctx:focus-window:{}", w.hwnd),
                         &format!("{prefix}{title}{suffix}"),
@@ -156,19 +161,23 @@ pub fn build_context_menu(
                 }
                 sep()?;
             }
-            add("ctx:pin-running", "固定到程序坞")?;
+            add("ctx:pin-running", tr("固定到程序坞", "Pin to Dock"))?;
             if !target.is_empty() {
-                add("ctx:open-running", "新建窗口")?;
+                add("ctx:open-running", tr("新建窗口", "New Window"))?;
             }
             if can_reveal(target) {
-                add("ctx:reveal-running", "在资源管理器中显示")?;
+                add("ctx:reveal-running", tr("在资源管理器中显示", "Show in Explorer"))?;
             }
             if !windows.is_empty() {
                 sep()?;
                 let label = if windows.len() > 1 {
-                    format!("关闭全部窗口 ({})", windows.len())
+                    if is_en {
+                        format!("Close All Windows ({})", windows.len())
+                    } else {
+                        format!("关闭全部窗口 ({})", windows.len())
+                    }
                 } else {
-                    "关闭窗口".to_string()
+                    tr("关闭窗口", "Close Window").to_string()
                 };
                 add("ctx:close-all-windows", &label)?;
             }
@@ -184,32 +193,32 @@ pub fn build_context_menu(
                         "  "
                     };
                     let suffix = if w.minimized == Some(true) {
-                        "（已最小化）"
+                        tr("（已最小化）", " (Minimized)")
                     } else {
                         ""
                     };
-                    let title = clip_title(w.title.as_deref().unwrap_or(""));
+                    let title = clip_title(w.title.as_deref().unwrap_or(""), is_en);
                     add(
                         &format!("ctx:focus-window:{}", w.hwnd),
                         &format!("{prefix}{title}{suffix}"),
                     )?;
                 }
                 sep()?;
-                add("ctx:open", "新建窗口")?;
+                add("ctx:open", tr("新建窗口", "New Window"))?;
             } else {
-                add("ctx:open", "打开")?;
+                add("ctx:open", tr("打开", "Open"))?;
             }
             if can_reveal(target) {
-                add("ctx:reveal", "在资源管理器中显示")?;
+                add("ctx:reveal", tr("在资源管理器中显示", "Show in Explorer"))?;
             }
             sep()?;
             if let Some(groups) = descriptor.groups.as_deref() {
-                let group_submenu = Submenu::new(app, "移入分组", true)?;
+                let group_submenu = Submenu::new(app, tr("移入分组", "Move to Group"), true)?;
                 for g in groups.iter().take(12) {
                     let g_item = MenuItem::with_id(
                         app,
                         &format!("ctx:move-to-group:{}", g.id),
-                        clip_title(&g.name),
+                        clip_title(&g.name, is_en),
                         true,
                         None::<&str>,
                     )?;
@@ -222,21 +231,25 @@ pub fn build_context_menu(
                 let new_group_item = MenuItem::with_id(
                     app,
                     "ctx:move-to-new-group",
-                    "新建分组并移入…",
+                    tr("新建分组并移入…", "New Group & Move…"),
                     true,
                     None::<&str>,
                 )?;
                 group_submenu.append(&new_group_item)?;
                 menu.append(&group_submenu)?;
             }
-            add("ctx:edit-icon", "更换图标…")?;
-            add("ctx:unpin", "取消固定")?;
+            add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
+            add("ctx:unpin", tr("取消固定", "Unpin"))?;
             if !windows.is_empty() {
                 sep()?;
                 let label = if windows.len() > 1 {
-                    format!("关闭全部窗口 ({})", windows.len())
+                    if is_en {
+                        format!("Close All Windows ({})", windows.len())
+                    } else {
+                        format!("关闭全部窗口 ({})", windows.len())
+                    }
                 } else {
-                    "关闭窗口".to_string()
+                    tr("关闭窗口", "Close Window").to_string()
                 };
                 add("ctx:close-all-windows", &label)?;
             }
