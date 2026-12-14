@@ -49,10 +49,21 @@
   },
   "installer": {
     "file": "dist/Lume-Dock-Setup-0.12.16-x64.exe",
-    "bytes": 115215434,
+    "bytes": 115215604,
     "peMachine": "0x14c",
     "targetApplication": "Windows x64",
-    "sha256": "dcaf7b7ee039d0d5d602faa792a6090d2db63337f31b4ccb9e81fa363487b928"
+    "sha256": "a8450807d400dd18c53a3a79018545a8118abe7eb8b69ef96b17489cfe9fdae8"
+  },
+  "windowsCi": {
+    "runner": "windows-latest",
+    "runId": 49201767228,
+    "commit": "3ae4dcb",
+    "conclusion": "success",
+    "url": "https://github.com/Mark-shuai/lume-dock-windows/actions/runs/49201767228",
+    "verifiedSteps": [
+      "npm test (all 132 unit tests including Windows PowerShell icon-alpha.test.ps1 & session-monitor.ps1 C# compilation)",
+      "npm run test:upgrade (upgrade-uninstall.test.ps1 & stop-installed-app.test.ps1 on Windows PowerShell 5.1)"
+    ]
   },
   "limitations": "macOS synthetic verification and Windows x64 cross-build via scripts/build-windows.cjs. Real Windows 11 multi-monitor fullscreen avoidance, folder stacks on Windows paths, system info ms-settings links, lock/sleep/S0ix resume, Start Menu watch, native AppsFolder icons, 60-minute soak and original-path NSIS upgrade remain unverified on a physical Windows 11 machine. No signing certificate configured."
 }
