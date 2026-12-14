@@ -351,8 +351,14 @@ test('layout clamps values, keeps expansion height and restores the selected ico
   assert.equal(h.window.bounds.height, 740); assert.equal(h.window.bounds.width, 1272);
   await h.invoke('dock:set-height', 188); assert.equal(h.window.bounds.height, 202);
   const value = await h.invoke('dock:set-layout', { iconSize: 'bad', dockWidth: -1 });
-  assert.equal(value.iconSize, 72); assert.equal(value.dockWidth, 40);
+  assert.equal(value.iconSize, 72); assert.equal(value.dockWidth, 40); assert.equal(value.bottomGap, 8);
   assert.equal(h.window.bounds.y + h.window.bounds.height, 1082);
+  const zeroGap = await h.invoke('dock:set-layout', { bottomGap: 0 });
+  assert.equal(zeroGap.bottomGap, 0);
+  assert.equal(h.window.bounds.y + h.window.bounds.height, 1090);
+  const maxGap = await h.invoke('dock:set-layout', { bottomGap: 99 });
+  assert.equal(maxGap.bottomGap, 32);
+  assert.equal(h.window.bounds.y + h.window.bounds.height, 1058);
 });
 test('fullscreen hiding takes precedence over edge reveal; explicit show lasts until fullscreen ends', async () => {
   const h = harness();

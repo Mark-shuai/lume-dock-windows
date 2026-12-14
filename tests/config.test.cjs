@@ -52,8 +52,12 @@ test('Dock preferences and separators survive validation without becoming launch
   assert.equal(defaults.runningIndicators,true); assert.equal(defaults.hideOnFullscreen,true);
   assert.equal(defaults.displayMode,'primary');
   assert.equal(defaults.iconSize,64); assert.equal(defaults.dockWidth,56);
-  const settings = read("normalizeSettings({iconSize:100,dockWidth:20,accentColor:'#abcdef',runningIndicators:false,hideOnFullscreen:false,displayMode:'cursor'})");
+  assert.equal(defaults.magnifyScale,162); assert.equal(defaults.dockBottomGap,8);
+  const settings = read("normalizeSettings({iconSize:100,dockWidth:20,magnifyScale:250,dockBottomGap:0,accentColor:'#abcdef',runningIndicators:false,hideOnFullscreen:false,displayMode:'cursor'})");
   assert.equal(settings.iconSize,72); assert.equal(settings.dockWidth,40); assert.equal(settings.accentColor,'#ABCDEF');
+  assert.equal(settings.magnifyScale,200); assert.equal(settings.dockBottomGap,0);
+  assert.equal(read("normalizeSettings({magnifyScale:50,dockBottomGap:99}).magnifyScale"),120);
+  assert.equal(read("normalizeSettings({magnifyScale:50,dockBottomGap:99}).dockBottomGap"),32);
   assert.equal(settings.runningIndicators,false); assert.equal(settings.hideOnFullscreen,false);
   assert.equal(settings.displayMode,'cursor');
   assert.equal(read("normalizeSettings({displayMode:'id:2528732444'}).displayMode"),'id:2528732444');

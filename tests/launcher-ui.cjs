@@ -178,8 +178,23 @@ app.whenReady().then(async () => {
     await query('microsoft');
     assert.equal(await js('document.querySelector(".app-name").textContent'), 'Microsoft Word');
     assert.equal(await js('recentItems.find(item => item.target === "apps-folder:Test_9!App")?.count'), 4);
+    // Quick math calculator & Windows quick commands work in search without polluting app browsing.
+    await query('128*1.5');
+    assert.equal(await js('document.querySelector("#launcherQuick").hidden'), false);
+    assert.equal(await js('document.querySelector("#launcherEmpty").hidden'), true);
+    assert.equal(await js('document.querySelector(".quick-result")?.textContent'), '192');
+    await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))');
+    await pause();
+    assert.match(await js('document.querySelector("#toast").textContent'), /192/);
+    await query('rwglq');
+    assert.equal(await js('document.querySelector("#launcherQuick").hidden'), false);
+    assert.match(await js('document.querySelector("#launcherQuick").textContent'), /任务管理器/);
+    await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))');
+    await pause();
+    assert.equal(launched.at(-1), 'taskmgr.exe');
+    assert.equal(await js('document.querySelector("#launcherPanel").hidden'), true);
     assert.deepEqual(errors, []);
-    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, empty, IME, pin, filters, keyboard, refresh recovery, failed/successful launch, persistence and 720px layout');
+    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, quick calc & commands, empty, IME, pin, filters, keyboard, refresh recovery, failed/successful launch, persistence and 720px layout');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });

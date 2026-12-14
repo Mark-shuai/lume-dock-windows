@@ -62,3 +62,36 @@ test('packaged helper uses encoded script text, keeps stdin free and caches the 
   assert.equal(reads,1);
   f.monitor.dispose();
 });
+
+test('multi-monitor target point sends coordinates and supports immediate probeNow on monitor switch', () => {
+  let point = { x: -1280.4, y: 720.6 };
+  const f = fixture({ getTargetPoint: () => point });
+  f.monitor.setEnabled(true);
+  assert.equal(f.children[0].writes[0], 'probe -1280 721\n');
+  f.answer(false);
+  point = { x: 960, y: 540 };
+  f.monitor.probeNow();
+  assert.equal(f.children[0].writes[1], 'probe 960 540\n');
+  f.answer(true);
+  assert.deepEqual(f.states, [true]);
+  point = null;
+  f.monitor.probeNow();
+  assert.equal(f.children[0].writes[2], 'probe\n');
+  f.monitor.dispose();
+});
+
+test('session-monitor.ps1 C# foreground monitor helper compiles cleanly on Windows', (t) => {
+  if (process.platform !== 'win32') { t.skip('Windows PowerShell only'); return; }
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '../scripts/session-monitor.ps1'), 'utf8');
+  const match = src.match(/Add-Type -TypeDefinition @'\r?\n([\s\S]*?)\r?\n'@/);
+  assert.ok(match, 'C# type block found');
+  const checkScript = `Add-Type -TypeDefinition @'\n${match[1]}\n'@\nif (-not ([LumeForeground].GetMethod('Probe'))) { exit 2 }\n[Console]::WriteLine('OK')`;
+  const encoded = Buffer.from(checkScript, 'utf16le').toString('base64');
+  const ps = path.win32.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const res = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.match(res.stdout, /OK/);
+});

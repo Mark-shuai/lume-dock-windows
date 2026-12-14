@@ -2,6 +2,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('./helper-processes');
 function createFullscreenMonitor({ supported = process.platform === 'win32', spawnProcess = spawn, onState = () => {}, ownPid = process.pid,
+  getTargetPoint = null,
   readScript = () => fs.readFileSync(path.join(__dirname, 'scripts/session-monitor.ps1'), 'utf8'),
   intervalMs = 2000, timeoutMs = 15000, now = Date.now, setTimer = setInterval, clearTimer = clearInterval,
   later = setTimeout, cancelLater = clearTimeout } = {}) {
@@ -70,7 +71,16 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
     if (!current) return;
     waiting = true;
     deadline = later(() => fail(current), timeoutMs);
-    try { current.stdin.write('probe\n'); } catch { fail(current); }
+    let cmd = 'probe\n';
+    if (typeof getTargetPoint === 'function') {
+      try {
+        const pt = getTargetPoint();
+        if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+          cmd = `probe ${Math.round(pt.x)} ${Math.round(pt.y)}\n`;
+        }
+      } catch {}
+    }
+    try { current.stdin.write(cmd); } catch { fail(current); }
   }
   return {
     setEnabled(value) {
@@ -98,6 +108,7 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
       probe(); timer = setTimer(probe, intervalMs);
       timer?.unref?.();
     },
+    probeNow() { probe(); },
     dispose() { enabled = false; paused = false; clearTimer(timer); timer = null; drop(); },
   };
 }

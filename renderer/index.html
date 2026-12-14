@@ -16,6 +16,9 @@
           </button>
           <time class="system-chip" id="systemTime" datetime="">--:--</time>
           <span class="system-chip battery-chip" id="batteryStatus" hidden></span>
+          <button class="system-chip quick-chip" id="wifiStatus" type="button" aria-label="打开网络与 Wi-Fi 设置" title="网络与 Wi-Fi">Wi-Fi</button>
+          <button class="system-chip quick-chip" id="bluetoothStatus" type="button" aria-label="打开蓝牙设置" title="蓝牙">蓝牙</button>
+          <button class="system-chip quick-chip" id="displayStatus" type="button" aria-label="打开显示器设置" title="显示器与亮度">显示</button>
           <button class="system-chip sound-chip" id="soundStatus" type="button" aria-label="打开声音设置">⌁ 音频</button>
         </div>
         <div class="dock-topline">
@@ -29,6 +32,28 @@
         <button class="dock-scroll dock-scroll-prev" id="dockScrollPrev" type="button" aria-label="向左查看程序坞应用" title="向左滚动" hidden>‹</button>
         <button class="dock-scroll dock-scroll-next" id="dockScrollNext" type="button" aria-label="向右查看程序坞应用" title="向右滚动" hidden>›</button>
         <div class="drop-hint" id="dropHint" role="status" aria-live="polite" hidden>释放以添加到程序坞</div>
+      </section>
+
+      <section class="folder-stack" id="folderStackPanel" aria-labelledby="folderStackTitle" hidden>
+        <header class="stack-header">
+          <div class="stack-title-group">
+            <button class="stack-back" id="folderStackBack" type="button" aria-label="返回上一级" hidden>‹ 返回</button>
+            <div>
+              <h2 class="stack-title" id="folderStackTitle">文件夹</h2>
+              <p class="stack-meta" id="folderStackMeta"></p>
+            </div>
+          </div>
+          <div class="stack-actions">
+            <div class="stack-sort" role="group" aria-label="排序方式">
+              <button class="stack-sort-btn" data-stack-sort="recent" type="button" aria-pressed="true">最近修改</button>
+              <button class="stack-sort-btn" data-stack-sort="name" type="button" aria-pressed="false">名称</button>
+            </div>
+            <button class="text-button" id="folderStackOpenExplorer" type="button">打开文件夹</button>
+            <button class="icon-button" id="folderStackClose" type="button" aria-label="关闭文件夹预览">×</button>
+          </div>
+        </header>
+        <div class="stack-grid" id="folderStackGrid" role="list" aria-label="文件夹内容"></div>
+        <p class="stack-empty" id="folderStackEmpty" hidden></p>
       </section>
 
       <section class="launcher-panel" id="launcherPanel" aria-labelledby="launcherTitle" hidden>
@@ -59,6 +84,7 @@
           </div>
         </div>
         <p class="launcher-status" id="launcherStatus" role="status" aria-live="polite"></p>
+        <div class="launcher-quick" id="launcherQuick" role="region" aria-label="快捷工具" hidden></div>
         <div class="app-grid" id="appGrid" role="list" aria-label="应用列表" aria-busy="false"></div>
         <div class="launcher-empty" id="launcherEmpty" hidden>
           <p id="launcherEmptyTitle"></p><small id="launcherEmptyCopy"></small>
@@ -96,7 +122,7 @@
               <input class="switch" id="magnifyToggle" type="checkbox" checked />
             </label>
             <label class="setting-row"><span><strong>运行中的应用标记</strong><small>正在运行的桌面程序下显示圆点</small></span><input class="switch" id="runningIndicatorsToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>主屏游戏或视频全屏时避让，默认开启</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
+            <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>当前停靠屏幕游戏或视频全屏时避让，默认开启</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
             <label class="setting-row theme-setting">
               <span><strong>停靠显示器</strong><small>选择主屏幕、指定显示器，或跟随鼠标所在屏幕</small></span>
               <select id="displayModeSelect" aria-label="停靠显示器">
@@ -108,6 +134,8 @@
               <div class="section-heading"><p class="section-title" id="dockSizeTitle">程序坞尺寸</p><button class="text-button" id="resetDockSize" type="button">恢复默认</button></div>
               <label class="range-row"><span>图标 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="40" max="72" step="1" /></label>
               <label class="range-row"><span>宽度 <output id="dockWidthValue">56%</output></span><input id="dockWidth" type="range" min="40" max="100" step="1" /></label>
+              <label class="range-row"><span>放大倍率 <output id="magnifyScaleValue">1.62×</output></span><input id="magnifyScale" type="range" min="120" max="200" step="2" /></label>
+              <label class="range-row"><span>底部边距 <output id="dockBottomGapValue">8px</output></span><input id="dockBottomGap" type="range" min="0" max="32" step="1" /></label>
             </div>
             <div class="material-section accent-section" role="group" aria-label="强调色"><p class="section-title">强调色</p><div class="accent-colors">
               <button type="button" data-accent="#0A84FF" style="--swatch:#0A84FF" aria-label="蓝色" aria-pressed="true"></button>
@@ -158,7 +186,7 @@
               <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
             </div>
             <label class="setting-row">
-              <span><strong>显示系统信息栏</strong><small>在程序坞上方显示时间、电池和音频入口，默认关闭</small></span>
+              <span><strong>显示系统信息栏</strong><small>在程序坞上方显示时间、电池、网络/蓝牙/显示和音频快捷入口，默认关闭</small></span>
               <input class="switch" id="systemInfoToggle" type="checkbox" />
             </label>
             <label class="setting-row">
@@ -241,6 +269,7 @@
     <script src="./dock-motion.js"></script>
     <script src="./app-identity.js"></script>
     <script src="./app-search.js"></script>
+    <script src="./quick-tools.js"></script>
     <script src="./launcher.js"></script>
     <script src="./app.js"></script>
   </body>

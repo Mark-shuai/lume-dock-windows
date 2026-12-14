@@ -15,6 +15,7 @@ window.createDockMotion = function createDockMotion(row) {
   let extra = [];
   let nativeVisible = true;
   let visible = !document.hidden;
+  let maxScale = 1.62;
   const dock = row.closest('.dock');
   const previous = document.getElementById('dockScrollPrev');
   const next = document.getElementById('dockScrollNext');
@@ -60,7 +61,7 @@ window.createDockMotion = function createDockMotion(row) {
     let total = 0;
     for (let index = 0; index < cells.length; index++) {
       const distance = center === null || !canMove || metrics[index].separator ? Infinity : Math.abs(center - metrics[index].center);
-      wanted[index] = 1 + .62 * Math.exp(-Math.pow(distance / radius, 2));
+      wanted[index] = 1 + (maxScale - 1) * Math.exp(-Math.pow(distance / radius, 2));
       extra[index] = (wanted[index] - 1) * metrics[index].width;
       total += extra[index];
     }
@@ -128,6 +129,12 @@ window.createDockMotion = function createDockMotion(row) {
   reduced.addEventListener('change', schedule);
   return {
     setVisible,
+    setMaxScale(scale) {
+      const num = Number(scale);
+      if (!Number.isFinite(num)) return;
+      maxScale = Math.max(1.2, Math.min(2.0, num));
+      schedule();
+    },
     refresh() {
       if (frame) cancelAnimationFrame(frame);
       frame = null;

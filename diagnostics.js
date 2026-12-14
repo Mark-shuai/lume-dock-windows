@@ -5,7 +5,7 @@ const SAFE_PREF_BOOLS = [
   'lyricsAutoPlay', 'showRecycleBin', 'runningIndicators', 'hideOnFullscreen',
 ];
 const SAFE_PREF_NUMS = [
-  'lyricsInterval', 'iconSize', 'dockWidth',
+  'lyricsInterval', 'iconSize', 'dockWidth', 'magnifyScale', 'dockBottomGap',
   'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow',
 ];
 const ALLOWED_THEMES = new Set(['system', 'light', 'dark']);
@@ -171,6 +171,7 @@ function buildDiagnosticReport({
       layout: {
         iconSize: nonNegativeInt(runtime.layout?.iconSize ?? 64, 256),
         dockWidth: nonNegativeInt(runtime.layout?.dockWidth ?? 56, 100),
+        bottomGap: nonNegativeInt(runtime.layout?.bottomGap ?? 8, 64),
       },
     },
     preferences: sanitizePreferences(summary.preferences),

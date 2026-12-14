@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   openTarget: (target) => ipcRenderer.invoke('open-target', target),
   openTargetWith: (target, paths) => ipcRenderer.invoke('open-target-with', target, paths),
   revealTarget: (target) => ipcRenderer.invoke('reveal-target', target),
+  listFolder: (target, options) => ipcRenderer.invoke('dock:list-folder', target, options),
   showDockContextMenu: (descriptor) => ipcRenderer.invoke('dock:context-menu', descriptor),
   openRecycleBin: () => ipcRenderer.invoke('recycle-bin:open'),
   trashFiles: (paths) => ipcRenderer.invoke('recycle-bin:trash', paths),

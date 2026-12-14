@@ -40,6 +40,7 @@ function run() {
     ['power', electron, ['tests/power-ui.cjs']],
     ['drop', electron, ['tests/dock-drop-ui.cjs']],
     ['context-menu', electron, ['tests/context-menu-ui.cjs']],
+    ['stacks', electron, ['tests/folder-stack-ui.cjs']],
     ['stability', electron, ['tests/stability-ui.cjs']],
     ['quit', process.execPath, ['tests/quit-runner.cjs']],
     ['upgrade-logic', process.execPath, ['tests/upgrade-runner.cjs']],

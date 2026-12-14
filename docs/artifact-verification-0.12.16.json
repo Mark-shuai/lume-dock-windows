@@ -1,0 +1,58 @@
+{
+  "version": "0.12.16",
+  "date": "2026-12-14T02:49:42.000Z",
+  "host": "darwin arm64",
+  "node": "v24.14.0",
+  "electron": "44.8.0",
+  "unitTests": {
+    "passed": 130,
+    "total": 132,
+    "skipped": 2,
+    "skipReason": "PowerShell unavailable on macOS host; both Windows C# tests (icon-alpha.test.ps1 and session-monitor.ps1 compilation check) run automatically on GitHub Actions windows-latest CI."
+  },
+  "electronUI": [
+    "folder-stack (recent/name sort, desktop.ini filter, subfolder drilldown/back, file launch, Escape dismiss, direct open)",
+    "launcher (Chinese pinyin, usage boost, safe math calculator + Enter copy, Windows quick commands, web URL)",
+    "settings (multi-monitor displayMode, magnifyScale 120-200%, dockBottomGap 0-32px, resetDockSize, Wi-Fi/Bluetooth/Display quick chips, presets, diagnostics)",
+    "power",
+    "drop",
+    "context-menu",
+    "auto-hide",
+    "categories",
+    "dedup",
+    "custom-icons",
+    "library",
+    "material",
+    "appearance",
+    "regressions",
+    "features",
+    "integration",
+    "ui-smoke",
+    "performance (1000 apps, 80 searches, 151.1 ms, searchMerges=0)",
+    "stability (1000 apps, 40 cycles, GC heap 1.84 -> 1.89 MiB)",
+    "quit (app and IPC)",
+    "Windows validation runner synthetic smoke"
+  ],
+  "packagedFilesVerified": 60,
+  "packagedVersion": "0.12.16",
+  "applicationPeMachine": "0x8664",
+  "application": {
+    "file": "dist/win-unpacked/Lume Dock.exe",
+    "bytes": 247033344,
+    "peMachine": "0x8664",
+    "sha256": "1dad1aeadf493624cdc8dbb4ad78313dff4373a3de5e9891d98986dc0446564c"
+  },
+  "asar": {
+    "file": "dist/win-unpacked/resources/app.asar",
+    "bytes": 969291,
+    "sha256": "93794d8b768aade4b6bfcb2b6e8ce38116c6fa788c39b53d7c5f13a235dd8add"
+  },
+  "installer": {
+    "file": "dist/Lume-Dock-Setup-0.12.16-x64.exe",
+    "bytes": 115215434,
+    "peMachine": "0x14c",
+    "targetApplication": "Windows x64",
+    "sha256": "dcaf7b7ee039d0d5d602faa792a6090d2db63337f31b4ccb9e81fa363487b928"
+  },
+  "limitations": "macOS synthetic verification and Windows x64 cross-build via scripts/build-windows.cjs. Real Windows 11 multi-monitor fullscreen avoidance, folder stacks on Windows paths, system info ms-settings links, lock/sleep/S0ix resume, Start Menu watch, native AppsFolder icons, 60-minute soak and original-path NSIS upgrade remain unverified on a physical Windows 11 machine. No signing certificate configured."
+}

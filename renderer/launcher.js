@@ -1,10 +1,11 @@
 window.createLauncher = function createLauncher({ getPinned, getLibrary = () => [], getRecent = () => [], recordRecent = () => {}, keyForTarget, addPinned, removePinned, escape,
-  notify, beforeOpen, openAdd, restoreDock, editIcon, refreshLibrary = () => {} }) {
+  notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {} }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
   const grid = document.querySelector('#appGrid');
   const empty = document.querySelector('#launcherEmpty');
   const status = document.querySelector('#launcherStatus');
+  const quickBar = document.querySelector('#launcherQuick');
   const refresh = document.querySelector('#refreshApps');
   let catalog = [];
   let identities = new Map();
@@ -14,6 +15,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let loaded = false;
   let issue = '';
   let filtered = [];
+  let activeQuick = { calc: null, actions: [], hasResults: false };
   let launchPending = false;
   let composing = false;
   let scrollFrame = null;
@@ -241,22 +243,102 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     grid.setAttribute('aria-busy', String(Boolean(loading)));
     empty.hidden = true;
     grid.hidden = false;
+    activeQuick = window.launcherQuickTools?.resolveQuickTools?.(search.value) || { calc: null, actions: [], hasResults: false };
+    renderQuickTools();
     if (loading && !loaded && !filtered.length) {
       grid.innerHTML = Array.from({ length: 18 }, () => '<div class="app-skeleton" aria-hidden="true"></div>').join('');
     } else {
       renderGrid(true);
       if (!filtered.length && !loading) {
         grid.hidden = true;
-        empty.hidden = false;
-        document.querySelector('#launcherEmptyTitle').textContent = query.text ? `没有找到匹配的${label}` : filter === 'pinned' ? `还没有固定的${label}` : filter === 'recent' ? `还没有最近使用的${label}` : `暂时没有可显示的${label}`;
-        const otherCount = entries.filter(item => item.kind !== kind && inFilter(item) && inSearch(item)).length;
-        const otherLabel = kind === 'apps' ? '快捷方式' : '应用';
-        document.querySelector('#launcherEmptyCopy').textContent = query.text && otherCount ? `“${otherLabel}”中有 ${otherCount} 个匹配结果，点击上方分类查看。` : query.text ? '换一个名称试试，或点击“手动添加”选择入口。' : filter !== 'all' ? `切换“全部”查看此分类，点击 ☆ 可固定到程序坞。` : kind === 'apps' ? '刷新列表重新识别程序，或手动添加 EXE。' : '网址、文件、文件夹和未识别的快捷方式收纳在这里。';
+        if (!activeQuick.hasResults) {
+          empty.hidden = false;
+          document.querySelector('#launcherEmptyTitle').textContent = query.text ? `没有找到匹配的${label}` : filter === 'pinned' ? `还没有固定的${label}` : filter === 'recent' ? `还没有最近使用的${label}` : `暂时没有可显示的${label}`;
+          const otherCount = entries.filter(item => item.kind !== kind && inFilter(item) && inSearch(item)).length;
+          const otherLabel = kind === 'apps' ? '快捷方式' : '应用';
+          document.querySelector('#launcherEmptyCopy').textContent = query.text && otherCount ? `“${otherLabel}”中有 ${otherCount} 个匹配结果，点击上方分类查看。` : query.text ? '换一个名称试试，或点击“手动添加”选择入口。' : filter !== 'all' ? `切换“全部”查看此分类，点击 ☆ 可固定到程序坞。` : kind === 'apps' ? '刷新列表重新识别程序，或手动添加 EXE。' : '网址、文件、文件夹和未识别的快捷方式收纳在这里。';
+        }
       }
     }
-    status.textContent = loading ? '正在读取应用与快捷方式…' : issue || (query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
+    status.textContent = loading ? '正在读取应用与快捷方式…' : issue || (activeQuick.calc ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}` : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
     refresh.disabled = Boolean(loading);
     refresh.textContent = loading ? '正在读取…' : '刷新列表';
+  }
+
+  function renderQuickTools() {
+    if (!quickBar) return;
+    quickBar.replaceChildren();
+    if (!activeQuick.hasResults) { quickBar.hidden = true; return; }
+    quickBar.hidden = false;
+    if (activeQuick.calc) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'quick-card quick-card-calc';
+      btn.dataset.quickKind = 'calc';
+      const left = document.createElement('span');
+      left.style.display = 'inline-flex';
+      left.style.alignItems = 'center';
+      left.style.gap = '10px';
+      const badge = document.createElement('span');
+      badge.className = 'quick-badge';
+      badge.textContent = '=';
+      const copy = document.createElement('span');
+      copy.className = 'quick-copy';
+      const title = document.createElement('strong');
+      title.textContent = activeQuick.calc.expression;
+      const hint = document.createElement('small');
+      hint.textContent = filtered.length ? '点击复制计算结果' : '按 Enter 或点击复制结果';
+      copy.append(title, hint);
+      left.append(badge, copy);
+      const res = document.createElement('span');
+      res.className = 'quick-result';
+      res.textContent = activeQuick.calc.formatted;
+      btn.append(left, res);
+      quickBar.appendChild(btn);
+    }
+    activeQuick.actions.forEach((action, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'quick-card';
+      btn.dataset.quickKind = 'action';
+      btn.dataset.quickIndex = String(index);
+      const badge = document.createElement('span');
+      badge.className = 'quick-badge';
+      badge.textContent = action.badge || 'SYS';
+      const copy = document.createElement('span');
+      copy.className = 'quick-copy';
+      const title = document.createElement('strong');
+      title.textContent = action.title;
+      const sub = document.createElement('small');
+      sub.textContent = action.subtitle || '';
+      copy.append(title, sub);
+      btn.append(badge, copy);
+      quickBar.appendChild(btn);
+    });
+  }
+
+  async function copyQuickCalc(calc) {
+    if (!calc) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(calc.formatted);
+    } catch {}
+    notify(`已复制结果：${calc.formatted}`);
+  }
+
+  async function runQuickAction(action) {
+    if (!action) return;
+    if (action.action === 'open-settings') {
+      close(false);
+      openSettings?.();
+      return;
+    }
+    if (!action.target) return;
+    if (!window.dockAPI?.openTarget) { notify('请在程序坞中运行快捷指令'); return; }
+    try {
+      const result = await window.dockAPI.openTarget(action.target);
+      if (result?.ok) close();
+      else notify(result?.message || `无法打开 ${action.title}`);
+    } catch { notify(`无法打开 ${action.title}`); }
   }
 
   async function load(force = false) {
@@ -317,6 +399,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconQueue.length = 0;
     queuedIconKeys.clear();
     grid.replaceChildren();
+    if (quickBar) { quickBar.replaceChildren(); quickBar.hidden = true; }
+    activeQuick = { calc: null, actions: [], hasResults: false };
     filtered = [];
     entryIndex = null;
     catalog = [];
@@ -386,9 +470,20 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   search.addEventListener('compositionstart', () => { composing = true; });
   search.addEventListener('compositionend', () => { composing = false; render(); });
   search.addEventListener('input', () => { if (!composing) render(); });
+  quickBar?.addEventListener('click', (event) => {
+    const card = event.target.closest('.quick-card');
+    if (!card) return;
+    if (card.dataset.quickKind === 'calc') void copyQuickCalc(activeQuick.calc);
+    else if (card.dataset.quickKind === 'action') void runQuickAction(activeQuick.actions[Number(card.dataset.quickIndex)]);
+  });
   search.addEventListener('keydown', (event) => {
     if (event.isComposing || composing || event.keyCode === 229) return;
-    if (event.key === 'Enter') { event.preventDefault(); void launch(filtered[0]); }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (filtered.length) void launch(filtered[0]);
+      else if (activeQuick.calc) void copyQuickCalc(activeQuick.calc);
+      else if (activeQuick.actions.length) void runQuickAction(activeQuick.actions[0]);
+    }
     if (event.key === 'ArrowDown') { event.preventDefault(); grid.querySelector('.app-open')?.focus(); }
   });
   grid.addEventListener('click', (event) => {

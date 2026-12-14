@@ -27,7 +27,7 @@ let appIconReader;
 let processService;
 let fullscreenMonitor;
 let powerController;
-let layout = { iconSize: 64, dockWidth: 56 };
+let layout = { iconSize: 64, dockWidth: 56, bottomGap: 8 };
 let displayMode = 'primary';
 let currentDisplayId = null;
 const displayTarget = require(path.join(__dirname, 'display-target'));
@@ -241,6 +241,19 @@ function notifyDisplaysChanged() {
   }
 }
 
+function dockMonitorPhysicalPoint() {
+  const display = targetDisplay({ allowCursorSwitch: false });
+  if (!display?.bounds) return null;
+  const dipCenter = {
+    x: Math.round(display.bounds.x + display.bounds.width / 2),
+    y: Math.round(display.bounds.y + display.bounds.height / 2),
+  };
+  if (typeof screen.dipToScreenPoint === 'function') {
+    try { return screen.dipToScreenPoint(dipCenter); } catch {}
+  }
+  return dipCenter;
+}
+
 function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !contextMenuOpen })) {
   const { x, y, width, height } = display.workArea;
   const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), 1080);
@@ -248,7 +261,7 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
   const dockHeight = Math.min(expanded ? panelHeight : collapsedHeight(), height - 16);
   return {
     x: x + Math.round((width - dockWidth) / 2),
-    y: y + height - dockHeight - 8,
+    y: Math.max(y + 8, y + height - dockHeight - layout.bottomGap),
     width: dockWidth,
     height: dockHeight,
   };
@@ -280,6 +293,7 @@ function syncAutoHideTimer() {
         currentDisplayId = nextId;
         autoHidePolicy.reset();
         win.setBounds(dockBounds(activeDisplay));
+        fullscreenMonitor?.probeNow?.();
       }
     } else {
       activeDisplay = targetDisplay({ allowCursorSwitch: false });
@@ -468,7 +482,7 @@ ipcMain.handle('open-target', async (_event, target) => {
     // through the shell. This also keeps custom protocol shortcuts working.
     else if (!path.win32.isAbsolute(target) && /^[a-z][a-z\d+.-]*:/i.test(target)) {
       await shell.openExternal(target);
-    } else if (process.platform === 'win32' && /^(wt|wt\.exe|cmd|cmd\.exe|powershell|powershell\.exe|pwsh|pwsh\.exe|explorer|explorer\.exe|notepad|notepad\.exe)$/i.test(target)) {
+    } else if (process.platform === 'win32' && /^(wt|wt\.exe|cmd|cmd\.exe|powershell|powershell\.exe|pwsh|pwsh\.exe|explorer|explorer\.exe|notepad|notepad\.exe|taskmgr|taskmgr\.exe|control|control\.exe|calc|calc\.exe)$/i.test(target)) {
       // shell.openPath cannot resolve a command that lives on PATH. Spawn it
       // detached so the dock stays responsive while the app remains open.
       await launchDetached(target);
@@ -500,6 +514,12 @@ ipcMain.handle('open-target-with', async (_event, target, rawPaths) => {
   } catch (error) {
     return { ok: false, message: error.message || '无法使用该程序打开文件' };
   }
+});
+
+ipcMain.handle('dock:list-folder', async (_event, target, options) => {
+  if (quitting) return { ok: false, message: '程序坞正在退出' };
+  const folderStack = require(path.join(__dirname, 'folder-stack'));
+  return folderStack.listFolderStack(target, options);
 });
 
 ipcMain.handle('reveal-target', async (_event, target) => {
@@ -876,20 +896,29 @@ ipcMain.handle('dock:set-display-mode', (_event, mode) => {
   autoHidePolicy.reset();
   if (win && !win.isDestroyed() && chosen) win.setBounds(dockBounds(chosen));
   syncAutoHideTimer();
+  fullscreenMonitor?.probeNow?.();
   return displaySnapshot();
 });
 
 ipcMain.handle('dock:set-layout', (_event, value) => {
   if (!value || typeof value !== 'object') return layout;
   const size = Number(value.iconSize), width = Number(value.dockWidth);
-  layout = { iconSize: Number.isFinite(size) ? Math.max(40, Math.min(72, size)) : layout.iconSize,
-    dockWidth: Number.isFinite(width) ? Math.max(40, Math.min(100, width)) : layout.dockWidth };
+  const hasGap = value.bottomGap !== undefined && value.bottomGap !== null && value.bottomGap !== '';
+  const gap = hasGap ? Number(value.bottomGap) : NaN;
+  layout = {
+    iconSize: Number.isFinite(size) ? Math.max(40, Math.min(72, size)) : layout.iconSize,
+    dockWidth: Number.isFinite(width) ? Math.max(40, Math.min(100, width)) : layout.dockWidth,
+    bottomGap: Number.isFinite(gap) ? Math.max(0, Math.min(32, Math.round(gap))) : layout.bottomGap,
+  };
   updateDisplayBounds();
   return layout;
 });
 ipcMain.handle('dock:set-fullscreen-hide', (_event, enabled) => {
   if (!fullscreenMonitor) {
-    fullscreenMonitor = require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenMonitor({ onState: applyFullscreenState });
+    fullscreenMonitor = require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenMonitor({
+      onState: applyFullscreenState,
+      getTargetPoint: dockMonitorPhysicalPoint,
+    });
     if (powerController?.paused) fullscreenMonitor.setPaused?.(true);
   }
   fullscreenMonitor.setEnabled(enabled === true);

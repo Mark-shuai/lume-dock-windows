@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
@@ -48,8 +50,10 @@ jobs:
   build-windows-installer:
     name: 构建 Windows x64 安装包
     needs: windows-tests
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_installer == true }}
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_installer == true) }}
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,10 +70,34 @@ jobs:
       - name: Build Windows x64 NSIS installer via scripts/build-windows.cjs
         run: npm run dist
 
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path dist -Filter 'Lume-Dock-Setup-*-x64.exe'
+          if (-not $files) { throw 'No Windows x64 installer produced.' }
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          [IO.File]::WriteAllLines((Join-Path (Resolve-Path dist) 'SHA256SUMS.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: lume-dock-windows-x64-installer
-          path: dist/Lume-Dock-Setup-*-x64.exe
+          path: |
+            dist/Lume-Dock-Setup-*-x64.exe
+            dist/SHA256SUMS.txt
           retention-days: 14
           if-no-files-found: error
+
+      - name: Publish GitHub Release on version tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $assets = @(Get-ChildItem -Path dist -Filter 'Lume-Dock-Setup-*-x64.exe' | ForEach-Object { $_.FullName })
+          $assets += (Resolve-Path 'dist/SHA256SUMS.txt').Path
+          gh release create $tag @assets --title "Lume Dock $tag" --generate-notes

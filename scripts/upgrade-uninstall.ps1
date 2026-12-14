@@ -5,6 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$script:UpgradeScriptRoot = $PSScriptRoot
 
 function Write-UpgradeLog([string]$Message) {
   if ($script:UpgradeLog) {
@@ -53,7 +54,7 @@ function Invoke-LumeLegacyUpgrade {
     [Parameter(Mandatory=$true)][string]$Directory,
     [string]$ExtraArguments = '/currentuser --updated',
     [scriptblock]$Run = { param($exe,$argsText,$stage) Start-LegacyUninstaller $exe $argsText $stage },
-    [scriptblock]$StopApp = { param($directory) if ($env:OS -eq 'Windows_NT') { . (Join-Path $PSScriptRoot 'stop-installed-app.ps1'); Stop-LumeInstalledApp -Directory $directory } }
+    [scriptblock]$StopApp = { param($directory) if ($env:OS -eq 'Windows_NT') { . (Join-Path $script:UpgradeScriptRoot 'stop-installed-app.ps1'); Stop-LumeInstalledApp -Directory $directory } }
   )
   $stage = $null
   $success = $false

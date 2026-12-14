@@ -5,13 +5,14 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-settings-'))
 require('../main');
 let stage = 'startup';
 setTimeout(() => { console.error('Settings test watchdog', stage, BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), loading: win.webContents.isLoading() }))); app.exit(1); }, 45000).unref();
-let scans = 0, batteries = 0, pendingReads = 0, diagnosticPayloads = [];
-for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export']) ipcMain.removeHandler(key);
+let scans = 0, batteries = 0, pendingReads = 0, diagnosticPayloads = [], openedTargets = [];
+for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export', 'open-target']) ipcMain.removeHandler(key);
 ipcMain.handle('list-apps', () => ({ items: [] }));
 ipcMain.handle('scan-desktop', () => { scans++; return { items: [] }; });
 ipcMain.handle('system-info:battery', () => { batteries++; return { level: 80 }; });
 ipcMain.handle('desktop-integration:pending', () => { pendingReads++; return { items: [] }; });
 ipcMain.handle('get-icon', () => null);
+ipcMain.handle('open-target', (_event, target) => { openedTargets.push(target); return { ok: true }; });
 ipcMain.handle('diagnostics:export', (_event, summary) => { diagnosticPayloads.push(summary); return { ok: true, bytes: 1024 }; });
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, name) { for (let i = 0; i < 150; i++) { if (await check()) return; await pause(); } throw new Error('Timed out: ' + name); }
@@ -94,6 +95,14 @@ app.whenReady().then(async () => {
     assert.equal(settingsBoundsWrites, 0, 'switching display mode never writes settings window bounds');
     await prefs('(()=>{const sel=document.querySelector("#displayModeSelect");sel.value="primary";sel.dispatchEvent(new Event("change"));})()');
     await until(() => js('settings.displayMode==="primary"'), 'displayMode primary restore');
+    // Magnify scale & bottom gap (including 0) sync live without mutating settings window bounds.
+    await prefs('document.querySelector("#magnifyScale").value=180;document.querySelector("#magnifyScale").dispatchEvent(new Event("input"));document.querySelector("#dockBottomGap").value=0;document.querySelector("#dockBottomGap").dispatchEvent(new Event("input"))');
+    await until(() => js('settings.magnifyScale===180&&settings.dockBottomGap===0'), 'magnifyScale and zero bottomGap live sync');
+    assert.equal(settingsBoundsWrites, 0, 'adjusting magnifyScale/dockBottomGap never moves settings window');
+    await prefs('document.querySelector("#resetDockSize").click()');
+    await until(() => js('settings.iconSize===64&&settings.dockWidth===56&&settings.magnifyScale===162&&settings.dockBottomGap===8'), 'resetDockSize restores all 4 controls');
+    await prefs('document.querySelector("#iconSize").value=40;document.querySelector("#iconSize").dispatchEvent(new Event("input"));document.querySelector("#dockWidth").value=40;document.querySelector("#dockWidth").dispatchEvent(new Event("input"))');
+    await until(() => js('settings.iconSize===40&&settings.dockWidth===40'), 'restore 40/40 for subsequent assertions');
     // One-click diagnostics export sends sanitized summary without private lyrics or app paths.
     await prefs('settings.lyricsText="SECRET LYRIC";document.querySelector("#exportDiagnosticsButton").click()');
     await until(() => diagnosticPayloads.length === 1, 'diagnostics export triggered');
@@ -118,6 +127,9 @@ app.whenReady().then(async () => {
     await until(() => js('timeTimer!==null&&batteryTimer!==null'), 'Dock polling remains active');
     assert.equal(await prefs('timeTimer===null&&batteryTimer===null&&runningTimer===null'), true);
     assert.ok(batteries > 0);
+    await js('document.querySelector("#wifiStatus").click();document.querySelector("#bluetoothStatus").click();document.querySelector("#displayStatus").click()');
+    await until(() => openedTargets.includes('ms-settings:display'), 'system info quick chips');
+    assert.ok(openedTargets.includes('ms-settings:network-wifi') && openedTargets.includes('ms-settings:bluetooth'));
     // Two dialogs close independently; Esc in a dialog must not also close settings.
     await prefs('openAddDialog();document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
     assert.equal(panel.isDestroyed(), false);
