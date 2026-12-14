@@ -21,6 +21,8 @@ app.whenReady().then(async () => {
   async function screenshot(name) { await pause(); fs.writeFileSync(path.join(__dirname, '../docs/', name), (await win.capturePage()).toPNG()); }
   try {
     await win.loadFile(path.join(__dirname, '../renderer/index.html'));
+    win.showInactive();
+    win.webContents.focus();
     await js('window.dockReady');
     assert.equal(await imagesLoaded(), true);
     await win.webContents.debugger.attach('1.3');
@@ -29,8 +31,8 @@ app.whenReady().then(async () => {
     const point = await js(`(() => { const cell = document.querySelectorAll('.dock-item')[4]; const rect = cell.getBoundingClientRect(); return { x: Math.round(rect.x + rect.width/2), y: Math.round(rect.y + 45) }; })()`);
     await js(`document.querySelector('#dockRow').dispatchEvent(new PointerEvent('pointermove', {clientX:${point.x}, clientY:${point.y}, pointerType:'mouse', bubbles:true}))`);
     await js(`document.querySelectorAll('.dock-icon')[4].focus()`);
-    await until(() => js(`Number(document.querySelectorAll('.dock-item')[4].style.getPropertyValue('--dock-scale')) > 1.5`), 'magnify scale > 1.5');
-    await pause(350);
+    await until(() => js(`Number(document.querySelectorAll('.dock-item')[4].style.getPropertyValue('--dock-scale')) > 1.5 && getComputedStyle(document.querySelectorAll('.dock-item')[4].querySelector('.dock-label')).opacity === '1'`), 'magnify scale > 1.5 and tooltip visible');
+    await pause(250);
     const magnified = await js(`(() => { const cells = [...document.querySelectorAll('.dock-item')]; return { scales: cells.map(cell => Number(cell.style.getPropertyValue('--dock-scale'))), offsets: cells.map(cell => parseFloat(cell.style.getPropertyValue('--dock-shift'))), tooltip: getComputedStyle(cells[4].querySelector('.dock-label')).opacity, rows: cells.map(cell => ({left:cell.getBoundingClientRect().left, right:cell.getBoundingClientRect().right})) }; })()`);
     assert.ok(magnified.scales[4] > 1.5, JSON.stringify(magnified));
     assert.ok(magnified.scales[4] > magnified.scales[3] && magnified.scales[3] > magnified.scales[2]);
