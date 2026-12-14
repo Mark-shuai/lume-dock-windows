@@ -6,9 +6,10 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-features-'))
 require('../main');
 const requests = [], icons = [], launches = [], fullscreen = [], acknowledgements = [];
 let failRunning = false, config = {}, pending = [];
-for (const name of ['scan-desktop','get-icon','list-apps','dock:running-targets','open-target','dock:set-fullscreen-hide','config:import','desktop-integration:pending','desktop-integration:ack']) ipcMain.removeHandler(name);
+for (const name of ['scan-desktop','get-icon','list-apps','dock:running-targets','dock:list-windows','open-target','dock:set-fullscreen-hide','config:import','desktop-integration:pending','desktop-integration:ack']) ipcMain.removeHandler(name);
 ipcMain.handle('scan-desktop', () => ({ items: [] }));
 ipcMain.handle('list-apps', () => ({ items: [], warnings: [] }));
+ipcMain.handle('dock:list-windows', () => ({ windows: [], supported: true }));
 ipcMain.handle('get-icon', (_event,target) => { icons.push(target); return null; });
 ipcMain.handle('open-target', (_event,target) => { launches.push(target); return {ok:true}; });
 ipcMain.handle('dock:set-fullscreen-hide', (_event,enabled) => { fullscreen.push(enabled); });

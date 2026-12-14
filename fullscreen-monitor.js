@@ -1,12 +1,13 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('./helper-processes');
-function createFullscreenMonitor({ supported = process.platform === 'win32', spawnProcess = spawn, onState = () => {}, ownPid = process.pid,
-  getTargetPoint = null,
+function createFullscreenMonitor({ supported = process.platform === 'win32', spawnProcess = spawn, onState = () => {}, onOcclusion = () => {}, ownPid = process.pid,
+  getTargetPoint = null, getDodgeRect = null,
   readScript = () => fs.readFileSync(path.join(__dirname, 'scripts/session-monitor.ps1'), 'utf8'),
-  intervalMs = 2000, timeoutMs = 15000, now = Date.now, setTimer = setInterval, clearTimer = clearInterval,
+  intervalMs = 2000, dodgeIntervalMs = 750, timeoutMs = 15000, now = Date.now, setTimer = setInterval, clearTimer = clearInterval,
   later = setTimeout, cancelLater = clearTimeout } = {}) {
-  let enabled = false;
+  let fullscreenEnabled = false;
+  let dodgeEnabled = false;
   let paused = false;
   let command;
   let child;
@@ -17,6 +18,9 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
   let failures = 0;
   let retryAt = 0;
   let lastState = false;
+  let lastOccluded = false;
+  function isActive() { return (fullscreenEnabled || dodgeEnabled) && supported; }
+  function currentInterval() { return dodgeEnabled ? dodgeIntervalMs : intervalMs; }
   function drop() {
     const previous = child;
     child = null; waiting = false; buffer = '';
@@ -54,7 +58,8 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
           if (!waiting || typeof state.fullscreen !== 'boolean' || typeof state.own !== 'boolean') { fail(current); return; }
           waiting = false; cancelLater(deadline); deadline = null;
           failures = 0; retryAt = 0;
-          if (!state.own && state.fullscreen !== lastState) { lastState = state.fullscreen; onState(lastState); }
+          if (fullscreenEnabled && !state.own && state.fullscreen !== lastState) { lastState = state.fullscreen; onState(lastState); }
+          if (dodgeEnabled && typeof state.occluded === 'boolean' && state.occluded !== lastOccluded) { lastOccluded = state.occluded; onOcclusion(lastOccluded); }
         } catch { fail(current); return; }
       }
     });
@@ -65,33 +70,64 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
     current.on('exit', () => fail(current));
   }
   function probe() {
-    if (!enabled || !supported || paused || waiting || now() < retryAt) return;
+    if (!isActive() || paused || waiting || now() < retryAt) return;
     if (!child) start();
     const current = child;
     if (!current) return;
     waiting = true;
     deadline = later(() => fail(current), timeoutMs);
-    let cmd = 'probe\n';
+    let pt = null;
     if (typeof getTargetPoint === 'function') {
       try {
-        const pt = getTargetPoint();
-        if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-          cmd = `probe ${Math.round(pt.x)} ${Math.round(pt.y)}\n`;
+        const candidate = getTargetPoint();
+        if (candidate && Number.isFinite(candidate.x) && Number.isFinite(candidate.y)) pt = candidate;
+      } catch {}
+    }
+    let rect = null;
+    if (dodgeEnabled && typeof getDodgeRect === 'function') {
+      try {
+        const candidate = getDodgeRect();
+        if (candidate && Number.isFinite(candidate.left) && Number.isFinite(candidate.top) && Number.isFinite(candidate.right) && Number.isFinite(candidate.bottom) && candidate.right > candidate.left && candidate.bottom > candidate.top) {
+          rect = candidate;
         }
       } catch {}
     }
+    let cmd = 'probe\n';
+    if (rect) {
+      const tx = pt ? Math.round(pt.x) : Math.round((rect.left + rect.right) / 2);
+      const ty = pt ? Math.round(pt.y) : Math.round((rect.top + rect.bottom) / 2);
+      cmd = `probe ${tx} ${ty} ${Math.round(rect.left)} ${Math.round(rect.top)} ${Math.round(rect.right)} ${Math.round(rect.bottom)}\n`;
+    } else if (pt) {
+      cmd = `probe ${Math.round(pt.x)} ${Math.round(pt.y)}\n`;
+    }
     try { current.stdin.write(cmd); } catch { fail(current); }
+  }
+  function syncLifecycle() {
+    clearTimer(timer); timer = null;
+    if (!isActive()) {
+      drop();
+      failures = 0; retryAt = 0;
+      return;
+    }
+    if (paused) return;
+    probe();
+    timer = setTimer(probe, currentInterval());
+    timer?.unref?.();
   }
   return {
     setEnabled(value) {
       const desired = value === true && supported;
-      if (enabled === desired) return;
-      enabled = desired;
-      clearTimer(timer); timer = null;
-      if (!enabled) { drop(); lastState = false; failures = 0; retryAt = 0; onState(false); return; }
-      if (paused) return;
-      probe(); timer = setTimer(probe, intervalMs);
-      timer?.unref?.();
+      if (fullscreenEnabled === desired) return;
+      fullscreenEnabled = desired;
+      if (!fullscreenEnabled) { lastState = false; onState(false); }
+      syncLifecycle();
+    },
+    setDodgeEnabled(value) {
+      const desired = value === true && supported;
+      if (dodgeEnabled === desired) return;
+      dodgeEnabled = desired;
+      if (!dodgeEnabled) { lastOccluded = false; onOcclusion(false); }
+      syncLifecycle();
     },
     setPaused(value) {
       const desired = value === true;
@@ -104,12 +140,12 @@ function createFullscreenMonitor({ supported = process.platform === 'win32', spa
         drop();
         return;
       }
-      if (!enabled || !supported) return;
-      probe(); timer = setTimer(probe, intervalMs);
+      if (!isActive()) return;
+      probe(); timer = setTimer(probe, currentInterval());
       timer?.unref?.();
     },
     probeNow() { probe(); },
-    dispose() { enabled = false; paused = false; clearTimer(timer); timer = null; drop(); },
+    dispose() { fullscreenEnabled = false; dodgeEnabled = false; paused = false; clearTimer(timer); timer = null; drop(); },
   };
 }
 function createFullscreenPolicy() {

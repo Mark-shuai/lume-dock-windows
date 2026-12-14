@@ -69,11 +69,50 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { label: '更换图标…', click: pick('edit-icon') },
     ];
   }
+  if (kind === 'running-app') {
+    const target = typeof descriptor?.target === 'string' ? descriptor.target.trim() : '';
+    const windows = Array.isArray(descriptor?.windows) ? descriptor.windows.filter(w => w && typeof w.hwnd === 'string' && /^\d{1,20}$/.test(w.hwnd)).slice(0, 6) : [];
+    const items = [];
+    if (windows.length) {
+      for (const w of windows) {
+        const rawTitle = typeof w.title === 'string' ? w.title.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
+        const clipped = rawTitle.length > 42 ? rawTitle.slice(0, 41) + '…' : (rawTitle || '未命名窗口');
+        const prefix = w.active ? '● ' : (w.minimized ? '○ ' : '  ');
+        items.push({ label: `${prefix}${clipped}${w.minimized ? '（已最小化）' : ''}`, click: pick(`focus-window:${w.hwnd}`) });
+      }
+      items.push({ type: 'separator' });
+    }
+    items.push({ label: '固定到程序坞', click: pick('pin-running') });
+    if (target) {
+      items.push({ label: '新建窗口', click: pick('open-running') });
+    }
+    if (canRevealTarget(target, { platform })) {
+      items.push({ label: platform === 'win32' ? '在资源管理器中显示' : '打开文件所在位置', click: pick('reveal-running') });
+    }
+    if (windows.length) {
+      items.push(
+        { type: 'separator' },
+        { label: windows.length > 1 ? `关闭全部窗口 (${windows.length})` : '关闭窗口', click: pick('close-all-windows') },
+      );
+    }
+    return items;
+  }
   if (kind === 'item') {
     const target = typeof descriptor?.target === 'string' ? descriptor.target.trim() : '';
-    const items = [
-      { label: '打开', click: pick('open') },
-    ];
+    const windows = Array.isArray(descriptor?.windows) ? descriptor.windows.filter(w => w && typeof w.hwnd === 'string' && /^\d{1,20}$/.test(w.hwnd)).slice(0, 6) : [];
+    const items = [];
+    if (windows.length) {
+      for (const w of windows) {
+        const rawTitle = typeof w.title === 'string' ? w.title.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
+        const clipped = rawTitle.length > 42 ? rawTitle.slice(0, 41) + '…' : (rawTitle || '未命名窗口');
+        const prefix = w.active ? '● ' : (w.minimized ? '○ ' : '  ');
+        items.push({ label: `${prefix}${clipped}${w.minimized ? '（已最小化）' : ''}`, click: pick(`focus-window:${w.hwnd}`) });
+      }
+      items.push({ type: 'separator' });
+      items.push({ label: '新建窗口', click: pick('open') });
+    } else {
+      items.push({ label: '打开', click: pick('open') });
+    }
     if (canRevealTarget(target, { platform })) {
       items.push({ label: platform === 'win32' ? '在资源管理器中显示' : '打开文件所在位置', click: pick('reveal') });
     }
@@ -82,6 +121,12 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { label: '更换图标…', click: pick('edit-icon') },
       { label: '取消固定', click: pick('unpin') },
     );
+    if (windows.length) {
+      items.push(
+        { type: 'separator' },
+        { label: windows.length > 1 ? `关闭全部窗口 (${windows.length})` : '关闭窗口', click: pick('close-all-windows') },
+      );
+    }
     return items;
   }
   return [];

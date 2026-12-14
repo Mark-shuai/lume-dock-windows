@@ -11,8 +11,11 @@ let quitting = false;
 const DOCK_HEIGHT = 188;
 const DOCK_SIDE_GUTTER = 96;
 let expanded = false;
+let popoverOpen = false;
 let panelHeight = 600;
 let autoHide = false;
+let dodgeWindow = false;
+let dodgeOccluded = false;
 let hideTimer;
 let contextMenuOpen = false;
 let activeContextMenu = null;
@@ -25,6 +28,7 @@ let trayController;
 let iconService;
 let appIconReader;
 let processService;
+let windowManager;
 let fullscreenMonitor;
 let mediaMonitor;
 let mediaBarEnabled = false;
@@ -99,6 +103,7 @@ function watchWebContents(target, label, { onCrash = null, onFailLoad = null } =
   target.on?.('unresponsive', () => recordRuntimeError(`${label}:unresponsive`, { message: 'window unresponsive' }));
 }
 function collapsedHeight() { return Math.round(DOCK_HEIGHT + (layout.iconSize - 64) * 1.7); }
+function isEffectiveAutoHide() { return autoHide || (dodgeWindow && dodgeOccluded); }
 function applyFullscreenState(active) {
   const wasHidden = fullscreenPolicy.shouldHide;
   fullscreenPolicy.update(active);
@@ -106,6 +111,45 @@ function applyFullscreenState(active) {
   if (settingsWin && !settingsWin.isDestroyed()) setDockVisible(true);
   else if (fullscreenPolicy.shouldHide) setDockVisible(false);
   else if (wasHidden) { autoHidePolicy.reset(); setDockVisible(true); }
+}
+function applyOcclusionState(occluded) {
+  const next = occluded === true;
+  if (next === dodgeOccluded) return;
+  dodgeOccluded = next;
+  if (!win || win.isDestroyed()) return;
+  if ((settingsWin && !settingsWin.isDestroyed()) || expanded || contextMenuOpen || popoverOpen || fullscreenPolicy.shouldHide) return;
+  if (!autoHide) {
+    if (dodgeWindow && dodgeOccluded) {
+      syncAutoHideTimer();
+    } else {
+      autoHidePolicy.reset();
+      syncAutoHideTimer();
+      if (!win.isVisible()) setDockVisible(true);
+    }
+  }
+}
+function ensureFullscreenMonitor() {
+  if (!fullscreenMonitor) {
+    fullscreenMonitor = require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenMonitor({
+      onState: applyFullscreenState,
+      onOcclusion: applyOcclusionState,
+      getTargetPoint: dockMonitorPhysicalPoint,
+      getDodgeRect: dockMonitorDodgePhysicalRect,
+    });
+    if (powerController?.paused) fullscreenMonitor.setPaused?.(true);
+  }
+  return fullscreenMonitor;
+}
+function ensureWindowManager() {
+  if (!windowManager) {
+    windowManager = require(path.join(__dirname, 'windows-windows')).createWindowManager({
+      ownPid: process.pid,
+      ownExecutable: process.execPath,
+      onError: recordRuntimeError,
+    });
+    if (powerController?.paused) windowManager.setPaused?.(true);
+  }
+  return windowManager;
 }
 const ownsInstance = app.requestSingleInstanceLock();
 const exitRequest = process.argv.includes('--quit');
@@ -170,6 +214,7 @@ function applyPowerState(paused) {
   if (paused) {
     syncAutoHideTimer();
     fullscreenMonitor?.setPaused?.(true);
+    windowManager?.setPaused?.(true);
     syncMediaMonitor();
     iconService?.setPaused?.(true);
     appIconReader?.setPaused?.(true);
@@ -181,6 +226,7 @@ function applyPowerState(paused) {
     handleDisplayMetricsChanged();
     syncAutoHideTimer();
     fullscreenMonitor?.setPaused?.(false);
+    windowManager?.setPaused?.(false);
     syncMediaMonitor();
   }
   sendPowerState(win);
@@ -198,7 +244,7 @@ function createTray() {
       autoHide = !autoHide;
       syncAutoHideTimer();
       autoHidePolicy.reset();
-      if (!autoHide && !fullscreenPolicy.shouldHide && win && !win.isDestroyed() && !win.isVisible()) setDockVisible(true);
+      if (!isEffectiveAutoHide() && !fullscreenPolicy.shouldHide && win && !win.isDestroyed() && !win.isVisible()) setDockVisible(true);
       trayController?.refresh();
       sendToRenderer('tray:auto-hide', autoHide);
     },
@@ -358,10 +404,46 @@ function dockMonitorPhysicalPoint() {
   return dipCenter;
 }
 
-function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !contextMenuOpen })) {
+function dockMonitorDodgePhysicalRect() {
+  const display = targetDisplay({ allowCursorSwitch: false });
+  if (!display?.workArea) return null;
+  const { computeDockVisualRect } = require(path.join(__dirname, 'windows-windows'));
+  const collapsed = dockBounds(display, { forceCollapsed: true });
+  const dipRect = computeDockVisualRect({ bounds: collapsed, layout, gutter: DOCK_SIDE_GUTTER });
+  if (!dipRect) return null;
+  if (typeof screen.dipToScreenRect === 'function' && win && !win.isDestroyed()) {
+    try {
+      const phys = screen.dipToScreenRect(win, dipRect);
+      if (phys && phys.width > 0 && phys.height > 0) {
+        return { left: phys.x, top: phys.y, right: phys.x + phys.width, bottom: phys.y + phys.height };
+      }
+    } catch {}
+  }
+  if (typeof screen.dipToScreenPoint === 'function') {
+    try {
+      const tl = screen.dipToScreenPoint({ x: dipRect.x, y: dipRect.y });
+      const br = screen.dipToScreenPoint({ x: dipRect.x + dipRect.width, y: dipRect.y + dipRect.height });
+      if (tl && br && br.x > tl.x && br.y > tl.y) {
+        return { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
+      }
+    } catch {}
+  }
+  const sf = Number.isFinite(display.scaleFactor) && display.scaleFactor > 0 ? display.scaleFactor : 1;
+  return {
+    left: Math.round(dipRect.x * sf),
+    top: Math.round(dipRect.y * sf),
+    right: Math.round((dipRect.x + dipRect.width) * sf),
+    bottom: Math.round((dipRect.y + dipRect.height) * sf),
+  };
+}
+
+function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !contextMenuOpen && !popoverOpen }), { forceCollapsed = false } = {}) {
   const { x, y, width, height } = display.workArea;
-  if (!expanded && (layout.position === 'left' || layout.position === 'right')) {
-    const dockThickness = Math.min(collapsedHeight(), width - 16);
+  const isExpanded = !forceCollapsed && expanded;
+  const isPopover = !forceCollapsed && !isExpanded && popoverOpen;
+  if (!isExpanded && (layout.position === 'left' || layout.position === 'right')) {
+    const baseThickness = collapsedHeight();
+    const dockThickness = Math.min(isPopover ? baseThickness + 286 : baseThickness, width - 16);
     const shelfLength = Math.min(Math.max(Math.round(height * layout.dockWidth / 100), 460), 960);
     const dockLength = Math.min(shelfLength + DOCK_SIDE_GUTTER * 2, height - 16);
     const posX = layout.position === 'left'
@@ -375,8 +457,9 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
     };
   }
   const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), 1080);
-  const dockWidth = Math.min((expanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, width - 16);
-  const dockHeight = Math.min(expanded ? panelHeight : collapsedHeight(), height - 16);
+  const dockWidth = Math.min((isExpanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, width - 16);
+  const baseHeight = isExpanded ? panelHeight : (isPopover ? Math.max(collapsedHeight() + 210, 380) : collapsedHeight());
+  const dockHeight = Math.min(baseHeight, height - 16);
   return {
     x: x + Math.round((width - dockWidth) / 2),
     y: Math.max(y + 8, y + height - dockHeight - layout.bottomGap),
@@ -389,9 +472,9 @@ function syncAutoHideTimer() {
   autoHidePolicy.reset();
   clearInterval(hideTimer);
   hideTimer = null;
-  if (quitting || powerController?.paused || contextMenuOpen || (!autoHide && displayMode !== 'cursor') || expanded || settingsWin || !win || win.isDestroyed()) return;
+  if (quitting || powerController?.paused || contextMenuOpen || popoverOpen || (!isEffectiveAutoHide() && displayMode !== 'cursor') || expanded || settingsWin || !win || win.isDestroyed()) return;
   hideTimer = setInterval(() => {
-    if (expanded || contextMenuOpen || !win || win.isDestroyed()) return;
+    if (expanded || contextMenuOpen || popoverOpen || !win || win.isDestroyed()) return;
     if (fullscreenPolicy.shouldHide) { if (win.isVisible()) setDockVisible(false); return; }
     const cursor = screen.getCursorScreenPoint();
     let activeDisplay;
@@ -416,18 +499,19 @@ function syncAutoHideTimer() {
     } else {
       activeDisplay = targetDisplay({ allowCursorSwitch: false });
     }
-    if (!autoHide) return;
+    if (!isEffectiveAutoHide()) return;
     const bounds = win.getBounds();
     const { bounds: display, workArea } = activeDisplay;
     const visible = win.isVisible();
     const desired = autoHidePolicy.update({ cursor, bounds, display, workArea, visible, now: Date.now(), position: layout.position });
     if (desired !== visible) setDockVisible(desired);
-  }, autoHide ? 150 : 250);
+  }, isEffectiveAutoHide() ? 150 : 250);
 }
 
 function updateDisplayBounds() {
   // Do not round-trip settings window bounds on Dock slider changes.
   if (win && !win.isDestroyed()) win.setBounds(dockBounds());
+  if (dodgeWindow) fullscreenMonitor?.probeNow?.();
 }
 
 function handleDisplayMetricsChanged() {
@@ -628,6 +712,7 @@ app.on('before-quit', (event) => {
   activeContextMenu = null;
   contextMenuOpen = false;
   fullscreenMonitor?.dispose();
+  windowManager?.dispose?.();
   mediaMonitor?.dispose();
   iconService?.setPaused?.(true);
   appIconReader?.dispose();
@@ -1052,6 +1137,7 @@ ipcMain.handle('dock:set-height', (_event, height) => {
   if (_event?.sender && _event.sender === settingsWin?.webContents) return;
   if (!win || win.isDestroyed()) return;
   expanded = Number(height) >= 300;
+  popoverOpen = false;
   syncAutoHideTimer();
   syncMediaMonitor();
   panelHeight = Math.min(Math.max(Number(height) || 600, 300), 760);
@@ -1061,12 +1147,36 @@ ipcMain.handle('dock:set-height', (_event, height) => {
   if (expanded) win.focus?.();
 });
 
+ipcMain.handle('dock:set-popover-open', (_event, open) => {
+  if (_event?.sender && _event.sender === settingsWin?.webContents) return;
+  if (!win || win.isDestroyed() || expanded) { popoverOpen = false; return; }
+  const next = open === true;
+  if (popoverOpen === next) return;
+  popoverOpen = next;
+  autoHidePolicy.reset();
+  win.setBounds(dockBounds());
+  syncAutoHideTimer();
+});
+
 ipcMain.handle('dock:set-auto-hide', (_event, enabled) => {
   autoHide = Boolean(enabled);
   syncAutoHideTimer();
   trayController?.refresh();
   autoHidePolicy.reset();
-  if (!fullscreenPolicy.shouldHide && win && !win.isDestroyed() && !win.isVisible()) setDockVisible(true);
+  if (!isEffectiveAutoHide() && !fullscreenPolicy.shouldHide && win && !win.isDestroyed() && !win.isVisible()) setDockVisible(true);
+});
+
+ipcMain.handle('dock:set-dodge-window', (_event, enabled) => {
+  dodgeWindow = enabled === true;
+  ensureFullscreenMonitor().setDodgeEnabled?.(dodgeWindow);
+  if (!dodgeWindow) {
+    dodgeOccluded = false;
+    autoHidePolicy.reset();
+    syncAutoHideTimer();
+    if (!autoHide && !fullscreenPolicy.shouldHide && win && !win.isDestroyed() && !win.isVisible()) setDockVisible(true);
+  } else {
+    fullscreenMonitor?.probeNow?.();
+  }
 });
 
 ipcMain.handle('dock:get-displays', () => displaySnapshot());
@@ -1097,19 +1207,42 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
   return layout;
 });
 ipcMain.handle('dock:set-fullscreen-hide', (_event, enabled) => {
-  if (!fullscreenMonitor) {
-    fullscreenMonitor = require(path.join(__dirname, 'fullscreen-monitor')).createFullscreenMonitor({
-      onState: applyFullscreenState,
-      getTargetPoint: dockMonitorPhysicalPoint,
-    });
-    if (powerController?.paused) fullscreenMonitor.setPaused?.(true);
-  }
-  fullscreenMonitor.setEnabled(enabled === true);
+  ensureFullscreenMonitor().setEnabled(enabled === true);
 });
 ipcMain.handle('dock:running-targets', async (_event, targets, refresh) => {
   if (quitting || powerController?.paused || !win || win.isDestroyed() || !win.isVisible() || expanded) return { targets: [] };
   processService ??= require(path.join(__dirname, 'windows-processes')).createProcessService({ onError: recordRuntimeError });
   return processService.get(targets, refresh === true);
+});
+ipcMain.handle('dock:list-windows', async () => {
+  if (quitting || powerController?.paused || !win || win.isDestroyed() || !win.isVisible() || expanded) {
+    return { windows: [], supported: process.platform === 'win32' };
+  }
+  return ensureWindowManager().list();
+});
+ipcMain.handle('dock:window-action', async (_event, payload) => {
+  if (quitting) return { ok: false, message: '程序坞正在退出' };
+  if (!payload || typeof payload !== 'object') return { ok: false, message: '无效的窗口操作' };
+  const manager = ensureWindowManager();
+  const action = String(payload.action || '');
+  let result = { ok: false, message: '不支持的窗口操作' };
+  if (action === 'activate') result = await manager.activate(payload.hwnd);
+  else if (action === 'minimize') result = await manager.minimize(payload.hwnd);
+  else if (action === 'close') result = await manager.close(payload.hwnd);
+  else if (action === 'close-all') {
+    const hwnds = Array.isArray(payload.hwnds) ? [...new Set(payload.hwnds.map(v => String(v || '').trim()))].slice(0, 32) : [];
+    let closed = 0;
+    for (const id of hwnds) {
+      const r = await manager.close(id);
+      if (r?.ok) closed++;
+    }
+    result = closed > 0 ? { ok: true, closed, total: hwnds.length } : { ok: false, message: '没有可关闭的窗口' };
+  }
+  if (result?.ok) {
+    processService?.invalidate?.();
+    if (dodgeWindow) fullscreenMonitor?.probeNow?.();
+  }
+  return result;
 });
 
 ipcMain.handle('media:set-enabled', (_event, enabled) => {

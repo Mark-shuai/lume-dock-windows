@@ -31,9 +31,13 @@ contextBridge.exposeInMainWorld('dockAPI', {
   importConfig: () => ipcRenderer.invoke('config:import'),
   getBattery: () => ipcRenderer.invoke('system-info:battery'),
   setHeight: (height) => ipcRenderer.invoke('dock:set-height', height),
+  setPopoverOpen: (open) => ipcRenderer.invoke('dock:set-popover-open', open === true),
   setLayout: (layout) => ipcRenderer.invoke('dock:set-layout', layout),
   setFullscreenHide: (enabled) => ipcRenderer.invoke('dock:set-fullscreen-hide', enabled),
+  setDodgeWindow: (enabled) => ipcRenderer.invoke('dock:set-dodge-window', enabled === true),
   getRunningTargets: (targets, refresh = false) => ipcRenderer.invoke('dock:running-targets', targets, refresh === true),
+  listWindows: () => ipcRenderer.invoke('dock:list-windows'),
+  windowAction: (payload) => ipcRenderer.invoke('dock:window-action', payload),
   onVisibilityChanged: (callback) => {
     const listener = (_event, visible) => callback(visible === true);
     ipcRenderer.on('dock:visibility', listener);

@@ -72,7 +72,12 @@ function createProcessService({ supported = process.platform === 'win32', query 
           while (cache.size > 512) cache.delete(cache.keys().next().value);
         }
       }
-      return { targets: requested.filter(target => processPaths.has(cache.get(target)?.value)), supported: true };
+      const resolved = {};
+      for (const target of requested) {
+        const value = cache.get(target)?.value || '';
+        if (value) resolved[target] = value;
+      }
+      return { targets: requested.filter(target => processPaths.has(cache.get(target)?.value)), resolved, supported: true };
     } catch (error) {
       try {
         onError?.(error?.script || 'running-processes', {

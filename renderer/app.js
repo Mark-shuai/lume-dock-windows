@@ -24,11 +24,11 @@ const colorMap = {
 const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
-  autoHide: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
+  autoHide: false, dodgeWindow: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space',
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
-  showRecycleBin: true, runningIndicators: true, hideOnFullscreen: true,
+  showRecycleBin: true, runningIndicators: true, showRunningApps: true, windowFocusOnClick: true, hideOnFullscreen: true,
   accentColor: '#0A84FF', iconSize: 64, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
 };
@@ -78,7 +78,7 @@ function normalizeItems(value, fallback = [], allowPlaceholders = false, limit =
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['autoHide', 'dodgeWindow', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
   result.displayMode = rawDisplayMode === 'primary' || rawDisplayMode === 'cursor' || /^id:-?\d{1,20}$/.test(rawDisplayMode)
@@ -202,10 +202,29 @@ let recordingShortcut = false;
 let knownDisplays = [];
 const systemTheme = window.matchMedia?.('(prefers-color-scheme: light)');
 let runningTargets = new Set();
+let resolvedTargetExes = new Map();
+let openWindows = [];
+let openWindowsByExe = new Map();
+let openWindowsByBase = new Map();
+let dynamicRunningOrder = [];
+let dynamicRunningApps = [];
+let dynamicRunningSignature = '';
+const runningIconCache = new Map();
 let runningTimer;
+let windowsTimer;
 let runningLaunchTimer;
 let runningPending = false;
+let windowsPending = false;
 let runningGeneration = 0;
+let windowsGeneration = 0;
+const windowPopover = document.querySelector('#windowPopover');
+const windowPopoverTitle = document.querySelector('#windowPopoverTitle');
+const windowPopoverCount = document.querySelector('#windowPopoverCount');
+const windowPopoverList = document.querySelector('#windowPopoverList');
+const windowPopoverNew = document.querySelector('#windowPopoverNew');
+let windowPopoverState = null;
+let windowPopoverOpenTimer = null;
+let windowPopoverCloseTimer = null;
 let nativeVisible = true;
 let powerPaused = false;
 let iconRequestGeneration = 0;
@@ -305,7 +324,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['runningIndicators', 'hideOnFullscreen', 'mediaBar']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -314,18 +333,108 @@ function syncPreferenceControls() {
   syncDisplaySelect();
   syncPresetButtons();
 }
+function exeBasename(value) {
+  if (typeof value !== 'string' || !value) return '';
+  const cleaned = value.trim().replaceAll('/', '\\');
+  const slash = cleaned.lastIndexOf('\\');
+  return (slash >= 0 ? cleaned.slice(slash + 1) : cleaned).toLowerCase();
+}
+
+function matchItemWindows(item) {
+  if (!item || item.type === 'separator' || !item.target || !openWindowsByExe.size) return null;
+  const key = targetKey(item.target);
+  const resolved = resolvedTargetExes.get(key);
+  if (resolved && openWindowsByExe.has(resolved)) return openWindowsByExe.get(resolved);
+  if (/\.exe$/i.test(key) && openWindowsByExe.has(key)) return openWindowsByExe.get(key);
+  const base = exeBasename(item.target);
+  if (base === 'wt.exe' || base === 'wt') {
+    const wt = openWindowsByBase.get('windowsterminal.exe') || openWindowsByBase.get('wt.exe');
+    if (wt?.length) return wt[0];
+  }
+  if (/^[\w.-]+\.exe$/i.test(item.target.trim())) {
+    const byBase = openWindowsByBase.get(base);
+    if (byBase?.length === 1) return byBase[0];
+  }
+  return null;
+}
+
+function computeDynamicRunningApps() {
+  if (!settings.showRunningApps || !openWindowsByExe.size) {
+    dynamicRunningOrder = [];
+    dynamicRunningApps = [];
+    return dynamicRunningApps;
+  }
+  const pinnedExes = new Set();
+  for (const item of items) {
+    if (item.type === 'separator' || !item.target) continue;
+    const key = targetKey(item.target);
+    const resolved = resolvedTargetExes.get(key);
+    if (resolved) pinnedExes.add(resolved);
+    if (/\.exe$/i.test(key)) pinnedExes.add(key);
+    const matched = matchItemWindows(item);
+    if (matched?.exeKey) pinnedExes.add(matched.exeKey);
+  }
+  const unpinned = new Map();
+  for (const [exeKey, group] of openWindowsByExe.entries()) {
+    if (!pinnedExes.has(exeKey)) unpinned.set(exeKey, group);
+  }
+  dynamicRunningOrder = dynamicRunningOrder.filter(exeKey => unpinned.has(exeKey));
+  for (const exeKey of unpinned.keys()) {
+    if (!dynamicRunningOrder.includes(exeKey)) dynamicRunningOrder.push(exeKey);
+  }
+  dynamicRunningOrder = dynamicRunningOrder.slice(0, 16);
+  dynamicRunningApps = dynamicRunningOrder.map(exeKey => unpinned.get(exeKey)).filter(Boolean);
+  return dynamicRunningApps;
+}
+
+function syncDynamicRunningSection() {
+  const next = computeDynamicRunningApps();
+  const nextSig = next.map(g => g.exeKey).join('|');
+  if (nextSig !== dynamicRunningSignature) {
+    dynamicRunningSignature = nextSig;
+    renderDock();
+  } else {
+    paintRunningIndicators();
+  }
+  if (windowPopoverState) {
+    const liveGroup = openWindowsByExe.get(windowPopoverState.exeKey);
+    if (!liveGroup || !liveGroup.windows.length) closeWindowPopover();
+    else renderWindowPopover(liveGroup);
+  }
+}
+
 function paintRunningIndicators() {
   const byId = new Map(items.map(item => [item.id, item]));
   dockRow.querySelectorAll('.dock-item[data-id]').forEach(node => {
     const item = byId.get(node.dataset.id);
-    const running = settings.runningIndicators && item?.type !== 'separator' && item?.target && runningTargets.has(targetKey(item.target));
+    if (!item || item.type === 'separator') return;
+    const winGroup = matchItemWindows(item);
+    const hasWindows = Boolean(winGroup?.windows?.length);
+    const running = settings.runningIndicators && ((item.target && runningTargets.has(targetKey(item.target))) || hasWindows);
     node.classList.toggle('is-running', Boolean(running));
+    node.classList.toggle('has-multi-windows', Boolean(running && (winGroup?.windows?.length || 0) > 1));
+    node.classList.toggle('is-active-app', Boolean(running && winGroup?.active));
     const button = node.querySelector('.dock-icon');
-    if (button) button.setAttribute('aria-label', `打开 ${item.name}${running ? '，正在运行' : ''}`);
+    if (button) {
+      const winSuffix = hasWindows ? `，${winGroup.windows.length} 个窗口` : (running ? '，正在运行' : '');
+      button.setAttribute('aria-label', `打开 ${item.name}${winSuffix}`);
+    }
+  });
+  dockRow.querySelectorAll('.dock-running-item[data-running-exe]').forEach(node => {
+    const group = openWindowsByExe.get(node.dataset.runningExe);
+    if (!group) return;
+    node.classList.toggle('is-running', true);
+    node.classList.toggle('has-multi-windows', group.windows.length > 1);
+    node.classList.toggle('is-active-app', Boolean(group.active));
+    const button = node.querySelector('.dock-icon');
+    if (button) button.setAttribute('aria-label', `切换到 ${group.appName}（${group.windows.length} 个窗口）`);
   });
 }
 function canRefreshRunning() {
   return !isSettingsWindow && settings.runningIndicators && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
+}
+function canRefreshWindows() {
+  return !isSettingsWindow && (settings.runningIndicators || settings.showRunningApps || settings.windowFocusOnClick) && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
 }
 async function refreshRunningIndicators(refresh = false) {
   if (!canRefreshRunning() || runningPending || !window.dockAPI?.getRunningTargets) return;
@@ -334,22 +443,87 @@ async function refreshRunningIndicators(refresh = false) {
   const targets = items.filter(item => item.type !== 'separator' && item.target).map(item => item.target);
   try {
     const result = await window.dockAPI.getRunningTargets(targets, refresh === true);
-    if (generation === runningGeneration && canRefreshRunning()) runningTargets = new Set((result?.targets || []).filter(target => typeof target === 'string').map(targetKey));
+    if (generation === runningGeneration && canRefreshRunning()) {
+      runningTargets = new Set((result?.targets || []).filter(target => typeof target === 'string').map(targetKey));
+      if (result?.resolved && typeof result.resolved === 'object') {
+        const nextMap = new Map();
+        for (const [t, exe] of Object.entries(result.resolved)) {
+          if (typeof t === 'string' && typeof exe === 'string' && exe) nextMap.set(targetKey(t), exe.toLowerCase());
+        }
+        resolvedTargetExes = nextMap;
+      }
+    }
   } catch { if (generation === runningGeneration) runningTargets.clear(); }
-  finally { runningPending = false; paintRunningIndicators(); }
+  finally { runningPending = false; syncDynamicRunningSection(); }
+}
+async function refreshOpenWindows() {
+  if (!canRefreshWindows() || windowsPending || !window.dockAPI?.listWindows) return;
+  windowsPending = true;
+  const generation = windowsGeneration;
+  try {
+    const result = await window.dockAPI.listWindows();
+    if (generation === windowsGeneration && canRefreshWindows()) {
+      const list = Array.isArray(result?.windows) ? result.windows : [];
+      openWindows = list;
+      const byExe = new Map();
+      const byBase = new Map();
+      for (const w of list) {
+        if (!w?.exeKey || !w?.hwnd) continue;
+        let group = byExe.get(w.exeKey);
+        if (!group) {
+          group = { exe: w.exe, exeKey: w.exeKey, appName: w.appName || targetName(w.exe), windows: [], active: false, hasFrontmost: false, allMinimized: true };
+          byExe.set(w.exeKey, group);
+          const base = exeBasename(w.exe);
+          if (base) {
+            if (!byBase.has(base)) byBase.set(base, []);
+            byBase.get(base).push(group);
+          }
+        }
+        group.windows.push(w);
+        if (w.active) group.active = true;
+        if (w.topmostExternal) group.hasFrontmost = true;
+        if (!w.minimized) group.allMinimized = false;
+      }
+      openWindowsByExe = byExe;
+      openWindowsByBase = byBase;
+    }
+  } catch {
+    if (generation === windowsGeneration) {
+      openWindows = [];
+      openWindowsByExe = new Map();
+      openWindowsByBase = new Map();
+    }
+  } finally {
+    windowsPending = false;
+    syncDynamicRunningSection();
+  }
 }
 function syncRunningTimer() {
   clearInterval(runningTimer);
   runningTimer = null;
+  clearInterval(windowsTimer);
+  windowsTimer = null;
   runningGeneration++;
+  windowsGeneration++;
   if (!canRefreshRunning()) {
     clearTimeout(runningLaunchTimer);
     runningLaunchTimer = null;
     if (!settings.runningIndicators) { runningTargets.clear(); paintRunningIndicators(); }
-    return;
+  } else {
+    void refreshRunningIndicators();
+    if (window.dockAPI?.getRunningTargets) runningTimer = setInterval(() => void refreshRunningIndicators(), 12000);
   }
-  void refreshRunningIndicators();
-  if (window.dockAPI?.getRunningTargets) runningTimer = setInterval(() => void refreshRunningIndicators(), 12000);
+  if (!canRefreshWindows()) {
+    if (!settings.showRunningApps && dynamicRunningApps.length) {
+      dynamicRunningOrder = [];
+      dynamicRunningApps = [];
+      dynamicRunningSignature = '';
+      renderDock();
+    }
+  } else {
+    void refreshOpenWindows();
+    if (window.dockAPI?.listWindows) windowsTimer = setInterval(() => void refreshOpenWindows(), 3000);
+  }
 }
 const glassControls = [
   ['glassRadius', 'glassRadiusValue', 'px'],
@@ -879,11 +1053,13 @@ async function importConfig() {
     document.body.classList.toggle('no-magnify', !settings.magnify);
     dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
     void window.dockAPI?.setAutoHide?.(Boolean(settings.autoHide));
+    void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
     void window.dockAPI?.setDisplayMode?.(settings.displayMode);
     void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
     void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
     void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
     syncSystemInfoTimers();
+    syncDynamicRunningSection();
     renderDock();
     if (launcher.isOpen()) launcher.render({ preserveScroll: true });
     syncRunningTimer();
@@ -943,6 +1119,15 @@ function resolveDropIntent(eventTarget) {
   const article = eventTarget?.closest?.('.dock-item');
   if (article?.dataset.systemId === 'recycle-bin') {
     return { mode: 'trash', article, hint: '释放以移入回收站', dropEffect: 'move' };
+  }
+  if (article?.dataset.runningExe) {
+    const group = openWindowsByExe.get(article.dataset.runningExe);
+    if (group?.exe) {
+      const virtualItem = { id: `running:${group.exeKey}`, name: group.appName, target: group.exe };
+      if (canAcceptDroppedFiles(virtualItem)) {
+        return { mode: 'open-with', article, item: virtualItem, hint: `用 ${group.appName} 打开`, dropEffect: 'link' };
+      }
+    }
   }
   if (article?.dataset.id) {
     const item = items.find((entry) => entry.id === article.dataset.id);
@@ -1081,6 +1266,18 @@ function stylesFor(item) {
 
 function renderDock() {
   if (isSettingsWindow) return;
+  const runningSection = settings.showRunningApps && dynamicRunningApps.length
+    ? `<article class="dock-item dock-separator dock-running-divider" role="separator" aria-label="运行中应用分隔线"><span></span></article>` + dynamicRunningApps.map(group => {
+      const cachedIcon = runningIconCache.get(group.exeKey);
+      const fakeItem = { id: `running:${group.exeKey}`, name: group.appName, target: group.exe, glyph: group.appName.slice(0, 1).toUpperCase(), color: 'blue' };
+      const imgMarkup = cachedIcon ? `<img src="${escapeHtml(cachedIcon)}" alt="" draggable="false" />` : iconContent(fakeItem);
+      const cls = `dock-item dock-running-item is-running${group.windows.length > 1 ? ' has-multi-windows' : ''}${group.active ? ' is-active-app' : ''}`;
+      return `<article class="${cls}" data-running-exe="${escapeHtml(group.exeKey)}"${cachedIcon ? ' data-icon-loaded="true"' : ''}>
+    <button class="dock-icon" style="${stylesFor({ color: 'blue' })}" type="button" aria-label="切换到 ${escapeHtml(group.appName)}（${group.windows.length} 个窗口）">${imgMarkup}</button>
+    <span class="dock-label">${escapeHtml(group.appName)}</span>
+  </article>`;
+    }).join('')
+    : '';
   dockRow.innerHTML = `<article class="dock-item launcher-dock-item">
     <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="打开全部应用" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: '全部应用' })}</button>
     <span class="dock-label">全部应用</span>
@@ -1090,7 +1287,7 @@ function renderDock() {
   </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="分隔线"><span></span></article>` : `<article class="dock-item" data-id="${escapeHtml(item.id)}" draggable="true">
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="打开 ${escapeHtml(item.name)}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
-  </article>`).join('') + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="打开设置">${iconContent({id:'settings',name:'设置'})}</button><span class="dock-label">设置</span></article>`;
+  </article>`).join('') + runningSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="打开设置">${iconContent({id:'settings',name:'设置'})}</button><span class="dock-label">设置</span></article>`;
   dockMotion.refresh();
   paintRunningIndicators();
   hydrateDockIcons();
@@ -1128,6 +1325,7 @@ dockRow.addEventListener('dragstart', event => {
   draggingDockId = article.dataset.id;
   draggingDockCommitted = false;
   article.classList.add('is-dragging');
+  closeWindowPopover();
   closeFolderStack();
   dockMotion.reset();
   try {
@@ -1168,19 +1366,329 @@ function hydrateDockIcons() {
       if (generation !== iconRequestGeneration || powerPaused || !icon || !article.isConnected || customIconStore.get(item)) return;
       article.dataset.iconLoaded = 'true';
       const iconButton = article.querySelector('.dock-icon');
-      iconButton.innerHTML = `<img src="${icon}" alt="" />`;
+      iconButton.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
+    }).catch(() => {});
+  });
+  dockRow.querySelectorAll('.dock-running-item[data-running-exe]').forEach((article) => {
+    if (article.dataset.iconLoaded === 'true') return;
+    const exeKey = article.dataset.runningExe;
+    const group = openWindowsByExe.get(exeKey);
+    if (!group?.exe) return;
+    const cached = runningIconCache.get(exeKey);
+    if (cached) {
+      article.dataset.iconLoaded = 'true';
+      const iconButton = article.querySelector('.dock-icon');
+      if (iconButton) iconButton.innerHTML = `<img src="${escapeHtml(cached)}" alt="" draggable="false" />`;
+      return;
+    }
+    window.dockAPI.getIcon(group.exe).then((icon) => {
+      if (generation !== iconRequestGeneration || powerPaused || !icon) return;
+      runningIconCache.set(exeKey, icon);
+      while (runningIconCache.size > 64) runningIconCache.delete(runningIconCache.keys().next().value);
+      if (!article.isConnected) return;
+      article.dataset.iconLoaded = 'true';
+      const iconButton = article.querySelector('.dock-icon');
+      if (iconButton) iconButton.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
     }).catch(() => {});
   });
 }
+
+function pickFocusAction(windows) {
+  const list = Array.isArray(windows) ? windows.filter(w => w?.hwnd) : [];
+  if (!list.length) return { action: 'launch' };
+  if (list.length === 1) {
+    const only = list[0];
+    if (only.minimized) return { action: 'activate', hwnd: only.hwnd };
+    if (only.active || only.topmostExternal) return { action: 'minimize', hwnd: only.hwnd };
+    return { action: 'activate', hwnd: only.hwnd };
+  }
+  const frontIndex = list.findIndex(w => !w.minimized && (w.active || w.topmostExternal));
+  if (frontIndex >= 0) return { action: 'activate', hwnd: list[(frontIndex + 1) % list.length].hwnd };
+  const preferred = list.find(w => !w.minimized) || list[0];
+  return { action: 'activate', hwnd: preferred.hwnd };
+}
+
+async function focusOrToggleWindows(windows, { article = null, targetForFallback = '' } = {}) {
+  closeWindowPopover();
+  const decision = pickFocusAction(windows);
+  if (decision.action === 'launch' || !window.dockAPI?.windowAction) {
+    if (targetForFallback) {
+      try {
+        const res = await window.dockAPI?.openTarget?.(targetForFallback);
+        if (!res?.ok) showToast(res?.message || '暂时无法打开这个位置');
+      } catch { showToast('暂时无法打开这个位置，请重试'); }
+    }
+    return;
+  }
+  try {
+    const res = await window.dockAPI.windowAction({ action: decision.action, hwnd: decision.hwnd });
+    if (res?.ok) {
+      if (decision.action === 'activate' && article) pulseDockArticle(article);
+      setTimeout(() => void refreshOpenWindows(), 180);
+    } else if (targetForFallback) {
+      const openRes = await window.dockAPI?.openTarget?.(targetForFallback);
+      if (!openRes?.ok) showToast(openRes?.message || res?.message || '无法切换到窗口');
+      else if (article) pulseDockArticle(article);
+    } else if (res?.message) {
+      showToast(res.message);
+    }
+  } catch {
+    showToast('窗口切换失败，请重试');
+  }
+}
+
+function pinRunningApp(group) {
+  if (!group?.exe) return false;
+  if (items.length >= 500) { showToast('最多可保存 500 个入口'); return false; }
+  if (items.some(entry => entry.type !== 'separator' && targetKey(entry.target) === targetKey(group.exe))) {
+    showToast(`${group.appName} 已固定在程序坞中`);
+    return false;
+  }
+  const nextDismissed = new Set(dismissedTargets);
+  nextDismissed.delete(targetKey(group.exe));
+  const added = {
+    id: `pinned-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    name: group.appName.slice(0, 40) || targetName(group.exe),
+    target: group.exe,
+    glyph: (group.appName || targetName(group.exe)).slice(0, 1).toUpperCase(),
+    color: 'blue',
+    pinned: true,
+  };
+  if (!commitItems([...items, added], nextDismissed)) return false;
+  dynamicRunningOrder = dynamicRunningOrder.filter(k => k !== group.exeKey);
+  syncDynamicRunningSection();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  showToast(`已固定 ${added.name}`);
+  return true;
+}
+
+function getArticleWindowContext(article) {
+  if (!article) return null;
+  if (article.dataset.runningExe) {
+    const group = openWindowsByExe.get(article.dataset.runningExe);
+    if (!group?.windows?.length) return null;
+    return { exeKey: group.exeKey, name: group.appName, target: group.exe, group, item: null, article };
+  }
+  if (article.dataset.id) {
+    const item = items.find(entry => entry.id === article.dataset.id);
+    if (!item || item.type === 'separator') return null;
+    const group = matchItemWindows(item);
+    if (!group?.windows?.length) return null;
+    return { exeKey: group.exeKey, name: item.name || group.appName, target: item.target || group.exe, group, item, article };
+  }
+  return null;
+}
+
+function positionWindowPopover(article) {
+  if (!windowPopover || !article) return;
+  const rect = article.getBoundingClientRect();
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  if (vertical) {
+    const centerY = Math.max(120, Math.min(window.innerHeight - 120, rect.top + rect.height / 2));
+    windowPopover.style.setProperty('--popover-y', `${Math.round(centerY)}px`);
+  } else {
+    const centerX = Math.max(162, Math.min(window.innerWidth - 162, rect.left + rect.width / 2));
+    windowPopover.style.setProperty('--popover-x', `${Math.round(centerX)}px`);
+  }
+}
+
+function renderWindowPopover(group) {
+  if (!windowPopover || !windowPopoverState || !group) return;
+  windowPopoverTitle.textContent = windowPopoverState.name || group.appName || '窗口';
+  windowPopoverCount.textContent = String(group.windows.length);
+  windowPopoverNew.hidden = !windowPopoverState.target;
+  windowPopoverList.replaceChildren();
+  for (const w of group.windows) {
+    const row = document.createElement('div');
+    row.className = `window-row${w.active ? ' is-active' : ''}${w.minimized ? ' is-minimized' : ''}`;
+    row.setAttribute('role', 'listitem');
+    row.dataset.hwnd = w.hwnd;
+    const mainBtn = document.createElement('button');
+    mainBtn.type = 'button';
+    mainBtn.className = 'window-row-main';
+    mainBtn.title = w.title;
+    const dot = document.createElement('span');
+    dot.className = 'window-row-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'window-row-title';
+    titleSpan.textContent = w.title;
+    mainBtn.append(dot, titleSpan);
+    if (w.active || w.minimized) {
+      const tag = document.createElement('span');
+      tag.className = 'window-row-tag';
+      tag.textContent = w.active ? '当前' : '最小化';
+      mainBtn.appendChild(tag);
+    }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'window-row-close';
+    closeBtn.textContent = '×';
+    closeBtn.title = '关闭窗口';
+    closeBtn.setAttribute('aria-label', `关闭 ${w.title}`);
+    row.append(mainBtn, closeBtn);
+    windowPopoverList.appendChild(row);
+  }
+}
+
+function openWindowPopover(ctx) {
+  if (!windowPopover || !ctx?.group?.windows?.length) return;
+  if (isSettingsWindow || !document.querySelector('#launcherPanel').hidden || (folderStackPanel && !folderStackPanel.hidden) || contextMenuPending || draggingDockId) return;
+  clearTimeout(windowPopoverOpenTimer);
+  clearTimeout(windowPopoverCloseTimer);
+  const wasOpen = Boolean(windowPopoverState);
+  windowPopoverState = { exeKey: ctx.exeKey, name: ctx.name, target: ctx.target, itemId: ctx.item?.id || null };
+  document.body.classList.add('has-window-popover');
+  windowPopover.hidden = false;
+  if (!wasOpen) void window.dockAPI?.setPopoverOpen?.(true);
+  renderWindowPopover(ctx.group);
+  positionWindowPopover(ctx.article);
+}
+
+function closeWindowPopover({ notify = true } = {}) {
+  clearTimeout(windowPopoverOpenTimer);
+  clearTimeout(windowPopoverCloseTimer);
+  windowPopoverOpenTimer = null;
+  windowPopoverCloseTimer = null;
+  if (!windowPopoverState && (!windowPopover || windowPopover.hidden)) return;
+  windowPopoverState = null;
+  document.body.classList.remove('has-window-popover');
+  if (windowPopover) windowPopover.hidden = true;
+  if (notify) void window.dockAPI?.setPopoverOpen?.(false);
+}
+
+function scheduleCloseWindowPopover(delay = 180) {
+  clearTimeout(windowPopoverOpenTimer);
+  windowPopoverOpenTimer = null;
+  clearTimeout(windowPopoverCloseTimer);
+  windowPopoverCloseTimer = setTimeout(() => closeWindowPopover(), delay);
+}
+
+dockRow.addEventListener('pointerover', (event) => {
+  if (event.pointerType === 'touch' || isSettingsWindow || draggingDockId || contextMenuPending) return;
+  const article = event.target.closest('.dock-item[data-id], .dock-running-item[data-running-exe]');
+  if (!article) return;
+  const ctx = getArticleWindowContext(article);
+  if (!ctx) {
+    if (windowPopoverState) scheduleCloseWindowPopover(180);
+    else { clearTimeout(windowPopoverOpenTimer); windowPopoverOpenTimer = null; }
+    return;
+  }
+  clearTimeout(windowPopoverCloseTimer);
+  windowPopoverCloseTimer = null;
+  if (windowPopoverState) {
+    if (windowPopoverState.exeKey !== ctx.exeKey) openWindowPopover(ctx);
+    else positionWindowPopover(article);
+    return;
+  }
+  clearTimeout(windowPopoverOpenTimer);
+  windowPopoverOpenTimer = setTimeout(() => {
+    windowPopoverOpenTimer = null;
+    if (!article.isConnected) return;
+    const fresh = getArticleWindowContext(article);
+    if (fresh) openWindowPopover(fresh);
+  }, 260);
+});
+dockRow.addEventListener('pointerleave', () => {
+  clearTimeout(windowPopoverOpenTimer);
+  windowPopoverOpenTimer = null;
+  if (windowPopoverState) scheduleCloseWindowPopover(200);
+});
+windowPopover?.addEventListener('pointerenter', () => {
+  clearTimeout(windowPopoverCloseTimer);
+  windowPopoverCloseTimer = null;
+});
+windowPopover?.addEventListener('pointerleave', () => {
+  if (windowPopoverState) scheduleCloseWindowPopover(180);
+});
+windowPopoverList?.addEventListener('click', async (event) => {
+  const row = event.target.closest('.window-row');
+  const hwnd = row?.dataset?.hwnd;
+  if (!hwnd || !window.dockAPI?.windowAction) return;
+  if (event.target.closest('.window-row-close')) {
+    const res = await window.dockAPI.windowAction({ action: 'close', hwnd }).catch(() => null);
+    if (res?.ok) {
+      row.remove();
+      if (!windowPopoverList.children.length) closeWindowPopover();
+      else windowPopoverCount.textContent = String(windowPopoverList.children.length);
+      setTimeout(() => void refreshOpenWindows(), 240);
+    } else if (res?.message) {
+      showToast(res.message);
+    }
+    return;
+  }
+  closeWindowPopover();
+  const res = await window.dockAPI.windowAction({ action: 'activate', hwnd }).catch(() => null);
+  if (!res?.ok && res?.message) showToast(res.message);
+  else setTimeout(() => void refreshOpenWindows(), 180);
+});
+windowPopoverNew?.addEventListener('click', async () => {
+  const target = windowPopoverState?.target;
+  const itemId = windowPopoverState?.itemId;
+  closeWindowPopover();
+  if (itemId) { void openItem(itemId, { direct: true, forceNew: true }); return; }
+  if (!target || !window.dockAPI?.openTarget) return;
+  try {
+    const res = await window.dockAPI.openTarget(target);
+    if (!res?.ok) showToast(res?.message || '暂时无法打开新窗口');
+    else setTimeout(() => void refreshOpenWindows(), 450);
+  } catch { showToast('暂时无法打开新窗口'); }
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!windowPopover || windowPopover.hidden) return;
+  if (event.target.closest('#windowPopover') || event.target.closest('.dock')) return;
+  closeWindowPopover();
+});
 
 // Keep one set of handlers as the Dock is rebuilt after edits.
 dockRow.addEventListener('click', event => {
   const button = event.target.closest('.dock-icon');
   if (!button) return;
-  if (button.id === 'appsButton') { closeFolderStack({ restoreHeight: false }); void launcher.open(); }
-  else if (button.id === 'settingsButton') { closeFolderStack({ restoreHeight: false }); openSettings(); }
-  else if (button.id === 'recycleBinButton') { closeFolderStack(); void window.dockAPI?.openRecycleBin?.(); }
-  else void openItem(button.closest('.dock-item').dataset.id);
+  if (button.id === 'appsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); void launcher.open(); }
+  else if (button.id === 'settingsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); openSettings(); }
+  else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); void window.dockAPI?.openRecycleBin?.(); }
+  else {
+    const article = button.closest('.dock-item');
+    if (article?.dataset?.runningExe) {
+      closeFolderStack();
+      const group = openWindowsByExe.get(article.dataset.runningExe);
+      if (!group) return;
+      if (event.shiftKey) {
+        closeWindowPopover();
+        void window.dockAPI?.openTarget?.(group.exe).then(res => {
+          if (res?.ok) { pulseDockArticle(article); setTimeout(() => void refreshOpenWindows(), 450); }
+          else if (res?.message) showToast(res.message);
+        }).catch(() => showToast('暂时无法新建窗口'));
+      } else {
+        void focusOrToggleWindows(group.windows, { article, targetForFallback: group.exe });
+      }
+      return;
+    }
+    if (article?.dataset?.id) void openItem(article.dataset.id, { forceNew: event.shiftKey });
+  }
+});
+dockRow.addEventListener('auxclick', event => {
+  if (event.button !== 1) return;
+  const button = event.target.closest('.dock-icon');
+  if (!button) return;
+  const article = button.closest('.dock-item');
+  if (!article) return;
+  if (article.dataset.runningExe) {
+    event.preventDefault();
+    const group = openWindowsByExe.get(article.dataset.runningExe);
+    if (!group?.exe) return;
+    closeWindowPopover();
+    void window.dockAPI?.openTarget?.(group.exe).then(res => {
+      if (res?.ok) { pulseDockArticle(article); setTimeout(() => void refreshOpenWindows(), 450); }
+      else if (res?.message) showToast(res.message);
+    }).catch(() => showToast('暂时无法新建窗口'));
+    return;
+  }
+  if (article.dataset.id) {
+    event.preventDefault();
+    void openItem(article.dataset.id, { direct: true, forceNew: true });
+  }
 });
 function unpinDockItem(item) {
   if (!item) return false;
@@ -1209,13 +1717,16 @@ dockRow.addEventListener('contextmenu', async event => {
   if (!article) return;
   event.preventDefault();
   if (contextMenuPending) return;
+  closeWindowPopover();
   closeFolderStack();
 
   const isSeparator = article.classList.contains('dock-separator');
   const isRecycleBin = article.dataset.systemId === 'recycle-bin';
   const isApps = Boolean(article.querySelector('#appsButton'));
   const isSettings = Boolean(article.querySelector('#settingsButton'));
+  const runningGroup = article.dataset.runningExe ? openWindowsByExe.get(article.dataset.runningExe) : null;
   const item = article.dataset.id ? items.find(entry => entry.id === article.dataset.id) : null;
+  const itemWinGroup = item ? matchItemWindows(item) : null;
 
   const rect = article.getBoundingClientRect();
   const x = event.clientX || Math.round(rect.left + rect.width / 2);
@@ -1234,8 +1745,11 @@ dockRow.addEventListener('contextmenu', async event => {
   } else if (isSettings) {
     descriptor = { kind: 'settings', x, y };
     iconTarget = { id: 'settings', name: '设置' };
+  } else if (runningGroup) {
+    descriptor = { kind: 'running-app', name: runningGroup.appName, target: runningGroup.exe, windows: runningGroup.windows, x, y };
+    iconTarget = null;
   } else if (item) {
-    descriptor = { kind: 'item', name: item.name, target: item.target || '', x, y };
+    descriptor = { kind: 'item', name: item.name, target: item.target || '', windows: itemWinGroup?.windows || [], x, y };
   } else {
     return;
   }
@@ -1254,7 +1768,28 @@ dockRow.addEventListener('contextmenu', async event => {
   finally { contextMenuPending = false; }
 
   if (!action) return;
-  if (action === 'open' && item) void openItem(item.id, { direct: true });
+  if (action.startsWith('focus-window:')) {
+    const hwnd = action.slice('focus-window:'.length);
+    const res = await window.dockAPI?.windowAction?.({ action: 'activate', hwnd }).catch(() => null);
+    if (!res?.ok && res?.message) showToast(res.message);
+    else setTimeout(() => void refreshOpenWindows(), 180);
+  } else if (action === 'close-all-windows') {
+    const targetGroup = runningGroup || itemWinGroup;
+    const hwnds = (targetGroup?.windows || []).map(w => w.hwnd).filter(Boolean);
+    if (hwnds.length) {
+      const res = await window.dockAPI?.windowAction?.({ action: 'close-all', hwnds }).catch(() => null);
+      if (!res?.ok && res?.message) showToast(res.message);
+      else setTimeout(() => void refreshOpenWindows(), 260);
+    }
+  } else if (action === 'pin-running' && runningGroup) {
+    pinRunningApp(runningGroup);
+  } else if (action === 'open-running' && runningGroup) {
+    const res = await window.dockAPI?.openTarget?.(runningGroup.exe).catch(() => null);
+    if (!res?.ok && res?.message) showToast(res.message);
+    else setTimeout(() => void refreshOpenWindows(), 450);
+  } else if (action === 'reveal-running' && runningGroup) {
+    void revealDockItem({ target: runningGroup.exe });
+  } else if (action === 'open' && item) void openItem(item.id, { direct: true, forceNew: true });
   else if (action === 'reveal' && item) void revealDockItem(item);
   else if (action === 'edit-icon' && iconTarget) void iconEditor.open(iconTarget);
   else if ((action === 'unpin' || action === 'remove-separator') && item) unpinDockItem(item);
@@ -1499,27 +2034,39 @@ document.addEventListener('pointerdown', (event) => {
   closeFolderStack();
 });
 
-async function openItem(id, { direct = false } = {}) {
+async function openItem(id, { direct = false, forceNew = false } = {}) {
   const item = items.find((candidate) => candidate.id === id);
   if (!item || item.type === 'separator') return;
   if (!item.target) { openSettings(); showToast(`请先为“${item.name}”设置打开位置`); return; }
   if (!window.dockAPI?.openTarget) { showToast('请在 Electron 应用中打开快捷方式'); return; }
+  if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
+    const winGroup = matchItemWindows(item);
+    if (winGroup?.windows?.length) {
+      closeFolderStack();
+      const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(item.id)}"]`);
+      await focusOrToggleWindows(winGroup.windows, { article, targetForFallback: item.target });
+      return;
+    }
+  }
   if (!direct && window.dockAPI?.listFolder && isStackCandidate(item.target)) {
+    closeWindowPopover();
     if (folderStackState?.itemId === item.id) { closeFolderStack(); return; }
     try {
       const listing = await window.dockAPI.listFolder(item.target, { sort: 'recent' });
       if (listing?.ok) { openFolderStack(item, listing); return; }
     } catch {}
   }
+  closeWindowPopover();
   closeFolderStack();
   try {
     const result = await window.dockAPI.openTarget(item.target);
     if (!result.ok) showToast(result.message || '暂时无法打开这个位置');
-    else { pulseDockItem(item.id); recordRecent(item); }
+    else { pulseDockItem(item.id); recordRecent(item); setTimeout(() => void refreshOpenWindows(), 450); }
   } catch { showToast('暂时无法打开这个位置，请重试'); }
 }
 
 function openSettings() {
+  closeWindowPopover();
   closeFolderStack({ restoreHeight: false });
   if (!isSettingsWindow && window.dockAPI?.openSettings) {
     launcher.close(false);
@@ -1731,7 +2278,7 @@ const launcher = window.createLauncher({
   getPinned: () => items, getLibrary: () => libraryItems, getRecent: () => recentItems, recordRecent, keyForTarget: targetKey, escape: escapeHtml,
   refreshLibrary: () => scanDesktop({ automatic: true }),
   editIcon: item => void iconEditor.open(item),
-  notify: showToast, beforeOpen: () => { closeFolderStack({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: openAddDialog, openSettings,
+  notify: showToast, beforeOpen: () => { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: openAddDialog, openSettings,
   restoreDock: () => { void window.dockAPI?.setHeight?.(collapsedHeight()); syncRunningTimer(); },
   addPinned: (item) => {
     if (items.some((pinned) => targetKey(pinned.target) === targetKey(item.target))) return false;
@@ -1875,10 +2422,12 @@ document.querySelector('#addSeparator').addEventListener('click', () => {
   if (!commitItems([...items, {id: `separator-${Date.now()}-${Math.random().toString(16).slice(2)}`, type: 'separator', name: '分隔线'}])) return;
   renderDock(); renderManageList();
 });
-for (const key of ['runningIndicators', 'hideOnFullscreen']) {
-  document.querySelector(`#${key}Toggle`).addEventListener('change', event => {
+for (const key of ['dodgeWindow', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) {
+  document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked; persistPreferences();
     if (key === 'hideOnFullscreen') void window.dockAPI?.setFullscreenHide?.(settings[key]);
+    if (key === 'dodgeWindow') void window.dockAPI?.setDodgeWindow?.(settings[key]);
+    if (key === 'showRunningApps') syncDynamicRunningSection();
     syncRunningTimer();
   });
 }
@@ -1889,7 +2438,7 @@ function syncActivityState() {
   syncRunningTimer();
   syncSystemInfoTimers();
   renderLyrics();
-  if (!active) { resetDropHint(); clearLaunchAnimations(); closeFolderStack({ restoreHeight: false }); }
+  if (!active) { resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); }
   if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); }
 }
 window.dockAPI?.onVisibilityChanged?.(visible => { nativeVisible = visible; syncActivityState(); });
@@ -1901,10 +2450,11 @@ window.dockAPI?.onPowerStateChanged?.(paused => {
 });
 document.addEventListener('visibilitychange', syncRunningTimer);
 new MutationObserver(syncRunningTimer).observe(document.querySelector('#launcherPanel'), {attributes: true, attributeFilter: ['hidden']});
-window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearTimeout(runningLaunchTimer); });
+window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); });
 applyDockPreferences(); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
+  void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   if (settings.mediaBar) void window.dockAPI?.setMediaEnabled?.(true);
   if (settings.launcherShortcut !== defaultSettings.launcherShortcut) {
@@ -1962,11 +2512,15 @@ function syncSharedState() {
   }
   if ((itemsChanged || libraryChanged || recentChanged || iconsChanged) && launcher.isOpen()) launcher.render({ preserveScroll: true });
   if (iconsChanged) iconEditor.refresh();
-  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators) syncRunningTimer();
+  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.showRunningApps !== settings.showRunningApps || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
+    syncDynamicRunningSection();
+    syncRunningTimer();
+  }
   if (previous.systemInfo !== settings.systemInfo) syncSystemInfoTimers();
   if (Object.keys(settings).some(key => key.startsWith('lyrics') && settings[key] !== previous[key])) renderLyrics({ reset: true });
   if (!isSettingsWindow) {
     if (previous.hideOnFullscreen !== settings.hideOnFullscreen) void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
+    if (previous.dodgeWindow !== settings.dodgeWindow) void window.dockAPI?.setDodgeWindow?.(settings.dodgeWindow);
     if (previous.autoHide !== settings.autoHide) void window.dockAPI?.setAutoHide?.(settings.autoHide);
     if (previous.displayMode !== settings.displayMode) void window.dockAPI?.setDisplayMode?.(settings.displayMode);
     if (previous.mediaBar !== settings.mediaBar) { renderMediaBar(); void window.dockAPI?.setMediaEnabled?.(settings.mediaBar); }
@@ -1977,6 +2531,11 @@ function syncSharedState() {
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
 }
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && windowPopover && !windowPopover.hidden && !addDialog.open && !lyricsDialog.open && !document.querySelector('#iconDialog').open) {
+    event.preventDefault();
+    closeWindowPopover();
+    return;
+  }
   if (event.key === 'Escape' && folderStackPanel && !folderStackPanel.hidden && !addDialog.open && !lyricsDialog.open && !document.querySelector('#iconDialog').open) {
     event.preventDefault();
     closeFolderStack();

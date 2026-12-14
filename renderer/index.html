@@ -41,6 +41,17 @@
         <div class="drop-hint" id="dropHint" role="status" aria-live="polite" hidden>释放以添加到程序坞</div>
       </section>
 
+      <section class="window-popover" id="windowPopover" aria-labelledby="windowPopoverTitle" hidden>
+        <header class="window-popover-header">
+          <div class="window-popover-heading">
+            <h2 class="window-popover-title" id="windowPopoverTitle">窗口</h2>
+            <span class="window-popover-count" id="windowPopoverCount">0</span>
+          </div>
+          <button class="text-button window-popover-new" id="windowPopoverNew" type="button">+ 新建</button>
+        </header>
+        <div class="window-popover-list" id="windowPopoverList" role="list" aria-label="已打开窗口"></div>
+      </section>
+
       <section class="folder-stack" id="folderStackPanel" aria-labelledby="folderStackTitle" hidden>
         <header class="stack-header">
           <div class="stack-title-group">
@@ -117,8 +128,12 @@
               </div>
             </div>
             <label class="setting-row">
-              <span><strong>自动隐藏</strong><small>移动到屏幕底部时显示</small></span>
+              <span><strong>自动隐藏</strong><small>移动到屏幕边缘时显示</small></span>
               <input class="switch" id="autoHideToggle" type="checkbox" />
+            </label>
+            <label class="setting-row">
+              <span><strong>智能避让窗口</strong><small>有普通或最大化窗口遮挡程序坞时自动隐藏，空桌面常驻，贴边可唤出</small></span>
+              <input class="switch" id="dodgeWindowToggle" type="checkbox" />
             </label>
             <label class="setting-row">
               <span><strong>启动时运行</strong><small>登录 Windows 后自动打开</small></span>
@@ -129,6 +144,8 @@
               <input class="switch" id="magnifyToggle" type="checkbox" checked />
             </label>
             <label class="setting-row"><span><strong>运行中的应用标记</strong><small>正在运行的桌面程序下显示圆点</small></span><input class="switch" id="runningIndicatorsToggle" type="checkbox" /></label>
+            <label class="setting-row"><span><strong>显示未固定的运行中应用</strong><small>在程序坞右侧动态列出当前打开的未固定应用，可切窗或右键固定</small></span><input class="switch" id="showRunningAppsToggle" type="checkbox" /></label>
+            <label class="setting-row"><span><strong>点击已运行图标切换窗口</strong><small>优先聚焦、最小化或轮换已有窗口；按住 Shift 或中键可新建窗口</small></span><input class="switch" id="windowFocusOnClickToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>当前停靠屏幕游戏或视频全屏时避让，默认开启</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
             <label class="setting-row theme-setting">
               <span><strong>停靠显示器</strong><small>选择主屏幕、指定显示器，或跟随鼠标所在屏幕</small></span>

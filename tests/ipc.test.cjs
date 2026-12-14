@@ -20,7 +20,12 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
   let now = 0;
   let window;
   let fullscreenState;
+  let occlusionState;
+  let dodgeStates = [];
   let fullscreenPaused = [];
+  let windowManagerPaused = [];
+  const windowActions = [];
+  const mockWindows = [{ hwnd: '501', pid: 88, title: 'Editor', exe: 'C:\\Apps\\Editor.exe', exeKey: 'c:\\apps\\editor.exe', appName: 'Editor', minimized: false, active: true, topmostExternal: true }];
   let trayOptions;
   let shortcutAction;
   let idleState = 'active';
@@ -114,7 +119,28 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
       if (name === './app-identities' && identityService) return { createIdentityResolver: () => identityService };
       if (name === path.resolve(__dirname, '../fullscreen-monitor')) return {
         createFullscreenPolicy: require('../fullscreen-monitor').createFullscreenPolicy,
-        createFullscreenMonitor: ({ onState }) => { fullscreenState = onState; return { setEnabled: value => { if (!value) onState(false); }, setPaused: value => fullscreenPaused.push(value), dispose() {} }; },
+        createFullscreenMonitor: ({ onState, onOcclusion }) => {
+          fullscreenState = onState;
+          occlusionState = onOcclusion;
+          return {
+            setEnabled: value => { if (!value) onState(false); },
+            setDodgeEnabled: value => { dodgeStates.push(value); if (!value) onOcclusion?.(false); },
+            setPaused: value => fullscreenPaused.push(value),
+            probeNow() {},
+            dispose() {},
+          };
+        },
+      };
+      if (name === path.resolve(__dirname, '../windows-windows')) return {
+        ...require('../windows-windows'),
+        createWindowManager: () => ({
+          list: async () => ({ windows: mockWindows, supported: true }),
+          activate: async (hwnd) => { windowActions.push(['activate', hwnd]); return { ok: true, action: 'activated' }; },
+          minimize: async (hwnd) => { windowActions.push(['minimize', hwnd]); return { ok: true, action: 'minimized' }; },
+          close: async (hwnd) => { windowActions.push(['close', hwnd]); return { ok: true, action: 'closed' }; },
+          setPaused: value => windowManagerPaused.push(value),
+          dispose() {},
+        }),
       };
       if (name === path.resolve(__dirname, '../power-state')) return require('../power-state');
       if (name === path.resolve(__dirname, '../dock-drop')) return require('../dock-drop');
@@ -146,7 +172,7 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'), context);
   return {
     invoke: (name, ...args) => handlers[name](null, ...args), calls, window, events, processRequests,
-    fullscreen: value => fullscreenState(value), reveal: () => trayOptions.onShow(),
+    fullscreen: value => fullscreenState(value), occlusion: value => occlusionState?.(value), dodgeStates, windowActions, windowManagerPaused, reveal: () => trayOptions.onShow(),
     triggerShortcut: () => shortcutAction?.(),
     powerMonitor, fullscreenPaused, setIdleState: value => { idleState = value; },
     setDisplays: next => { activeDisplays = next; },
@@ -707,4 +733,48 @@ test('dock:set-shortcut validates accelerators, disables cleanly and media:contr
   assert.equal((await h.invoke('dock:set-shortcut', 'Space')).ok, false);
   assert.equal((await h.invoke('media:control', 'play-pause')).ok, false);
   assert.equal((await h.invoke('media:control', 'bad-cmd')).ok, false);
+});
+
+test('smart dodge hides on window occlusion, reveals when clear, popover suspends dodge and window actions work', async () => {
+  const h = harness();
+  await h.invoke('dock:set-dodge-window', true);
+  assert.deepEqual(h.dodgeStates, [true]);
+  assert.equal(h.activeTimers(), 0, 'not occluded yet, zero pointer timer');
+  assert.equal(h.window.isVisible(), true);
+
+  // Window overlaps Dock -> smart dodge activates auto-hide timer and hides once cursor is away
+  h.occlusion(true);
+  assert.equal(h.activeTimers(), 1);
+  h.tick({ x: 150, y: 150 }, 100);
+  h.tick({ x: 150, y: 150 }, 900);
+  assert.equal(h.window.isVisible(), false, 'Dock dodges overlapping window');
+
+  // Window moves away / minimizes -> occlusion clears and Dock reappears immediately
+  h.occlusion(false);
+  assert.equal(h.window.isVisible(), true, 'Dock reappears once clear');
+  assert.equal(h.activeTimers(), 0);
+
+  // Opening hover popover expands height upward keeping bottom edge anchored and suspends dodge timer
+  const before = { ...h.window.bounds };
+  h.occlusion(true);
+  assert.equal(h.activeTimers(), 1);
+  await h.invoke('dock:set-popover-open', true);
+  assert.equal(h.activeTimers(), 0, 'popover suspends dodge timer');
+  assert.ok(h.window.bounds.height > before.height);
+  assert.equal(h.window.bounds.y + h.window.bounds.height, before.y + before.height);
+  await h.invoke('dock:set-popover-open', false);
+  assert.equal(h.window.bounds.height, before.height);
+
+  // Window list & actions IPC + power pause
+  const listed = await h.invoke('dock:list-windows');
+  assert.equal(listed.windows.length, 1);
+  assert.equal((await h.invoke('dock:window-action', { action: 'activate', hwnd: '501' })).ok, true);
+  assert.equal((await h.invoke('dock:window-action', { action: 'minimize', hwnd: '501' })).ok, true);
+  assert.equal((await h.invoke('dock:window-action', { action: 'close-all', hwnds: ['501', '502'] })).closed, 2);
+  assert.deepEqual(h.windowActions, [['activate', '501'], ['minimize', '501'], ['close', '501'], ['close', '502']]);
+
+  h.powerMonitor.emit('lock-screen');
+  assert.equal(h.windowManagerPaused.at(-1), true);
+  h.powerMonitor.emit('unlock-screen');
+  assert.equal(h.windowManagerPaused.at(-1), false);
 });

@@ -1,0 +1,59 @@
+{
+  "version": "0.13.0",
+  "date": "2026-12-14T11:01:16.000Z",
+  "host": "darwin arm64",
+  "node": "v24.14.0",
+  "electron": "44.8.0",
+  "unitTests": {
+    "passed": 147,
+    "total": 152,
+    "skipped": 5,
+    "skipReason": "PowerShell unavailable on macOS host; all 5 Windows PowerShell tests (icon-alpha.test.ps1, session-monitor.ps1 C# Probe & ProbeWithDodge, media-session.ps1 syntax parse, windows-ps-scripts.test.cjs PS 5.1 batch & running-processes, window-manager.ps1 C# LumeWindowManager) run automatically on GitHub Actions windows-latest CI."
+  },
+  "electronUI": [
+    "settings",
+    "drop",
+    "folder-stack",
+    "windows",
+    "launcher",
+    "power",
+    "context-menu",
+    "auto-hide",
+    "categories",
+    "dedup",
+    "custom-icons",
+    "library",
+    "material",
+    "appearance",
+    "regressions",
+    "features",
+    "integration",
+    "ui-smoke",
+    "performance (1000 apps, 80 searches, 167.6 ms, searchMerges=0)",
+    "stability (1000 apps, 40 cycles, GC heap 1.93 -> 1.98 MiB)",
+    "quit (app and IPC)",
+    "Windows validation runner synthetic smoke"
+  ],
+  "packagedFilesVerified": 67,
+  "packagedVersion": "0.13.0",
+  "applicationPeMachine": "0x8664",
+  "application": {
+    "file": "dist/win-unpacked/Lume Dock.exe",
+    "bytes": 247122944,
+    "peMachine": "0x8664",
+    "sha256": "31aef7ef8d229ed5545f3f24ab87ac13b80c458a447ed54be10d10bc5e5f4a68"
+  },
+  "asar": {
+    "file": "dist/win-unpacked/resources/app.asar",
+    "bytes": 1304583,
+    "sha256": "98271086c5b36e3d2df0a6b60b64ea518d0fc689f677729bb3b4cace8c8a7829"
+  },
+  "installer": {
+    "file": "dist/Lume-Dock-Setup-0.13.0-x64.exe",
+    "bytes": 115846447,
+    "peMachine": "0x14c",
+    "targetApplication": "Windows x64",
+    "sha256": "7aece8c33d2a6e3fd3fac34e1f78b1e0d4a7b5f9c14d32e95ec06d5d04cd7cf6"
+  },
+  "limitations": "macOS synthetic verification and Windows x64 cross-build via scripts/build-windows.cjs; Windows CI runs native unit tests (including PS 5.1 C# compilation for session-monitor ProbeWithDodge and window-manager ListWindows), upgrade tests, 8 real Windows Electron GUI suites (including test:windows), and native NSIS/Portable packaging."
+}

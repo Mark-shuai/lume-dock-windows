@@ -1,0 +1,138 @@
+const { app, BrowserWindow, ipcMain } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-windows-ui-')));
+require('../main');
+
+const launches = [];
+const windowActions = [];
+const dodgeChanges = [];
+let mockContextAction = null;
+let mockWindows = [
+  {
+    hwnd: '1001', pid: 401, title: 'main.js - Visual Studio Code',
+    exe: 'C:\\Apps\\VSCode\\Code.exe', exeKey: 'c:\\apps\\vscode\\code.exe',
+    appName: 'Visual Studio Code', minimized: false, active: true, topmostExternal: true,
+  },
+  {
+    hwnd: '1002', pid: 401, title: 'README.md - Visual Studio Code',
+    exe: 'C:\\Apps\\VSCode\\Code.exe', exeKey: 'c:\\apps\\vscode\\code.exe',
+    appName: 'Visual Studio Code', minimized: false, active: false, topmostExternal: false,
+  },
+  {
+    hwnd: '2001', pid: 502, title: 'Untitled - Notepad',
+    exe: 'C:\\Windows\\System32\\notepad.exe', exeKey: 'c:\\windows\\system32\\notepad.exe',
+    appName: 'Notepad', minimized: false, active: false, topmostExternal: false,
+  },
+];
+
+for (const name of [
+  'scan-desktop', 'get-icon', 'list-apps', 'dock:running-targets', 'open-target',
+  'dock:list-windows', 'dock:window-action', 'dock:set-dodge-window', 'dock:context-menu',
+]) {
+  ipcMain.removeHandler(name);
+}
+
+ipcMain.handle('scan-desktop', () => ({ items: [] }));
+ipcMain.handle('list-apps', () => ({ items: [], warnings: [] }));
+ipcMain.handle('get-icon', () => null);
+ipcMain.handle('open-target', (_event, target) => { launches.push(target); return { ok: true }; });
+ipcMain.handle('dock:running-targets', (_event, targets) => ({
+  targets: (targets || []).filter(t => /Code\.lnk$/i.test(t)),
+  resolved: { 'C:\\Desktop\\Code.lnk': 'c:\\apps\\vscode\\code.exe' },
+  supported: true,
+}));
+ipcMain.handle('dock:list-windows', () => ({ windows: mockWindows, supported: true }));
+ipcMain.handle('dock:window-action', (_event, payload) => {
+  windowActions.push(payload);
+  if (payload?.action === 'close') {
+    mockWindows = mockWindows.filter(w => w.hwnd !== payload.hwnd);
+  }
+  return { ok: true, action: payload?.action };
+});
+ipcMain.handle('dock:set-dodge-window', (_event, enabled) => { dodgeChanges.push(Boolean(enabled)); });
+ipcMain.handle('dock:context-menu', (_event, descriptor) => {
+  const chosen = typeof mockContextAction === 'function' ? mockContextAction(descriptor) : mockContextAction;
+  mockContextAction = null;
+  return { action: chosen };
+});
+
+setTimeout(() => { console.error('Windows UI test timed out'); app.exit(1); }, 35000).unref();
+
+app.whenReady().then(async () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  const js = (source) => win.webContents.executeJavaScript(source);
+  const pause = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
+  async function until(expr, label) {
+    for (let i = 0; i < 80; i++) {
+      if (await js(expr)) return;
+      await pause(30);
+    }
+    assert.fail('Timed out waiting for: ' + label);
+  }
+
+  try {
+    if (win.webContents.isLoading()) await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
+    await js('window.dockReady');
+    await js(`commitItems([{ id: 'vscode', name: 'VS Code', target: 'C:\\\\Desktop\\\\Code.lnk', color: 'blue', glyph: 'V', pinned: true }]); renderDock(); syncRunningTimer();`);
+    await until(`document.querySelectorAll('.dock-running-item').length === 1 && document.querySelector('.dock-item[data-id="vscode"].is-running.has-multi-windows') !== null`, 'pinned .lnk matched & unpinned Notepad shown in dynamic running section');
+
+    // 1. Left click on multi-window frontmost pinned app cycles to second window instead of spawning open-target
+    await js(`document.querySelector('.dock-item[data-id="vscode"] .dock-icon').click()`);
+    await pause(60);
+    assert.equal(launches.length, 0, 'clicking running pinned app must not spawn duplicate open-target');
+    assert.deepEqual(windowActions.at(-1), { action: 'activate', hwnd: '1002' });
+
+    // 2. Shift+click forces launching a new instance
+    await js(`document.querySelector('.dock-item[data-id="vscode"] .dock-icon').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
+    await pause(60);
+    assert.equal(launches.at(-1), 'C:\\Desktop\\Code.lnk', 'Shift+click launches new instance');
+
+    // 3. Left click on background unpinned running app focuses it
+    await js(`document.querySelector('.dock-running-item .dock-icon').click()`);
+    await pause(60);
+    assert.deepEqual(windowActions.at(-1), { action: 'activate', hwnd: '2001' });
+
+    // 4. Hovering running pinned icon opens window switcher popover after hover delay
+    const collapsedBounds = win.getBounds();
+    await js(`(() => { const el = document.querySelector('.dock-item[data-id="vscode"]'); el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); })()`);
+    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-row').length === 2`, 'window popover opens with 2 rows');
+    const expandedBounds = win.getBounds();
+    assert.ok(expandedBounds.height > collapsedBounds.height, 'popover expands window height upward');
+    assert.ok(Math.abs((expandedBounds.y + expandedBounds.height) - (collapsedBounds.y + collapsedBounds.height)) <= 2, 'bottom edge remains anchored');
+
+    // Closing a window row from popover sends close action and removes row
+    await js(`document.querySelector('#windowPopoverList .window-row[data-hwnd="1002"] .window-row-close').click()`);
+    await pause(80);
+    assert.deepEqual(windowActions.at(-1), { action: 'close', hwnd: '1002' });
+    assert.equal(await js(`document.querySelectorAll('#windowPopoverList .window-row').length`), 1);
+
+    // Escape closes popover and restores collapsed height
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await until(`document.querySelector('#windowPopover').hidden`, 'popover closes on Escape');
+    await pause(80);
+    assert.ok(Math.abs(win.getBounds().height - collapsedBounds.height) <= 2, 'window height restores after closing popover');
+
+    // 5. Right-clicking dynamic running app and choosing pin-running pins it and removes it from dynamic section
+    let seenDescriptor = null;
+    mockContextAction = (desc) => { seenDescriptor = desc; return 'pin-running'; };
+    await js(`document.querySelector('.dock-running-item').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await until(`items.some(i => /notepad\\.exe$/i.test(i.target)) && document.querySelectorAll('.dock-running-item').length === 0`, 'pinning dynamic app moves it to pinned items without duplication');
+    assert.equal(seenDescriptor?.kind, 'running-app');
+    assert.equal(seenDescriptor?.windows?.length, 1);
+
+    // 6. Toggling smart dodge & showRunningApps preferences
+    await js(`(() => { const t = document.querySelector('#dodgeWindowToggle'); t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await pause(50);
+    assert.equal(dodgeChanges.at(-1), true, 'dodgeWindowToggle invokes dock:set-dodge-window');
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running and smart dodge toggle.');
+    app.exit(0);
+  } catch (error) {
+    console.error(error);
+    app.exit(1);
+  }
+});

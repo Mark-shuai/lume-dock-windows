@@ -80,6 +80,31 @@ test('multi-monitor target point sends coordinates and supports immediate probeN
   f.monitor.dispose();
 });
 
+test('smart dodge mode sends visual pill rect, emits occlusion state, uses dodge interval and shares single helper', () => {
+  const occlusions = [];
+  const intervals = [];
+  const f = fixture({
+    getTargetPoint: () => ({ x: 960, y: 540 }),
+    getDodgeRect: () => ({ left: 500, top: 940, right: 1420, bottom: 1036 }),
+    onOcclusion: value => occlusions.push(value),
+    setTimer: (fn, ms) => { intervals.push(ms); return fn; },
+    clearTimer: () => {},
+  });
+  f.monitor.setDodgeEnabled(true);
+  assert.equal(f.children.length, 1);
+  assert.equal(intervals.at(-1), 750, 'dodge uses snappier polling interval');
+  assert.equal(f.children[0].writes[0], 'probe 960 540 500 940 1420 1036\n');
+  f.children[0].stdout.emit('data', JSON.stringify({ own: false, fullscreen: false, occluded: true }) + '\n');
+  assert.deepEqual(occlusions, [true]);
+  assert.deepEqual(f.states, [], 'fullscreen disabled does not emit fullscreen transitions');
+
+  // Turning off dodge clears occlusion and stops helper when fullscreen is also off
+  f.monitor.setDodgeEnabled(false);
+  assert.deepEqual(occlusions, [true, false]);
+  assert.equal(f.children[0].killed, true);
+  f.monitor.dispose();
+});
+
 test('session-monitor.ps1 C# foreground monitor helper compiles cleanly on Windows', (t) => {
   if (process.platform !== 'win32') { t.skip('Windows PowerShell only'); return; }
   const { spawnSync } = require('node:child_process');
@@ -88,10 +113,12 @@ test('session-monitor.ps1 C# foreground monitor helper compiles cleanly on Windo
   const src = fs.readFileSync(path.join(__dirname, '../scripts/session-monitor.ps1'), 'utf8');
   const match = src.match(/Add-Type -TypeDefinition @'\r?\n([\s\S]*?)\r?\n'@/);
   assert.ok(match, 'C# type block found');
-  const checkScript = `Add-Type -TypeDefinition @'\n${match[1]}\n'@\nif (-not ([LumeForeground].GetMethod('Probe'))) { exit 2 }\n[Console]::WriteLine('OK')`;
+  const checkScript = `Add-Type -TypeDefinition @'\n${match[1]}\n'@\nif (-not ([LumeForeground].GetMethod('Probe'))) { exit 2 }\nif (-not ([LumeForeground].GetMethod('ProbeWithDodge'))) { exit 3 }\n$out = [LumeForeground]::ProbeWithDodge($PID, $true, 500, 500, 400, 900, 1200, 1000)\n[Console]::WriteLine($out)`;
   const encoded = Buffer.from(checkScript, 'utf16le').toString('base64');
   const ps = path.win32.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const res = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  assert.match(res.stdout, /OK/);
+  const parsed = JSON.parse(res.stdout.trim());
+  assert.equal(typeof parsed.occluded, 'boolean');
+  assert.equal(typeof parsed.fullscreen, 'boolean');
 });

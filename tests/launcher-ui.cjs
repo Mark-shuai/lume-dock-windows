@@ -46,7 +46,10 @@ app.whenReady().then(async () => {
     await js('window.dockReady');
     // Actual button click opens the launcher and moves focus into the search.
     await js('document.querySelector("#appsButton").click()');
-    await pause();
+    for (let i = 0; i < 40; i++) {
+      if (await js('document.querySelectorAll(".app-cell").length === 27')) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     assert.equal(await js('document.querySelector("#launcherPanel").hidden'), false);
     assert.equal(await js('document.activeElement.id'), 'appSearch');
     near(win.getBounds().height, Math.min(740, require('electron').screen.getPrimaryDisplay().workArea.height - 16), 2, 'launcher height');

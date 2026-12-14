@@ -81,4 +81,25 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     actions: ['open-settings', 'edit-icon'],
   });
   assert.deepEqual(collect({ kind: 'unknown' }), { labels: [], actions: [] });
+
+  assert.deepEqual(collect({
+    kind: 'item',
+    target: 'C:\\Tools\\Code.exe',
+    windows: [
+      { hwnd: '101', title: 'main.js', active: true, minimized: false },
+      { hwnd: '102', title: 'README.md', active: false, minimized: true },
+    ],
+  }), {
+    labels: ['● main.js', '○ README.md（已最小化）', '---', '新建窗口', '在资源管理器中显示', '---', '更换图标…', '取消固定', '---', '关闭全部窗口 (2)'],
+    actions: ['focus-window:101', 'focus-window:102', 'open', 'reveal', 'edit-icon', 'unpin', 'close-all-windows'],
+  });
+
+  assert.deepEqual(collect({
+    kind: 'running-app',
+    target: 'C:\\Windows\\System32\\notepad.exe',
+    windows: [{ hwnd: '201', title: 'Notes.txt', active: false, minimized: false }],
+  }), {
+    labels: ['  Notes.txt', '---', '固定到程序坞', '新建窗口', '在资源管理器中显示', '---', '关闭窗口'],
+    actions: ['focus-window:201', 'pin-running', 'open-running', 'reveal-running', 'close-all-windows'],
+  });
 });

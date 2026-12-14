@@ -1,6 +1,6 @@
 {
   "name": "lume-dock",
-  "version": "0.12.19",
+  "version": "0.13.0",
   "description": "A calm, compact dock for Windows shortcuts.",
   "main": "main.js",
   "scripts": {
@@ -30,6 +30,7 @@
     "test:drop": "electron tests/dock-drop-ui.cjs",
     "test:context-menu": "electron tests/context-menu-ui.cjs",
     "test:stacks": "electron tests/folder-stack-ui.cjs",
+    "test:windows": "electron tests/windows-ui.cjs",
     "verify:windows": "node scripts/verify-windows.cjs"
   },
   "keywords": [
@@ -74,8 +75,10 @@
       "tray.js",
       "system-info.js",
       "windows-processes.js",
+      "windows-windows.js",
       "fullscreen-monitor.js",
       "scripts/running-processes.ps1",
+      "scripts/window-manager.ps1",
       "scripts/resolve-targets.ps1",
       "scripts/session-monitor.ps1",
       "scripts/media-session.ps1",
