@@ -416,14 +416,14 @@ mod platform {
                 skipped += 1;
                 continue;
             }
-            let mut from: Vec<u16> = OsStr::new(clean)
+            let from: Vec<u16> = OsStr::new(clean)
                 .encode_wide()
                 .chain([0u16, 0u16])
                 .collect();
             let mut op = SHFILEOPSTRUCTW {
                 wFunc: FO_DELETE,
                 pFrom: PCWSTR(from.as_ptr()),
-                fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16,
+                fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0) as u16,
                 ..Default::default()
             };
             let rc = unsafe { SHFileOperationW(&mut op) };
@@ -539,9 +539,8 @@ mod platform {
             )
             .is_ok()
             {
-                let mut typ = 0u32;
                 let mut size = 0u32;
-                let has = RegQueryValueExW(hkey, None, None, Some(&mut typ), None, Some(&mut size))
+                let has = RegQueryValueExW(hkey, None, None, None, None, Some(&mut size))
                     .is_ok();
                 let _ = RegCloseKey(hkey);
                 return has;

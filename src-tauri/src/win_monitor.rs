@@ -440,7 +440,7 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
             };
             #[cfg(windows)]
             let win = _win;
-            let (paused, expanded, ctx_open, pop_open, settings_open, auto_hide, dodge, fs_hide, display_mode, media_enabled) = {
+            let (paused, expanded, ctx_open, pop_open, settings_open, _auto_hide, dodge, fs_hide, display_mode, media_enabled) = {
                 let g = state.lock().unwrap();
                 (
                     g.power_paused,
@@ -632,7 +632,7 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
                     &mut last_probe,
                     &mut last_media,
                     &mut last_media_state,
-                    auto_hide,
+                    _auto_hide,
                     dodge,
                     fs_hide,
                     display_mode,

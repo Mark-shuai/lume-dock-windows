@@ -7,3 +7,4 @@ docs/*.log
 .DS_Store
 reports/
 src-tauri/target/
+src-tauri/gen/
