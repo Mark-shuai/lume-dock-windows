@@ -3,6 +3,7 @@ const SETTINGS_KEY = 'lume-dock-settings-v1';
 const DISMISSED_KEY = 'lume-dock-dismissed-v1';
 const RECENT_KEY = 'lume-dock-recent-v1';
 const LIBRARY_KEY = 'lume-dock-library-v1';
+const PROFILES_KEY = 'lume-dock-profiles-v1';
 
 const defaults = [
   { id: 'browser', name: '浏览器', target: 'https://www.bing.com', glyph: '⌁', color: 'blue', pinned: true },
@@ -25,6 +26,7 @@ const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
   autoHide: false, dodgeWindow: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
+  nativeBackdrop: 'mica',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space',
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
@@ -80,6 +82,7 @@ function normalizeSettings(value) {
   const result = { ...defaultSettings };
   for (const key of ['autoHide', 'dodgeWindow', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
+  result.nativeBackdrop = ['mica', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
   result.displayMode = rawDisplayMode === 'primary' || rawDisplayMode === 'cursor' || /^id:-?\d{1,20}$/.test(rawDisplayMode)
     ? rawDisplayMode : defaultSettings.displayMode;
@@ -146,11 +149,35 @@ const storedDismissedTargets = readJSON(DISMISSED_KEY, []);
 let dismissedTargets = new Set(Array.isArray(storedDismissedTargets) ? storedDismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500) : []);
 let recentItems = normalizeRecent(readJSON(RECENT_KEY, []));
 let libraryItems = normalizeItems(readJSON(LIBRARY_KEY, []), [], false, 2000);
+function normalizeProfiles(raw, activeFallbackItems) {
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  const rawList = Array.isArray(source?.list) ? source.list : [];
+  const seen = new Set();
+  const list = rawList.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return null;
+    const id = boundedString(entry.id, 60) || `profile-${idx}`;
+    const name = boundedString(entry.name, 16) || (id === 'default' ? '默认' : `场景 ${idx + 1}`);
+    if (seen.has(id)) return null;
+    seen.add(id);
+    const listItems = normalizeItems(entry.items, [], true);
+    return { id, name, items: listItems };
+  }).filter(Boolean).slice(0, 6);
+  if (!list.length) {
+    return { activeId: 'default', list: [{ id: 'default', name: '默认', items: activeFallbackItems }] };
+  }
+  const activeId = list.some(p => p.id === source?.activeId) ? source.activeId : list[0].id;
+  return {
+    activeId,
+    list: list.map(p => p.id === activeId ? { ...p, items: activeFallbackItems } : p),
+  };
+}
+let profileState = normalizeProfiles(readJSON(PROFILES_KEY, null), items);
 let savedSettings = { ...settings };
 const savedState = new Map([
   [STORAGE_KEY, JSON.stringify(items)], [SETTINGS_KEY, JSON.stringify(settings)],
   [DISMISSED_KEY, JSON.stringify([...dismissedTargets].slice(0, 500))], [RECENT_KEY, JSON.stringify(recentItems)],
   [LIBRARY_KEY, JSON.stringify(libraryItems)],
+  [PROFILES_KEY, JSON.stringify(profileState)],
 ]);
 let desktopScanPending = null;
 
@@ -194,6 +221,16 @@ let timeTimer;
 let batteryTimer;
 let batteryPending = false;
 const themeSelect = document.querySelector('#themeSelect');
+const nativeBackdropSelect = document.querySelector('#nativeBackdropSelect');
+const profileBar = document.querySelector('#profileBar');
+const profileDialog = document.querySelector('#profileDialog');
+const profileForm = document.querySelector('#profileForm');
+const profileDialogTitle = document.querySelector('#profileDialogTitle');
+const profileNameInput = document.querySelector('#profileNameInput');
+const profileCloneRow = document.querySelector('#profileCloneRow');
+const profileCloneToggle = document.querySelector('#profileCloneToggle');
+const profileError = document.querySelector('#profileError');
+let profileDialogMode = 'create';
 const displayModeSelect = document.querySelector('#displayModeSelect');
 const dockPositionSelect = document.querySelector('#dockPositionSelect');
 const launcherShortcutSelect = document.querySelector('#launcherShortcutSelect');
@@ -329,6 +366,7 @@ function syncPreferenceControls() {
     if (el) el.checked = settings[key];
   }
   if (dockPositionSelect) dockPositionSelect.value = settings.dockPosition;
+  if (nativeBackdropSelect) nativeBackdropSelect.value = settings.nativeBackdrop;
   syncShortcutSelect();
   syncDisplaySelect();
   syncPresetButtons();
@@ -566,14 +604,34 @@ applyGlassSettings();
 function applyTheme() {
   const theme = settings.theme === 'system' ? (systemTheme?.matches ? 'light' : 'dark') : settings.theme;
   document.documentElement.dataset.theme = theme;
+  applyNativeBackdrop(theme === 'dark');
+}
+
+function applyNativeBackdrop(dark = document.documentElement.dataset.theme !== 'light') {
+  if (!window.dockAPI?.setWindowBackdrop) {
+    document.body.classList.remove('has-native-backdrop');
+    return;
+  }
+  const mode = settings.nativeBackdrop || 'mica';
+  void window.dockAPI.setWindowBackdrop(mode, dark).then((applied) => {
+    document.body.classList.toggle('has-native-backdrop', Boolean(applied) && isSettingsWindow && mode !== 'none');
+  }).catch(() => {
+    document.body.classList.remove('has-native-backdrop');
+  });
 }
 
 themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
+if (nativeBackdropSelect) nativeBackdropSelect.value = settings.nativeBackdrop;
 applyTheme();
 themeSelect.addEventListener('change', () => {
   settings.theme = themeSelect.value;
   applyTheme();
   syncPresetButtons();
+  persistPreferences();
+});
+nativeBackdropSelect?.addEventListener('change', () => {
+  settings.nativeBackdrop = normalizeSettings({ ...settings, nativeBackdrop: nativeBackdropSelect.value }).nativeBackdrop;
+  applyNativeBackdrop();
   persistPreferences();
 });
 displayModeSelect?.addEventListener('change', () => {
@@ -879,15 +937,27 @@ function writeSharedState(updates) {
   }
 }
 
+function syncActiveProfileItems() {
+  profileState = {
+    activeId: profileState.activeId,
+    list: profileState.list.map(p => p.id === profileState.activeId ? { ...p, items } : p),
+  };
+}
+
 function save() {
   if (items.length > 500) { showToast('程序坞最多容纳 500 个入口，请先移除一些入口'); return false; }
+  syncActiveProfileItems();
   const result = writeSharedState([
     [STORAGE_KEY, JSON.stringify(items)], [SETTINGS_KEY, JSON.stringify(settings)],
     [DISMISSED_KEY, JSON.stringify([...dismissedTargets].slice(0, 500))],
     [RECENT_KEY, JSON.stringify(recentItems.slice(0, 20))],
     [LIBRARY_KEY, JSON.stringify(libraryItems)],
+    [PROFILES_KEY, JSON.stringify(profileState)],
   ]);
-  if (result) statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
+  if (result) {
+    statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
+    renderProfileBar();
+  }
   return result;
 }
 
@@ -908,16 +978,147 @@ function recordRecent(item) {
 }
 
 function commitItems(nextItems, nextDismissed = dismissedTargets) {
-  const previous = { items, dismissedTargets, libraryItems };
+  const previous = { items, dismissedTargets, libraryItems, profileState };
   const keptIds = new Set(nextItems.map(item => item.id));
   // Removing a fixed entry must retain a searchable entry in All Apps.
   libraryItems = normalizeItems([...items.filter(item => item.target && !keptIds.has(item.id)), ...libraryItems], [], false, 2000);
   items = nextItems;
   dismissedTargets = nextDismissed;
   if (save()) return true;
-  ({ items, dismissedTargets, libraryItems } = previous);
+  ({ items, dismissedTargets, libraryItems, profileState } = previous);
   return false;
 }
+
+function renderProfileBar() {
+  if (!profileBar) return;
+  profileBar.replaceChildren();
+  for (const profile of profileState.list) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'profile-pill';
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(profile.id === profileState.activeId));
+    btn.dataset.profileId = profile.id;
+    btn.textContent = `${profile.name} (${profile.items.filter(i => i.type !== 'separator').length})`;
+    profileBar.appendChild(btn);
+  }
+  const addBtn = document.querySelector('#addProfileButton');
+  const delBtn = document.querySelector('#deleteProfileButton');
+  if (addBtn) addBtn.disabled = profileState.list.length >= 6;
+  if (delBtn) delBtn.disabled = profileState.list.length <= 1;
+}
+
+function switchProfile(profileId) {
+  const target = profileState.list.find(p => p.id === profileId);
+  if (!target || target.id === profileState.activeId) return false;
+  syncActiveProfileItems();
+  const nextProfiles = { activeId: target.id, list: profileState.list };
+  const nextItems = normalizeItems(target.items, [], true);
+  if (!writeSharedState([
+    [STORAGE_KEY, JSON.stringify(nextItems)],
+    [PROFILES_KEY, JSON.stringify(nextProfiles)],
+  ])) return false;
+  profileState = nextProfiles;
+  items = nextItems;
+  statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
+  renderProfileBar();
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  syncRunningTimer();
+  showToast(`已切换场景：${target.name}`);
+  return true;
+}
+
+profileBar?.addEventListener('click', (event) => {
+  const pill = event.target.closest('.profile-pill[data-profile-id]');
+  if (pill) switchProfile(pill.dataset.profileId);
+});
+
+document.querySelector('#addProfileButton')?.addEventListener('click', () => {
+  if (profileState.list.length >= 6) { showToast('最多可创建 6 个场景模式'); return; }
+  profileDialogMode = 'create';
+  profileDialogTitle.textContent = '新建场景';
+  profileNameInput.value = '';
+  profileCloneRow.hidden = false;
+  profileCloneToggle.checked = true;
+  profileError.textContent = '';
+  profileDialog.showModal();
+  profileNameInput.focus();
+});
+
+document.querySelector('#renameProfileButton')?.addEventListener('click', () => {
+  const current = profileState.list.find(p => p.id === profileState.activeId);
+  if (!current) return;
+  profileDialogMode = 'rename';
+  profileDialogTitle.textContent = '重命名场景';
+  profileNameInput.value = current.name;
+  profileCloneRow.hidden = true;
+  profileError.textContent = '';
+  profileDialog.showModal();
+  profileNameInput.focus();
+  profileNameInput.select();
+});
+
+document.querySelector('#deleteProfileButton')?.addEventListener('click', () => {
+  if (profileState.list.length <= 1) { showToast('至少保留一个场景'); return; }
+  const current = profileState.list.find(p => p.id === profileState.activeId);
+  const remaining = profileState.list.filter(p => p.id !== profileState.activeId);
+  const fallback = remaining[0];
+  const nextProfiles = { activeId: fallback.id, list: remaining };
+  const nextItems = normalizeItems(fallback.items, [], true);
+  if (!writeSharedState([
+    [STORAGE_KEY, JSON.stringify(nextItems)],
+    [PROFILES_KEY, JSON.stringify(nextProfiles)],
+  ])) return;
+  profileState = nextProfiles;
+  items = nextItems;
+  statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
+  renderProfileBar();
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  showToast(`已删除场景“${current?.name || ''}”，已切回“${fallback.name}”`);
+});
+
+profileForm?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = boundedString(profileNameInput.value, 16);
+  if (!name) { profileError.textContent = '请输入场景名称'; return; }
+  if (profileDialogMode === 'rename') {
+    const nextProfiles = {
+      activeId: profileState.activeId,
+      list: profileState.list.map(p => p.id === profileState.activeId ? { ...p, name } : p),
+    };
+    if (!writeSharedState([[PROFILES_KEY, JSON.stringify(nextProfiles)]])) return;
+    profileState = nextProfiles;
+    renderProfileBar();
+    profileDialog.close();
+    showToast(`场景已重命名为“${name}”`);
+    return;
+  }
+  if (profileState.list.length >= 6) { profileError.textContent = '最多可创建 6 个场景模式'; return; }
+  syncActiveProfileItems();
+  const id = `profile-${Date.now()}`;
+  const seeded = profileCloneToggle.checked ? items.map(entry => ({ ...entry })) : [];
+  const nextProfiles = {
+    activeId: id,
+    list: [...profileState.list, { id, name, items: seeded }],
+  };
+  if (!writeSharedState([
+    [STORAGE_KEY, JSON.stringify(seeded)],
+    [PROFILES_KEY, JSON.stringify(nextProfiles)],
+  ])) return;
+  profileState = nextProfiles;
+  items = seeded;
+  statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
+  renderProfileBar();
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  profileDialog.close();
+  showToast(`已创建并切换到场景“${name}”`);
+});
 
 function targetName(target) {
   const normalized = String(target).replaceAll('\\', '/');
@@ -950,7 +1151,8 @@ function addDroppedTargets(paths) {
 
 function exportPayload() {
   customIconStore.sync();
-  return { format: 'lume-dock-config', version: 1, exportedAt: new Date().toISOString(), items, settings, recentItems, libraryItems, customIcons: customIconStore.export(), dismissedTargets: [...dismissedTargets] };
+  syncActiveProfileItems();
+  return { format: 'lume-dock-config', version: 1, exportedAt: new Date().toISOString(), items, settings, profiles: profileState, recentItems, libraryItems, customIcons: customIconStore.export(), dismissedTargets: [...dismissedTargets] };
 }
 
 function diagnosticSummary() {
@@ -1018,6 +1220,8 @@ async function importConfig() {
     if (Array.isArray(result.data?.dismissedTargets)) dismissedTargets = new Set(result.data.dismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500));
     if (Array.isArray(result.data?.recentItems)) recentItems = normalizeRecent(result.data.recentItems);
     if (Array.isArray(result.data?.libraryItems)) libraryItems = normalizeItems([...libraryItems, ...result.data.libraryItems], [], false, 2000);
+    if (result.data?.profiles) profileState = normalizeProfiles(result.data.profiles, items);
+    else syncActiveProfileItems();
     let customIconsWritten = false;
     try {
       if (result.data?.customIcons !== undefined) { customIconStore.import(result.data.customIcons); customIconsWritten = true; }
@@ -1753,7 +1957,12 @@ dockRow.addEventListener('contextmenu', async event => {
     descriptor = { kind: 'apps', x, y };
     iconTarget = { id: 'apps', name: '全部应用' };
   } else if (isSettings) {
-    descriptor = { kind: 'settings', x, y };
+    descriptor = {
+      kind: 'settings',
+      profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
+      x,
+      y,
+    };
     iconTarget = { id: 'settings', name: '设置' };
   } else if (runningGroup) {
     descriptor = { kind: 'running-app', name: runningGroup.appName, target: runningGroup.exe, windows: runningGroup.windows, x, y };
@@ -1806,7 +2015,9 @@ dockRow.addEventListener('contextmenu', async event => {
   else if (action === 'open-recycle-bin') void window.dockAPI?.openRecycleBin?.();
   else if (action === 'empty-recycle-bin') void emptyRecycleBin();
   else if (action === 'open-apps') void launcher.open();
-  else if (action === 'open-settings') openSettings();
+  else if (action.startsWith('switch-profile:')) {
+    switchProfile(action.slice('switch-profile:'.length));
+  } else if (action === 'open-settings') openSettings();
 });
 
 async function emptyRecycleBin() {
@@ -2089,7 +2300,7 @@ function openSettings() {
   settingsPanel.classList.add('is-open');
   settingsPanel.setAttribute('aria-hidden', 'false');
   try { syncRunningTimer(); } catch {}
-  try { renderManageList(); } catch (error) {
+  try { renderProfileBar(); renderManageList(); } catch (error) {
     try { window.dockAPI?.reportRuntimeError?.('settings:renderManageList', error?.message || String(error)); } catch {}
   }
   void loadIntegrationStatus();
@@ -2505,7 +2716,13 @@ function syncSharedState() {
   const libraryChanged = libraryJSON !== savedState.get(LIBRARY_KEY);
   if (libraryChanged) libraryItems = incomingLibrary;
   savedState.set(LIBRARY_KEY, libraryJSON);
+  const incomingProfiles = normalizeProfiles(readJSON(PROFILES_KEY, null), items);
+  const profilesJSON = JSON.stringify(incomingProfiles);
+  const profilesChanged = profilesJSON !== savedState.get(PROFILES_KEY);
+  if (profilesChanged) profileState = incomingProfiles;
+  savedState.set(PROFILES_KEY, profilesJSON);
   syncPreferenceControls(); applyDockPreferences(); applyGlassSettings(); applyTheme();
+  if (profilesChanged || itemsChanged) renderProfileBar();
   themeSelect.value = settings.theme;
   for (const [id, outputId, unit] of glassControls) {
     document.getElementById(id).value = settings[id];

@@ -2,8 +2,10 @@ mod context_menu;
 mod folder_stack;
 mod state;
 mod win_apps;
+mod win_backdrop;
 mod win_icons;
 mod win_monitor;
+mod win_power;
 mod win_shell;
 mod win_windows;
 
@@ -21,7 +23,8 @@ use std::sync::{Arc, Mutex};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
+    WebviewWindowBuilder,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -138,13 +141,15 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
         let _ = existing.set_focus();
         return Ok(());
     }
-    if let Ok(mut g) = shared.state.lock() {
+    let (saved_bounds, backdrop, dark) = {
+        let mut g = shared.state.lock().unwrap();
         g.settings_open = true;
-    }
+        (g.settings_phys_bounds, g.settings_backdrop.clone(), g.settings_dark)
+    };
     if let Some(main_win) = app.get_webview_window("main") {
         set_dock_visible(&main_win, true);
     }
-    let builder = WebviewWindowBuilder::new(
+    let mut builder = WebviewWindowBuilder::new(
         app,
         "settings",
         WebviewUrl::App("index.html?view=settings".into()),
@@ -153,20 +158,38 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     .inner_size(1020.0, 660.0)
     .min_inner_size(760.0, 520.0)
     .decorations(false)
-    .transparent(false)
+    .transparent(backdrop != "none")
     .resizable(true)
-    .always_on_top(true)
-    .center();
+    .always_on_top(true);
+    if saved_bounds.is_none() {
+        builder = builder.center();
+    }
 
     let win = builder.build().map_err(|e| e.to_string())?;
+    if let Some((bx, by, bw, bh)) = saved_bounds {
+        let _ = win.set_size(PhysicalSize::new(bw, bh));
+        let _ = win.set_position(PhysicalPosition::new(bx, by));
+    }
+    let _ = win_backdrop::apply_settings_backdrop(&win, &backdrop, dark);
     let state_arc = shared.state.clone();
-    win.on_window_event(move |event| {
-        if let tauri::WindowEvent::Destroyed = event {
+    let win_for_ev = win.clone();
+    win.on_window_event(move |event| match event {
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+            if let (Ok(pos), Ok(size)) = (win_for_ev.outer_position(), win_for_ev.inner_size()) {
+                if size.width >= 600 && size.height >= 400 {
+                    if let Ok(mut g) = state_arc.lock() {
+                        g.settings_phys_bounds = Some((pos.x, pos.y, size.width, size.height));
+                    }
+                }
+            }
+        }
+        tauri::WindowEvent::Destroyed => {
             if let Ok(mut g) = state_arc.lock() {
                 g.settings_open = false;
                 g.auto_hide_policy.reset();
             }
         }
+        _ => {}
     });
     let _ = win.show();
     let _ = win.set_focus();
@@ -206,39 +229,75 @@ fn cmd_list_folder(target: String, options: Option<FolderStackOptions>) -> Folde
 }
 
 #[tauri::command]
-fn cmd_show_dock_context_menu(
+fn cmd_set_window_backdrop(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    backdrop: String,
+    dark: bool,
+) -> bool {
+    let norm = win_backdrop::normalize_backdrop(&backdrop).to_string();
+    {
+        let mut g = shared.state.lock().unwrap();
+        g.settings_backdrop = norm.clone();
+        g.settings_dark = dark;
+    }
+    if let Some(settings_win) = app.get_webview_window("settings") {
+        return win_backdrop::apply_settings_backdrop(&settings_win, &norm, dark);
+    }
+    cfg!(windows)
+}
+
+#[tauri::command]
+async fn cmd_show_dock_context_menu(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     descriptor: ContextMenuDescriptor,
-) -> ContextMenuResult {
+) -> Result<ContextMenuResult, String> {
     let Some(win) = app.get_webview_window("main") else {
-        return ContextMenuResult { action: None };
+        return Ok(ContextMenuResult { action: None });
     };
     let menu = match build_context_menu(&app, &descriptor) {
         Ok(Some(m)) => m,
-        _ => return ContextMenuResult { action: None },
+        _ => return Ok(ContextMenuResult { action: None }),
     };
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let shared_arc = shared.inner().clone();
     {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared_arc.state.lock().unwrap();
         if g.context_menu_open {
-            return ContextMenuResult { action: None };
+            return Ok(ContextMenuResult { action: None });
         }
         g.context_menu_open = true;
     }
-    if let Ok(mut slot) = shared.pending_ctx_tx.lock() {
-        *slot = Some(tx);
+    let (action_tx, action_rx) = std::sync::mpsc::channel::<String>();
+    if let Ok(mut slot) = shared_arc.pending_ctx_tx.lock() {
+        *slot = Some(action_tx);
     }
-    let _ = popup_menu(&win, &menu);
-    let action = rx.recv_timeout(std::time::Duration::from_millis(80)).ok();
-    if let Ok(mut slot) = shared.pending_ctx_tx.lock() {
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let x = descriptor.x;
+    let y = descriptor.y;
+    let app_for_ui = app.clone();
+    let action = tauri::async_runtime::spawn_blocking(move || {
+        let _ = app_for_ui.run_on_main_thread(move || {
+            let _ = popup_menu(&win, &menu, x, y);
+            let _ = done_tx.send(());
+        });
+        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(120));
+        action_rx
+            .recv_timeout(std::time::Duration::from_millis(160))
+            .ok()
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if let Ok(mut slot) = shared_arc.pending_ctx_tx.lock() {
         *slot = None;
     }
-    if let Ok(mut g) = shared.state.lock() {
+    if let Ok(mut g) = shared_arc.state.lock() {
         g.context_menu_open = false;
         g.auto_hide_policy.reset();
     }
-    ContextMenuResult { action }
+    Ok(ContextMenuResult { action })
 }
 
 #[tauri::command]
@@ -283,13 +342,15 @@ fn cmd_scan_desktop() -> ScanDesktopResult {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListAppsOptions {
+    refresh: Option<bool>,
     targets: Option<Vec<String>>,
 }
 
 #[tauri::command]
 fn cmd_list_apps(options: Option<ListAppsOptions>) -> ListAppsResult {
+    let refresh = options.as_ref().and_then(|o| o.refresh).unwrap_or(false);
     let extra = options.and_then(|o| o.targets).unwrap_or_default();
-    list_apps(&extra)
+    list_apps(&extra, refresh)
 }
 
 #[derive(Debug, Serialize)]
@@ -1110,12 +1171,14 @@ pub fn run() {
                 }
             }
 
+            win_power::spawn_power_monitor(handle.clone(), shared_setup.state.clone());
             spawn_background_monitor(handle, shared_setup.state.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             cmd_open_settings,
             cmd_close_settings,
+            cmd_set_window_backdrop,
             cmd_open_target,
             cmd_open_target_with,
             cmd_reveal_target,

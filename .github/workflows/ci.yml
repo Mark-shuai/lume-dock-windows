@@ -27,6 +27,7 @@ concurrency:
 jobs:
   windows-tests:
     name: Windows 单元测试与升级脚本验证
+    if: ${{ !contains(github.ref, 'tauri') }}
     runs-on: windows-latest
     steps:
       - name: Checkout

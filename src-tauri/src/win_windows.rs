@@ -178,6 +178,9 @@ mod platform {
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
         std::sync::OnceLock::new();
+    static LNK_CACHE: std::sync::OnceLock<
+        Mutex<HashMap<String, (std::time::Instant, Option<(String, String, String)>)>>,
+    > = std::sync::OnceLock::new();
 
     fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
@@ -559,7 +562,16 @@ mod platform {
     }
 
     pub fn resolve_lnk_details(lnk_path: &str) -> Option<(String, String, String)> {
-        unsafe {
+        let cache = LNK_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let key = lnk_path.trim().to_ascii_lowercase();
+        if let Ok(guard) = cache.lock() {
+            if let Some((at, val)) = guard.get(&key) {
+                if at.elapsed() < std::time::Duration::from_secs(300) {
+                    return val.clone();
+                }
+            }
+        }
+        let resolved = unsafe {
             let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let res = (|| -> Option<(String, String, String)> {
                 let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -587,7 +599,14 @@ mod platform {
                 CoUninitialize();
             }
             res
+        };
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 512 {
+                guard.clear();
+            }
+            guard.insert(key, (std::time::Instant::now(), resolved.clone()));
         }
+        resolved
     }
 
     pub fn running_process_paths() -> HashSet<String> {

@@ -6,6 +6,8 @@ use crate::state::{compute_dock_visual_rect, Point};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+#[cfg(windows)]
+use tauri::{PhysicalPosition, PhysicalSize};
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn now_ms() -> u64 {
@@ -90,6 +92,18 @@ mod platform {
                         width: to_dip(wr.right - wr.left),
                         height: to_dip(wr.bottom - wr.top),
                     },
+                    bounds_phys: Some(Rect {
+                        x: mr.left,
+                        y: mr.top,
+                        width: mr.right - mr.left,
+                        height: mr.bottom - mr.top,
+                    }),
+                    work_phys: Some(Rect {
+                        x: wr.left,
+                        y: wr.top,
+                        width: wr.right - wr.left,
+                        height: wr.bottom - wr.top,
+                    }),
                 });
             }
             BOOL(1)
@@ -116,24 +130,32 @@ mod platform {
             let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let mut pt = POINT::default();
             let ok = GetCursorPos(&mut pt).is_ok();
-            let hmon = if ok {
-                MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-            } else {
-                HMONITOR::default()
-            };
-            let mut dpi_x = 96u32;
-            let mut dpi_y = 96u32;
-            let sf = if ok && GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok() && dpi_x >= 48 {
-                dpi_x as f64 / 96.0
-            } else {
-                displays.first().map(|d| d.scale_factor).unwrap_or(1.0)
-            };
             if !prev.0.is_null() {
                 let _ = SetThreadDpiAwarenessContext(prev);
             }
             if !ok {
                 return None;
             }
+            // Match physical cursor against the exact monitor's physical bounds
+            // so mixed-DPI and negative-origin multi-monitor DIP mapping stays exact.
+            if let Some(disp) = displays.iter().find(|d| {
+                d.bounds_phys
+                    .map(|bp| {
+                        pt.x >= bp.x
+                            && pt.x < bp.x + bp.width
+                            && pt.y >= bp.y
+                            && pt.y < bp.y + bp.height
+                    })
+                    .unwrap_or(false)
+            }) {
+                let bp = disp.bounds_phys.unwrap();
+                let sf = disp.scale_factor.max(0.5);
+                return Some(Point {
+                    x: disp.bounds.x + ((pt.x - bp.x) as f64 / sf).round() as i32,
+                    y: disp.bounds.y + ((pt.y - bp.y) as f64 / sf).round() as i32,
+                });
+            }
+            let sf = displays.first().map(|d| d.scale_factor).unwrap_or(1.0).max(0.5);
             Some(Point {
                 x: (pt.x as f64 / sf).round() as i32,
                 y: (pt.y as f64 / sf).round() as i32,
@@ -304,6 +326,18 @@ mod platform {
             }
         }
     }
+
+    pub fn show_window_no_activate(win: &WebviewWindow) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        let Ok(raw_hwnd) = win.hwnd() else {
+            return false;
+        };
+        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        true
+    }
 }
 
 pub fn get_displays_snapshot(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) -> DisplaySnapshot {
@@ -373,6 +407,8 @@ pub fn enumerate_all_displays(app: &AppHandle) -> Vec<DisplayInfo> {
                     width: (wa.size.width as f64 / sf).round() as i32,
                     height: (wa.size.height as f64 / sf).round() as i32,
                 },
+                bounds_phys: None,
+                work_phys: None,
             });
         }
     }
@@ -411,7 +447,19 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         guard.panel_height,
         guard.popover_open,
     );
+    let _display = display.clone();
     drop(guard);
+    #[cfg(windows)]
+    if let Some(wp) = _display.work_phys {
+        let sf = _display.scale_factor.max(0.5);
+        let phys_x = wp.x + ((bounds.x - _display.work_area.x) as f64 * sf).round() as i32;
+        let phys_y = wp.y + ((bounds.y - _display.work_area.y) as f64 * sf).round() as i32;
+        let phys_w = ((bounds.width as f64 * sf).round() as i32).max(120) as u32;
+        let phys_h = ((bounds.height as f64 * sf).round() as i32).max(120) as u32;
+        let _ = win.set_size(PhysicalSize::new(phys_w, phys_h));
+        let _ = win.set_position(PhysicalPosition::new(phys_x, phys_y));
+        return;
+    }
     let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));
     let _ = win.set_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
 }
@@ -420,7 +468,16 @@ pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
     let currently = win.is_visible().unwrap_or(true);
     if visible != currently {
         if visible {
-            let _ = win.show();
+            #[cfg(windows)]
+            {
+                if !platform::show_window_no_activate(win) {
+                    let _ = win.show();
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = win.show();
+            }
         } else {
             let _ = win.hide();
         }
@@ -477,19 +534,39 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
                         (g.layout.clone(), g.current_display_id.clone())
                     };
                     if let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref()) {
-                        let sf = disp.scale_factor;
-                        let target_pt = Point {
-                            x: ((disp.bounds.x + disp.bounds.width / 2) as f64 * sf).round() as i32,
-                            y: ((disp.bounds.y + disp.bounds.height / 2) as f64 * sf).round() as i32,
+                        let sf = disp.scale_factor.max(0.5);
+                        let target_pt = if let Some(bp) = disp.bounds_phys {
+                            Point {
+                                x: bp.x + bp.width / 2,
+                                y: bp.y + bp.height / 2,
+                            }
+                        } else {
+                            Point {
+                                x: ((disp.bounds.x + disp.bounds.width / 2) as f64 * sf).round() as i32,
+                                y: ((disp.bounds.y + disp.bounds.height / 2) as f64 * sf).round() as i32,
+                            }
                         };
                         let dodge_rect = if dodge {
                             let collapsed = compute_dock_bounds(disp.work_area, &layout, false, 600, false);
                             let pill = compute_dock_visual_rect(collapsed, &layout);
+                            let (left, top) = if let Some(wp) = disp.work_phys {
+                                (
+                                    wp.x + ((pill.x - disp.work_area.x) as f64 * sf).round() as i32,
+                                    wp.y + ((pill.y - disp.work_area.y) as f64 * sf).round() as i32,
+                                )
+                            } else {
+                                (
+                                    (pill.x as f64 * sf).round() as i32,
+                                    (pill.y as f64 * sf).round() as i32,
+                                )
+                            };
+                            let right = left + (pill.width as f64 * sf).round() as i32;
+                            let bottom = top + (pill.height as f64 * sf).round() as i32;
                             Some(windows::Win32::Foundation::RECT {
-                                left: (pill.x as f64 * sf).round() as i32,
-                                top: (pill.y as f64 * sf).round() as i32,
-                                right: ((pill.x + pill.width) as f64 * sf).round() as i32,
-                                bottom: ((pill.y + pill.height) as f64 * sf).round() as i32,
+                                left,
+                                top,
+                                right,
+                                bottom,
                             })
                         } else {
                             None

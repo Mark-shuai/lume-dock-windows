@@ -13,10 +13,21 @@ pub struct ContextWindowEntry {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ContextProfileEntry {
+    pub id: String,
+    pub name: String,
+    pub active: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ContextMenuDescriptor {
     pub kind: String,
     pub target: Option<String>,
     pub windows: Option<Vec<ContextWindowEntry>>,
+    pub profiles: Option<Vec<ContextProfileEntry>>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +105,15 @@ pub fn build_context_menu(
         }
         "settings" => {
             add("ctx:open-settings", "打开程序坞设置")?;
+            let profiles = descriptor.profiles.as_deref().unwrap_or(&[]);
+            if profiles.len() > 1 {
+                sep()?;
+                for p in profiles.iter().take(6) {
+                    let prefix = if p.active == Some(true) { "● " } else { "  " };
+                    let label = format!("{prefix}场景：{}", clip_title(&p.name));
+                    add(&format!("ctx:switch-profile:{}", p.id), &label)?;
+                }
+            }
             sep()?;
             add("ctx:edit-icon", "更换图标…")?;
         }
@@ -185,6 +205,16 @@ pub fn build_context_menu(
     Ok(Some(menu))
 }
 
-pub fn popup_menu(win: &WebviewWindow, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+pub fn popup_menu(
+    win: &WebviewWindow,
+    menu: &Menu<tauri::Wry>,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> tauri::Result<()> {
+    if let (Some(px), Some(py)) = (x, y) {
+        if px.is_finite() && py.is_finite() {
+            return win.popup_menu_at(menu, tauri::LogicalPosition::new(px, py));
+        }
+    }
     win.popup_menu(menu)
 }

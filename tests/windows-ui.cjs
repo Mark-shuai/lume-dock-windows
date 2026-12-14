@@ -129,7 +129,27 @@ app.whenReady().then(async () => {
     await pause(50);
     assert.equal(dodgeChanges.at(-1), true, 'dodgeWindowToggle invokes dock:set-dodge-window');
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running and smart dodge toggle.');
+    // 7. Dock Profiles: create a blank "办公" profile, add a distinct app, switch back via right-click settings menu
+    await js(`(() => {
+      document.querySelector('#addProfileButton').click();
+      document.querySelector('#profileNameInput').value = '办公';
+      document.querySelector('#profileCloneToggle').checked = false;
+      document.querySelector('#profileForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    })()`);
+    await pause(60);
+    assert.equal(await js('profileState.list.length'), 2);
+    assert.equal(await js('items.length'), 0, 'blank profile starts with 0 pinned items');
+    await js(`commitItems([{ id: 'work-app', name: 'WorkApp', target: 'C:\\\\Work\\\\App.exe', color: 'mint', glyph: 'W', pinned: true }]); renderDock();`);
+    assert.equal(await js('document.querySelectorAll(".dock-item[data-id]").length'), 1);
+
+    // Switch back to default profile via Settings icon right-click menu
+    let settingsMenuDesc = null;
+    mockContextAction = (desc) => { settingsMenuDesc = desc; return 'switch-profile:default'; };
+    await js(`document.querySelector('#settingsButton').closest('.dock-item').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await until(`profileState.activeId === 'default' && items.some(i => i.id === 'vscode')`, 'switched back to default profile via settings context menu');
+    assert.equal(settingsMenuDesc?.profiles?.length, 2);
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle and Dock Profiles.');
     app.exit(0);
   } catch (error) {
     console.error(error);

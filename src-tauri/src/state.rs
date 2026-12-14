@@ -77,6 +77,12 @@ pub struct DisplayInfo {
     pub scale_factor: f64,
     pub bounds: Rect,
     pub work_area: Rect,
+    #[serde(skip)]
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub bounds_phys: Option<Rect>,
+    #[serde(skip)]
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub work_phys: Option<Rect>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -416,6 +422,9 @@ pub struct RuntimeState {
     pub auto_hide_policy: AutoHidePolicy,
     pub fullscreen_policy: FullscreenPolicy,
     pub recent_errors: VecDeque<RuntimeErrorEntry>,
+    pub settings_backdrop: String,
+    pub settings_dark: bool,
+    pub settings_phys_bounds: Option<(i32, i32, u32, u32)>,
 }
 
 impl RuntimeState {
@@ -425,6 +434,8 @@ impl RuntimeState {
             fullscreen_hide: true,
             display_mode: "primary".to_string(),
             launcher_shortcut: "CommandOrControl+Alt+Space".to_string(),
+            settings_backdrop: "mica".to_string(),
+            settings_dark: true,
             ..Default::default()
         }
     }

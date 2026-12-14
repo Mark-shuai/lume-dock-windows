@@ -2,6 +2,17 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const CATALOG_CACHE_TTL: Duration = Duration::from_secs(180);
+
+struct CachedCatalog {
+    items: Vec<CatalogAppItem>,
+    created: Instant,
+}
+
+static CATALOG_CACHE: OnceLock<Mutex<Option<CachedCatalog>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -283,23 +294,47 @@ fn enumerate_apps_folder() -> Vec<CatalogAppItem> {
     Vec::new()
 }
 
-pub fn list_apps(extra_targets: &[String]) -> ListAppsResult {
-    let mut items: Vec<CatalogAppItem> = Vec::new();
-    let warnings = Vec::new();
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::Shell::{FOLDERID_CommonPrograms, FOLDERID_Programs};
-        if let Some(p) = known_folder(&FOLDERID_Programs) {
-            collect_start_menu_dir(&p, 0, &mut items);
+pub fn list_apps(extra_targets: &[String], refresh: bool) -> ListAppsResult {
+    let cache = CATALOG_CACHE.get_or_init(|| Mutex::new(None));
+    let mut items: Vec<CatalogAppItem> = if !refresh {
+        cache
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.as_ref()
+                    .filter(|c| c.created.elapsed() < CATALOG_CACHE_TTL)
+                    .map(|c| c.items.clone())
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    if items.is_empty() {
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::Shell::{FOLDERID_CommonPrograms, FOLDERID_Programs};
+            if let Some(p) = known_folder(&FOLDERID_Programs) {
+                collect_start_menu_dir(&p, 0, &mut items);
+            }
+            if let Some(p) = known_folder(&FOLDERID_CommonPrograms) {
+                collect_start_menu_dir(&p, 0, &mut items);
+            }
+            items.extend(enumerate_apps_folder());
         }
-        if let Some(p) = known_folder(&FOLDERID_CommonPrograms) {
-            collect_start_menu_dir(&p, 0, &mut items);
+        let mut seen_target = HashSet::new();
+        items.retain(|it| seen_target.insert(it.target.to_ascii_lowercase()));
+        if !items.is_empty() {
+            if let Ok(mut g) = cache.lock() {
+                *g = Some(CachedCatalog {
+                    items: items.clone(),
+                    created: Instant::now(),
+                });
+            }
         }
-        items.extend(enumerate_apps_folder());
     }
 
-    let mut seen_target = HashSet::new();
-    items.retain(|it| seen_target.insert(it.target.to_ascii_lowercase()));
+    let warnings = Vec::new();
 
     let mut all_targets = Vec::with_capacity(items.len() + extra_targets.len());
     for it in &items {

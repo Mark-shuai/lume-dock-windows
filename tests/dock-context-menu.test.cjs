@@ -102,4 +102,15 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     labels: ['  Notes.txt', '---', '固定到程序坞', '新建窗口', '在资源管理器中显示', '---', '关闭窗口'],
     actions: ['focus-window:201', 'pin-running', 'open-running', 'reveal-running', 'close-all-windows'],
   });
+
+  assert.deepEqual(collect({
+    kind: 'settings',
+    profiles: [
+      { id: 'default', name: '默认', active: true },
+      { id: 'work', name: '办公', active: false },
+    ],
+  }), {
+    labels: ['打开程序坞设置', '---', '● 场景：默认', '  场景：办公', '---', '更换图标…'],
+    actions: ['open-settings', 'switch-profile:default', 'switch-profile:work', 'edit-icon'],
+  });
 });

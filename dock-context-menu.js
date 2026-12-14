@@ -63,11 +63,22 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
     ];
   }
   if (kind === 'settings') {
-    return [
+    const items = [
       { label: '打开程序坞设置', click: pick('open-settings') },
+    ];
+    const profiles = Array.isArray(descriptor?.profiles) ? descriptor.profiles.filter(p => p && typeof p.id === 'string' && typeof p.name === 'string').slice(0, 6) : [];
+    if (profiles.length > 1) {
+      items.push({ type: 'separator' });
+      for (const p of profiles) {
+        const prefix = p.active ? '● ' : '  ';
+        items.push({ label: `${prefix}场景：${p.name.slice(0, 24)}`, click: pick(`switch-profile:${p.id}`) });
+      }
+    }
+    items.push(
       { type: 'separator' },
       { label: '更换图标…', click: pick('edit-icon') },
-    ];
+    );
+    return items;
   }
   if (kind === 'running-app') {
     const target = typeof descriptor?.target === 'string' ? descriptor.target.trim() : '';

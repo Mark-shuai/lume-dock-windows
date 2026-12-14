@@ -200,6 +200,14 @@
                 <option value="dark">深色</option>
               </select>
             </label>
+            <label class="setting-row theme-setting">
+              <span><strong>设置窗口原生材质</strong><small>Windows 11 下启用原生云母（Mica）或亚克力背景</small></span>
+              <select id="nativeBackdropSelect" aria-label="设置窗口原生材质">
+                <option value="mica">云母 (Mica)</option>
+                <option value="acrylic">亚克力 (Acrylic)</option>
+                <option value="none">纯色不透明</option>
+              </select>
+            </label>
             <label class="setting-row">
               <span><strong>显示回收站图标</strong><small>单击打开；右键可在确认后清空回收站</small></span>
               <input class="switch" id="recycleBinToggle" type="checkbox" />
@@ -253,6 +261,20 @@
             </label>
           </div>
           <div class="panel-column">
+            <div class="profile-section" id="profileSection" aria-label="场景模式">
+              <div class="section-heading profile-heading">
+                <div>
+                  <p class="section-title">场景模式</p>
+                  <p class="section-description">按工作 / 游戏 / 日常一键切换整套固定应用（右键设置图标也可快速切换）</p>
+                </div>
+                <div class="heading-actions">
+                  <button class="text-button" id="addProfileButton" type="button">+ 新建场景</button>
+                  <button class="text-button" id="renameProfileButton" type="button">重命名</button>
+                  <button class="text-button" id="deleteProfileButton" type="button">删除</button>
+                </div>
+              </div>
+              <div class="profile-bar" id="profileBar" role="tablist" aria-label="场景列表"></div>
+            </div>
             <div class="section-heading">
               <div>
                 <p class="section-title">固定应用</p>
@@ -272,6 +294,22 @@
           </div>
         </div>
       </section>
+
+      <dialog class="add-dialog" id="profileDialog">
+        <form id="profileForm" method="dialog">
+          <h2 id="profileDialogTitle">新建场景</h2>
+          <label>场景名称<input id="profileNameInput" name="name" required maxlength="16" placeholder="例如：办公、游戏、创作" /></label>
+          <label class="setting-row profile-clone-row" id="profileCloneRow">
+            <span><strong>复制当前固定应用</strong><small>关闭则从空白场景开始</small></span>
+            <input class="switch" id="profileCloneToggle" type="checkbox" checked />
+          </label>
+          <p class="form-error" id="profileError"></p>
+          <div class="dialog-actions">
+            <button type="button" value="cancel" onclick="this.closest('dialog').close()">取消</button>
+            <button class="primary-button" type="submit">保存</button>
+          </div>
+        </form>
+      </dialog>
 
       <dialog class="add-dialog" id="addDialog">
         <form method="dialog" id="addForm">
