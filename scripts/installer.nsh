@@ -1,6 +1,6 @@
 !macro customCheckAppRunning
   InitPluginsDir
-  File /oname=$PLUGINSDIR\stop-installed-app.ps1 "${PROJECT_DIR}/scripts/stop-installed-app.ps1"
+  File /oname=$PLUGINSDIR\stop-installed-app.ps1 "${PROJECT_DIR}\scripts\stop-installed-app.ps1"
   nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-installed-app.ps1" -InstallDirectory "$INSTDIR"'
   Pop $R0
   Pop $R9

@@ -15,8 +15,11 @@ NsisTarget.prototype.computeFinalScript = function (script, installer, archs) {
 
 function emitCiError(title, message) {
   if (process.env.GITHUB_ACTIONS === 'true') {
-    const clean = String(message || '').replace(/\r?\n/g, ' | ').slice(0, 1200);
-    console.log(`::error title=${title}::${clean}`);
+    const clean = String(message || '').replace(/\r?\n/g, ' | ');
+    const summary = clean.length <= 1800
+      ? clean
+      : `${clean.slice(0, 350)} ... [TAIL] ... ${clean.slice(-1400)}`;
+    console.log(`::error title=${title}::${summary}`);
   }
 }
 
@@ -42,5 +45,5 @@ async function main() {
 main().catch(error => {
   console.error(error);
   emitCiError('build-windows failed', error && (error.stack || error.message) ? (error.stack || error.message) : String(error));
-  process.exitCode = 1;
+  process.exit(1);
 });
