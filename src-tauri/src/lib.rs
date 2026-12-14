@@ -4,9 +4,11 @@ mod state;
 mod win_apps;
 mod win_backdrop;
 mod win_icons;
+mod win_migration;
 mod win_monitor;
 mod win_power;
 mod win_shell;
+mod win_taskbar;
 mod win_windows;
 
 use context_menu::{build_context_menu, popup_menu, ContextMenuDescriptor, ContextMenuResult};
@@ -14,13 +16,13 @@ use folder_stack::{list_folder_stack, FolderStackOptions, FolderStackResult};
 use serde::{Deserialize, Serialize};
 use state::{
     normalize_accelerator, normalize_display_mode, redact_text, DisplaySnapshot, DockLayout,
-    RuntimeState,
+    DockPosition, RuntimeState,
 };
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
@@ -51,12 +53,45 @@ struct PendingDesktopImport {
     target: String,
 }
 
+struct TrayControls {
+    auto_hide: CheckMenuItem<tauri::Wry>,
+    dodge_window: CheckMenuItem<tauri::Wry>,
+    pos_bottom: CheckMenuItem<tauri::Wry>,
+    pos_left: CheckMenuItem<tauri::Wry>,
+    pos_right: CheckMenuItem<tauri::Wry>,
+    disp_primary: CheckMenuItem<tauri::Wry>,
+    disp_cursor: CheckMenuItem<tauri::Wry>,
+}
+
 struct SharedApp {
     state: Arc<Mutex<RuntimeState>>,
     pending_ctx_tx: Mutex<Option<std::sync::mpsc::Sender<String>>>,
     pending_imports: Mutex<VecDeque<PendingDesktopImport>>,
     import_error: Mutex<String>,
-    tray_auto_hide: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    tray_controls: Mutex<Option<TrayControls>>,
+}
+
+fn sync_tray_checks(shared: &SharedApp) {
+    let (auto_hide, dodge_window, position, display_mode) = {
+        let g = shared.state.lock().unwrap();
+        (
+            g.auto_hide,
+            g.dodge_window,
+            g.layout.position,
+            g.display_mode.clone(),
+        )
+    };
+    if let Ok(slot) = shared.tray_controls.lock() {
+        if let Some(ctrl) = slot.as_ref() {
+            let _ = ctrl.auto_hide.set_checked(auto_hide);
+            let _ = ctrl.dodge_window.set_checked(dodge_window);
+            let _ = ctrl.pos_bottom.set_checked(position == DockPosition::Bottom);
+            let _ = ctrl.pos_left.set_checked(position == DockPosition::Left);
+            let _ = ctrl.pos_right.set_checked(position == DockPosition::Right);
+            let _ = ctrl.disp_primary.set_checked(display_mode == "primary");
+            let _ = ctrl.disp_cursor.set_checked(display_mode == "cursor");
+        }
+    }
 }
 
 fn app_data_dir(app: &AppHandle) -> PathBuf {
@@ -737,6 +772,7 @@ fn cmd_set_layout(
         let mut g = shared.state.lock().unwrap();
         g.layout = clean.clone();
     }
+    sync_tray_checks(&shared);
     if let Some(win) = app.get_webview_window("main") {
         apply_dock_bounds(&win, &shared.state, &app);
     }
@@ -773,6 +809,7 @@ fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabl
             reveal = !g.auto_hide && !g.fullscreen_policy.should_hide();
         }
     }
+    sync_tray_checks(&shared);
     if reveal {
         if let Some(win) = app.get_webview_window("main") {
             set_dock_visible(&win, true);
@@ -788,11 +825,7 @@ fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled:
         g.auto_hide_policy.reset();
         !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
     };
-    if let Ok(slot) = shared.tray_auto_hide.lock() {
-        if let Some(item) = slot.as_ref() {
-            let _ = item.set_checked(enabled);
-        }
-    }
+    sync_tray_checks(&shared);
     if reveal {
         if let Some(win) = app.get_webview_window("main") {
             set_dock_visible(&win, true);
@@ -816,6 +849,7 @@ fn cmd_set_display_mode(
         g.display_mode = normalize_display_mode(&mode);
         g.auto_hide_policy.reset();
     }
+    sync_tray_checks(&shared);
     if let Some(win) = app.get_webview_window("main") {
         apply_dock_bounds(&win, &shared.state, &app);
     }
@@ -1042,7 +1076,44 @@ fn cmd_acknowledge_desktop_import(
 }
 
 #[tauri::command]
+fn cmd_taskbar_status(app: AppHandle) -> win_taskbar::TaskbarStatus {
+    win_taskbar::get_status(&app_data_dir(&app))
+}
+
+#[tauri::command]
+fn cmd_set_taskbar_auto_hide(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> win_taskbar::TaskbarStatus {
+    let res = win_taskbar::set_taskbar_auto_hide(&app_data_dir(&app), enabled);
+    if res.ok && res.supported {
+        let app_clone = app.clone();
+        let state_clone = shared.state.clone();
+        std::thread::spawn(move || {
+            // Allow Explorer a brief moment to update monitor work area (rcWork)
+            std::thread::sleep(std::time::Duration::from_millis(240));
+            if let Some(win) = app_clone.get_webview_window("main") {
+                apply_dock_bounds(&win, &state_clone, &app_clone);
+            }
+        });
+    }
+    res
+}
+
+#[tauri::command]
+fn cmd_detect_legacy_config(app: AppHandle) -> win_migration::LegacyDetectResult {
+    win_migration::detect_legacy(&app_data_dir(&app))
+}
+
+#[tauri::command]
+fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResult {
+    win_migration::migrate_legacy(&app_data_dir(&app))
+}
+
+#[tauri::command]
 fn cmd_quit(app: AppHandle) {
+    win_taskbar::restore_if_taken_over(&app_data_dir(&app));
     win_icons::clear_negative_cache();
     app.exit(0);
 }
@@ -1053,19 +1124,20 @@ pub fn run() {
         pending_ctx_tx: Mutex::new(None),
         pending_imports: Mutex::new(VecDeque::new()),
         import_error: Mutex::new(String::new()),
-        tray_auto_hide: Mutex::new(None),
+        tray_controls: Mutex::new(None),
     });
 
     let shared_single = shared.clone();
     let shared_setup = shared.clone();
     let shared_menu = shared.clone();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(shared)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
             if argv.iter().any(|a| a == "--quit") {
+                win_taskbar::restore_if_taken_over(&app_data_dir(app));
                 app.exit(0);
                 return;
             }
@@ -1098,11 +1170,7 @@ pub fn run() {
                         g.auto_hide_policy.reset();
                         g.auto_hide
                     };
-                    if let Ok(slot) = shared_menu.tray_auto_hide.lock() {
-                        if let Some(item) = slot.as_ref() {
-                            let _ = item.set_checked(next);
-                        }
-                    }
+                    sync_tray_checks(&shared_menu);
                     if !next {
                         if let Some(w) = app.get_webview_window("main") {
                             set_dock_visible(&w, true);
@@ -1110,30 +1178,122 @@ pub fn run() {
                     }
                     let _ = app.emit("tray:auto-hide", next);
                 }
-                "tray:quit" => app.exit(0),
+                "tray:dodge-window" => {
+                    let (next, reveal) = {
+                        let mut g = shared_menu.state.lock().unwrap();
+                        g.dodge_window = !g.dodge_window;
+                        if !g.dodge_window {
+                            g.dodge_occluded = false;
+                            g.auto_hide_policy.reset();
+                        }
+                        let rev = !g.dodge_window && !g.auto_hide && !g.fullscreen_policy.should_hide();
+                        (g.dodge_window, rev)
+                    };
+                    sync_tray_checks(&shared_menu);
+                    if reveal {
+                        if let Some(w) = app.get_webview_window("main") {
+                            set_dock_visible(&w, true);
+                        }
+                    }
+                    let _ = app.emit("tray:dodge-window", next);
+                }
+                "tray:pos-bottom" | "tray:pos-left" | "tray:pos-right" => {
+                    let (pos, label) = match id {
+                        "tray:pos-left" => (DockPosition::Left, "left"),
+                        "tray:pos-right" => (DockPosition::Right, "right"),
+                        _ => (DockPosition::Bottom, "bottom"),
+                    };
+                    {
+                        let mut g = shared_menu.state.lock().unwrap();
+                        g.layout.position = pos;
+                        g.auto_hide_policy.reset();
+                    }
+                    sync_tray_checks(&shared_menu);
+                    if let Some(w) = app.get_webview_window("main") {
+                        apply_dock_bounds(&w, &shared_menu.state, app);
+                    }
+                    let _ = app.emit("tray:dock-position", label);
+                }
+                "tray:display-primary" | "tray:display-cursor" => {
+                    let mode = if id == "tray:display-cursor" { "cursor" } else { "primary" };
+                    {
+                        let mut g = shared_menu.state.lock().unwrap();
+                        g.display_mode = mode.to_string();
+                        g.auto_hide_policy.reset();
+                    }
+                    sync_tray_checks(&shared_menu);
+                    if let Some(w) = app.get_webview_window("main") {
+                        apply_dock_bounds(&w, &shared_menu.state, app);
+                    }
+                    let _ = app.emit("tray:display-mode", mode);
+                }
+                "tray:quit" => {
+                    win_taskbar::restore_if_taken_over(&app_data_dir(app));
+                    app.exit(0);
+                }
                 _ => {}
             }
         })
         .setup(move |app| {
             let handle = app.handle().clone();
             if std::env::args().any(|a| a == "--quit") {
+                win_taskbar::restore_if_taken_over(&app_data_dir(&handle));
                 handle.exit(0);
                 return Ok(());
             }
 
-            // Build native Windows system tray menu
+            // Build native Windows system tray menu with quick dock & display controls
             let show_item = MenuItem::with_id(&handle, "tray:show", "打开 Lume Dock", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(&handle)?;
             let auto_item = CheckMenuItem::with_id(&handle, "tray:auto-hide", "自动隐藏", true, false, None::<&str>)?;
+            let dodge_item = CheckMenuItem::with_id(&handle, "tray:dodge-window", "智能避让窗口", true, false, None::<&str>)?;
+
+            let pos_bottom = CheckMenuItem::with_id(&handle, "tray:pos-bottom", "屏幕底部（横排）", true, true, None::<&str>)?;
+            let pos_left = CheckMenuItem::with_id(&handle, "tray:pos-left", "屏幕左侧（竖排）", true, false, None::<&str>)?;
+            let pos_right = CheckMenuItem::with_id(&handle, "tray:pos-right", "屏幕右侧（竖排）", true, false, None::<&str>)?;
+            let pos_submenu = Submenu::with_items(
+                &handle,
+                "停靠位置",
+                true,
+                &[&pos_bottom, &pos_left, &pos_right],
+            )?;
+
+            let disp_primary = CheckMenuItem::with_id(&handle, "tray:display-primary", "主显示器", true, true, None::<&str>)?;
+            let disp_cursor = CheckMenuItem::with_id(&handle, "tray:display-cursor", "跟随鼠标所在屏幕", true, false, None::<&str>)?;
+            let disp_submenu = Submenu::with_items(
+                &handle,
+                "停靠显示器",
+                true,
+                &[&disp_primary, &disp_cursor],
+            )?;
+
             let settings_item = MenuItem::with_id(&handle, "tray:settings", "打开设置", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(&handle)?;
             let quit_item = MenuItem::with_id(&handle, "tray:quit", "退出 Lume Dock", true, None::<&str>)?;
-            if let Ok(mut slot) = shared_setup.tray_auto_hide.lock() {
-                *slot = Some(auto_item.clone());
+            if let Ok(mut slot) = shared_setup.tray_controls.lock() {
+                *slot = Some(TrayControls {
+                    auto_hide: auto_item.clone(),
+                    dodge_window: dodge_item.clone(),
+                    pos_bottom: pos_bottom.clone(),
+                    pos_left: pos_left.clone(),
+                    pos_right: pos_right.clone(),
+                    disp_primary: disp_primary.clone(),
+                    disp_cursor: disp_cursor.clone(),
+                });
             }
             let tray_menu = Menu::with_items(
                 &handle,
-                &[&show_item, &sep1, &auto_item, &settings_item, &sep2, &quit_item],
+                &[
+                    &show_item,
+                    &sep1,
+                    &auto_item,
+                    &dodge_item,
+                    &pos_submenu,
+                    &disp_submenu,
+                    &settings_item,
+                    &sep2,
+                    &quit_item,
+                ],
             )?;
             let shared_tray = shared_setup.clone();
             let mut tray_builder = TrayIconBuilder::new()
@@ -1218,8 +1378,18 @@ pub fn run() {
             cmd_set_desktop_integration,
             cmd_pending_desktop_imports,
             cmd_acknowledge_desktop_import,
+            cmd_taskbar_status,
+            cmd_set_taskbar_auto_hide,
+            cmd_detect_legacy_config,
+            cmd_migrate_legacy_config,
             cmd_quit,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Lume Dock Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Lume Dock Tauri application");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            win_taskbar::restore_if_taken_over(&app_data_dir(app_handle));
+        }
+    });
 }

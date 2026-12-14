@@ -47,6 +47,16 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
   if (kind === 'separator') {
     return [{ label: '移除分隔线', click: pick('remove-separator') }];
   }
+  if (kind === 'group') {
+    return [
+      { label: '打开分组', click: pick('open-group') },
+      { label: '重命名分组…', click: pick('rename-group') },
+      { label: '解散分组（移回程序坞）', click: pick('ungroup') },
+      { type: 'separator' },
+      { label: '更换图标…', click: pick('edit-icon') },
+      { label: '移除分组', click: pick('unpin') },
+    ];
+  }
   if (kind === 'recycle-bin') {
     return [
       { label: '打开回收站', click: pick('open-recycle-bin') },
@@ -127,8 +137,20 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
     if (canRevealTarget(target, { platform })) {
       items.push({ label: platform === 'win32' ? '在资源管理器中显示' : '打开文件所在位置', click: pick('reveal') });
     }
+    items.push({ type: 'separator' });
+    if (Array.isArray(descriptor?.groups)) {
+      const groups = descriptor.groups
+        .filter(g => g && typeof g.id === 'string' && typeof g.name === 'string')
+        .slice(0, 12);
+      const groupSubmenu = groups.map(g => ({
+        label: g.name.slice(0, 32),
+        click: pick(`move-to-group:${g.id}`),
+      }));
+      if (groupSubmenu.length) groupSubmenu.push({ type: 'separator' });
+      groupSubmenu.push({ label: '新建分组并移入…', click: pick('move-to-new-group') });
+      items.push({ label: '移入分组', submenu: groupSubmenu });
+    }
     items.push(
-      { type: 'separator' },
       { label: '更换图标…', click: pick('edit-icon') },
       { label: '取消固定', click: pick('unpin') },
     );

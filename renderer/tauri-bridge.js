@@ -81,8 +81,15 @@
     acknowledgeDesktopImport: (id) => invoke('cmd_acknowledge_desktop_import', { id: String(id || '') }),
     onTrayOpenSettings: (cb) => subscribe('tray:open-settings', () => cb()),
     onTrayAutoHide: (cb) => subscribe('tray:auto-hide', (v) => cb(Boolean(v))),
+    onTrayDodgeWindow: (cb) => subscribe('tray:dodge-window', (v) => cb(Boolean(v))),
+    onTrayDockPosition: (cb) => subscribe('tray:dock-position', (v) => cb(String(v || 'bottom'))),
+    onTrayDisplayMode: (cb) => subscribe('tray:display-mode', (v) => cb(String(v || 'primary'))),
     onShortcutOpenLauncher: (cb) => subscribe('shortcut:open-launcher', () => cb()),
     onDesktopImportsChanged: (cb) => subscribe('desktop-imports-changed', () => cb()),
+    taskbarStatus: () => invoke('cmd_taskbar_status'),
+    setTaskbarAutoHide: (enabled) => invoke('cmd_set_taskbar_auto_hide', { enabled: enabled === true }),
+    detectLegacyConfig: () => invoke('cmd_detect_legacy_config'),
+    migrateLegacyConfig: () => invoke('cmd_migrate_legacy_config'),
     quit: () => invoke('cmd_quit'),
   };
 

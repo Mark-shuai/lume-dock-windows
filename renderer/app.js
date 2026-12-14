@@ -4,6 +4,7 @@ const DISMISSED_KEY = 'lume-dock-dismissed-v1';
 const RECENT_KEY = 'lume-dock-recent-v1';
 const LIBRARY_KEY = 'lume-dock-library-v1';
 const PROFILES_KEY = 'lume-dock-profiles-v1';
+const MIGRATION_DISMISSED_KEY = 'lume-dock-migration-dismissed-v1';
 
 const defaults = [
   { id: 'browser', name: '浏览器', target: 'https://www.bing.com', glyph: '⌁', color: 'blue', pinned: true },
@@ -25,8 +26,8 @@ const colorMap = {
 const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
-  autoHide: false, dodgeWindow: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
-  nativeBackdrop: 'mica',
+  autoHide: false, dodgeWindow: false, hideTaskbar: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
+  nativeBackdrop: 'mica', folderStackView: 'grid',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space',
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
@@ -55,6 +56,39 @@ function normalizeItems(value, fallback = [], allowPlaceholders = false, limit =
       ids.add(id);
       return { id, type: 'separator', name: '分隔线' };
     }
+    if (item.type === 'group') {
+      const name = boundedString(item.name, 24) || '应用分组';
+      let id = boundedString(item.id, 120) || `group-${Date.now()}-${index}`;
+      if (ids.has(id)) id = `group-${Date.now()}-${index}`;
+      ids.add(id);
+      const childIds = new Set();
+      const children = (Array.isArray(item.children) ? item.children : [])
+        .filter((child) => child && typeof child === 'object' && child.type !== 'separator' && child.type !== 'group')
+        .map((child, childIdx) => {
+          const target = safeTarget(child.target);
+          const cname = boundedString(child.name, 40);
+          if (!target || !cname) return null;
+          const key = targetKey(target);
+          if (seen.has(key)) return null;
+          seen.add(key);
+          let cid = boundedString(child.id, 120) || `${id}-child-${childIdx}`;
+          if (childIds.has(cid)) cid = `${id}-child-${childIdx}`;
+          childIds.add(cid);
+          return {
+            id: cid,
+            name: cname,
+            target,
+            glyph: boundedString(child.glyph || cname, 4),
+            color: allowedColors.has(child.color) ? child.color : 'blue',
+            pinned: true,
+            ...(child.iconVersion === 2 && typeof child.icon === 'string' && child.icon.length <= 128 * 1024 && /^data:image\/png;base64,[a-z\d+/=]+$/i.test(child.icon) ? { icon: child.icon, iconVersion: 2 } : {}),
+            ...(typeof child.collectedFrom === 'string' && safeTarget(child.collectedFrom) ? { collectedFrom: safeTarget(child.collectedFrom) } : {}),
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 32);
+      return { id, type: 'group', name, children };
+    }
     const target = safeTarget(item.target);
     const name = boundedString(item.name, 40);
     const placeholder = allowPlaceholders && item.target === '' && defaults.some(entry => entry.id === item.id);
@@ -77,12 +111,31 @@ function normalizeItems(value, fallback = [], allowPlaceholders = false, limit =
   return normalized.slice(0, limit);
 }
 
+function flattenPinnedApps(list = items) {
+  const flat = [];
+  for (const item of list) {
+    if (!item || item.type === 'separator') continue;
+    if (item.type === 'group') {
+      for (const child of item.children || []) flat.push(child);
+    } else {
+      flat.push(item);
+    }
+  }
+  return flat;
+}
+
+function hasPinnedTarget(target, list = items) {
+  const key = targetKey(target);
+  return Boolean(key) && flattenPinnedApps(list).some(entry => entry.target && targetKey(entry.target) === key);
+}
+
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'dodgeWindow', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   result.nativeBackdrop = ['mica', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
+  result.folderStackView = source.folderStackView === 'list' ? 'list' : 'grid';
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
   result.displayMode = rawDisplayMode === 'primary' || rawDisplayMode === 'cursor' || /^id:-?\d{1,20}$/.test(rawDisplayMode)
     ? rawDisplayMode : defaultSettings.displayMode;
@@ -136,7 +189,7 @@ function mergeItemChanges(base, current, desired) {
   const collectedSources = new Set(ordered.filter(item => item.collectedFrom).map(item => targetKey(item.collectedFrom)));
   const seen = new Set();
   return ordered.filter(item => {
-    if (!item.target || item.type === 'separator') return true;
+    if (!item.target || item.type === 'separator' || item.type === 'group') return true;
     const key = targetKey(item.target);
     if (seen.has(key) || (collectedSources.has(key) && !item.collectedFrom)) return false;
     seen.add(key); return true;
@@ -231,6 +284,26 @@ const profileCloneRow = document.querySelector('#profileCloneRow');
 const profileCloneToggle = document.querySelector('#profileCloneToggle');
 const profileError = document.querySelector('#profileError');
 let profileDialogMode = 'create';
+const groupDialog = document.querySelector('#groupDialog');
+const groupForm = document.querySelector('#groupForm');
+const groupDialogTitle = document.querySelector('#groupDialogTitle');
+const groupNameInput = document.querySelector('#groupNameInput');
+const groupError = document.querySelector('#groupError');
+let groupDialogState = { mode: 'create', groupId: null, initialItemId: null };
+let addDialogGroupId = null;
+const legacyMigrationBanner = document.querySelector('#legacyMigrationBanner');
+const legacyMigrationMeta = document.querySelector('#legacyMigrationMeta');
+const migrateLegacyButton = document.querySelector('#migrateLegacyButton');
+const hideTaskbarToggle = document.querySelector('#hideTaskbarToggle');
+const hideTaskbarHint = document.querySelector('#hideTaskbarHint');
+const dockIconCache = new Map();
+function rememberDockIcon(target, icon) {
+  if (!target || !icon) return;
+  const key = targetKey(target);
+  if (!key) return;
+  dockIconCache.set(key, icon);
+  while (dockIconCache.size > 200) dockIconCache.delete(dockIconCache.keys().next().value);
+}
 const displayModeSelect = document.querySelector('#displayModeSelect');
 const dockPositionSelect = document.querySelector('#dockPositionSelect');
 const launcherShortcutSelect = document.querySelector('#launcherShortcutSelect');
@@ -361,7 +434,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar']) {
+  for (const key of ['dodgeWindow', 'hideTaskbar', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -403,8 +476,8 @@ function computeDynamicRunningApps() {
     return dynamicRunningApps;
   }
   const pinnedExes = new Set();
-  for (const item of items) {
-    if (item.type === 'separator' || !item.target) continue;
+  for (const item of flattenPinnedApps(items)) {
+    if (!item.target) continue;
     const key = targetKey(item.target);
     const resolved = resolvedTargetExes.get(key);
     if (resolved) pinnedExes.add(resolved);
@@ -446,6 +519,29 @@ function paintRunningIndicators() {
   dockRow.querySelectorAll('.dock-item[data-id]').forEach(node => {
     const item = byId.get(node.dataset.id);
     if (!item || item.type === 'separator') return;
+    if (item.type === 'group') {
+      const children = Array.isArray(item.children) ? item.children : [];
+      let runningChildren = 0;
+      let totalWindows = 0;
+      let anyActive = false;
+      for (const child of children) {
+        const wg = matchItemWindows(child);
+        const wCount = wg?.windows?.length || 0;
+        totalWindows += wCount;
+        if (wg?.active) anyActive = true;
+        if ((child.target && runningTargets.has(targetKey(child.target))) || wCount > 0) runningChildren++;
+      }
+      const running = settings.runningIndicators && runningChildren > 0;
+      node.classList.toggle('is-running', Boolean(running));
+      node.classList.toggle('has-multi-windows', Boolean(running && (runningChildren > 1 || totalWindows > 1)));
+      node.classList.toggle('is-active-app', Boolean(running && anyActive));
+      const button = node.querySelector('.dock-icon');
+      if (button) {
+        const suffix = runningChildren ? `，${runningChildren} 个应用运行中` : '';
+        button.setAttribute('aria-label', `打开分组 ${item.name}（${children.length} 个应用${suffix}）`);
+      }
+      return;
+    }
     const winGroup = matchItemWindows(item);
     const hasWindows = Boolean(winGroup?.windows?.length);
     const running = settings.runningIndicators && ((item.target && runningTargets.has(targetKey(item.target))) || hasWindows);
@@ -467,6 +563,7 @@ function paintRunningIndicators() {
     const button = node.querySelector('.dock-icon');
     if (button) button.setAttribute('aria-label', `切换到 ${group.appName}（${group.windows.length} 个窗口）`);
   });
+  if (typeof refreshGroupPopoverRunning === 'function') refreshGroupPopoverRunning();
 }
 function canRefreshRunning() {
   return !isSettingsWindow && settings.runningIndicators && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
@@ -478,7 +575,7 @@ async function refreshRunningIndicators(refresh = false) {
   if (!canRefreshRunning() || runningPending || !window.dockAPI?.getRunningTargets) return;
   runningPending = true;
   const generation = runningGeneration;
-  const targets = items.filter(item => item.type !== 'separator' && item.target).map(item => item.target);
+  const targets = flattenPinnedApps(items).filter(item => item.target).map(item => item.target);
   try {
     const result = await window.dockAPI.getRunningTargets(targets, refresh === true);
     if (generation === runningGeneration && canRefreshRunning()) {
@@ -979,9 +1076,9 @@ function recordRecent(item) {
 
 function commitItems(nextItems, nextDismissed = dismissedTargets) {
   const previous = { items, dismissedTargets, libraryItems, profileState };
-  const keptIds = new Set(nextItems.map(item => item.id));
+  const keptIds = new Set(flattenPinnedApps(nextItems).map(item => item.id));
   // Removing a fixed entry must retain a searchable entry in All Apps.
-  libraryItems = normalizeItems([...items.filter(item => item.target && !keptIds.has(item.id)), ...libraryItems], [], false, 2000);
+  libraryItems = normalizeItems([...flattenPinnedApps(items).filter(item => item.target && !keptIds.has(item.id)), ...libraryItems], [], false, 2000);
   items = nextItems;
   dismissedTargets = nextDismissed;
   if (save()) return true;
@@ -1129,7 +1226,7 @@ function targetName(target) {
 function addDroppedTargets(paths) {
   const candidates = [...new Set(paths.map(safeTarget).filter(Boolean))];
   const nextDismissed = new Set(dismissedTargets);
-  const existing = new Set(items.map((item) => targetKey(item.target)));
+  const existing = new Set(flattenPinnedApps(items).map((item) => targetKey(item.target)).filter(Boolean));
   const added = [];
   for (const target of candidates) {
     const key = targetKey(target);
@@ -1147,6 +1244,36 @@ function addDroppedTargets(paths) {
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   showToast(`已添加 ${added.length} 个入口`);
   return added.length;
+}
+
+function addDroppedTargetsToGroup(groupId, paths) {
+  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
+  if (!group) return 0;
+  const candidates = [...new Set(paths.map(safeTarget).filter(Boolean))];
+  const existing = new Set(flattenPinnedApps(items).map(entry => targetKey(entry.target)).filter(Boolean));
+  const nextDismissed = new Set(dismissedTargets);
+  const fresh = [];
+  const remainingSlots = Math.max(0, 32 - (group.children?.length || 0));
+  for (const target of candidates) {
+    if (fresh.length >= remainingSlots) break;
+    const key = targetKey(target);
+    if (existing.has(key)) continue;
+    existing.add(key);
+    nextDismissed.delete(key);
+    fresh.push({ id: `group-drop-${Date.now()}-${Math.random().toString(16).slice(2)}`, name: targetName(target), target, glyph: targetName(target).slice(0, 1).toUpperCase(), color: 'blue', pinned: true });
+  }
+  if (!fresh.length) {
+    showToast(remainingSlots === 0 ? '该分组最多容纳 32 个应用' : '这些入口已经在程序坞中');
+    return 0;
+  }
+  const nextItems = items.map(entry => entry.id === groupId ? { ...entry, children: [...(entry.children || []), ...fresh] } : entry);
+  if (!commitItems(nextItems, nextDismissed)) return 0;
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
+  pulseDockItem(groupId);
+  showToast(`已将 ${fresh.length} 个入口加入分组“${group.name}”`);
+  return fresh.length;
 }
 
 function exportPayload() {
@@ -1205,72 +1332,154 @@ function validImportedItems(value) {
   return normalizeItems(value, []).map((item, index) => ({ ...item, id: `imported-${Date.now()}-${index}` }));
 }
 
+function applyImportedConfigData(data, { toastPrefix = '已导入配置', copiedShortcuts = 0 } = {}) {
+  const importedItems = validImportedItems(data?.items);
+  const existing = new Set(flattenPinnedApps(items).map((item) => targetKey(item.target)).filter(Boolean));
+  const fresh = [];
+  for (const item of importedItems) {
+    if (item.type === 'separator') {
+      fresh.push(item);
+    } else if (item.type === 'group') {
+      const keptChildren = (item.children || []).filter(c => !existing.has(targetKey(c.target)));
+      for (const c of keptChildren) existing.add(targetKey(c.target));
+      fresh.push({ ...item, children: keptChildren });
+    } else if (!existing.has(targetKey(item.target))) {
+      existing.add(targetKey(item.target));
+      fresh.push(item);
+    }
+  }
+  const previous = { items, settings, recentItems, dismissedTargets, libraryItems, profileState };
+  const previousIcons = localStorage.getItem(window.customIcons.STORAGE_KEY);
+  items = [...items, ...fresh].slice(0, 500);
+  if (data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) settings = normalizeSettings({ ...settings, ...data.settings });
+  if (Array.isArray(data?.dismissedTargets)) dismissedTargets = new Set(data.dismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500));
+  if (Array.isArray(data?.recentItems)) recentItems = normalizeRecent(data.recentItems);
+  if (Array.isArray(data?.libraryItems)) libraryItems = normalizeItems([...libraryItems, ...data.libraryItems], [], false, 2000);
+  if (data?.profiles) profileState = normalizeProfiles(data.profiles, items);
+  else syncActiveProfileItems();
+  let customIconsWritten = false;
+  try {
+    if (data?.customIcons !== undefined) { customIconStore.import(data.customIcons); customIconsWritten = true; }
+    if (!save()) throw new Error('本地配置保存失败');
+  } catch (failure) {
+    ({ items, settings, recentItems, dismissedTargets, libraryItems, profileState } = previous);
+    if (customIconsWritten) {
+      if (previousIcons === null) localStorage.removeItem(window.customIcons.STORAGE_KEY);
+      else localStorage.setItem(window.customIcons.STORAGE_KEY, previousIcons);
+      customIconStore.sync();
+    }
+    showToast(failure.message || '导入配置失败');
+    return false;
+  }
+  themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
+  applyTheme();
+  applyGlassSettings();
+  applyDockPreferences();
+  syncPreferenceControls();
+  void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
+  for (const [id, outputId, unit] of glassControls) {
+    document.querySelector(`#${id}`).value = settings[id];
+    document.querySelector(`#${outputId}`).textContent = `${settings[id]}${unit}`;
+  }
+  for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo']) {
+    const toggle = document.querySelector(`#${key}Toggle`);
+    if (toggle) toggle.checked = Boolean(settings[key]);
+  }
+  recycleBinToggle.checked = Boolean(settings.showRecycleBin);
+  lyricsToggle.checked = Boolean(settings.lyricsBar);
+  lyricsConfig.hidden = !settings.lyricsBar;
+  renderLyrics({ reset: true });
+  document.body.classList.toggle('no-magnify', !settings.magnify);
+  dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
+  void window.dockAPI?.setAutoHide?.(Boolean(settings.autoHide));
+  void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
+  void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
+  void window.dockAPI?.setDisplayMode?.(settings.displayMode);
+  void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
+  void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
+  void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
+  syncSystemInfoTimers();
+  syncDynamicRunningSection();
+  renderDock();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  syncRunningTimer();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  const shortcutNote = copiedShortcuts > 0 ? `，同步 ${copiedShortcuts} 个收纳快捷方式` : '';
+  showToast(`${toastPrefix}，新增 ${fresh.length} 个入口${shortcutNote}`);
+  return true;
+}
+
 async function importConfig() {
   try {
     if (!window.dockAPI?.importConfig) { showToast('请在 Lume Dock 应用中导入配置'); return; }
     const result = await window.dockAPI.importConfig();
     if (!result.ok) { if (!result.canceled) showToast(result.message || '导入配置失败'); return; }
-    const importedItems = validImportedItems(result.data?.items);
-    const existing = new Set(items.map((item) => targetKey(item.target)));
-    const fresh = importedItems.filter((item) => item.type === 'separator' || !existing.has(targetKey(item.target)));
-    const previous = { items, settings, recentItems, dismissedTargets, libraryItems };
-    const previousIcons = localStorage.getItem(window.customIcons.STORAGE_KEY);
-    items = [...items, ...fresh].slice(0, 500);
-    if (result.data?.settings && typeof result.data.settings === 'object' && !Array.isArray(result.data.settings)) settings = normalizeSettings({ ...settings, ...result.data.settings });
-    if (Array.isArray(result.data?.dismissedTargets)) dismissedTargets = new Set(result.data.dismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500));
-    if (Array.isArray(result.data?.recentItems)) recentItems = normalizeRecent(result.data.recentItems);
-    if (Array.isArray(result.data?.libraryItems)) libraryItems = normalizeItems([...libraryItems, ...result.data.libraryItems], [], false, 2000);
-    if (result.data?.profiles) profileState = normalizeProfiles(result.data.profiles, items);
-    else syncActiveProfileItems();
-    let customIconsWritten = false;
-    try {
-      if (result.data?.customIcons !== undefined) { customIconStore.import(result.data.customIcons); customIconsWritten = true; }
-      if (!save()) throw new Error('本地配置保存失败');
-    } catch (failure) {
-      ({ items, settings, recentItems, dismissedTargets, libraryItems } = previous);
-      if (customIconsWritten) {
-        if (previousIcons === null) localStorage.removeItem(window.customIcons.STORAGE_KEY);
-        else localStorage.setItem(window.customIcons.STORAGE_KEY, previousIcons);
-        customIconStore.sync();
-      }
-      showToast(failure.message || '导入配置失败');
-      return;
-    }
-    themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
-    applyTheme();
-    applyGlassSettings();
-    applyDockPreferences();
-    syncPreferenceControls();
-    void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
-    for (const [id, outputId, unit] of glassControls) {
-      document.querySelector(`#${id}`).value = settings[id];
-      document.querySelector(`#${outputId}`).textContent = `${settings[id]}${unit}`;
-    }
-    for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo']) {
-      const toggle = document.querySelector(`#${key}Toggle`);
-      if (toggle) toggle.checked = Boolean(settings[key]);
-    }
-    recycleBinToggle.checked = Boolean(settings.showRecycleBin);
-    lyricsToggle.checked = Boolean(settings.lyricsBar);
-    lyricsConfig.hidden = !settings.lyricsBar;
-    renderLyrics({ reset: true });
-    document.body.classList.toggle('no-magnify', !settings.magnify);
-    dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
-    void window.dockAPI?.setAutoHide?.(Boolean(settings.autoHide));
-    void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
-    void window.dockAPI?.setDisplayMode?.(settings.displayMode);
-    void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
-    void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
-    void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
-    syncSystemInfoTimers();
-    syncDynamicRunningSection();
-    renderDock();
-    if (launcher.isOpen()) launcher.render({ preserveScroll: true });
-    syncRunningTimer();
-    if (settingsPanel.classList.contains('is-open')) renderManageList();
-    showToast(`已导入配置，新增 ${fresh.length} 个入口`);
+    applyImportedConfigData(result.data, { toastPrefix: '已导入配置' });
   } catch { showToast('导入配置失败，请重试'); }
 }
+
+let legacyMigrationPending = false;
+async function checkLegacyMigration() {
+  if (!window.dockAPI?.detectLegacyConfig) return;
+  if (migrateLegacyButton) migrateLegacyButton.hidden = false;
+  if (!legacyMigrationBanner) return;
+  try {
+    if (localStorage.getItem(MIGRATION_DISMISSED_KEY) === '1') {
+      legacyMigrationBanner.hidden = true;
+      return;
+    }
+    const info = await window.dockAPI.detectLegacyConfig();
+    if (!info?.found) {
+      legacyMigrationBanner.hidden = true;
+      return;
+    }
+    const parts = [];
+    if (info.itemCount) parts.push(`${info.itemCount} 个固定应用`);
+    if (info.profileCount > 1) parts.push(`${info.profileCount} 个场景`);
+    if (info.customIconCount) parts.push(`${info.customIconCount} 个自定义图标`);
+    if (info.shortcutFiles) parts.push(`${info.shortcutFiles} 个收纳快捷方式`);
+    if (legacyMigrationMeta) legacyMigrationMeta.textContent = parts.length ? `包含 ${parts.join(' · ')}，不会删除旧版数据` : '可一键无损同步旧版设置与快捷方式';
+    legacyMigrationBanner.hidden = false;
+  } catch {
+    if (legacyMigrationBanner) legacyMigrationBanner.hidden = true;
+  }
+}
+
+async function runLegacyMigration() {
+  if (legacyMigrationPending) return;
+  if (!window.dockAPI?.migrateLegacyConfig) { showToast('当前环境不支持旧版迁移，可使用“导入配置”'); return; }
+  legacyMigrationPending = true;
+  const runBtn = document.querySelector('#runLegacyMigrationBtn');
+  if (runBtn) runBtn.disabled = true;
+  if (migrateLegacyButton) migrateLegacyButton.disabled = true;
+  try {
+    const res = await window.dockAPI.migrateLegacyConfig();
+    if (!res?.ok || !res.data) {
+      showToast(res?.message || '未找到可迁移的旧版配置');
+      return;
+    }
+    const ok = applyImportedConfigData(res.data, {
+      toastPrefix: '已从旧版 Electron 迁移配置',
+      copiedShortcuts: Number(res.copiedShortcuts) || 0,
+    });
+    if (ok) {
+      try { localStorage.setItem(MIGRATION_DISMISSED_KEY, '1'); } catch {}
+      if (legacyMigrationBanner) legacyMigrationBanner.hidden = true;
+    }
+  } catch {
+    showToast('旧版配置迁移失败，可改用旧版导出 JSON 后导入');
+  } finally {
+    legacyMigrationPending = false;
+    if (runBtn) runBtn.disabled = false;
+    if (migrateLegacyButton) migrateLegacyButton.disabled = false;
+  }
+}
+document.querySelector('#runLegacyMigrationBtn')?.addEventListener('click', () => void runLegacyMigration());
+document.querySelector('#migrateLegacyButton')?.addEventListener('click', () => void runLegacyMigration());
+document.querySelector('#dismissLegacyBannerBtn')?.addEventListener('click', () => {
+  try { localStorage.setItem(MIGRATION_DISMISSED_KEY, '1'); } catch {}
+  if (legacyMigrationBanner) legacyMigrationBanner.hidden = true;
+});
 
 let updateCheckPending = false;
 let pendingUpdateUrl = '';
@@ -1335,6 +1544,9 @@ function resolveDropIntent(eventTarget) {
   }
   if (article?.dataset.id) {
     const item = items.find((entry) => entry.id === article.dataset.id);
+    if (item?.type === 'group') {
+      return { mode: 'add-to-group', article, item, hint: `释放以添加到分组“${item.name}”`, dropEffect: 'copy' };
+    }
     if (canAcceptDroppedFiles(item)) {
       return { mode: 'open-with', article, item, hint: `用 ${item.name} 打开`, dropEffect: 'link' };
     }
@@ -1451,6 +1663,10 @@ async function handleExternalFileDrop(eventTarget, paths) {
     } catch { showToast(`无法用 ${intent.item.name} 打开文件，请重试`); }
     return;
   }
+  if (intent.mode === 'add-to-group' && intent.item) {
+    addDroppedTargetsToGroup(intent.item.id, paths);
+    return;
+  }
   addDroppedTargets(paths);
 }
 
@@ -1469,7 +1685,23 @@ dockShell.addEventListener('drop', async (event) => {
 });
 
 function iconContent(item) {
-  const icon = window.dockIcons.preferred(item) || window.dockIcons.fallback(item);
+  if (item?.type === 'group') {
+    const custom = window.customIconStore?.get(item);
+    if (custom) return `<img src="${escapeHtml(custom)}" alt="" draggable="false" />`;
+    const preview = (Array.isArray(item.children) ? item.children : []).slice(0, 4);
+    let cells = '';
+    for (let i = 0; i < 4; i++) {
+      const child = preview[i];
+      if (!child) {
+        cells += '<span class="dock-group-cell is-empty"></span>';
+      } else {
+        const src = window.dockIcons.preferred(child) || dockIconCache.get(targetKey(child.target)) || window.dockIcons.fallback(child);
+        cells += `<span class="dock-group-cell" data-child-target="${escapeHtml(child.target)}"><img src="${escapeHtml(src)}" alt="" draggable="false" /></span>`;
+      }
+    }
+    return `<span class="dock-group-grid" aria-hidden="true">${cells}</span>`;
+  }
+  const icon = window.dockIcons.preferred(item) || (item?.target ? dockIconCache.get(targetKey(item.target)) : null) || window.dockIcons.fallback(item);
   return `<img src="${escapeHtml(icon)}" alt="" draggable="false" />`;
 }
 
@@ -1498,8 +1730,8 @@ function renderDock() {
   </article>` + (settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
     <button class="dock-icon" id="recycleBinButton" type="button" aria-label="打开回收站">${iconContent({ id: 'recycle-bin', name: '回收站' })}</button>
     <span class="dock-label">回收站</span>
-  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="分隔线"><span></span></article>` : `<article class="dock-item" data-id="${escapeHtml(item.id)}" draggable="true">
-    <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="打开 ${escapeHtml(item.name)}">${iconContent(item)}</button>
+  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="分隔线"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" draggable="true">
+    <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${item.type === 'group' ? `打开分组 ${escapeHtml(item.name)}` : `打开 ${escapeHtml(item.name)}`}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
   </article>`).join('') + runningSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="打开设置">${iconContent({id:'settings',name:'设置'})}</button><span class="dock-label">设置</span></article>`;
   dockMotion.refresh();
@@ -1541,6 +1773,7 @@ dockRow.addEventListener('dragstart', event => {
   article.classList.add('is-dragging');
   closeWindowPopover();
   closeFolderStack();
+  closeGroupPopover();
   dockMotion.reset();
   try {
     event.dataTransfer?.setData('application/x-lume-dock-item', draggingDockId);
@@ -1575,9 +1808,28 @@ function hydrateDockIcons() {
   dockRow.querySelectorAll('.dock-item[data-id]').forEach((article) => {
     if (article.dataset.iconLoaded === 'true') return;
     const item = byId.get(article.dataset.id);
-    if (!item?.target || window.dockIcons.preferred(item)) { article.dataset.iconLoaded = 'true'; return; }
+    if (!item) { article.dataset.iconLoaded = 'true'; return; }
+    if (item.type === 'group') {
+      article.dataset.iconLoaded = 'true';
+      if (customIconStore.get(item)) return;
+      article.querySelectorAll('.dock-group-cell[data-child-target]').forEach((cell) => {
+        const target = cell.dataset.childTarget;
+        const child = (item.children || []).find(c => c.target === target);
+        if (!child || window.dockIcons.preferred(child) || dockIconCache.has(targetKey(target))) return;
+        window.dockAPI.getIcon(target).then((icon) => {
+          if (generation !== iconRequestGeneration || powerPaused || !icon) return;
+          rememberDockIcon(target, icon);
+          if (!cell.isConnected) return;
+          cell.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
+        }).catch(() => {});
+      });
+      return;
+    }
+    if (!item.target || window.dockIcons.preferred(item)) { article.dataset.iconLoaded = 'true'; return; }
     window.dockAPI.getIcon(item.target).then((icon) => {
-      if (generation !== iconRequestGeneration || powerPaused || !icon || !article.isConnected || customIconStore.get(item)) return;
+      if (generation !== iconRequestGeneration || powerPaused || !icon) return;
+      rememberDockIcon(item.target, icon);
+      if (!article.isConnected || customIconStore.get(item)) return;
       article.dataset.iconLoaded = 'true';
       const iconButton = article.querySelector('.dock-icon');
       iconButton.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
@@ -1654,7 +1906,7 @@ async function focusOrToggleWindows(windows, { article = null, targetForFallback
 function pinRunningApp(group) {
   if (!group?.exe) return false;
   if (items.length >= 500) { showToast('最多可保存 500 个入口'); return false; }
-  if (items.some(entry => entry.type !== 'separator' && targetKey(entry.target) === targetKey(group.exe))) {
+  if (hasPinnedTarget(group.exe)) {
     showToast(`${group.appName} 已固定在程序坞中`);
     return false;
   }
@@ -1686,7 +1938,7 @@ function getArticleWindowContext(article) {
   }
   if (article.dataset.id) {
     const item = items.find(entry => entry.id === article.dataset.id);
-    if (!item || item.type === 'separator') return null;
+    if (!item || item.type === 'separator' || item.type === 'group') return null;
     const group = matchItemWindows(item);
     if (!group?.windows?.length) return null;
     return { exeKey: group.exeKey, name: item.name || group.appName, target: item.target || group.exe, group, item, article };
@@ -1748,7 +2000,7 @@ function renderWindowPopover(group) {
 
 function openWindowPopover(ctx) {
   if (!windowPopover || !ctx?.group?.windows?.length) return;
-  if (isSettingsWindow || !document.querySelector('#launcherPanel').hidden || (folderStackPanel && !folderStackPanel.hidden) || contextMenuPending || draggingDockId) return;
+  if (isSettingsWindow || !document.querySelector('#launcherPanel').hidden || (folderStackPanel && !folderStackPanel.hidden) || (groupPopover && !groupPopover.hidden) || contextMenuPending || draggingDockId) return;
   clearTimeout(windowPopoverOpenTimer);
   clearTimeout(windowPopoverCloseTimer);
   const wasOpen = Boolean(windowPopoverState);
@@ -1859,13 +2111,14 @@ document.addEventListener('pointerdown', (event) => {
 dockRow.addEventListener('click', event => {
   const button = event.target.closest('.dock-icon');
   if (!button) return;
-  if (button.id === 'appsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); void launcher.open(); }
-  else if (button.id === 'settingsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); openSettings(); }
-  else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); void window.dockAPI?.openRecycleBin?.(); }
+  if (button.id === 'appsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); void launcher.open(); }
+  else if (button.id === 'settingsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); openSettings(); }
+  else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
   else {
     const article = button.closest('.dock-item');
     if (article?.dataset?.runningExe) {
       closeFolderStack();
+      closeGroupPopover();
       const group = openWindowsByExe.get(article.dataset.runningExe);
       if (!group) return;
       if (event.shiftKey) {
@@ -1908,11 +2161,15 @@ function unpinDockItem(item) {
   if (!item) return false;
   const nextDismissed = new Set(dismissedTargets);
   if (item.target) nextDismissed.add(targetKey(item.target));
+  if (item.type === 'group') {
+    for (const child of item.children || []) if (child.target) nextDismissed.add(targetKey(child.target));
+    if (groupPopoverState?.groupId === item.id) closeGroupPopover();
+  }
   if (!commitItems(items.filter(entry => entry.id !== item.id), nextDismissed)) return false;
   renderDock();
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   if (launcher.isOpen()) launcher.render({ preserveScroll: true });
-  showToast(item.type === 'separator' ? '已移除分隔线' : `已取消固定 ${item.name}，仍可在全部应用中找到`);
+  showToast(item.type === 'separator' ? '已移除分隔线' : item.type === 'group' ? `已移除分组 ${item.name}` : `已取消固定 ${item.name}，仍可在全部应用中找到`);
   return true;
 }
 
@@ -1933,6 +2190,7 @@ dockRow.addEventListener('contextmenu', async event => {
   if (contextMenuPending) return;
   closeWindowPopover();
   closeFolderStack();
+  closeGroupPopover();
 
   const isSeparator = article.classList.contains('dock-separator');
   const isRecycleBin = article.dataset.systemId === 'recycle-bin';
@@ -1967,8 +2225,11 @@ dockRow.addEventListener('contextmenu', async event => {
   } else if (runningGroup) {
     descriptor = { kind: 'running-app', name: runningGroup.appName, target: runningGroup.exe, windows: runningGroup.windows, x, y };
     iconTarget = null;
+  } else if (item && item.type === 'group') {
+    descriptor = { kind: 'group', name: item.name, x, y };
   } else if (item) {
-    descriptor = { kind: 'item', name: item.name, target: item.target || '', windows: itemWinGroup?.windows || [], x, y };
+    const groups = items.filter(entry => entry.type === 'group').map(g => ({ id: g.id, name: g.name }));
+    descriptor = { kind: 'item', name: item.name, target: item.target || '', windows: itemWinGroup?.windows || [], groups, x, y };
   } else {
     return;
   }
@@ -2009,6 +2270,11 @@ dockRow.addEventListener('contextmenu', async event => {
   } else if (action === 'reveal-running' && runningGroup) {
     void revealDockItem({ target: runningGroup.exe });
   } else if (action === 'open' && item) void openItem(item.id, { direct: true, forceNew: true });
+  else if (action === 'open-group' && item?.type === 'group') openGroupPopover(item.id);
+  else if (action === 'rename-group' && item?.type === 'group') openGroupDialog({ mode: 'rename', groupId: item.id });
+  else if (action === 'ungroup' && item?.type === 'group') ungroupItem(item.id);
+  else if (action.startsWith('move-to-group:') && item && item.type !== 'group') moveItemToGroup(item.id, action.slice('move-to-group:'.length));
+  else if (action === 'move-to-new-group' && item && item.type !== 'group') openGroupDialog({ mode: 'create', initialItemId: item.id });
   else if (action === 'reveal' && item) void revealDockItem(item);
   else if (action === 'edit-icon' && iconTarget) void iconEditor.open(iconTarget);
   else if ((action === 'unpin' || action === 'remove-separator') && item) unpinDockItem(item);
@@ -2031,10 +2297,16 @@ async function emptyRecycleBin() {
 
 function renderManageList() {
   const byId = new Map(items.map(item => [item.id, item]));
-  manageList.innerHTML = items.map((item) => `<div class="manage-item" draggable="true" data-id="${escapeHtml(item.id)}">
-    <div class="manage-left"><span class="manage-icon" style="${stylesFor(item)}">${item.type === 'separator' ? '│' : iconContent(item)}</span><div class="manage-name"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.type === 'separator' ? '拖动调整分组位置' : item.target || '等待设置打开位置')}</small></div></div>
-    <div class="manage-actions">${item.type !== 'separator' ? `<button class="change-icon" type="button" aria-label="更换 ${escapeHtml(item.name)} 的图标">图标</button>` : ''}<button class="remove-item" type="button" aria-label="移除 ${escapeHtml(item.name)}">×</button></div>
+  manageList.innerHTML = items.map((item) => `<div class="manage-item${item.type === 'group' ? ' is-group' : ''}" draggable="true" data-id="${escapeHtml(item.id)}">
+    <div class="manage-left"><span class="manage-icon" style="${stylesFor(item)}">${item.type === 'separator' ? '│' : iconContent(item)}</span><div class="manage-name"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.type === 'separator' ? '拖动调整分组位置' : item.type === 'group' ? `${(item.children || []).length} 个应用 · 应用分组` : item.target || '等待设置打开位置')}</small></div></div>
+    <div class="manage-actions">${item.type === 'group' ? `<button class="text-button rename-group" type="button" aria-label="重命名分组 ${escapeHtml(item.name)}">重命名</button><button class="text-button ungroup-item" type="button" aria-label="解散分组 ${escapeHtml(item.name)}">解散</button>` : ''}${item.type !== 'separator' ? `<button class="change-icon" type="button" aria-label="更换 ${escapeHtml(item.name)} 的图标">图标</button>` : ''}<button class="remove-item" type="button" aria-label="移除 ${escapeHtml(item.name)}">×</button></div>
   </div>`).join('');
+  manageList.querySelectorAll('.rename-group').forEach(button => button.addEventListener('click', () => {
+    openGroupDialog({ mode: 'rename', groupId: button.closest('.manage-item').dataset.id });
+  }));
+  manageList.querySelectorAll('.ungroup-item').forEach(button => button.addEventListener('click', () => {
+    ungroupItem(button.closest('.manage-item').dataset.id);
+  }));
   manageList.querySelectorAll('.change-icon').forEach(button => button.addEventListener('click', () => {
     void iconEditor.open(items.find(item => item.id === button.closest('.manage-item').dataset.id));
   }));
@@ -2043,6 +2315,9 @@ function renderManageList() {
     const removed = items.find((item) => item.id === id);
     const nextDismissed = new Set(dismissedTargets);
     if (removed?.target) nextDismissed.add(targetKey(removed.target));
+    if (removed?.type === 'group') {
+      for (const child of removed.children || []) if (child.target) nextDismissed.add(targetKey(child.target));
+    }
     if (!commitItems(items.filter((item) => item.id !== id), nextDismissed)) return;
     renderDock(); renderManageList(); showToast(`已移除 ${removed?.name || '快捷方式'}`);
   }));
@@ -2123,6 +2398,50 @@ function stackBadgeLabel(entry) {
   return ext || 'FILE';
 }
 
+function applyFolderStackView() {
+  if (!folderStackPanel || !folderStackGrid) return;
+  const view = settings.folderStackView === 'list' ? 'list' : 'grid';
+  folderStackGrid.classList.toggle('view-list', view === 'list');
+  folderStackPanel.querySelectorAll('[data-stack-view]').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.stackView === view));
+  });
+}
+
+async function hydrateFolderStackIcons(generation) {
+  if (powerPaused || !window.dockAPI?.getIcon || !folderStackGrid) return;
+  const nodes = [...folderStackGrid.querySelectorAll('.stack-entry[data-dir="0"][data-path]')].slice(0, 60);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < nodes.length) {
+      if (generation !== folderStackGeneration || !folderStackState || powerPaused) return;
+      const btn = nodes[cursor++];
+      const filePath = btn.dataset.path;
+      if (!filePath || !btn.isConnected) continue;
+      const cached = dockIconCache.get(targetKey(filePath));
+      if (cached) {
+        const badge = btn.querySelector('.stack-badge');
+        if (badge) {
+          badge.classList.add('has-icon');
+          badge.innerHTML = `<img src="${escapeHtml(cached)}" alt="" draggable="false" />`;
+        }
+        continue;
+      }
+      try {
+        const icon = await window.dockAPI.getIcon(filePath);
+        if (generation !== folderStackGeneration || !folderStackState || powerPaused || !icon) continue;
+        rememberDockIcon(filePath, icon);
+        if (!btn.isConnected) continue;
+        const badge = btn.querySelector('.stack-badge');
+        if (badge) {
+          badge.classList.add('has-icon');
+          badge.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
+        }
+      } catch {}
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, nodes.length) }, worker));
+}
+
 function renderFolderStack(result) {
   if (!folderStackPanel || !folderStackState) return;
   const current = folderStackState;
@@ -2131,6 +2450,7 @@ function renderFolderStack(result) {
   folderStackMeta.textContent = result.truncated
     ? `显示前 ${result.items.length} / ${result.total} 项`
     : `${result.total} 项`;
+  applyFolderStackView();
   folderStackPanel.querySelectorAll('[data-stack-sort]').forEach(btn => {
     btn.setAttribute('aria-pressed', String(btn.dataset.stackSort === current.sort));
   });
@@ -2151,8 +2471,10 @@ function renderFolderStack(result) {
     btn.dataset.dir = entry.isDirectory ? '1' : '0';
     btn.title = entry.name;
     const badge = document.createElement('span');
-    badge.className = `stack-badge kind-${entry.kind || 'file'}`;
-    badge.textContent = stackBadgeLabel(entry);
+    const cached = !entry.isDirectory ? dockIconCache.get(targetKey(entry.path)) : null;
+    badge.className = `stack-badge kind-${entry.kind || 'file'}${cached ? ' has-icon' : ''}`;
+    if (cached) badge.innerHTML = `<img src="${escapeHtml(cached)}" alt="" draggable="false" />`;
+    else badge.textContent = stackBadgeLabel(entry);
     const name = document.createElement('span');
     name.className = 'stack-name';
     name.textContent = entry.name;
@@ -2163,6 +2485,7 @@ function renderFolderStack(result) {
     frag.appendChild(btn);
   }
   folderStackGrid.appendChild(frag);
+  void hydrateFolderStackIcons(folderStackGeneration);
 }
 
 function closeFolderStack({ restoreHeight = true } = {}) {
@@ -2193,6 +2516,7 @@ async function reloadFolderStack(dirPath, { pushCurrent = false } = {}) {
 
 function openFolderStack(item, initialResult) {
   if (!folderStackPanel) return;
+  closeGroupPopover({ restoreHeight: false });
   launcher.close(false);
   folderStackGeneration++;
   folderStackState = {
@@ -2237,6 +2561,15 @@ folderStackPanel?.querySelectorAll('[data-stack-sort]').forEach(btn => {
     void reloadFolderStack(folderStackState.currentPath);
   });
 });
+folderStackPanel?.querySelectorAll('[data-stack-view]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const nextView = btn.dataset.stackView === 'list' ? 'list' : 'grid';
+    if (settings.folderStackView === nextView) return;
+    settings.folderStackView = nextView;
+    applyFolderStackView();
+    persistPreferences();
+  });
+});
 document.querySelector('#folderStackOpenExplorer')?.addEventListener('click', async () => {
   if (!folderStackState) return;
   const target = folderStackState.currentPath;
@@ -2255,9 +2588,286 @@ document.addEventListener('pointerdown', (event) => {
   closeFolderStack();
 });
 
+// Virtual App Group Popover & Management
+const groupPopover = document.querySelector('#groupPopover');
+const groupPopoverTitle = document.querySelector('#groupPopoverTitle');
+const groupPopoverCount = document.querySelector('#groupPopoverCount');
+const groupPopoverGrid = document.querySelector('#groupPopoverGrid');
+const groupPopoverEmpty = document.querySelector('#groupPopoverEmpty');
+let groupPopoverState = null;
+
+function openGroupDialog({ mode = 'create', groupId = null, initialItemId = null } = {}) {
+  if (!groupDialog) return;
+  groupDialogState = { mode, groupId, initialItemId };
+  const existing = groupId ? items.find(entry => entry.id === groupId && entry.type === 'group') : null;
+  groupDialogTitle.textContent = mode === 'rename' ? '重命名应用分组' : initialItemId ? '新建分组并移入' : '新建应用分组';
+  groupNameInput.value = mode === 'rename' && existing ? existing.name : '';
+  groupError.textContent = '';
+  if (!isSettingsWindow && !launcher.isOpen() && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden)) {
+    window.dockAPI?.setHeight?.(480);
+  }
+  groupDialog.showModal();
+  groupNameInput.focus();
+  if (mode === 'rename') groupNameInput.select();
+}
+
+groupDialog?.addEventListener('close', () => {
+  if (!isSettingsWindow && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden)) {
+    window.dockAPI?.setHeight?.(collapsedHeight());
+  }
+});
+
+function createGroup(name, initialItemId = null) {
+  const cleanName = boundedString(name, 24);
+  if (!cleanName) return null;
+  const sourceItem = initialItemId ? items.find(entry => entry.id === initialItemId && entry.type !== 'separator' && entry.type !== 'group') : null;
+  const groupId = `group-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const newGroup = {
+    id: groupId,
+    type: 'group',
+    name: cleanName,
+    children: sourceItem ? [{ ...sourceItem }] : [],
+  };
+  let nextItems;
+  if (sourceItem) {
+    nextItems = items.map(entry => entry.id === sourceItem.id ? newGroup : entry);
+  } else {
+    if (items.length >= 500) { showToast('最多可保存 500 个入口'); return null; }
+    nextItems = [...items, newGroup];
+  }
+  if (!commitItems(nextItems)) return null;
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  showToast(sourceItem ? `已创建分组“${cleanName}”并移入 ${sourceItem.name}` : `已创建分组“${cleanName}”`);
+  return newGroup;
+}
+
+function renameGroup(groupId, nextName) {
+  const cleanName = boundedString(nextName, 24);
+  if (!cleanName) return false;
+  const target = items.find(entry => entry.id === groupId && entry.type === 'group');
+  if (!target) return false;
+  if (!commitItems(items.map(entry => entry.id === groupId ? { ...entry, name: cleanName } : entry))) return false;
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
+  showToast(`分组已重命名为“${cleanName}”`);
+  return true;
+}
+
+function moveItemToGroup(itemId, groupId) {
+  const source = items.find(entry => entry.id === itemId && entry.type !== 'separator' && entry.type !== 'group');
+  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
+  if (!source || !group) return false;
+  if ((group.children || []).length >= 32) { showToast('每个分组最多容纳 32 个应用'); return false; }
+  const nextItems = items
+    .filter(entry => entry.id !== source.id)
+    .map(entry => entry.id === groupId ? { ...entry, children: [...(entry.children || []), { ...source }] } : entry);
+  if (!commitItems(nextItems)) return false;
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
+  pulseDockItem(groupId);
+  showToast(`已将 ${source.name} 移入分组“${group.name}”`);
+  return true;
+}
+
+function ejectFromGroup(groupId, childId) {
+  const idx = items.findIndex(entry => entry.id === groupId && entry.type === 'group');
+  if (idx < 0) return false;
+  const group = items[idx];
+  const child = (group.children || []).find(entry => entry.id === childId);
+  if (!child) return false;
+  const updatedGroup = { ...group, children: group.children.filter(entry => entry.id !== childId) };
+  const nextItems = [...items.slice(0, idx), updatedGroup, { ...child }, ...items.slice(idx + 1)];
+  if (!commitItems(nextItems)) return false;
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
+  showToast(`已将 ${child.name} 移出到程序坞`);
+  return true;
+}
+
+function ungroupItem(groupId) {
+  const idx = items.findIndex(entry => entry.id === groupId && entry.type === 'group');
+  if (idx < 0) return false;
+  const group = items[idx];
+  const restored = Array.isArray(group.children) ? group.children.map(c => ({ ...c })) : [];
+  const nextItems = [...items.slice(0, idx), ...restored, ...items.slice(idx + 1)];
+  if (groupPopoverState?.groupId === groupId) closeGroupPopover();
+  if (!commitItems(nextItems)) return false;
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  showToast(restored.length ? `已解散分组“${group.name}”，${restored.length} 个应用已放回程序坞` : `已解散空分组“${group.name}”`);
+  return true;
+}
+
+function refreshGroupPopoverRunning() {
+  if (!groupPopover || groupPopover.hidden || !groupPopoverState) return;
+  const group = items.find(entry => entry.id === groupPopoverState.groupId && entry.type === 'group');
+  if (!group) return;
+  const byId = new Map((group.children || []).map(c => [c.id, c]));
+  groupPopoverGrid?.querySelectorAll('.group-app-card[data-child-id]').forEach(card => {
+    const child = byId.get(card.dataset.childId);
+    if (!child) return;
+    const wg = matchItemWindows(child);
+    const running = settings.runningIndicators && ((child.target && runningTargets.has(targetKey(child.target))) || Boolean(wg?.windows?.length));
+    card.classList.toggle('is-running', Boolean(running));
+  });
+}
+
+function renderGroupPopover() {
+  if (!groupPopover || !groupPopoverState) return;
+  const group = items.find(entry => entry.id === groupPopoverState.groupId && entry.type === 'group');
+  if (!group) { closeGroupPopover(); return; }
+  const children = Array.isArray(group.children) ? group.children : [];
+  groupPopoverTitle.textContent = group.name;
+  groupPopoverCount.textContent = `${children.length} 个应用`;
+  groupPopoverGrid.replaceChildren();
+  groupPopoverEmpty.hidden = children.length > 0;
+  const generation = iconRequestGeneration;
+  const frag = document.createDocumentFragment();
+  for (const child of children) {
+    const card = document.createElement('div');
+    const wg = matchItemWindows(child);
+    const running = settings.runningIndicators && ((child.target && runningTargets.has(targetKey(child.target))) || Boolean(wg?.windows?.length));
+    card.className = `group-app-card${running ? ' is-running' : ''}`;
+    card.setAttribute('role', 'listitem');
+    card.dataset.childId = child.id;
+    const mainBtn = document.createElement('button');
+    mainBtn.type = 'button';
+    mainBtn.className = 'group-app-main';
+    mainBtn.title = child.name;
+    const iconBox = document.createElement('span');
+    iconBox.className = 'group-app-icon';
+    iconBox.style.cssText = stylesFor(child);
+    iconBox.innerHTML = iconContent(child);
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'group-app-name';
+    nameSpan.textContent = child.name;
+    mainBtn.append(iconBox, nameSpan);
+    const ejectBtn = document.createElement('button');
+    ejectBtn.type = 'button';
+    ejectBtn.className = 'group-app-eject';
+    ejectBtn.textContent = '↗';
+    ejectBtn.title = '移出到主程序坞';
+    ejectBtn.setAttribute('aria-label', `将 ${child.name} 移出到程序坞`);
+    card.append(mainBtn, ejectBtn);
+    frag.appendChild(card);
+
+    if (child.target && !window.dockIcons.preferred(child) && !dockIconCache.has(targetKey(child.target)) && window.dockAPI?.getIcon && !powerPaused) {
+      window.dockAPI.getIcon(child.target).then(icon => {
+        if (generation !== iconRequestGeneration || powerPaused || !icon) return;
+        rememberDockIcon(child.target, icon);
+        if (!iconBox.isConnected || customIconStore.get(child)) return;
+        iconBox.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
+      }).catch(() => {});
+    }
+  }
+  groupPopoverGrid.appendChild(frag);
+}
+
+function openGroupPopover(groupId) {
+  if (!groupPopover) return;
+  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
+  if (!group) return;
+  closeWindowPopover();
+  closeFolderStack({ restoreHeight: false });
+  launcher.close(false);
+  groupPopoverState = { groupId };
+  groupPopover.hidden = false;
+  window.dockAPI?.setHeight?.(480);
+  renderGroupPopover();
+}
+
+function closeGroupPopover({ restoreHeight = true } = {}) {
+  if (!groupPopover || groupPopover.hidden) return;
+  groupPopoverState = null;
+  groupPopover.hidden = true;
+  groupPopoverGrid?.replaceChildren();
+  if (restoreHeight && !isSettingsWindow && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden)) {
+    window.dockAPI?.setHeight?.(collapsedHeight());
+  }
+}
+
+async function launchGroupChild(groupId, childId, { forceNew = false } = {}) {
+  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
+  const child = group?.children?.find(entry => entry.id === childId);
+  if (!child?.target) return;
+  if (!window.dockAPI?.openTarget) { showToast('请在桌面应用中打开快捷方式'); return; }
+  if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
+    const winGroup = matchItemWindows(child);
+    if (winGroup?.windows?.length) {
+      closeGroupPopover();
+      const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`);
+      await focusOrToggleWindows(winGroup.windows, { article, targetForFallback: child.target });
+      return;
+    }
+  }
+  closeGroupPopover();
+  try {
+    const result = await window.dockAPI.openTarget(child.target);
+    if (!result?.ok) showToast(result?.message || '暂时无法打开这个位置');
+    else { pulseDockItem(groupId); recordRecent(child); setTimeout(() => void refreshOpenWindows(), 450); }
+  } catch { showToast('暂时无法打开这个位置，请重试'); }
+}
+
+groupPopoverGrid?.addEventListener('click', (event) => {
+  if (!groupPopoverState) return;
+  const card = event.target.closest('.group-app-card[data-child-id]');
+  if (!card) return;
+  if (event.target.closest('.group-app-eject')) {
+    ejectFromGroup(groupPopoverState.groupId, card.dataset.childId);
+    return;
+  }
+  void launchGroupChild(groupPopoverState.groupId, card.dataset.childId, { forceNew: event.shiftKey });
+});
+groupPopoverGrid?.addEventListener('auxclick', (event) => {
+  if (event.button !== 1 || !groupPopoverState) return;
+  const card = event.target.closest('.group-app-card[data-child-id]');
+  if (!card) return;
+  event.preventDefault();
+  void launchGroupChild(groupPopoverState.groupId, card.dataset.childId, { forceNew: true });
+});
+document.querySelector('#groupPopoverAdd')?.addEventListener('click', () => {
+  if (!groupPopoverState) return;
+  openAddDialog(groupPopoverState.groupId);
+});
+document.querySelector('#groupPopoverRename')?.addEventListener('click', () => {
+  if (!groupPopoverState) return;
+  openGroupDialog({ mode: 'rename', groupId: groupPopoverState.groupId });
+});
+document.querySelector('#groupPopoverUngroup')?.addEventListener('click', () => {
+  if (!groupPopoverState) return;
+  ungroupItem(groupPopoverState.groupId);
+});
+document.querySelector('#groupPopoverClose')?.addEventListener('click', () => closeGroupPopover());
+document.addEventListener('pointerdown', (event) => {
+  if (!groupPopover || groupPopover.hidden) return;
+  if (event.target.closest('#groupPopover') || event.target.closest('.dock') || groupDialog?.open || addDialog?.open) return;
+  closeGroupPopover();
+});
+document.querySelector('#addGroupButton')?.addEventListener('click', () => openGroupDialog({ mode: 'create' }));
+groupForm?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = boundedString(groupNameInput.value, 24);
+  if (!name) { groupError.textContent = '请输入分组名称'; return; }
+  if (groupDialogState.mode === 'rename' && groupDialogState.groupId) {
+    if (renameGroup(groupDialogState.groupId, name)) groupDialog.close();
+    return;
+  }
+  if (createGroup(name, groupDialogState.initialItemId)) groupDialog.close();
+});
+
 async function openItem(id, { direct = false, forceNew = false } = {}) {
   const item = items.find((candidate) => candidate.id === id);
   if (!item || item.type === 'separator') return;
+  if (item.type === 'group') {
+    if (groupPopoverState?.groupId === item.id) closeGroupPopover();
+    else openGroupPopover(item.id);
+    return;
+  }
   if (!item.target) { openSettings(); showToast(`请先为“${item.name}”设置打开位置`); return; }
   if (!window.dockAPI?.openTarget) { showToast('请在 Electron 应用中打开快捷方式'); return; }
   if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
@@ -2279,6 +2889,7 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
   }
   closeWindowPopover();
   closeFolderStack();
+  closeGroupPopover();
   try {
     const result = await window.dockAPI.openTarget(item.target);
     if (!result.ok) showToast(result.message || '暂时无法打开这个位置');
@@ -2289,6 +2900,7 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
 function openSettings() {
   closeWindowPopover();
   closeFolderStack({ restoreHeight: false });
+  closeGroupPopover({ restoreHeight: false });
   if (!isSettingsWindow && window.dockAPI?.openSettings) {
     launcher.close(false);
     window.dockAPI.setHeight(collapsedHeight());
@@ -2304,6 +2916,8 @@ function openSettings() {
     try { window.dockAPI?.reportRuntimeError?.('settings:renderManageList', error?.message || String(error)); } catch {}
   }
   void loadIntegrationStatus();
+  void loadTaskbarStatus();
+  void checkLegacyMigration();
   void loadDisplays();
 }
 
@@ -2330,16 +2944,42 @@ window.dockAPI?.onTrayOpenSettings?.(() => openSettings());
 window.dockAPI?.onTrayAutoHide?.((enabled) => {
   settings.autoHide = enabled;
   const toggle = document.querySelector('#autoHideToggle');
-  toggle.checked = enabled;
+  if (toggle) toggle.checked = enabled;
   void window.dockAPI?.setAutoHide?.(enabled);
   persistPreferences();
 });
-function openAddDialog() {
+window.dockAPI?.onTrayDodgeWindow?.((enabled) => {
+  settings.dodgeWindow = enabled;
+  syncPreferenceControls();
+  persistPreferences();
+});
+window.dockAPI?.onTrayDockPosition?.((position) => {
+  if (!['bottom', 'left', 'right'].includes(position)) return;
+  settings.dockPosition = position;
+  applyDockPreferences();
+  syncPreferenceControls();
+  persistPreferences();
+  dockMotion.reset();
+  dockMotion.refresh();
+});
+window.dockAPI?.onTrayDisplayMode?.((mode) => {
+  settings.displayMode = normalizeSettings({ ...settings, displayMode: mode }).displayMode;
+  syncPreferenceControls();
+  persistPreferences();
+});
+function openAddDialog(targetGroupId = null) {
+  addDialogGroupId = typeof targetGroupId === 'string' && targetGroupId ? targetGroupId : null;
   document.querySelector('#addForm').reset();
   document.querySelector('#addError').textContent = '';
+  const heading = document.querySelector('#addDialog h2');
+  const submitBtn = document.querySelector('#addDialog button[type="submit"]');
+  const grp = addDialogGroupId ? items.find(entry => entry.id === addDialogGroupId && entry.type === 'group') : null;
+  if (heading) heading.textContent = grp ? `添加到分组“${grp.name}”` : '添加一个入口';
+  if (submitBtn) submitBtn.textContent = grp ? '添加到分组' : '添加到程序坞';
   addDialog.showModal();
 }
-document.querySelector('#addButton').addEventListener('click', openAddDialog);
+document.querySelector('#addButton').addEventListener('click', () => openAddDialog(null));
+addDialog?.addEventListener('close', () => { addDialogGroupId = null; });
 function targetKey(target) {
   const text = String(target).trim();
   return /^(?:[a-z]:[\\/]|\\\\)/i.test(text) ? text.replaceAll('/', '\\').toLowerCase() : text;
@@ -2423,13 +3063,31 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
     return;
   }
   if (!name || !target) return;
-  if (items.some((item) => targetKey(item.target) === targetKey(target))) {
+  if (hasPinnedTarget(target)) {
     document.querySelector('#addError').textContent = '这个入口已在程序坞中';
     return;
   }
   const nextDismissed = new Set(dismissedTargets);
   nextDismissed.delete(targetKey(target));
   const added = { id: `custom-${Date.now()}-${Math.random().toString(16).slice(2)}`, name, target, glyph: String(data.get('glyph') || name.slice(0, 1)).trim(), color: String(data.get('color') || 'amber'), pinned: true };
+  if (addDialogGroupId) {
+    const grp = items.find(entry => entry.id === addDialogGroupId && entry.type === 'group');
+    if (grp) {
+      if ((grp.children || []).length >= 32) {
+        document.querySelector('#addError').textContent = '该分组最多容纳 32 个应用';
+        return;
+      }
+      const nextItems = items.map(entry => entry.id === addDialogGroupId ? { ...entry, children: [...(entry.children || []), added] } : entry);
+      if (!commitItems(nextItems, nextDismissed)) return;
+      renderDock(); renderManageList();
+      if (groupPopoverState?.groupId === addDialogGroupId) renderGroupPopover();
+      addDialogGroupId = null;
+      addDialog.close();
+      showToast(`已添加 ${name} 到分组“${grp.name}”`);
+      if (launcher.isOpen()) launcher.render();
+      return;
+    }
+  }
   if (!commitItems([...items, added], nextDismissed)) return;
   renderDock(); renderManageList(); addDialog.close(); showToast(`已添加 ${name}`);
   if (launcher.isOpen()) launcher.render();
@@ -2496,13 +3154,13 @@ async function hydrateDefaultTargets() {
 }
 
 const launcher = window.createLauncher({
-  getPinned: () => items, getLibrary: () => libraryItems, getRecent: () => recentItems, recordRecent, keyForTarget: targetKey, escape: escapeHtml,
+  getPinned: () => flattenPinnedApps(items), getLibrary: () => libraryItems, getRecent: () => recentItems, recordRecent, keyForTarget: targetKey, escape: escapeHtml,
   refreshLibrary: () => scanDesktop({ automatic: true }),
   editIcon: item => void iconEditor.open(item),
-  notify: showToast, beforeOpen: () => { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: openAddDialog, openSettings,
+  notify: showToast, beforeOpen: () => { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: () => openAddDialog(null), openSettings,
   restoreDock: () => { void window.dockAPI?.setHeight?.(collapsedHeight()); syncRunningTimer(); },
   addPinned: (item) => {
-    if (items.some((pinned) => targetKey(pinned.target) === targetKey(item.target))) return false;
+    if (hasPinnedTarget(item.target)) return false;
     try { customIconStore.link(item); } catch (error) { showToast(error.message); return false; }
     const added = { ...item, id: `pinned-${Date.now()}-${Math.random().toString(16).slice(2)}`, color: 'blue', glyph: item.name.slice(0, 1), pinned: true };
     const nextDismissed = new Set(dismissedTargets);
@@ -2515,11 +3173,16 @@ const launcher = window.createLauncher({
   removePinned: (item) => {
     const key = targetKey(item.target);
     const aliases = new Set([key, ...(item.aliases || [])]);
-    if (!items.some(entry => entry.type !== 'separator' && aliases.has(targetKey(entry.target)))) return false;
+    const matched = flattenPinnedApps(items).filter(entry => entry.target && aliases.has(targetKey(entry.target)));
+    if (!matched.length) return false;
     const nextDismissed = new Set(dismissedTargets);
-    for (const entry of items) if (aliases.has(targetKey(entry.target))) nextDismissed.add(targetKey(entry.target));
-    if (!commitItems(items.filter(entry => entry.type === 'separator' || !aliases.has(targetKey(entry.target))), nextDismissed)) return false;
+    for (const entry of matched) nextDismissed.add(targetKey(entry.target));
+    const nextItems = items
+      .filter(entry => entry.type === 'separator' || entry.type === 'group' || !aliases.has(targetKey(entry.target)))
+      .map(entry => entry.type === 'group' ? { ...entry, children: (entry.children || []).filter(c => !aliases.has(targetKey(c.target))) } : entry);
+    if (!commitItems(nextItems, nextDismissed)) return false;
     renderDock();
+    if (groupPopoverState) renderGroupPopover();
     showToast(`已取消固定 ${item.name}，仍可在全部应用中找到`);
     return true;
   },
@@ -2643,6 +3306,50 @@ document.querySelector('#addSeparator').addEventListener('click', () => {
   if (!commitItems([...items, {id: `separator-${Date.now()}-${Math.random().toString(16).slice(2)}`, type: 'separator', name: '分隔线'}])) return;
   renderDock(); renderManageList();
 });
+async function loadTaskbarStatus() {
+  if (!hideTaskbarToggle) return;
+  if (!window.dockAPI?.taskbarStatus) {
+    hideTaskbarToggle.disabled = true;
+    if (hideTaskbarHint) hideTaskbarHint.textContent = '仅在 Windows Tauri 精简版中支持系统任务栏自动隐藏联动';
+    return;
+  }
+  try {
+    const st = await window.dockAPI.taskbarStatus();
+    hideTaskbarToggle.disabled = !st?.supported;
+    hideTaskbarToggle.checked = Boolean(settings.hideTaskbar);
+    if (hideTaskbarHint && !st?.supported) {
+      hideTaskbarHint.textContent = st?.message || '仅在 Windows 环境下支持系统任务栏联动';
+    }
+  } catch {
+    hideTaskbarToggle.disabled = false;
+  }
+}
+hideTaskbarToggle?.addEventListener('change', async () => {
+  const desired = hideTaskbarToggle.checked;
+  settings.hideTaskbar = desired;
+  persistPreferences();
+  if (!window.dockAPI?.setTaskbarAutoHide) return;
+  hideTaskbarToggle.disabled = true;
+  try {
+    const res = await window.dockAPI.setTaskbarAutoHide(desired);
+    if (!res?.ok) {
+      settings.hideTaskbar = !desired;
+      hideTaskbarToggle.checked = settings.hideTaskbar;
+      persistPreferences();
+      showToast(res?.message || '切换系统任务栏自动隐藏失败');
+    } else if (res.supported) {
+      showToast(desired ? '已自动隐藏 Windows 任务栏（退出后将自动恢复）' : '已恢复 Windows 任务栏原状态');
+    }
+  } catch {
+    settings.hideTaskbar = !desired;
+    hideTaskbarToggle.checked = settings.hideTaskbar;
+    persistPreferences();
+    showToast('切换系统任务栏自动隐藏失败');
+  } finally {
+    hideTaskbarToggle.disabled = false;
+  }
+});
+
 for (const key of ['dodgeWindow', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked; persistPreferences();
@@ -2659,7 +3366,7 @@ function syncActivityState() {
   syncRunningTimer();
   syncSystemInfoTimers();
   renderLyrics();
-  if (!active) { resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); }
+  if (!active) { resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
   if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); }
 }
 window.dockAPI?.onVisibilityChanged?.(visible => { nativeVisible = visible; syncActivityState(); });
@@ -2676,6 +3383,7 @@ applyDockPreferences(); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
+  void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   if (settings.mediaBar) void window.dockAPI?.setMediaEnabled?.(true);
   if (settings.launcherShortcut !== defaultSettings.launcherShortcut) {
@@ -2735,8 +3443,10 @@ function syncSharedState() {
   dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
   if (itemsChanged || iconsChanged || previous.showRecycleBin !== settings.showRecycleBin) {
     renderDock();
+    if (groupPopoverState) renderGroupPopover();
     if (settingsPanel.classList.contains('is-open')) renderManageList();
   }
+  if (folderStackState && previous.folderStackView !== settings.folderStackView) applyFolderStackView();
   if ((itemsChanged || libraryChanged || recentChanged || iconsChanged) && launcher.isOpen()) launcher.render({ preserveScroll: true });
   if (iconsChanged) iconEditor.refresh();
   if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.showRunningApps !== settings.showRunningApps || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
@@ -2748,6 +3458,7 @@ function syncSharedState() {
   if (!isSettingsWindow) {
     if (previous.hideOnFullscreen !== settings.hideOnFullscreen) void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
     if (previous.dodgeWindow !== settings.dodgeWindow) void window.dockAPI?.setDodgeWindow?.(settings.dodgeWindow);
+    if (previous.hideTaskbar !== settings.hideTaskbar) void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
     if (previous.autoHide !== settings.autoHide) void window.dockAPI?.setAutoHide?.(settings.autoHide);
     if (previous.displayMode !== settings.displayMode) void window.dockAPI?.setDisplayMode?.(settings.displayMode);
     if (previous.mediaBar !== settings.mediaBar) { renderMediaBar(); void window.dockAPI?.setMediaEnabled?.(settings.mediaBar); }
@@ -2763,11 +3474,16 @@ document.addEventListener('keydown', event => {
     closeWindowPopover();
     return;
   }
-  if (event.key === 'Escape' && folderStackPanel && !folderStackPanel.hidden && !addDialog.open && !lyricsDialog.open && !document.querySelector('#iconDialog').open) {
+  if (event.key === 'Escape' && groupPopover && !groupPopover.hidden && !addDialog.open && !lyricsDialog.open && !groupDialog?.open && !document.querySelector('#iconDialog').open) {
+    event.preventDefault();
+    closeGroupPopover();
+    return;
+  }
+  if (event.key === 'Escape' && folderStackPanel && !folderStackPanel.hidden && !addDialog.open && !lyricsDialog.open && !groupDialog?.open && !document.querySelector('#iconDialog').open) {
     event.preventDefault();
     closeFolderStack();
     return;
   }
-  if (isSettingsWindow && event.key === 'Escape' && !addDialog.open && !lyricsDialog.open && !document.querySelector('#iconDialog').open) closeSettings();
+  if (isSettingsWindow && event.key === 'Escape' && !addDialog.open && !lyricsDialog.open && !groupDialog?.open && !profileDialog?.open && !document.querySelector('#iconDialog').open) closeSettings();
 });
 window.addEventListener('beforeunload', () => clearTimeout(sharedStateTimer));

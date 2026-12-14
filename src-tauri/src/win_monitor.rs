@@ -646,7 +646,19 @@ pub fn spawn_background_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>)
                                 }
                             }
                             if switched_display.is_some() {
+                                {
+                                    let mut g = state.lock().unwrap();
+                                    g.dodge_occluded = false;
+                                }
+                                last_probe = Instant::now() - Duration::from_secs(10);
                                 apply_dock_bounds(&win, &state, &app);
+                                let should_show_now = {
+                                    let g = state.lock().unwrap();
+                                    !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
+                                };
+                                if should_show_now && !win.is_visible().unwrap_or(true) {
+                                    set_dock_visible(&win, true);
+                                }
                             }
                             if effective_auto {
                                 let visible = win.is_visible().unwrap_or(true);

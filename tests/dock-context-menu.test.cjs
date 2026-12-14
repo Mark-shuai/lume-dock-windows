@@ -113,4 +113,22 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     labels: ['打开程序坞设置', '---', '● 场景：默认', '  场景：办公', '---', '更换图标…'],
     actions: ['open-settings', 'switch-profile:default', 'switch-profile:work', 'edit-icon'],
   });
+
+  // Virtual App Group context menu & "Move to Group" submenu on pinned items
+  assert.deepEqual(collect({ kind: 'group', name: '开发工具' }), {
+    labels: ['打开分组', '重命名分组…', '解散分组（移回程序坞）', '---', '更换图标…', '移除分组'],
+    actions: ['open-group', 'rename-group', 'ungroup', 'edit-icon', 'unpin'],
+  });
+
+  const subPicked = [];
+  const itemWithGroups = buildDockContextMenuTemplate(
+    { kind: 'item', target: 'C:\\Tools\\Code.exe', groups: [{ id: 'g1', name: '开发工具' }] },
+    { platform: 'win32', onSelect: action => subPicked.push(action) },
+  );
+  const moveMenu = itemWithGroups.find(e => e.label === '移入分组');
+  assert.ok(moveMenu && Array.isArray(moveMenu.submenu));
+  assert.deepEqual(moveMenu.submenu.map(e => e.type === 'separator' ? '---' : e.label), ['开发工具', '---', '新建分组并移入…']);
+  moveMenu.submenu[0].click();
+  moveMenu.submenu[2].click();
+  assert.deepEqual(subPicked, ['move-to-group:g1', 'move-to-new-group']);
 });

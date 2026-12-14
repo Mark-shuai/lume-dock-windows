@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, WebviewWindow};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -21,11 +21,19 @@ pub struct ContextProfileEntry {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ContextGroupEntry {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ContextMenuDescriptor {
     pub kind: String,
     pub target: Option<String>,
     pub windows: Option<Vec<ContextWindowEntry>>,
     pub profiles: Option<Vec<ContextProfileEntry>>,
+    pub groups: Option<Vec<ContextGroupEntry>>,
     pub x: Option<f64>,
     pub y: Option<f64>,
 }
@@ -91,6 +99,14 @@ pub fn build_context_menu(
     match descriptor.kind.as_str() {
         "separator" => {
             add("ctx:remove-separator", "移除分隔线")?;
+        }
+        "group" => {
+            add("ctx:open-group", "打开分组")?;
+            add("ctx:rename-group", "重命名分组…")?;
+            add("ctx:ungroup", "解散分组（移回程序坞）")?;
+            sep()?;
+            add("ctx:edit-icon", "更换图标…")?;
+            add("ctx:unpin", "移除分组")?;
         }
         "recycle-bin" => {
             add("ctx:open-recycle-bin", "打开回收站")?;
@@ -187,6 +203,32 @@ pub fn build_context_menu(
                 add("ctx:reveal", "在资源管理器中显示")?;
             }
             sep()?;
+            if let Some(groups) = descriptor.groups.as_deref() {
+                let group_submenu = Submenu::new(app, "移入分组", true)?;
+                for g in groups.iter().take(12) {
+                    let g_item = MenuItem::with_id(
+                        app,
+                        &format!("ctx:move-to-group:{}", g.id),
+                        clip_title(&g.name),
+                        true,
+                        None::<&str>,
+                    )?;
+                    group_submenu.append(&g_item)?;
+                }
+                if !groups.is_empty() {
+                    let g_sep = PredefinedMenuItem::separator(app)?;
+                    group_submenu.append(&g_sep)?;
+                }
+                let new_group_item = MenuItem::with_id(
+                    app,
+                    "ctx:move-to-new-group",
+                    "新建分组并移入…",
+                    true,
+                    None::<&str>,
+                )?;
+                group_submenu.append(&new_group_item)?;
+                menu.append(&group_submenu)?;
+            }
             add("ctx:edit-icon", "更换图标…")?;
             add("ctx:unpin", "取消固定")?;
             if !windows.is_empty() {

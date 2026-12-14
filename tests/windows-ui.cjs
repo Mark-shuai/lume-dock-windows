@@ -149,7 +149,30 @@ app.whenReady().then(async () => {
     await until(`profileState.activeId === 'default' && items.some(i => i.id === 'vscode')`, 'switched back to default profile via settings context menu');
     assert.equal(settingsMenuDesc?.profiles?.length, 2);
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle and Dock Profiles.');
+    // 8. Virtual App Groups: create group from right-click menu, move another app in, open popover, eject, and ungroup
+    await js(`(() => {
+      const grp = createGroup('开发套件', 'vscode');
+      if (!grp) throw new Error('createGroup failed');
+    })()`);
+    await until(`document.querySelectorAll('.dock-group-item').length === 1 && document.querySelectorAll('.dock-group-item .dock-group-cell').length === 4`, 'group rendered with 2x2 tile icon');
+    // Group inherits running indicator from its child VS Code
+    assert.equal(await js(`document.querySelector('.dock-group-item').classList.contains('is-running')`), true, 'group lights up running indicator when child runs');
+    // Click group icon to open popover
+    await js(`document.querySelector('.dock-group-item .dock-icon').click()`);
+    await until(`!document.querySelector('#groupPopover').hidden && document.querySelectorAll('#groupPopoverGrid .group-app-card').length === 1`, 'group popover opens with child card');
+    // Eject child back to main Dock
+    await js(`document.querySelector('#groupPopoverGrid .group-app-eject').click()`);
+    await until(`items.some(i => i.id === 'vscode') && document.querySelectorAll('#groupPopoverGrid .group-app-card').length === 0`, 'eject returns child to main dock');
+    // Move VS Code back into group via right-click context menu action
+    const groupId = await js(`items.find(i => i.type === 'group').id`);
+    mockContextAction = () => `move-to-group:${groupId}`;
+    await js(`document.querySelector('.dock-item[data-id="vscode"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await until(`!items.some(i => i.id === 'vscode') && items.find(i => i.id === ${JSON.stringify(groupId)})?.children?.length === 1`, 'right-click move-to-group moves item into group');
+    // Ungroup restores child in-place and removes group
+    await js(`ungroupItem(${JSON.stringify(groupId)})`);
+    await until(`!items.some(i => i.type === 'group') && items.some(i => i.id === 'vscode')`, 'ungroup restores apps cleanly');
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles and Virtual App Groups.');
     app.exit(0);
   } catch (error) {
     console.error(error);

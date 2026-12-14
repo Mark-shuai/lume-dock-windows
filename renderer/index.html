@@ -62,6 +62,10 @@
             </div>
           </div>
           <div class="stack-actions">
+            <div class="stack-view" role="group" aria-label="视图模式">
+              <button class="stack-view-btn" data-stack-view="grid" type="button" aria-pressed="true">网格</button>
+              <button class="stack-view-btn" data-stack-view="list" type="button" aria-pressed="false">列表</button>
+            </div>
             <div class="stack-sort" role="group" aria-label="排序方式">
               <button class="stack-sort-btn" data-stack-sort="recent" type="button" aria-pressed="true">最近修改</button>
               <button class="stack-sort-btn" data-stack-sort="name" type="button" aria-pressed="false">名称</button>
@@ -72,6 +76,25 @@
         </header>
         <div class="stack-grid" id="folderStackGrid" role="list" aria-label="文件夹内容"></div>
         <p class="stack-empty" id="folderStackEmpty" hidden></p>
+      </section>
+
+      <section class="group-popover" id="groupPopover" aria-labelledby="groupPopoverTitle" hidden>
+        <header class="stack-header">
+          <div class="stack-title-group">
+            <div>
+              <h2 class="stack-title" id="groupPopoverTitle">应用分组</h2>
+              <p class="stack-meta" id="groupPopoverCount">0 个应用</p>
+            </div>
+          </div>
+          <div class="stack-actions">
+            <button class="text-button" id="groupPopoverAdd" type="button">+ 添加应用</button>
+            <button class="text-button" id="groupPopoverRename" type="button">重命名</button>
+            <button class="text-button" id="groupPopoverUngroup" type="button">解散分组</button>
+            <button class="icon-button" id="groupPopoverClose" type="button" aria-label="关闭应用分组">×</button>
+          </div>
+        </header>
+        <div class="group-popover-grid" id="groupPopoverGrid" role="list" aria-label="分组内应用"></div>
+        <p class="stack-empty" id="groupPopoverEmpty" hidden>这个分组还是空的，点右上角“+ 添加应用”或右键程序坞图标移入</p>
       </section>
 
       <section class="launcher-panel" id="launcherPanel" aria-labelledby="launcherTitle" hidden>
@@ -147,6 +170,7 @@
             <label class="setting-row"><span><strong>显示未固定的运行中应用</strong><small>在程序坞右侧动态列出当前打开的未固定应用，可切窗或右键固定</small></span><input class="switch" id="showRunningAppsToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>点击已运行图标切换窗口</strong><small>优先聚焦、最小化或轮换已有窗口；按住 Shift 或中键可新建窗口</small></span><input class="switch" id="windowFocusOnClickToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>当前停靠屏幕游戏或视频全屏时避让，默认开启</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
+            <label class="setting-row" id="hideTaskbarRow"><span><strong>联动隐藏 Windows 任务栏</strong><small id="hideTaskbarHint">开启后自动隐藏原生任务栏，关闭或退出 Lume Dock 时无损恢复</small></span><input class="switch" id="hideTaskbarToggle" type="checkbox" /></label>
             <label class="setting-row theme-setting">
               <span><strong>停靠显示器</strong><small>选择主屏幕、指定显示器，或跟随鼠标所在屏幕</small></span>
               <select id="displayModeSelect" aria-label="停靠显示器">
@@ -261,6 +285,16 @@
             </label>
           </div>
           <div class="panel-column">
+            <div class="migration-banner" id="legacyMigrationBanner" hidden>
+              <div class="migration-copy">
+                <strong>检测到旧版 Lume Dock 配置</strong>
+                <small id="legacyMigrationMeta"></small>
+              </div>
+              <div class="migration-actions">
+                <button class="primary-button" id="runLegacyMigrationBtn" type="button">一键迁移</button>
+                <button class="text-button" id="dismissLegacyBannerBtn" type="button">稍后</button>
+              </div>
+            </div>
             <div class="profile-section" id="profileSection" aria-label="场景模式">
               <div class="section-heading profile-heading">
                 <div>
@@ -280,7 +314,7 @@
                 <p class="section-title">固定应用</p>
                 <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
               </div>
-              <div class="heading-actions"><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
+              <div class="heading-actions"><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
             </div>
             <div class="manage-list" id="manageList"></div>
           </div>
@@ -288,6 +322,7 @@
         <div class="panel-bottom">
           <span class="storage-note"><span class="saved-dot"></span>更改会自动保存在这台电脑上</span>
           <div class="panel-bottom-actions">
+            <button class="text-button" id="migrateLegacyButton" type="button" title="从本机旧版 Electron Lume Dock 自动导入固定应用、外观与自定义图标" hidden>从旧版迁移</button>
             <button class="text-button" id="checkUpdateButton" type="button" title="仅点击时向 GitHub 查询最新版本，不后台联网">检查更新</button>
             <button class="text-button" id="exportDiagnosticsButton" type="button" title="导出已脱敏的运行状态与设置摘要，不上传任何数据">导出诊断</button>
             <button class="quit-button" id="quitButton" type="button">退出 Lume Dock</button>
@@ -304,6 +339,18 @@
             <input class="switch" id="profileCloneToggle" type="checkbox" checked />
           </label>
           <p class="form-error" id="profileError"></p>
+          <div class="dialog-actions">
+            <button type="button" value="cancel" onclick="this.closest('dialog').close()">取消</button>
+            <button class="primary-button" type="submit">保存</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="add-dialog" id="groupDialog">
+        <form id="groupForm" method="dialog">
+          <h2 id="groupDialogTitle">新建应用分组</h2>
+          <label>分组名称<input id="groupNameInput" name="name" required maxlength="24" placeholder="例如：办公套件、开发工具、设计创作" /></label>
+          <p class="form-error" id="groupError"></p>
           <div class="dialog-actions">
             <button type="button" value="cancel" onclick="this.closest('dialog').close()">取消</button>
             <button class="primary-button" type="submit">保存</button>

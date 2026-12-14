@@ -68,6 +68,12 @@ app.whenReady().then(async () => {
     const nameOrder = await js('[...document.querySelectorAll("#folderStackGrid .stack-name")].map(n => n.textContent)');
     assert.deepEqual(nameOrder, ['SubDocs', 'alpha.txt', 'recent-photo.png']);
 
+    // 2b. Switching view mode between grid and list persists cleanly.
+    await js('document.querySelector(\'[data-stack-view="list"]\').click()');
+    await until(() => js('document.querySelector("#folderStackGrid").classList.contains("view-list") && settings.folderStackView === "list"'), 'list view enabled');
+    await js('document.querySelector(\'[data-stack-view="grid"]\').click()');
+    await until(() => js('!document.querySelector("#folderStackGrid").classList.contains("view-list") && settings.folderStackView === "grid"'), 'grid view restored');
+
     // 3. Clicking subfolder drills down and reveals back button.
     await js('document.querySelector("#folderStackGrid .stack-entry[data-dir=\'1\']").click()');
     await until(() => js('!document.querySelector("#folderStackBack").hidden && document.querySelector("#folderStackGrid .stack-name")?.textContent === "inside.pdf"'), 'subfolder drilldown');
