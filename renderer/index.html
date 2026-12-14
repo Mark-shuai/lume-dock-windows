@@ -14,6 +14,12 @@
             <span class="lyrics-meta" id="lyricsMeta"></span>
             <span class="lyrics-line" id="lyricsLine">还没有歌词</span>
           </button>
+          <div class="system-chip media-chip" id="mediaStatus" hidden aria-label="正在播放媒体">
+            <button class="media-btn" id="mediaPrevBtn" type="button" aria-label="上一首" title="上一首">‹</button>
+            <button class="media-btn" id="mediaPlayBtn" type="button" aria-label="播放或暂停" title="播放 / 暂停">▶</button>
+            <button class="media-btn" id="mediaNextBtn" type="button" aria-label="下一首" title="下一首">›</button>
+            <span class="media-track" id="mediaTrack"></span>
+          </div>
           <time class="system-chip" id="systemTime" datetime="">--:--</time>
           <span class="system-chip battery-chip" id="batteryStatus" hidden></span>
           <button class="system-chip quick-chip" id="wifiStatus" type="button" aria-label="打开网络与 Wi-Fi 设置" title="网络与 Wi-Fi">Wi-Fi</button>
@@ -130,6 +136,28 @@
                 <option value="cursor">跟随鼠标所在显示器</option>
               </select>
             </label>
+            <label class="setting-row theme-setting">
+              <span><strong>停靠位置</strong><small>底部横排，或停靠左侧/右侧避开底部任务栏</small></span>
+              <select id="dockPositionSelect" aria-label="停靠位置">
+                <option value="bottom">屏幕底部（横排）</option>
+                <option value="left">屏幕左侧（竖排）</option>
+                <option value="right">屏幕右侧（竖排）</option>
+              </select>
+            </label>
+            <div class="setting-row theme-setting shortcut-setting">
+              <span><strong>启动台快捷键</strong><small>任意界面打开全部应用，可选择预设或按键录制</small></span>
+              <div class="shortcut-controls">
+                <select id="launcherShortcutSelect" aria-label="启动台全局快捷键">
+                  <option value="CommandOrControl+Alt+Space">Ctrl + Alt + Space</option>
+                  <option value="Alt+Space">Alt + Space</option>
+                  <option value="CommandOrControl+Shift+Space">Ctrl + Shift + Space</option>
+                  <option value="Alt+Q">Alt + Q</option>
+                  <option value="CommandOrControl+Alt+L">Ctrl + Alt + L</option>
+                  <option value="">禁用快捷键</option>
+                </select>
+                <button class="text-button" id="recordShortcutButton" type="button">录制</button>
+              </div>
+            </div>
             <div class="material-section" aria-labelledby="dockSizeTitle">
               <div class="section-heading"><p class="section-title" id="dockSizeTitle">程序坞尺寸</p><button class="text-button" id="resetDockSize" type="button">恢复默认</button></div>
               <label class="range-row"><span>图标 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="40" max="72" step="1" /></label>
@@ -198,6 +226,10 @@
               <button class="text-button" id="editLyricsButton" type="button">编辑歌词</button>
             </div>
             <label class="setting-row">
+              <span><strong>显示正在播放媒体</strong><small>读取 Windows 实时播放曲目（SMTC）并提供切歌控制，默认关闭</small></span>
+              <input class="switch" id="mediaBarToggle" type="checkbox" />
+            </label>
+            <label class="setting-row">
               <span><strong>桌面右键收纳</strong><small id="desktopIntegrationHint">右键加入后，将桌面快捷方式移入回收站</small></span>
               <input class="switch" id="desktopIntegrationToggle" type="checkbox" aria-describedby="desktopIntegrationHint" disabled />
             </label>
@@ -216,6 +248,7 @@
         <div class="panel-bottom">
           <span class="storage-note"><span class="saved-dot"></span>更改会自动保存在这台电脑上</span>
           <div class="panel-bottom-actions">
+            <button class="text-button" id="checkUpdateButton" type="button" title="仅点击时向 GitHub 查询最新版本，不后台联网">检查更新</button>
             <button class="text-button" id="exportDiagnosticsButton" type="button" title="导出已脱敏的运行状态与设置摘要，不上传任何数据">导出诊断</button>
             <button class="quit-button" id="quitButton" type="button">退出 Lume Dock</button>
           </div>

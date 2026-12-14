@@ -53,6 +53,10 @@ test('Dock preferences and separators survive validation without becoming launch
   assert.equal(defaults.displayMode,'primary');
   assert.equal(defaults.iconSize,64); assert.equal(defaults.dockWidth,56);
   assert.equal(defaults.magnifyScale,162); assert.equal(defaults.dockBottomGap,8);
+  assert.equal(defaults.dockPosition,'bottom');
+  assert.equal(read("normalizeSettings({dockPosition:'left'}).dockPosition"),'left');
+  assert.equal(read("normalizeSettings({dockPosition:'right'}).dockPosition"),'right');
+  assert.equal(read("normalizeSettings({dockPosition:'top'}).dockPosition"),'bottom');
   const settings = read("normalizeSettings({iconSize:100,dockWidth:20,magnifyScale:250,dockBottomGap:0,accentColor:'#abcdef',runningIndicators:false,hideOnFullscreen:false,displayMode:'cursor'})");
   assert.equal(settings.iconSize,72); assert.equal(settings.dockWidth,40); assert.equal(settings.accentColor,'#ABCDEF');
   assert.equal(settings.magnifyScale,200); assert.equal(settings.dockBottomGap,0);

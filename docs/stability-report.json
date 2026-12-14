@@ -1,43 +1,43 @@
 {
-  "date": "2026-12-14T02:48:30.324Z",
-  "appVersion": "0.12.16",
+  "date": "2026-12-14T03:09:51.753Z",
+  "appVersion": "0.12.17",
   "platform": "darwin",
   "arch": "arm64",
   "electron": "44.8.0",
   "simulatedApps": 1000,
   "measuredCycles": 40,
-  "durationMs": 1782,
-  "rendererHeapBeforeBytes": 1933720,
-  "rendererHeapAfterBytes": 1980100,
-  "rendererHeapGrowthBytes": 46380,
-  "nativeIconReads": 81,
+  "durationMs": 1754,
+  "rendererHeapBeforeBytes": 1972920,
+  "rendererHeapAfterBytes": 2020472,
+  "rendererHeapGrowthBytes": 47552,
+  "nativeIconReads": 77,
   "processMemoryBefore": [
     {
       "type": "Browser",
       "memory": {
-        "workingSetSize": 172400,
-        "peakWorkingSetSize": 172400
+        "workingSetSize": 174352,
+        "peakWorkingSetSize": 174352
       }
     },
     {
       "type": "GPU",
       "memory": {
-        "workingSetSize": 126800,
-        "peakWorkingSetSize": 126848
+        "workingSetSize": 121968,
+        "peakWorkingSetSize": 122032
       }
     },
     {
       "type": "Utility",
       "memory": {
-        "workingSetSize": 48416,
-        "peakWorkingSetSize": 48416
+        "workingSetSize": 48400,
+        "peakWorkingSetSize": 48400
       }
     },
     {
       "type": "Tab",
       "memory": {
-        "workingSetSize": 185840,
-        "peakWorkingSetSize": 262048
+        "workingSetSize": 185792,
+        "peakWorkingSetSize": 264256
       }
     }
   ],
@@ -45,29 +45,29 @@
     {
       "type": "Browser",
       "memory": {
-        "workingSetSize": 174032,
-        "peakWorkingSetSize": 174032
+        "workingSetSize": 176032,
+        "peakWorkingSetSize": 176032
       }
     },
     {
       "type": "GPU",
       "memory": {
-        "workingSetSize": 126688,
-        "peakWorkingSetSize": 128240
+        "workingSetSize": 123232,
+        "peakWorkingSetSize": 123280
       }
     },
     {
       "type": "Utility",
       "memory": {
-        "workingSetSize": 48416,
-        "peakWorkingSetSize": 48416
+        "workingSetSize": 48400,
+        "peakWorkingSetSize": 48400
       }
     },
     {
       "type": "Tab",
       "memory": {
-        "workingSetSize": 192176,
-        "peakWorkingSetSize": 262048
+        "workingSetSize": 195088,
+        "peakWorkingSetSize": 264256
       }
     }
   ],

@@ -1,7 +1,7 @@
 const MAX_DIAGNOSTIC_BYTES = 256 * 1024;
 
 const SAFE_PREF_BOOLS = [
-  'autoHide', 'launch', 'magnify', 'systemInfo', 'lyricsBar',
+  'autoHide', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'mediaBar',
   'lyricsAutoPlay', 'showRecycleBin', 'runningIndicators', 'hideOnFullscreen',
 ];
 const SAFE_PREF_NUMS = [
@@ -63,6 +63,7 @@ function sanitizePreferences(raw) {
   if (ALLOWED_THEMES.has(source.theme)) result.theme = source.theme;
   if (source.displayMode === 'primary' || source.displayMode === 'cursor') result.displayMode = source.displayMode;
   else if (typeof source.displayMode === 'string' && /^id:-?\d{1,20}$/.test(source.displayMode)) result.displayMode = 'specific';
+  if (['bottom', 'left', 'right'].includes(source.dockPosition)) result.dockPosition = source.dockPosition;
   for (const key of SAFE_PREF_NUMS) {
     const num = Number(source[key]);
     if (Number.isFinite(num)) result[key] = num;
@@ -172,6 +173,7 @@ function buildDiagnosticReport({
         iconSize: nonNegativeInt(runtime.layout?.iconSize ?? 64, 256),
         dockWidth: nonNegativeInt(runtime.layout?.dockWidth ?? 56, 100),
         bottomGap: nonNegativeInt(runtime.layout?.bottomGap ?? 8, 64),
+        position: ['bottom', 'left', 'right'].includes(runtime.layout?.position) ? runtime.layout.position : 'bottom',
       },
     },
     preferences: sanitizePreferences(summary.preferences),

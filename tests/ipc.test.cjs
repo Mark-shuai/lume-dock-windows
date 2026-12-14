@@ -359,6 +359,14 @@ test('layout clamps values, keeps expansion height and restores the selected ico
   const maxGap = await h.invoke('dock:set-layout', { bottomGap: 99 });
   assert.equal(maxGap.bottomGap, 32);
   assert.equal(h.window.bounds.y + h.window.bounds.height, 1058);
+  const left = await h.invoke('dock:set-layout', { position: 'left', bottomGap: 8, iconSize: 64, dockWidth: 56 });
+  assert.equal(left.position, 'left');
+  assert.equal(h.window.bounds.x, 108);
+  assert.equal(h.window.bounds.width, 188);
+  assert.ok(h.window.bounds.height > 600);
+  const right = await h.invoke('dock:set-layout', { position: 'right' });
+  assert.equal(right.position, 'right');
+  assert.equal(h.window.bounds.x + h.window.bounds.width, 100 + 1920 - 8);
 });
 test('fullscreen hiding takes precedence over edge reveal; explicit show lasts until fullscreen ends', async () => {
   const h = harness();
@@ -690,4 +698,13 @@ test('multi-monitor display selection supports specific screen, unplug fallback,
   assert.equal(h.screenListeners(), 3);
   h.window.windowEvents.emit('closed');
   assert.equal(h.screenListeners(), 0);
+});
+
+test('dock:set-shortcut validates accelerators, disables cleanly and media:control rejects disabled/bad actions', async () => {
+  const h = harness();
+  assert.equal((await h.invoke('dock:set-shortcut', 'Alt+Q')).ok, true);
+  assert.equal((await h.invoke('dock:set-shortcut', '')).disabled, true);
+  assert.equal((await h.invoke('dock:set-shortcut', 'Space')).ok, false);
+  assert.equal((await h.invoke('media:control', 'play-pause')).ok, false);
+  assert.equal((await h.invoke('media:control', 'bad-cmd')).ok, false);
 });

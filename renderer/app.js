@@ -25,8 +25,9 @@ const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
   autoHide: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
-  displayMode: 'primary',
+  displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space',
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
+  mediaBar: false,
   showRecycleBin: true, runningIndicators: true, hideOnFullscreen: true,
   accentColor: '#0A84FF', iconSize: 64, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
@@ -77,11 +78,17 @@ function normalizeItems(value, fallback = [], allowPlaceholders = false, limit =
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'showRecycleBin', 'runningIndicators', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
   result.displayMode = rawDisplayMode === 'primary' || rawDisplayMode === 'cursor' || /^id:-?\d{1,20}$/.test(rawDisplayMode)
     ? rawDisplayMode : defaultSettings.displayMode;
+  result.dockPosition = ['bottom', 'left', 'right'].includes(source.dockPosition) ? source.dockPosition : defaultSettings.dockPosition;
+  const rawShortcut = typeof source.launcherShortcut === 'string' ? source.launcherShortcut.trim() : undefined;
+  result.launcherShortcut = rawShortcut === ''
+    ? ''
+    : (typeof rawShortcut === 'string' && /^(?:(?:CommandOrControl|Ctrl|Alt|Shift|Super)\+){1,3}(?:Space|Tab|[A-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(rawShortcut)
+      ? rawShortcut : defaultSettings.launcherShortcut);
   for (const key of ['lyricsTitle', 'lyricsArtist']) result[key] = boundedString(source[key], 80);
   result.lyricsText = typeof source.lyricsText === 'string' ? source.lyricsText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000) : '';
   result.lyricsInterval = Math.max(1, Math.min(12, Number(source.lyricsInterval) || defaultSettings.lyricsInterval));
@@ -165,6 +172,11 @@ const lyricsMeta = document.querySelector('#lyricsMeta');
 const lyricsLine = document.querySelector('#lyricsLine');
 const lyricsToggle = document.querySelector('#lyricsToggle');
 const lyricsConfig = document.querySelector('#lyricsConfig');
+const mediaBarToggle = document.querySelector('#mediaBarToggle');
+const mediaStatus = document.querySelector('#mediaStatus');
+const mediaTrack = document.querySelector('#mediaTrack');
+const mediaPlayBtn = document.querySelector('#mediaPlayBtn');
+let mediaState = { available: false, active: false, title: '', artist: '', status: 'Idle' };
 const lyricsDialog = document.querySelector('#lyricsDialog');
 const lyricsForm = document.querySelector('#lyricsForm');
 let lyricsTimer;
@@ -174,6 +186,10 @@ let batteryTimer;
 let batteryPending = false;
 const themeSelect = document.querySelector('#themeSelect');
 const displayModeSelect = document.querySelector('#displayModeSelect');
+const dockPositionSelect = document.querySelector('#dockPositionSelect');
+const launcherShortcutSelect = document.querySelector('#launcherShortcutSelect');
+const recordShortcutButton = document.querySelector('#recordShortcutButton');
+let recordingShortcut = false;
 let knownDisplays = [];
 const systemTheme = window.matchMedia?.('(prefers-color-scheme: light)');
 let runningTargets = new Set();
@@ -198,8 +214,9 @@ function applyDockPreferences() {
   root.setProperty('--accent', settings.accentColor);
   const rgb = settings.accentColor.slice(1).match(/../g).map(n => parseInt(n, 16) / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
   root.setProperty('--on-primary', rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > .179 ? '#111111' : '#ffffff');
+  if (!isSettingsWindow) document.body.dataset.dockPosition = settings.dockPosition;
   if (typeof dockMotion !== 'undefined') dockMotion.setMaxScale?.(settings.magnifyScale / 100);
-  if (!isSettingsWindow) void window.dockAPI?.setLayout?.({ iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap });
+  if (!isSettingsWindow) void window.dockAPI?.setLayout?.({ iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition });
 }
 const APPEARANCE_PRESETS = {
   'macos-dark': { label: '默认深灰', theme: 'dark', accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
@@ -279,7 +296,12 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['runningIndicators', 'hideOnFullscreen']) document.querySelector(`#${key}Toggle`).checked = settings[key];
+  for (const key of ['runningIndicators', 'hideOnFullscreen', 'mediaBar']) {
+    const el = document.querySelector(`#${key}Toggle`);
+    if (el) el.checked = settings[key];
+  }
+  if (dockPositionSelect) dockPositionSelect.value = settings.dockPosition;
+  syncShortcutSelect();
   syncDisplaySelect();
   syncPresetButtons();
 }
@@ -375,6 +397,72 @@ displayModeSelect?.addEventListener('change', () => {
   settings.displayMode = normalizeSettings({ ...settings, displayMode: displayModeSelect.value }).displayMode;
   persistPreferences();
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
+});
+function formatShortcutLabel(accelerator) {
+  if (!accelerator) return '禁用快捷键';
+  return accelerator.replaceAll('CommandOrControl', 'Ctrl').split('+').join(' + ');
+}
+function syncShortcutSelect() {
+  if (!launcherShortcutSelect) return;
+  const value = settings.launcherShortcut;
+  const exists = [...launcherShortcutSelect.options].some(opt => opt.value === value);
+  if (!exists) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = formatShortcutLabel(value);
+    launcherShortcutSelect.insertBefore(opt, launcherShortcutSelect.lastElementChild);
+  }
+  launcherShortcutSelect.value = value;
+}
+async function applyShortcutPreference(nextShortcut) {
+  const clean = normalizeSettings({ ...settings, launcherShortcut: nextShortcut }).launcherShortcut;
+  settings.launcherShortcut = clean;
+  syncShortcutSelect();
+  persistPreferences();
+  if (!window.dockAPI?.setLauncherShortcut) return;
+  try {
+    const res = await window.dockAPI.setLauncherShortcut(clean);
+    if (!res?.ok) showToast(res?.message || '快捷键注册失败，请更换组合键');
+    else showToast(clean ? `启动台快捷键已设为 ${formatShortcutLabel(clean)}` : '已禁用启动台全局快捷键');
+  } catch { showToast('快捷键设置失败'); }
+}
+launcherShortcutSelect?.addEventListener('change', () => void applyShortcutPreference(launcherShortcutSelect.value));
+recordShortcutButton?.addEventListener('click', () => {
+  recordingShortcut = !recordingShortcut;
+  recordShortcutButton.textContent = recordingShortcut ? '请按键…' : '录制';
+  if (recordingShortcut) showToast('请按下修饰键（Ctrl/Alt/Shift）+ 字母/数字/功能键/空格，Esc 取消');
+});
+document.addEventListener('keydown', (event) => {
+  if (!recordingShortcut) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') {
+    recordingShortcut = false;
+    if (recordShortcutButton) recordShortcutButton.textContent = '录制';
+    return;
+  }
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
+  const mods = [];
+  if (event.ctrlKey || event.metaKey) mods.push('CommandOrControl');
+  if (event.altKey) mods.push('Alt');
+  if (event.shiftKey) mods.push('Shift');
+  if (!mods.length) { showToast('请至少配合 Ctrl、Alt 或 Shift 键'); return; }
+  let key = '';
+  if (event.code === 'Space') key = 'Space';
+  else if (event.code === 'Tab') key = 'Tab';
+  else if (/^Key([A-Z])$/.test(event.code)) key = event.code.slice(3);
+  else if (/^Digit([0-9])$/.test(event.code)) key = event.code.slice(5);
+  else if (/^F([1-9]|1[0-2])$/.test(event.code)) key = event.code;
+  else { showToast('不支持该按键，请使用字母、数字、F1–F12 或空格'); return; }
+  recordingShortcut = false;
+  if (recordShortcutButton) recordShortcutButton.textContent = '录制';
+  void applyShortcutPreference([...mods, key].join('+'));
+}, true);
+dockPositionSelect?.addEventListener('change', () => {
+  settings.dockPosition = normalizeSettings({ ...settings, dockPosition: dockPositionSelect.value }).dockPosition;
+  applyDockPreferences();
+  persistPreferences();
+  dockMotion.refresh();
 });
 window.dockAPI?.onDisplaysChanged?.((snapshot) => {
   knownDisplays = Array.isArray(snapshot?.displays) ? snapshot.displays : [];
@@ -515,6 +603,35 @@ document.querySelector('#soundStatus').addEventListener('click', () => void wind
 document.querySelector('#wifiStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:network-wifi'));
 document.querySelector('#bluetoothStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:bluetooth'));
 document.querySelector('#displayStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:display'));
+
+function renderMediaBar() {
+  if (!mediaStatus) return;
+  const visible = Boolean(!isSettingsWindow && settings.mediaBar && mediaState?.active);
+  mediaStatus.hidden = !visible;
+  dockShell.classList.toggle('has-media', visible);
+  if (!visible) return;
+  const label = [mediaState.title, mediaState.artist].filter(Boolean).join(' · ') || '正在播放';
+  if (mediaTrack) mediaTrack.textContent = label;
+  mediaStatus.title = label;
+  if (mediaPlayBtn) {
+    const playing = mediaState.status === 'Playing';
+    mediaPlayBtn.textContent = playing ? '❚❚' : '▶';
+    mediaPlayBtn.setAttribute('aria-label', playing ? '暂停播放' : '继续播放');
+  }
+}
+document.querySelector('#mediaPrevBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('previous'));
+document.querySelector('#mediaPlayBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('play-pause'));
+document.querySelector('#mediaNextBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('next'));
+mediaBarToggle?.addEventListener('change', () => {
+  settings.mediaBar = mediaBarToggle.checked;
+  persistPreferences();
+  renderMediaBar();
+  if (!isSettingsWindow) void window.dockAPI?.setMediaEnabled?.(settings.mediaBar);
+});
+window.dockAPI?.onMediaStateChanged?.((next) => {
+  mediaState = next || { available: false, active: false, title: '', artist: '', status: 'Idle' };
+  renderMediaBar();
+});
 
 function readJSON(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch { return fallback; }
@@ -754,6 +871,8 @@ async function importConfig() {
     dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
     void window.dockAPI?.setAutoHide?.(Boolean(settings.autoHide));
     void window.dockAPI?.setDisplayMode?.(settings.displayMode);
+    void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
+    void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
     void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
     syncSystemInfoTimers();
     renderDock();
@@ -764,7 +883,42 @@ async function importConfig() {
   } catch { showToast('导入配置失败，请重试'); }
 }
 
+let updateCheckPending = false;
+let pendingUpdateUrl = '';
+async function checkForUpdates() {
+  const button = document.querySelector('#checkUpdateButton');
+  if (pendingUpdateUrl) {
+    void window.dockAPI?.openTarget?.(pendingUpdateUrl);
+    return;
+  }
+  if (updateCheckPending) return;
+  if (!window.dockAPI?.checkForUpdates) { showToast('请在 Lume Dock 应用中检查更新'); return; }
+  updateCheckPending = true;
+  if (button) { button.disabled = true; button.textContent = '检查中…'; }
+  try {
+    const result = await window.dockAPI.checkForUpdates();
+    if (!result?.ok) {
+      showToast(result?.message || '检查更新失败，请稍后重试');
+      if (button) button.textContent = '检查更新';
+    } else if (result.hasUpdate) {
+      pendingUpdateUrl = result.releaseUrl;
+      if (button) button.textContent = `下载 v${result.latestVersion} ↗`;
+      showToast(`发现新版本 v${result.latestVersion}（当前 v${result.currentVersion}），再点按钮打开下载页`);
+    } else {
+      if (button) button.textContent = '已是最新';
+      showToast(`当前已是最新版本（v${result.currentVersion}）`);
+    }
+  } catch {
+    showToast('检查更新失败，请检查网络连接');
+    if (button) button.textContent = '检查更新';
+  } finally {
+    updateCheckPending = false;
+    if (button) button.disabled = false;
+  }
+}
+
 document.querySelector('#exportConfigButton').addEventListener('click', () => void exportConfig());
+document.querySelector('#checkUpdateButton')?.addEventListener('click', () => void checkForUpdates());
 document.querySelector('#exportDiagnosticsButton')?.addEventListener('click', () => void exportDiagnostics());
 document.querySelector('#importConfigButton').addEventListener('click', () => void importConfig());
 
@@ -847,7 +1001,7 @@ resetDropHint();
 window.addEventListener('dragend', resetDropHint);
 window.addEventListener('blur', resetDropHint);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { resetDropHint(); clearLaunchAnimations(); } });
-document.addEventListener('keydown', event => { if (event.key === 'Escape') resetDropHint(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { resetDropHint(); finishDockReorder({ commit: false }); } });
 
 dockShell.addEventListener('dragenter', (event) => {
   if (![...event.dataTransfer?.types || []].includes('Files')) return;
@@ -924,7 +1078,7 @@ function renderDock() {
   </article>` + (settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
     <button class="dock-icon" id="recycleBinButton" type="button" aria-label="打开回收站">${iconContent({ id: 'recycle-bin', name: '回收站' })}</button>
     <span class="dock-label">回收站</span>
-  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" role="separator" aria-label="分隔线"><span></span></article>` : `<article class="dock-item " data-id="${escapeHtml(item.id)}">
+  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="分隔线"><span></span></article>` : `<article class="dock-item" data-id="${escapeHtml(item.id)}" draggable="true">
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="打开 ${escapeHtml(item.name)}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
   </article>`).join('') + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="打开设置">${iconContent({id:'settings',name:'设置'})}</button><span class="dock-label">设置</span></article>`;
@@ -932,6 +1086,66 @@ function renderDock() {
   paintRunningIndicators();
   hydrateDockIcons();
 }
+
+let draggingDockId = null;
+let draggingDockCommitted = false;
+
+function finishDockReorder({ commit = false } = {}) {
+  if (!draggingDockId) return;
+  const activeId = draggingDockId;
+  const alreadyCommitted = draggingDockCommitted;
+  draggingDockId = null;
+  draggingDockCommitted = false;
+  dockRow.querySelectorAll('.dock-item.is-dragging').forEach(node => node.classList.remove('is-dragging'));
+  if (commit && !alreadyCommitted) {
+    const byId = new Map(items.map(entry => [entry.id, entry]));
+    const nextOrder = [...dockRow.querySelectorAll('.dock-item[data-id]')].map(node => byId.get(node.dataset.id)).filter(Boolean);
+    if (nextOrder.length === items.length) {
+      const changed = nextOrder.some((entry, idx) => entry.id !== items[idx]?.id);
+      if (changed && commitItems(nextOrder)) {
+        draggingDockCommitted = true;
+        renderDock();
+        if (settingsPanel.classList.contains('is-open')) renderManageList();
+        return;
+      }
+    }
+  }
+  if (!alreadyCommitted && activeId) renderDock();
+}
+
+dockRow.addEventListener('dragstart', event => {
+  const article = event.target.closest('.dock-item[data-id]');
+  if (!article) return;
+  draggingDockId = article.dataset.id;
+  draggingDockCommitted = false;
+  article.classList.add('is-dragging');
+  closeFolderStack();
+  dockMotion.reset();
+  try {
+    event.dataTransfer?.setData('application/x-lume-dock-item', draggingDockId);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  } catch {}
+});
+dockRow.addEventListener('dragover', event => {
+  if (!draggingDockId) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  const draggingNode = [...dockRow.querySelectorAll('.dock-item[data-id]')].find(node => node.dataset.id === draggingDockId);
+  const over = event.target.closest('.dock-item[data-id]');
+  if (!draggingNode || !over || over === draggingNode) return;
+  const rect = over.getBoundingClientRect();
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const after = vertical ? (event.clientY > rect.top + rect.height / 2) : (event.clientX > rect.left + rect.width / 2);
+  dockRow.insertBefore(draggingNode, after ? over.nextSibling : over);
+});
+dockRow.addEventListener('drop', event => {
+  if (!draggingDockId) return;
+  event.preventDefault();
+  event.stopPropagation();
+  finishDockReorder({ commit: true });
+});
+dockRow.addEventListener('dragend', () => finishDockReorder({ commit: true }));
+window.addEventListener('blur', () => finishDockReorder({ commit: false }));
 
 function hydrateDockIcons() {
   if (isSettingsWindow || powerPaused || !window.dockAPI?.getIcon) return;
@@ -1680,6 +1894,10 @@ applyDockPreferences(); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
+  if (settings.mediaBar) void window.dockAPI?.setMediaEnabled?.(true);
+  if (settings.launcherShortcut !== defaultSettings.launcherShortcut) {
+    void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
+  }
 }
 
 // Both windows load the same local document and share its Storage partition.
@@ -1739,9 +1957,11 @@ function syncSharedState() {
     if (previous.hideOnFullscreen !== settings.hideOnFullscreen) void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
     if (previous.autoHide !== settings.autoHide) void window.dockAPI?.setAutoHide?.(settings.autoHide);
     if (previous.displayMode !== settings.displayMode) void window.dockAPI?.setDisplayMode?.(settings.displayMode);
+    if (previous.mediaBar !== settings.mediaBar) { renderMediaBar(); void window.dockAPI?.setMediaEnabled?.(settings.mediaBar); }
+    if (previous.launcherShortcut !== settings.launcherShortcut) void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
     if (previous.launch !== settings.launch) void window.dockAPI?.setLoginItem?.(settings.launch);
   }
-  if (previous.iconSize !== settings.iconSize || previous.magnify !== settings.magnify || previous.magnifyScale !== settings.magnifyScale) { dockMotion.reset(); dockMotion.refresh(); }
+  if (previous.iconSize !== settings.iconSize || previous.magnify !== settings.magnify || previous.magnifyScale !== settings.magnifyScale || previous.dockPosition !== settings.dockPosition) { dockMotion.reset(); dockMotion.refresh(); }
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
 }
 document.addEventListener('keydown', event => {

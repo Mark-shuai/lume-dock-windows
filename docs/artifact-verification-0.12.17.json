@@ -1,0 +1,64 @@
+{
+  "version": "0.12.17",
+  "date": "2026-12-14T03:10:53.000Z",
+  "host": "darwin arm64",
+  "node": "v24.14.0",
+  "electron": "44.8.0",
+  "unitTests": {
+    "passed": 138,
+    "total": 141,
+    "skipped": 3,
+    "skipReason": "PowerShell unavailable on macOS host; all 3 Windows PowerShell tests (icon-alpha.test.ps1, session-monitor.ps1 C# compilation, media-session.ps1 syntax parse) run automatically on GitHub Actions windows-latest CI."
+  },
+  "electronUI": [
+    "settings (vertical left/right dock position, custom launcher shortcut, manual GitHub update check, live SMTC media bar + controls, multi-monitor displayMode, magnifyScale/bottomGap, presets, diagnostics)",
+    "drop (open-with executable/.lnk, URL/folder fallback, recycle-bin drop, launch bounce, direct Dock shelf drag-to-reorder)",
+    "folder-stack",
+    "launcher",
+    "power",
+    "context-menu",
+    "auto-hide",
+    "categories",
+    "dedup",
+    "custom-icons",
+    "library",
+    "material",
+    "appearance",
+    "regressions",
+    "features",
+    "integration",
+    "ui-smoke",
+    "performance (1000 apps, 80 searches, 157.8 ms, searchMerges=0)",
+    "stability (1000 apps, 40 cycles, GC heap 1.88 -> 1.93 MiB)",
+    "quit (app and IPC)",
+    "Windows validation runner synthetic smoke"
+  ],
+  "packagedFilesVerified": 65,
+  "packagedVersion": "0.12.17",
+  "brandIcon": {
+    "ico": "build/icon.ico",
+    "png": "build/icon.png",
+    "resolutions": [16, 24, 32, 48, 64, 128, 256],
+    "license": "MIT"
+  },
+  "applicationPeMachine": "0x8664",
+  "application": {
+    "file": "dist/win-unpacked/Lume Dock.exe",
+    "bytes": 247122944,
+    "peMachine": "0x8664",
+    "sha256": "f09634b5be08abcc8a031afac940e0123ffc51844378305e339c42d7b305d15a"
+  },
+  "asar": {
+    "file": "dist/win-unpacked/resources/app.asar",
+    "bytes": 1220168,
+    "sha256": "3ebe6af4b4b799d457dcaac9c6bd0a4e0acf74041325469d485ddf2c3ba1e580"
+  },
+  "installer": {
+    "file": "dist/Lume-Dock-Setup-0.12.17-x64.exe",
+    "bytes": 115832791,
+    "peMachine": "0x14c",
+    "targetApplication": "Windows x64",
+    "sha256": "ec4cd5f71ebfa5f51c7489898a7c72a43e23d150789d7cab35148bcdd2b73f58"
+  },
+  "limitations": "macOS synthetic verification and Windows x64 cross-build via scripts/build-windows.cjs. Real Windows 11 desktop verification of vertical left/right auto-hide, SMTC media controls with real players, custom global shortcut registration, multi-monitor fullscreen avoidance, folder stacks, 60-minute soak and original-path NSIS upgrade remain unverified on a physical Windows 11 host. No signing certificate configured."
+}

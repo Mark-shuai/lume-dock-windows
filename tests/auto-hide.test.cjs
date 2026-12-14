@@ -49,3 +49,22 @@ test('brief exits and re-entry reset the leave interval, hold expires and reset 
  assert.equal(tick({x:0,y:0},4010),true);
  assert.equal(tick({x:0,y:0},4710),false);
 });
+
+test('left and right edge docking trigger along their vertical edges and retain within side corridor', () => {
+  const display = { x: 0, y: 0, width: 1920, height: 1080 };
+  const workArea = { x: 0, y: 0, width: 1920, height: 1040 };
+  const leftBounds = { x: 8, y: 120, width: 188, height: 800 };
+  const lp = createAutoHidePolicy();
+  assert.equal(lp.update({ cursor: { x: 400, y: 500 }, bounds: leftBounds, display, workArea, visible: false, now: 0, position: 'left' }), false);
+  assert.equal(lp.update({ cursor: { x: 1, y: 500 }, bounds: leftBounds, display, workArea, visible: false, now: 100, position: 'left' }), true);
+  assert.equal(lp.update({ cursor: { x: 190, y: 500 }, bounds: leftBounds, display, workArea, visible: true, now: 2000, position: 'left' }), true);
+  assert.equal(lp.update({ cursor: { x: 500, y: 500 }, bounds: leftBounds, display, workArea, visible: true, now: 2100, position: 'left' }), true);
+  assert.equal(lp.update({ cursor: { x: 500, y: 500 }, bounds: leftBounds, display, workArea, visible: true, now: 2900, position: 'left' }), false);
+
+  const rightBounds = { x: 1920 - 196, y: 120, width: 188, height: 800 };
+  const rp = createAutoHidePolicy();
+  assert.equal(rp.update({ cursor: { x: 1919, y: 500 }, bounds: rightBounds, display, workArea, visible: false, now: 0, position: 'right' }), true);
+  assert.equal(rp.update({ cursor: { x: 1730, y: 500 }, bounds: rightBounds, display, workArea, visible: true, now: 2000, position: 'right' }), true);
+  assert.equal(rp.update({ cursor: { x: 1200, y: 500 }, bounds: rightBounds, display, workArea, visible: true, now: 2100, position: 'right' }), true);
+  assert.equal(rp.update({ cursor: { x: 1200, y: 500 }, bounds: rightBounds, display, workArea, visible: true, now: 2900, position: 'right' }), false);
+});

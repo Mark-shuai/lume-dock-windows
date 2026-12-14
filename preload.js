@@ -52,6 +52,15 @@ contextBridge.exposeInMainWorld('dockAPI', {
     return () => ipcRenderer.removeListener('displays:changed', listener);
   },
   setLoginItem: (enabled) => ipcRenderer.invoke('dock:set-login-item', enabled),
+  setLauncherShortcut: (accelerator) => ipcRenderer.invoke('dock:set-shortcut', accelerator),
+  checkForUpdates: () => ipcRenderer.invoke('app:check-update'),
+  setMediaEnabled: (enabled) => ipcRenderer.invoke('media:set-enabled', enabled),
+  controlMedia: (action) => ipcRenderer.invoke('media:control', action),
+  onMediaStateChanged: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('dock:media-state', listener);
+    return () => ipcRenderer.removeListener('dock:media-state', listener);
+  },
   integrationStatus: () => ipcRenderer.invoke('desktop-integration:status'),
   setDesktopIntegration: (enabled) => ipcRenderer.invoke('desktop-integration:set', enabled),
   pendingDesktopImports: () => ipcRenderer.invoke('desktop-integration:pending'),

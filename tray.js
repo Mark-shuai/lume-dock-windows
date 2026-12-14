@@ -10,7 +10,7 @@ function createTrayController({
   Tray,
   Menu,
   nativeImage,
-  iconPath = path.join(__dirname, 'renderer', 'assets', 'macos', 'apps.png'),
+  iconPath = path.join(__dirname, 'build', 'icon.png'),
   getAutoHide = () => false,
   onShow = () => {},
   onSettings = () => {},

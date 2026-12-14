@@ -118,8 +118,23 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelectorAll(".dock-item.is-launching").length'), 0, 'bounce respects disabled animation preference');
     win.webContents.debugger.detach();
 
+    // 5. Direct drag-to-reorder on the Dock shelf reorders pinned items without showing external file dropHint.
+    await js(`(() => {
+      const first = document.querySelector('.dock-item[data-id="editor"]');
+      const second = document.querySelector('.dock-item[data-id="web"]');
+      const rect = second.getBoundingClientRect();
+      const dt = new DataTransfer();
+      const mk = (type, extra = {}) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, ...extra });
+      first.dispatchEvent(mk('dragstart'));
+      second.dispatchEvent(mk('dragover', { clientX: rect.right - 2, clientY: rect.top + 10 }));
+      second.dispatchEvent(mk('drop', { clientX: rect.right - 2, clientY: rect.top + 10 }));
+    })()`);
+    await pause(40);
+    assert.deepEqual(await js('items.slice(0, 2).map(i => i.id)'), ['web', 'editor']);
+    assert.equal(await js('dropHint.hidden'), true, 'internal Dock reorder never triggers external file dropHint');
+
     assert.deepEqual(errors, []);
-    console.log('Dock drop UI passed: open-with executable icon, URL/folder pin fallback, recycle-bin drop, cancel cleanup and launch bounce.');
+    console.log('Dock drop UI passed: open-with executable icon, URL/folder pin fallback, recycle-bin drop, cancel cleanup, launch bounce and direct Dock reorder.');
     app.exit(0);
   } catch (error) {
     console.error(error);

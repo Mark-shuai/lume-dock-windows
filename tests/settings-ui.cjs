@@ -5,14 +5,18 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-settings-'))
 require('../main');
 let stage = 'startup';
 setTimeout(() => { console.error('Settings test watchdog', stage, BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), loading: win.webContents.isLoading() }))); app.exit(1); }, 45000).unref();
-let scans = 0, batteries = 0, pendingReads = 0, diagnosticPayloads = [], openedTargets = [];
-for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export', 'open-target']) ipcMain.removeHandler(key);
+let scans = 0, batteries = 0, pendingReads = 0, diagnosticPayloads = [], openedTargets = [], shortcutCalls = [], mediaControls = [];
+for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export', 'open-target', 'dock:set-shortcut', 'app:check-update', 'media:set-enabled', 'media:control']) ipcMain.removeHandler(key);
 ipcMain.handle('list-apps', () => ({ items: [] }));
 ipcMain.handle('scan-desktop', () => { scans++; return { items: [] }; });
 ipcMain.handle('system-info:battery', () => { batteries++; return { level: 80 }; });
 ipcMain.handle('desktop-integration:pending', () => { pendingReads++; return { items: [] }; });
 ipcMain.handle('get-icon', () => null);
 ipcMain.handle('open-target', (_event, target) => { openedTargets.push(target); return { ok: true }; });
+ipcMain.handle('dock:set-shortcut', (_event, acc) => { shortcutCalls.push(acc); return { ok: true, accelerator: acc, registered: Boolean(acc) }; });
+ipcMain.handle('app:check-update', () => ({ ok: true, currentVersion: '0.12.17', latestVersion: '0.13.0', hasUpdate: true, releaseUrl: 'https://github.com/Mark-shuai/lume-dock-windows/releases/tag/v0.13.0' }));
+ipcMain.handle('media:set-enabled', () => ({ available: true, active: false, title: '', artist: '', status: 'Idle' }));
+ipcMain.handle('media:control', (_event, action) => { mediaControls.push(action); return { ok: true }; });
 ipcMain.handle('diagnostics:export', (_event, summary) => { diagnosticPayloads.push(summary); return { ok: true, bytes: 1024 }; });
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, name) { for (let i = 0; i < 150; i++) { if (await check()) return; await pause(); } throw new Error('Timed out: ' + name); }
@@ -95,6 +99,30 @@ app.whenReady().then(async () => {
     assert.equal(settingsBoundsWrites, 0, 'switching display mode never writes settings window bounds');
     await prefs('(()=>{const sel=document.querySelector("#displayModeSelect");sel.value="primary";sel.dispatchEvent(new Event("change"));})()');
     await until(() => js('settings.displayMode==="primary"'), 'displayMode primary restore');
+    // Left/right vertical dock position switches live without moving settings window.
+    await prefs('(()=>{const sel=document.querySelector("#dockPositionSelect");sel.value="left";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.dockPosition==="left"&&document.body.dataset.dockPosition==="left"'), 'left vertical dock sync');
+    assert.ok(dock.getBounds().width < dock.getBounds().height, 'left dock uses vertical bounds');
+    assert.equal(settingsBoundsWrites, 0, 'switching dock position never moves settings window');
+    await prefs('(()=>{const sel=document.querySelector("#dockPositionSelect");sel.value="bottom";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.dockPosition==="bottom"&&document.body.dataset.dockPosition==="bottom"'), 'bottom dock restore');
+    // Custom global launcher shortcut and manual GitHub update check.
+    await prefs('(()=>{const sel=document.querySelector("#launcherShortcutSelect");sel.value="Alt+Q";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => shortcutCalls.includes('Alt+Q'), 'custom shortcut registered');
+    await prefs('document.querySelector("#checkUpdateButton").click()');
+    await until(() => prefs('document.querySelector("#checkUpdateButton").textContent.includes("0.13.0")'), 'update check shows new release');
+    await prefs('document.querySelector("#checkUpdateButton").click()');
+    await until(() => openedTargets.includes('https://github.com/Mark-shuai/lume-dock-windows/releases/tag/v0.13.0'), 'clicking update link opens safe release url');
+    // Live Windows media bar toggle & SMTC state rendering + control buttons.
+    await prefs('document.querySelector("#mediaBarToggle").click()');
+    await until(() => js('settings.mediaBar===true'), 'mediaBar enabled sync');
+    dock.webContents.send('dock:media-state', { available: true, active: true, title: 'Midnight City', artist: 'M83', status: 'Playing' });
+    await until(() => js('!document.querySelector("#mediaStatus").hidden && document.querySelector("#mediaTrack").textContent.includes("Midnight City")'), 'media track rendered');
+    await js('document.querySelector("#mediaPlayBtn").click();document.querySelector("#mediaNextBtn").click()');
+    await until(() => mediaControls.includes('next'), 'media controls dispatched');
+    assert.deepEqual(mediaControls.slice(-2), ['play-pause', 'next']);
+    await prefs('document.querySelector("#mediaBarToggle").click()');
+    await until(() => js('settings.mediaBar===false && document.querySelector("#mediaStatus").hidden'), 'mediaBar disabled sync');
     // Magnify scale & bottom gap (including 0) sync live without mutating settings window bounds.
     await prefs('document.querySelector("#magnifyScale").value=180;document.querySelector("#magnifyScale").dispatchEvent(new Event("input"));document.querySelector("#dockBottomGap").value=0;document.querySelector("#dockBottomGap").dispatchEvent(new Event("input"))');
     await until(() => js('settings.magnifyScale===180&&settings.dockBottomGap===0'), 'magnifyScale and zero bottomGap live sync');

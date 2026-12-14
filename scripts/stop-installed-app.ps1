@@ -8,7 +8,7 @@ function Test-LumeHelperCommand([string]$CommandLine) {
   if ($CommandLine -notmatch '(?i)-EncodedCommand\s+"?([a-z0-9+/=]+)') { return $false }
   try { $sourceText = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])) }
   catch { return $false }
-  return ($sourceText -match 'Lume(ShellIcon|Foreground|IconResources)' -or
+  return ($sourceText -match 'Lume(ShellIcon|Foreground|IconResources|MediaSession)' -or
     $sourceText.Contains('Get-CimInstance Win32_Process -Property ExecutablePath -ErrorAction Stop') -or
     ($sourceText.Contains('WScript.Shell') -and $sourceText.Contains('$shortcut.TargetPath') -and $sourceText.Contains('ConvertTo-Json -InputObject')))
 }

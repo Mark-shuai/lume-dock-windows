@@ -26,8 +26,11 @@ let iconService;
 let appIconReader;
 let processService;
 let fullscreenMonitor;
+let mediaMonitor;
+let mediaBarEnabled = false;
 let powerController;
-let layout = { iconSize: 64, dockWidth: 56, bottomGap: 8 };
+let layout = { iconSize: 64, dockWidth: 56, bottomGap: 8, position: 'bottom' };
+let launcherShortcut = 'CommandOrControl+Alt+Space';
 let displayMode = 'primary';
 let currentDisplayId = null;
 const displayTarget = require(path.join(__dirname, 'display-target'));
@@ -63,6 +66,13 @@ function setDockVisible(visible) {
   }
   // Native show/hide events may arrive late or be absent for an inactive window.
   sendToRenderer('dock:visibility', win.isVisible());
+  syncMediaMonitor();
+}
+
+function syncMediaMonitor() {
+  if (!mediaMonitor) return;
+  const shouldPause = quitting || Boolean(powerController?.paused) || !mediaBarEnabled || expanded || !win || win.isDestroyed() || !win.isVisible();
+  mediaMonitor.setPaused(shouldPause);
 }
 
 function showDock({ focus = false } = {}) {
@@ -97,6 +107,7 @@ function applyPowerState(paused) {
   if (paused) {
     syncAutoHideTimer();
     fullscreenMonitor?.setPaused?.(true);
+    syncMediaMonitor();
     iconService?.setPaused?.(true);
     appIconReader?.setPaused?.(true);
     processService?.invalidate?.();
@@ -107,6 +118,7 @@ function applyPowerState(paused) {
     handleDisplayMetricsChanged();
     syncAutoHideTimer();
     fullscreenMonitor?.setPaused?.(false);
+    syncMediaMonitor();
   }
   sendPowerState(win);
   sendPowerState(settingsWin);
@@ -131,15 +143,39 @@ function createTray() {
   });
 }
 
-function registerShortcuts() {
-  if (typeof globalShortcut?.register !== 'function') return;
+function applyLauncherShortcut(accelerator = launcherShortcut) {
+  const { normalizeAccelerator } = require(path.join(__dirname, 'update-check'));
+  const normalized = normalizeAccelerator(accelerator, null);
+  if (normalized === null) return { ok: false, accelerator: launcherShortcut, message: '快捷键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）' };
+  if (typeof globalShortcut?.unregisterAll === 'function') {
+    try { globalShortcut.unregisterAll(); } catch {}
+  }
+  if (normalized === '') {
+    launcherShortcut = '';
+    return { ok: true, accelerator: '', registered: false, disabled: true };
+  }
+  if (typeof globalShortcut?.register !== 'function') {
+    launcherShortcut = normalized;
+    return { ok: true, accelerator: normalized, registered: false };
+  }
   try {
-    globalShortcut.register('CommandOrControl+Alt+Space', () => {
+    const ok = globalShortcut.register(normalized, () => {
       powerController?.recoverIfActive?.();
       showDock({ focus: true });
       sendToRenderer('shortcut:open-launcher');
     });
-  } catch { /* A denied shortcut must not prevent the Dock from starting. */ }
+    if (!ok) {
+      return { ok: false, accelerator: normalized, registered: false, message: `快捷键 ${normalized.replace('CommandOrControl', 'Ctrl')} 已被其他软件占用` };
+    }
+    launcherShortcut = normalized;
+    return { ok: true, accelerator: normalized, registered: true };
+  } catch {
+    return { ok: false, accelerator: normalized, registered: false, message: '无法注册该全局快捷键' };
+  }
+}
+
+function registerShortcuts() {
+  applyLauncherShortcut(launcherShortcut);
 }
 
 function desktopRoots() {
@@ -256,6 +292,20 @@ function dockMonitorPhysicalPoint() {
 
 function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !contextMenuOpen })) {
   const { x, y, width, height } = display.workArea;
+  if (!expanded && (layout.position === 'left' || layout.position === 'right')) {
+    const dockThickness = Math.min(collapsedHeight(), width - 16);
+    const shelfLength = Math.min(Math.max(Math.round(height * layout.dockWidth / 100), 460), 960);
+    const dockLength = Math.min(shelfLength + DOCK_SIDE_GUTTER * 2, height - 16);
+    const posX = layout.position === 'left'
+      ? Math.min(x + width - dockThickness - 8, x + layout.bottomGap)
+      : Math.max(x + 8, x + width - dockThickness - layout.bottomGap);
+    return {
+      x: posX,
+      y: y + Math.round((height - dockLength) / 2),
+      width: dockThickness,
+      height: dockLength,
+    };
+  }
   const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), 1080);
   const dockWidth = Math.min((expanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, width - 16);
   const dockHeight = Math.min(expanded ? panelHeight : collapsedHeight(), height - 16);
@@ -302,7 +352,7 @@ function syncAutoHideTimer() {
     const bounds = win.getBounds();
     const { bounds: display, workArea } = activeDisplay;
     const visible = win.isVisible();
-    const desired = autoHidePolicy.update({ cursor, bounds, display, workArea, visible, now: Date.now() });
+    const desired = autoHidePolicy.update({ cursor, bounds, display, workArea, visible, now: Date.now(), position: layout.position });
     if (desired !== visible) setDockVisible(desired);
   }, autoHide ? 150 : 250);
 }
@@ -352,6 +402,7 @@ function openSettingsWindow() {
   });
   const panel = settingsWin = new BrowserWindow({
     ...bounds, title: 'Lume Dock · 程序坞设置',
+    icon: path.join(__dirname, 'build', 'icon.png'),
     minWidth: Math.min(600, bounds.width), minHeight: Math.min(320, bounds.height),
     frame: false, transparent: false, backgroundColor: '#242428',
     resizable: true, movable: true, maximizable: false, minimizable: false,
@@ -379,10 +430,10 @@ function createWindow() {
   const bounds = dockBounds();
   win = new BrowserWindow({
     ...bounds,
-    minWidth: Math.min(400, bounds.width),
-    minHeight: Math.min(140, bounds.height),
-    maxWidth: 1080 + DOCK_SIDE_GUTTER * 2,
-    maxHeight: 760,
+    minWidth: 120,
+    minHeight: 120,
+    maxWidth: 1600,
+    maxHeight: 1600,
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: false,
@@ -451,6 +502,7 @@ app.on('before-quit', (event) => {
   activeContextMenu = null;
   contextMenuOpen = false;
   fullscreenMonitor?.dispose();
+  mediaMonitor?.dispose();
   iconService?.setPaused?.(true);
   appIconReader?.dispose();
   appCatalog?.dispose?.();
@@ -873,6 +925,7 @@ ipcMain.handle('dock:set-height', (_event, height) => {
   if (!win || win.isDestroyed()) return;
   expanded = Number(height) >= 300;
   syncAutoHideTimer();
+  syncMediaMonitor();
   panelHeight = Math.min(Math.max(Number(height) || 600, 300), 760);
   autoHidePolicy.reset();
   win.setBounds(dockBounds());
@@ -905,10 +958,12 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
   const size = Number(value.iconSize), width = Number(value.dockWidth);
   const hasGap = value.bottomGap !== undefined && value.bottomGap !== null && value.bottomGap !== '';
   const gap = hasGap ? Number(value.bottomGap) : NaN;
+  const position = ['bottom', 'left', 'right'].includes(value.position) ? value.position : layout.position;
   layout = {
     iconSize: Number.isFinite(size) ? Math.max(40, Math.min(72, size)) : layout.iconSize,
     dockWidth: Number.isFinite(width) ? Math.max(40, Math.min(100, width)) : layout.dockWidth,
     bottomGap: Number.isFinite(gap) ? Math.max(0, Math.min(32, Math.round(gap))) : layout.bottomGap,
+    position,
   };
   updateDisplayBounds();
   return layout;
@@ -927,6 +982,32 @@ ipcMain.handle('dock:running-targets', async (_event, targets, refresh) => {
   if (quitting || powerController?.paused || !win || win.isDestroyed() || !win.isVisible() || expanded) return { targets: [] };
   processService ??= require(path.join(__dirname, 'windows-processes')).createProcessService();
   return processService.get(targets, refresh === true);
+});
+
+ipcMain.handle('media:set-enabled', (_event, enabled) => {
+  mediaBarEnabled = enabled === true;
+  if (mediaBarEnabled && !mediaMonitor) {
+    mediaMonitor = require(path.join(__dirname, 'windows-media')).createMediaMonitor({
+      onState: state => sendToRenderer('dock:media-state', state),
+    });
+  }
+  mediaMonitor?.setEnabled(mediaBarEnabled);
+  syncMediaMonitor();
+  return mediaMonitor ? mediaMonitor.getState() : { available: false, active: false, title: '', artist: '', status: 'Idle' };
+});
+
+ipcMain.handle('media:control', (_event, action) => {
+  if (quitting || !mediaMonitor) return { ok: false, message: '媒体控制尚未启用' };
+  return mediaMonitor.control(action);
+});
+
+ipcMain.handle('dock:set-shortcut', (_event, accelerator) => applyLauncherShortcut(accelerator));
+
+ipcMain.handle('app:check-update', async () => {
+  if (quitting) return { ok: false, message: '程序坞正在退出' };
+  const updateCheck = require(path.join(__dirname, 'update-check'));
+  const currentVersion = (() => { try { return require(path.join(__dirname, 'package.json')).version; } catch { return '0.0.0'; } })();
+  return updateCheck.checkLatestRelease({ currentVersion });
 });
 
 ipcMain.handle('dock:set-login-item', (_event, enabled) => {
