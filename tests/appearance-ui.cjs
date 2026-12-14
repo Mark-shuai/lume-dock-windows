@@ -24,6 +24,7 @@ app.whenReady().then(async () => {
     await js('window.dockReady');
     assert.equal(await imagesLoaded(), true);
     await win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     const point = await js(`(() => { const cell = document.querySelectorAll('.dock-item')[4]; const rect = cell.getBoundingClientRect(); return { x: Math.round(rect.x + rect.width/2), y: Math.round(rect.y + 45) }; })()`);
     await js(`document.querySelector('#dockRow').dispatchEvent(new PointerEvent('pointermove', {clientX:${point.x}, clientY:${point.y}, pointerType:'mouse', bubbles:true}))`);

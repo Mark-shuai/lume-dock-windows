@@ -58,7 +58,13 @@ app.whenReady().then(async () => {
     await pause(1000); assert.equal(dock.isVisible(), true, 'auto hide is suspended during preview');
     const bounds = panel.getBounds();
     assert.ok(bounds.y + bounds.height <= dock.getBounds().y, 'initial settings placement leaves the entire Dock visible');
-    panel.setBounds({ x: bounds.x + 30, y: bounds.y + 20 });
+    const primaryArea = screen.getPrimaryDisplay().workArea;
+    panel.setBounds({
+      x: Math.min(bounds.x + 30, primaryArea.x + primaryArea.width - Math.min(bounds.width, primaryArea.width - 100) - 20),
+      y: bounds.y + 20,
+      width: Math.min(bounds.width, primaryArea.width - 100),
+      height: Math.min(bounds.height, primaryArea.height - 80),
+    });
     const moved = panel.getBounds();
     let settingsBoundsWrites = 0;
     const setSettingsBounds = panel.setBounds.bind(panel);
