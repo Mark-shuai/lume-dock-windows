@@ -14,7 +14,8 @@
 
 - **Node 单元测试**（`tests/*.test.cjs`）：**141 项中 138 通过、3 跳过、0 失败（283 ms）**。3 项跳过均为依赖 Windows PowerShell 的专项检查（`icon-alpha.test.ps1`、`session-monitor.ps1` C# 编译、`media-session.ps1` 语法解析），推送后由 GitHub Actions `windows-latest` CI 真实执行。
 - **Electron 回归套件（逐个运行）全部通过**：`settings`（含左/右竖排、自定义快捷键、检查更新、SMTC 媒体条控制）、`drop`（含底座直拖排序）、`folder-stack`、`launcher`、`power`、`context-menu`、`auto-hide`、`categories`、`dedup`、`custom-icons`、`library`、`material`、`appearance`、`regressions`、`features`、`integration`、`ui-smoke`、`performance`（1,000 应用 × 80 次搜索 `157.8 ms`，`searchMerges: 0`，`preferenceLibrarySerializations: 0`）、`stability`（1,000 应用 40 轮 GC 堆 `1.88 -> 1.93 MiB`）、`quit`（`app` 与 `ipc` 双模式）以及 `verify:windows -- --smoke`。
-- **Windows x64 交叉构建与核验**：通过指定入口 `scripts/build-windows.cjs` 构建 `dist/Lume-Dock-Setup-0.12.17-x64.exe`（`115,832,791` 字节，SHA-256 `ec4cd5f71ebfa5f51c7489898a7c72a43e23d150789d7cab35148bcdd2b73f58`）与 `dist/win-unpacked/`；构建日志确认自定义 `build/icon.ico` 已注入主程序与安装器（无默认 Electron 图标警告）；`app.asar` 中全部 65 个打包文件逐字节零差异，`Lume Dock.exe` 为 `0x8664`（Windows x64），详见 [构建校验](artifact-verification-0.12.17.json)。未配置代码签名证书。
+- **Windows x64 交叉构建与核验**：通过指定入口 `scripts/build-windows.cjs` 构建 `dist/Lume-Dock-Setup-0.12.17-x64.exe`（`115,832,790` 字节，SHA-256 `2b6c6e1e1f7a3e4100fff573f44c6d4abbfbf2456972469aa7848b22de7cb4bd`）与 `dist/win-unpacked/`；构建日志确认自定义 `build/icon.ico` 已注入主程序与安装器（无默认 Electron 图标警告）；`app.asar` 中全部 65 个打包文件逐字节零差异，`Lume Dock.exe` 为 `0x8664`（Windows x64），详见 [构建校验](artifact-verification-0.12.17.json)。未配置代码签名证书。
+- **GitHub Actions `windows-latest` CI 实测验证**：在真实 Windows Runner 上全绿通过（包含全部 141 项单元测试、PowerShell 5.1 升级/卸载脚本测试 `npm run test:upgrade`，以及由原生 `makensis.exe` 构建的 `Lume-Dock-Setup-0.12.17-x64.exe`、`Lume-Dock-Portable-0.12.17-x64.zip` 与完整两行 `SHA256SUMS.txt`；本次同时修复了 `scripts/installer.nsh` 与 `scripts/prepare-nsis.cjs` 中 Windows `makensis.exe` `File` 指令的正斜杠路径兼容性问题）。
 
 ## 尚待 Windows 11 实机验证
 

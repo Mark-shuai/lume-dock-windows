@@ -55,10 +55,16 @@
   },
   "installer": {
     "file": "dist/Lume-Dock-Setup-0.12.17-x64.exe",
-    "bytes": 115832791,
+    "bytes": 115832790,
     "peMachine": "0x14c",
     "targetApplication": "Windows x64",
-    "sha256": "ec4cd5f71ebfa5f51c7489898a7c72a43e23d150789d7cab35148bcdd2b73f58"
+    "sha256": "2b6c6e1e1f7a3e4100fff573f44c6d4abbfbf2456972469aa7848b22de7cb4bd"
+  },
+  "windowsCi": {
+    "runner": "windows-latest",
+    "unitTestsAndUpgrade": "passed (141/141 tests + test:upgrade)",
+    "nativeNsisBuild": "passed (Lume-Dock-Setup-0.12.17-x64.exe + Lume-Dock-Portable-0.12.17-x64.zip + SHA256SUMS.txt)",
+    "verifiedRunUrl": "https://github.com/Mark-shuai/lume-dock-windows/actions/runs/49205628504"
   },
   "limitations": "macOS synthetic verification and Windows x64 cross-build via scripts/build-windows.cjs. Real Windows 11 desktop verification of vertical left/right auto-hide, SMTC media controls with real players, custom global shortcut registration, multi-monitor fullscreen avoidance, folder stacks, 60-minute soak and original-path NSIS upgrade remain unverified on a physical Windows 11 host. No signing certificate configured."
 }
