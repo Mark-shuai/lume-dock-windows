@@ -139,13 +139,13 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript('scanDesktop()');
     assert.equal(await win.webContents.executeJavaScript('items.length'), 7);
     await win.webContents.executeJavaScript(`document.querySelector('#addButton').click(); pickTarget('file')`);
-    const filled = await win.webContents.executeJavaScript(`({ name: document.querySelector('[name="name"]').value, target: document.querySelector('[name="target"]').value })`);
+    const filled = await win.webContents.executeJavaScript(`({ name: document.querySelector('#addForm [name="name"]').value, target: document.querySelector('#addForm [name="target"]').value })`);
     assert.deepEqual(filled, selection);
     await new Promise((resolve) => setTimeout(resolve, 250));
     await safeCapture(win, path.join(__dirname, '../docs/add-preview.png'), 'add-preview');
     selection = { canceled: true };
     await win.webContents.executeJavaScript('pickTarget("folder")');
-    assert.equal(await win.webContents.executeJavaScript('document.querySelector("[name=target]").value'), filled.target);
+    assert.equal(await win.webContents.executeJavaScript('document.querySelector("#addForm [name=target]").value'), filled.target);
     await win.webContents.executeJavaScript('document.querySelector("#addForm").requestSubmit()');
     assert.equal(await win.webContents.executeJavaScript('items.length'), 8);
     selection = filled;
