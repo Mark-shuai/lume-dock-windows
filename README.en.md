@@ -89,6 +89,27 @@ npm test
 
 ---
 
+## Support the Author
+
+Lume Dock is completely free and open-source. If it makes your Windows desktop calmer and faster, feel free to buy the author a coffee (also accessible via **Settings → Support Author** inside the app):
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center">
+      <img src="./renderer/assets/sponsor-wechat.png" width="180" alt="WeChat Pay QR" /><br />
+      <strong>WeChat Pay</strong>
+    </td>
+    <td align="center">
+      <img src="./renderer/assets/sponsor-alipay.png" width="180" alt="Alipay QR" /><br />
+      <strong>Alipay</strong>
+    </td>
+  </tr>
+</table>
+</div>
+
+---
+
 ## License
 
 Released under the [MIT License](./LICENSE). All built-in Dock icons are original vector-rendered assets under MIT.

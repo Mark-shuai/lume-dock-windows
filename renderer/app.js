@@ -1678,6 +1678,13 @@ document.querySelector('#exportConfigButton').addEventListener('click', () => vo
 document.querySelector('#checkUpdateButton')?.addEventListener('click', () => void checkForUpdates());
 document.querySelector('#exportDiagnosticsButton')?.addEventListener('click', () => void exportDiagnostics());
 document.querySelector('#importConfigButton').addEventListener('click', () => void importConfig());
+const sponsorDialog = document.querySelector('#sponsorDialog');
+document.querySelector('#sponsorButton')?.addEventListener('click', () => {
+  if (sponsorDialog && !sponsorDialog.open) sponsorDialog.showModal();
+});
+sponsorDialog?.addEventListener('click', (event) => {
+  if (event.target === sponsorDialog) sponsorDialog.close();
+});
 
 const DEFAULT_DROP_HINT = '释放以添加到程序坞';
 

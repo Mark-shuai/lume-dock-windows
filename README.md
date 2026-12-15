@@ -164,6 +164,27 @@ npm run test:drop
 
 ---
 
+## 支持作者
+
+Lume Dock 完全免费且开源。如果它让你的 Windows 桌面更顺手，欢迎请作者喝杯咖啡 ☕（也可在软件 **设置 → 支持作者** 中打开）：
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center">
+      <img src="./renderer/assets/sponsor-wechat.png" width="180" alt="微信支付赞赏码" /><br />
+      <strong>微信支付</strong>
+    </td>
+    <td align="center">
+      <img src="./renderer/assets/sponsor-alipay.png" width="180" alt="支付宝收款码" /><br />
+      <strong>支付宝</strong>
+    </td>
+  </tr>
+</table>
+</div>
+
+---
+
 ## 开源许可
 
 本项目采用 [MIT License](./LICENSE) 开源，所有默认图标均为原创矢量渲染资产，可放心商用与二次分发。

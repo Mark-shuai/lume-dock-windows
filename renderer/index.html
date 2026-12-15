@@ -330,6 +330,7 @@
         <div class="panel-bottom">
           <span class="storage-note"><span class="saved-dot"></span>更改会自动保存在这台电脑上</span>
           <div class="panel-bottom-actions">
+            <button class="text-button sponsor-trigger" id="sponsorButton" type="button" title="Lume Dock 免费开源，如果对你有帮助欢迎请作者喝杯咖啡">支持作者</button>
             <button class="text-button" id="migrateLegacyButton" type="button" title="从本机旧版 Electron Lume Dock 自动导入固定应用、外观与自定义图标" hidden>从旧版迁移</button>
             <button class="text-button" id="checkUpdateButton" type="button" title="仅点击时向 GitHub 查询最新版本，不后台联网">检查更新</button>
             <button class="text-button" id="exportDiagnosticsButton" type="button" title="导出已脱敏的运行状态与设置摘要，不上传任何数据">导出诊断</button>
@@ -404,6 +405,35 @@
         <p class="field-error" id="customIconError" role="status" aria-live="polite"></p>
         <div class="dialog-actions"><button class="cancel-button" id="resetCustomIcon" type="button">恢复默认</button><button class="primary-button" id="chooseCustomIcon" type="button">选择图片…</button></div>
         <p class="icon-dialog-hint">更换后立即保存，并同步到程序坞和全部应用。</p>
+      </dialog>
+
+      <dialog id="sponsorDialog" class="sponsor-dialog" aria-labelledby="sponsorDialogTitle" aria-describedby="sponsorDialogDesc">
+        <div class="dialog-header sponsor-header">
+          <div><p class="panel-kicker">SUPPORT LUME DOCK</p><h2 id="sponsorDialogTitle">支持作者</h2></div>
+          <button class="icon-button" type="button" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <p class="sponsor-desc" id="sponsorDialogDesc">Lume Dock 完全免费且开源。如果它让你的 Windows 桌面更顺手，欢迎扫一扫请作者喝杯咖啡。</p>
+        <div class="sponsor-grid">
+          <figure class="sponsor-card sponsor-card-wechat">
+            <div class="sponsor-qr-frame">
+              <img src="./assets/sponsor-wechat.png" width="168" height="168" alt="微信收款码" decoding="async" />
+            </div>
+            <figcaption>
+              <strong id="sponsorWechatLabel"><span class="sponsor-dot sponsor-dot-wechat" aria-hidden="true"></span>微信支付</strong>
+              <small id="sponsorWechatHint">打开微信扫一扫</small>
+            </figcaption>
+          </figure>
+          <figure class="sponsor-card sponsor-card-alipay">
+            <div class="sponsor-qr-frame">
+              <img src="./assets/sponsor-alipay.png" width="168" height="168" alt="支付宝收款码" decoding="async" />
+            </div>
+            <figcaption>
+              <strong id="sponsorAlipayLabel"><span class="sponsor-dot sponsor-dot-alipay" aria-hidden="true"></span>支付宝</strong>
+              <small id="sponsorAlipayHint">打开支付宝扫一扫</small>
+            </figcaption>
+          </figure>
+        </div>
+        <p class="sponsor-note" id="sponsorDialogNote">自愿赞赏，所有功能永久免费开放，感谢你的鼓励与反馈。</p>
       </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>

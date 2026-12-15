@@ -190,10 +190,16 @@
     ['#addGroupButton', '+ App Group'],
     ['#addSeparator', '+ Divider'],
     ['#addButton', '+ Add'],
+    ['#sponsorButton', 'Support Author'],
     ['#migrateLegacyButton', 'Migrate Legacy'],
     ['#checkUpdateButton', 'Check Updates'],
     ['#exportDiagnosticsButton', 'Diagnostics'],
     ['#quitButton', 'Quit Lume Dock'],
+    ['#sponsorDialogTitle', 'Support Lume Dock'],
+    ['#sponsorDialogDesc', 'Lume Dock is free and open-source. If it makes your Windows desktop calmer and faster, feel free to buy the author a coffee.'],
+    ['#sponsorWechatHint', 'Scan with WeChat'],
+    ['#sponsorAlipayHint', 'Scan with Alipay'],
+    ['#sponsorDialogNote', 'Completely voluntary — all features stay free forever. Thank you!'],
     ['#pickFileButton', 'Choose App / Shortcut'],
     ['#pickFolderButton', 'Choose Folder'],
     ['.picker-hint', 'Or type a local path or https:// URL directly'],
@@ -328,6 +334,17 @@
       if (tn) {
         if (btn.dataset.i18nZh === undefined) btn.dataset.i18nZh = tn.textContent;
         tn.textContent = isEn ? enLabel : btn.dataset.i18nZh;
+      }
+    }
+
+    // Sponsor card labels preserve their colored indicator dot <span class="sponsor-dot">
+    for (const [sel, enLabel] of [['#sponsorWechatLabel', 'WeChat Pay'], ['#sponsorAlipayLabel', 'Alipay']]) {
+      const el = doc.querySelector(sel);
+      if (!el) continue;
+      const tn = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+      if (tn) {
+        if (el.dataset.i18nZh === undefined) el.dataset.i18nZh = tn.textContent;
+        tn.textContent = isEn ? enLabel : el.dataset.i18nZh;
       }
     }
 

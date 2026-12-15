@@ -173,6 +173,19 @@ app.whenReady().then(async () => {
     await prefs('openAddDialog();document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
     assert.equal(panel.isDestroyed(), false);
     await prefs('addDialog.close()');
+    // Sponsor dialog opens cleanly on click, loads both uniform 320x320 QR codes, supports i18n and closes cleanly.
+    await prefs('document.querySelector("#sponsorButton").click()');
+    assert.equal(await prefs('document.querySelector("#sponsorDialog").open'), true);
+    const qrMetrics = await prefs(`Promise.all([...document.querySelectorAll('#sponsorDialog img')].map(img => (img.complete && img.naturalWidth > 0) ? Promise.resolve([img.naturalWidth, img.naturalHeight]) : new Promise(r => { img.onload = () => r([img.naturalWidth, img.naturalHeight]); img.onerror = () => r([0, 0]); })))`);
+    assert.deepEqual(qrMetrics, [[320, 320], [320, 320]], 'both sponsor QR images load at uniform 320x320');
+    await prefs('window.lumeI18n.applyDOM("en-US")');
+    assert.equal(await prefs('document.querySelector("#sponsorDialogTitle").textContent'), 'Support Lume Dock');
+    assert.equal(await prefs('Boolean(document.querySelector("#sponsorWechatLabel .sponsor-dot")) && document.querySelector("#sponsorWechatLabel").textContent.trim() === "WeChat Pay"'), true);
+    assert.equal(await prefs('Boolean(document.querySelector("#sponsorAlipayLabel .sponsor-dot")) && document.querySelector("#sponsorAlipayLabel").textContent.trim() === "Alipay"'), true);
+    await prefs('window.lumeI18n.applyDOM("zh-CN")');
+    assert.equal(await prefs('document.querySelector("#sponsorDialogTitle").textContent'), '支持作者');
+    await prefs('document.querySelector("#sponsorDialog [data-close-dialog]").click()');
+    assert.equal(await prefs('document.querySelector("#sponsorDialog").open'), false);
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
