@@ -448,6 +448,37 @@
         </div>
         <p class="sponsor-note" id="sponsorDialogNote">自愿赞赏，所有功能永久免费开放，感谢你的鼓励与反馈。</p>
       </dialog>
+      <dialog id="updateDialog" class="update-dialog" aria-labelledby="updateDialogTitle">
+        <div class="dialog-header update-header">
+          <div>
+            <p class="panel-kicker">APP UPDATE</p>
+            <h2 id="updateDialogTitle">发现新版本</h2>
+          </div>
+          <button class="icon-button" type="button" id="closeUpdateDialog" aria-label="关闭更新窗口">×</button>
+        </div>
+        <div class="update-version-row">
+          <span class="update-badge" id="updateVersionBadge">v0.0.0 → v0.0.0</span>
+          <span class="update-meta" id="updateMetaInfo"></span>
+        </div>
+        <pre class="update-notes" id="updateNotes" hidden></pre>
+        <div class="update-progress" id="updateProgressWrap" hidden>
+          <div class="update-progress-head">
+            <span id="updateProgressText">准备下载更新…</span>
+            <strong id="updateProgressPct">0%</strong>
+          </div>
+          <div class="update-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="updateProgressBar">
+            <div class="update-progress-fill" id="updateProgressFill"></div>
+          </div>
+        </div>
+        <p class="field-error" id="updateError" role="status" aria-live="polite"></p>
+        <div class="update-actions">
+          <button class="text-button" type="button" id="updateManualButton">浏览器手动下载 ↗</button>
+          <div class="update-actions-right">
+            <button class="cancel-button" type="button" id="updateCancelButton">稍后再说</button>
+            <button class="primary-button" type="button" id="updateInstallButton">一键更新并重启</button>
+          </div>
+        </div>
+      </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>
     <script src="./tauri-bridge.js"></script>

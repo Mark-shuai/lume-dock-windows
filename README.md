@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.14.2`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.14.3`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.14.2-x64.exe`（`~4.2 MiB`，含开始菜单快捷方式与卸载注册表/计划任务零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.14.2-x64.zip`（`~2.7 MiB`，解压运行 `Lume Dock.exe`）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.14.3-x64.exe`（`~4.2 MiB`，含开始菜单快捷方式、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.14.3-x64.zip`（`~2.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 
 > **关于 Windows SmartScreen 提示**：由于开源个人项目尚未购买商业代码签名证书，首次运行 `.exe` 时 Windows 可能提示「已保护你的电脑」，核对 SHA-256 一致后点击 **「更多信息 → 仍要运行」** 即可。
@@ -150,8 +150,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.14.2）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.14.3）</strong></summary>
 
+- **`v0.14.3`（正式版）**：新增**应用内一键更新**（保持平时后台零联网，仅点击设置页「检查更新」时触发）：自动读取 Windows 系统代理（`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`），强制校验同 Release 的 `SHA256SUMS.txt` 完整哈希并提供实时下载进度条与取消能力；安装版静默 `/S` 覆盖后自动重启，便携版纯 Rust 解压并原地热替换重启，并保留浏览器手动下载入口；同时修复此前 Tauri 检查更新结果字段名 `updateAvailable` / `hasUpdate` 不一致的问题。
 - **`v0.14.2`（正式版）**：修复 Windows Tauri v2 WebView2 开启原生拖放后导致 Dock 与设置页固定应用列表拖拽排序失效的问题（全面改用 Pointer Events 拖拽，并保留桌面文件外部拖入功能）；新增后台托盘隐藏主窗口精准唤起（`reveal-app`），微信 / QQ / 网易云等点 `×` 隐藏进系统托盘后，点击 Dock 图标直接唤回原已登录窗口而不再重开扫码界面。
 - **`v0.14.1`（正式版）**：全面响应小黑盒社区一线反馈：修复 `.lnk` 快捷方式（含长路径 / 环境变量 / Squirrel `--processStart` / 启动器壳与 `GW_OWNER` 隐藏父窗）亮小蓝点却点击重开的问题；修复混合 DPI 多屏「跟随鼠标所在屏幕」错跳变形与设置窗期间切屏受阻；解除 Dock 宽度 `1080px/960px` 硬编码上限支持超宽屏拉满；新增右键收纳「收纳后清理桌面原快捷方式」开关（默认关闭保留桌面图标）；新增数字快捷键切换第 1~9 个固定应用（支持 `Alt + 1~9`、`Ctrl + Alt + 1~9` 及实验性 `Win + 1~9` 接管任务栏）；开机自启升级为免 UAC `ONLOGON` 0 秒延迟计划任务并优化冷启动首帧。
 - **`v0.14.0`（正式版）**：Rust + Tauri v2 全面转正为主线架构，完成三轮 Windows 11 实机验收（冷启动 `~1.13s`、静置 CPU `0.16%`、0 PowerShell、`recentErrors=[]`）；包含原生 `GWL_EXSTYLE` 像素级透明点击穿透、异步设置窗与 Win11 Mica/Acrylic、全链路中英双语、多场景模式、虚拟分组、文件夹堆叠子目录钻取、任务栏自动隐藏校验联动、非阻塞诊断接口与设置页赞赏支持弹窗。

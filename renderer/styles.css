@@ -294,6 +294,22 @@ button:disabled { opacity: .55; cursor: default; }
 .sponsor-note { margin: 14px 0 0; text-align: center; font-size: 11px; color: var(--quiet); line-height: 1.5; }
 @media (max-width: 460px) { .sponsor-grid { grid-template-columns: 1fr; } }
 .dock-shell:has(.sponsor-dialog[open]) .dock { visibility: hidden; }
+.update-dialog { width: min(460px, calc(100% - 32px)); max-height: calc(100% - 24px); overflow-y: auto; padding: 22px 24px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / .14); }
+.update-dialog::backdrop { background: color-mix(in oklch, black 58%, transparent); backdrop-filter: blur(4px); }
+.update-header { margin-bottom: 12px; }
+.update-header h2 { margin: 2px 0 0; font-size: 18px; }
+.update-version-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.update-badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; background: color-mix(in oklch, var(--primary) 16%, transparent); color: var(--primary); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.update-meta { font-size: 11px; color: var(--muted); }
+.update-notes { margin: 0 0 14px; padding: 10px 12px; max-height: 168px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in oklch, var(--ink) 4%, transparent); color: var(--muted); font: 11.5px/1.6 inherit; white-space: pre-wrap; word-break: break-word; }
+.update-progress { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in oklch, var(--ink) 4%, transparent); }
+.update-progress-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 11.5px; color: var(--muted); }
+.update-progress-head strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.update-progress-track { width: 100%; height: 6px; border-radius: 999px; background: color-mix(in oklch, var(--ink) 14%, transparent); overflow: hidden; }
+.update-progress-fill { width: 0%; height: 100%; border-radius: 999px; background: var(--primary); transition: width 140ms ease-out; }
+.update-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.update-actions-right { display: flex; align-items: center; gap: 8px; }
+.dock-shell:has(.update-dialog[open]) .dock { visibility: hidden; }
 .manage-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .change-icon { min-height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--primary); font-size: 12px; cursor: pointer; }
 .change-icon:hover { background: color-mix(in oklch, var(--ink) 8%, transparent); }

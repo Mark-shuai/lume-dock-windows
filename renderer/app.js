@@ -1799,9 +1799,150 @@ document.querySelector('#dismissLegacyBannerBtn')?.addEventListener('click', () 
 });
 
 let updateCheckPending = false;
+let updateInstalling = false;
 let pendingUpdateUrl = '';
+let pendingUpdateInfo = null;
+
+const updateDialog = document.querySelector('#updateDialog');
+const updateVersionBadge = document.querySelector('#updateVersionBadge');
+const updateMetaInfo = document.querySelector('#updateMetaInfo');
+const updateNotes = document.querySelector('#updateNotes');
+const updateProgressWrap = document.querySelector('#updateProgressWrap');
+const updateProgressText = document.querySelector('#updateProgressText');
+const updateProgressPct = document.querySelector('#updateProgressPct');
+const updateProgressBar = document.querySelector('#updateProgressBar');
+const updateProgressFill = document.querySelector('#updateProgressFill');
+const updateError = document.querySelector('#updateError');
+const updateManualButton = document.querySelector('#updateManualButton');
+const updateCancelButton = document.querySelector('#updateCancelButton');
+const updateInstallButton = document.querySelector('#updateInstallButton');
+const closeUpdateDialogButton = document.querySelector('#closeUpdateDialog');
+
+function formatUpdateBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  return `${(n / 1048576).toFixed(2)} MiB`;
+}
+
+function setUpdateProgressUI({ percent = 0, message = '' } = {}) {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  if (updateProgressWrap) updateProgressWrap.hidden = false;
+  if (updateProgressFill) updateProgressFill.style.width = `${pct}%`;
+  if (updateProgressPct) updateProgressPct.textContent = `${pct}%`;
+  if (updateProgressBar) updateProgressBar.setAttribute('aria-valuenow', String(pct));
+  if (updateProgressText && message) updateProgressText.textContent = message;
+}
+
+function openUpdateDialog(info) {
+  if (!updateDialog || !info) return;
+  if (updateVersionBadge) updateVersionBadge.textContent = `v${info.currentVersion} → v${info.latestVersion}`;
+  if (updateMetaInfo) {
+    const sizeLabel = formatUpdateBytes(info.assetSize) || '—';
+    updateMetaInfo.textContent = info.installKind === 'portable'
+      ? tr('update.metaPortable', { size: sizeLabel })
+      : tr('update.metaInstaller', { size: sizeLabel });
+  }
+  if (updateNotes) {
+    const notesText = typeof info.releaseNotes === 'string' ? info.releaseNotes.trim() : '';
+    updateNotes.textContent = notesText;
+    updateNotes.hidden = !notesText;
+  }
+  if (updateError) updateError.textContent = '';
+  if (!updateInstalling) {
+    if (updateProgressWrap) updateProgressWrap.hidden = true;
+    if (updateProgressFill) updateProgressFill.style.width = '0%';
+    if (updateProgressPct) updateProgressPct.textContent = '0%';
+    if (updateInstallButton) {
+      updateInstallButton.disabled = false;
+      updateInstallButton.textContent = tr('update.installNow');
+    }
+    if (updateCancelButton) {
+      updateCancelButton.disabled = false;
+      updateCancelButton.textContent = tr('update.later');
+    }
+    if (closeUpdateDialogButton) closeUpdateDialogButton.disabled = false;
+  }
+  if (updateManualButton) updateManualButton.hidden = !info.releaseUrl;
+  if (!updateDialog.open) updateDialog.showModal();
+}
+
+async function startInAppUpdate() {
+  if (updateInstalling || !pendingUpdateInfo || !window.dockAPI?.installUpdate) return;
+  updateInstalling = true;
+  if (updateError) updateError.textContent = '';
+  if (updateInstallButton) {
+    updateInstallButton.disabled = true;
+    updateInstallButton.textContent = tr('update.installing');
+  }
+  if (updateCancelButton) updateCancelButton.textContent = tr('update.cancelDownload');
+  if (closeUpdateDialogButton) closeUpdateDialogButton.disabled = true;
+  setUpdateProgressUI({ percent: 0, message: '正在获取 SHA-256 校验文件…' });
+  try {
+    const res = await window.dockAPI.installUpdate({
+      version: pendingUpdateInfo.latestVersion,
+      installKind: pendingUpdateInfo.installKind,
+      assetName: pendingUpdateInfo.assetName,
+      assetUrl: pendingUpdateInfo.assetUrl,
+      assetSize: pendingUpdateInfo.assetSize,
+      checksumsUrl: pendingUpdateInfo.checksumsUrl,
+    });
+    if (res?.ok && res?.restarting) {
+      setUpdateProgressUI({ percent: 100, message: res.message || '校验通过，正在自动安装并重启…' });
+      if (updateCancelButton) updateCancelButton.disabled = true;
+      showToast(res.message || '正在更新并自动重启 Lume Dock…');
+      return;
+    }
+    if (res?.canceled) {
+      if (updateProgressWrap) updateProgressWrap.hidden = true;
+      showToast('已取消更新');
+    } else {
+      if (updateError) updateError.textContent = res?.message || '自动更新失败，可重试或点击左下角浏览器手动下载';
+    }
+  } catch {
+    if (updateError) updateError.textContent = '自动更新发生异常，可重试或点击左下角浏览器手动下载';
+  } finally {
+    if (!updateCancelButton?.disabled) {
+      updateInstalling = false;
+      if (updateInstallButton) {
+        updateInstallButton.disabled = false;
+        updateInstallButton.textContent = tr('update.retry');
+      }
+      if (updateCancelButton) updateCancelButton.textContent = tr('update.later');
+      if (closeUpdateDialogButton) closeUpdateDialogButton.disabled = false;
+    }
+  }
+}
+
+window.dockAPI?.onUpdateProgress?.((payload) => {
+  if (!payload || typeof payload !== 'object') return;
+  setUpdateProgressUI({ percent: payload.percent, message: payload.message });
+});
+updateInstallButton?.addEventListener('click', () => void startInAppUpdate());
+updateManualButton?.addEventListener('click', () => {
+  if (pendingUpdateInfo?.releaseUrl) void window.dockAPI?.openTarget?.(pendingUpdateInfo.releaseUrl);
+});
+function handleCancelOrCloseUpdate() {
+  if (updateInstalling) {
+    void window.dockAPI?.cancelUpdate?.();
+    return;
+  }
+  updateDialog?.close();
+}
+updateCancelButton?.addEventListener('click', handleCancelOrCloseUpdate);
+closeUpdateDialogButton?.addEventListener('click', handleCancelOrCloseUpdate);
+updateDialog?.addEventListener('cancel', (event) => {
+  if (updateInstalling) {
+    event.preventDefault();
+    void window.dockAPI?.cancelUpdate?.();
+  }
+});
+
 async function checkForUpdates() {
   const button = document.querySelector('#checkUpdateButton');
+  if (pendingUpdateInfo?.canAutoUpdate && typeof window.dockAPI?.installUpdate === 'function') {
+    openUpdateDialog(pendingUpdateInfo);
+    return;
+  }
   if (pendingUpdateUrl) {
     void window.dockAPI?.openTarget?.(pendingUpdateUrl);
     return;
@@ -1812,14 +1953,24 @@ async function checkForUpdates() {
   if (button) { button.disabled = true; button.textContent = '检查中…'; }
   try {
     const result = await window.dockAPI.checkForUpdates();
+    const hasNew = Boolean(result?.hasUpdate || result?.updateAvailable);
     if (!result?.ok) {
       showToast(result?.message || '检查更新失败，请稍后重试');
       if (button) button.textContent = '检查更新';
-    } else if (result.hasUpdate) {
-      pendingUpdateUrl = result.releaseUrl;
-      if (button) button.textContent = `下载 v${result.latestVersion} ↗`;
-      showToast(`发现新版本 v${result.latestVersion}（当前 v${result.currentVersion}），再点按钮打开下载页`);
+    } else if (hasNew) {
+      pendingUpdateUrl = result.releaseUrl || '';
+      if (result.canAutoUpdate && typeof window.dockAPI?.installUpdate === 'function') {
+        pendingUpdateInfo = result;
+        if (button) button.textContent = tr('update.buttonAvailable', { version: result.latestVersion });
+        openUpdateDialog(result);
+      } else {
+        pendingUpdateInfo = null;
+        if (button) button.textContent = tr('update.buttonManual', { version: result.latestVersion });
+        showToast(`发现新版本 v${result.latestVersion}（当前 v${result.currentVersion}），再点按钮打开下载页`);
+      }
     } else {
+      pendingUpdateInfo = null;
+      pendingUpdateUrl = '';
       if (button) button.textContent = '已是最新';
       showToast(`当前已是最新版本（v${result.currentVersion}）`);
     }

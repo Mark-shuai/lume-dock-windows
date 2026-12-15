@@ -1271,6 +1271,8 @@ ipcMain.handle('app:check-update', async () => {
   const currentVersion = (() => { try { return require(path.join(__dirname, 'package.json')).version; } catch { return '0.0.0'; } })();
   return updateCheck.checkLatestRelease({ currentVersion });
 });
+ipcMain.handle('app:install-update', () => ({ ok: false, restarting: false, message: '应用内一键更新仅在 Windows Tauri 正式版中可用' }));
+ipcMain.handle('app:cancel-update', () => {});
 
 ipcMain.handle('dock:set-login-item', (_event, enabled) => {
   if (process.platform !== 'win32') return false;

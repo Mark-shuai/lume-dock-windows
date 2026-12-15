@@ -11,6 +11,7 @@ mod win_monitor;
 mod win_power;
 mod win_shell;
 mod win_taskbar;
+mod win_updater;
 mod win_windows;
 
 use context_menu::{build_context_menu, popup_menu, ContextMenuDescriptor, ContextMenuResult};
@@ -40,10 +41,14 @@ use win_monitor::{
     show_dock_and_focus, spawn_background_monitor,
 };
 use win_shell::{
-    check_latest_release, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
+    control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
     get_battery, open_recycle_bin, open_target, open_target_with, query_media_state,
     query_recycle_bin, reveal_target, set_desktop_integration, set_login_item, trash_files,
-    BasicResult, BatteryState, MediaState, RecycleBinInfo, TrashResult, UpdateCheckResult,
+    BasicResult, BatteryState, MediaState, RecycleBinInfo, TrashResult,
+};
+use win_updater::{
+    cancel_update, check_latest_release, download_and_install_update, InstallUpdateRequest,
+    InstallUpdateResult, UpdateCheckResult,
 };
 use win_windows::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
@@ -1272,8 +1277,55 @@ fn cmd_set_launcher_shortcut(
 }
 
 #[tauri::command]
-fn cmd_check_for_updates() -> UpdateCheckResult {
-    check_latest_release(env!("CARGO_PKG_VERSION"))
+async fn cmd_check_for_updates() -> UpdateCheckResult {
+    tauri::async_runtime::spawn_blocking(|| check_latest_release(env!("CARGO_PKG_VERSION")))
+        .await
+        .unwrap_or_else(|_| UpdateCheckResult {
+            ok: false,
+            up_to_date: false,
+            has_update: false,
+            update_available: false,
+            current_version: env!("CARGO_PKG_VERSION").into(),
+            latest_version: None,
+            release_url: None,
+            release_notes: None,
+            install_kind: win_updater::detect_install_kind().into(),
+            can_auto_update: false,
+            asset_name: None,
+            asset_url: None,
+            asset_size: None,
+            checksums_url: None,
+            message: Some("更新检查任务异常中断".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_install_update(
+    app: AppHandle,
+    info: InstallUpdateRequest,
+) -> InstallUpdateResult {
+    let app_clone = app.clone();
+    let shared_clone = app.state::<Arc<SharedApp>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_for_cleanup = app_clone.clone();
+        download_and_install_update(&app_clone, env!("CARGO_PKG_VERSION"), &info, move || {
+            clear_slot_shortcuts(&app_for_cleanup, &shared_clone);
+            win_taskbar::restore_if_taken_over(&app_data_dir(&app_for_cleanup));
+            win_icons::clear_negative_cache();
+        })
+    })
+    .await
+    .unwrap_or_else(|_| InstallUpdateResult {
+        ok: false,
+        restarting: false,
+        canceled: None,
+        message: Some("更新任务执行异常".into()),
+    })
+}
+
+#[tauri::command]
+fn cmd_cancel_update() {
+    cancel_update();
 }
 
 #[tauri::command]
@@ -1535,6 +1587,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            win_updater::cleanup_old_portable_backup();
             let handle = app.handle().clone();
             if std::env::args().any(|a| a == "--quit") {
                 win_taskbar::restore_if_taken_over(&app_data_dir(&handle));
@@ -1683,6 +1736,8 @@ pub fn run() {
             cmd_set_launcher_shortcut,
             cmd_set_slot_shortcut_mode,
             cmd_check_for_updates,
+            cmd_install_update,
+            cmd_cancel_update,
             cmd_set_media_enabled,
             cmd_control_media,
             cmd_integration_status,

@@ -60,6 +60,13 @@ contextBridge.exposeInMainWorld('dockAPI', {
   setLauncherShortcut: (accelerator) => ipcRenderer.invoke('dock:set-shortcut', accelerator),
   setSlotShortcutMode: (mode) => ipcRenderer.invoke('dock:set-slot-shortcut', mode),
   checkForUpdates: () => ipcRenderer.invoke('app:check-update'),
+  installUpdate: (info) => ipcRenderer.invoke('app:install-update', info),
+  cancelUpdate: () => ipcRenderer.invoke('app:cancel-update'),
+  onUpdateProgress: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('update:progress', listener);
+    return () => ipcRenderer.removeListener('update:progress', listener);
+  },
   setMediaEnabled: (enabled) => ipcRenderer.invoke('media:set-enabled', enabled),
   controlMedia: (action) => ipcRenderer.invoke('media:control', action),
   onMediaStateChanged: (callback) => {

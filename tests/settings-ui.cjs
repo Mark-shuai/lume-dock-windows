@@ -15,7 +15,13 @@ ipcMain.handle('desktop-integration:pending', () => { pendingReads++; return { i
 ipcMain.handle('get-icon', () => null);
 ipcMain.handle('open-target', (_event, target) => { openedTargets.push(target); return { ok: true }; });
 ipcMain.handle('dock:set-shortcut', (_event, acc) => { shortcutCalls.push(acc); return { ok: true, accelerator: acc, registered: Boolean(acc) }; });
+const installUpdateCalls = [];
+ipcMain.removeHandler('app:install-update');
 ipcMain.handle('app:check-update', () => ({ ok: true, currentVersion: '0.12.17', latestVersion: '0.13.0', hasUpdate: true, releaseUrl: 'https://github.com/Mark-shuai/lume-dock-windows/releases/tag/v0.13.0' }));
+ipcMain.handle('app:install-update', (_event, info) => {
+  installUpdateCalls.push(info);
+  return { ok: true, restarting: true, message: '校验通过，正在重启更新…' };
+});
 ipcMain.handle('media:set-enabled', () => ({ available: true, active: false, title: '', artist: '', status: 'Idle' }));
 ipcMain.handle('media:control', (_event, action) => { mediaControls.push(action); return { ok: true }; });
 ipcMain.handle('diagnostics:export', (_event, summary) => { diagnosticPayloads.push(summary); return { ok: true, bytes: 1024 }; });
@@ -138,6 +144,28 @@ app.whenReady().then(async () => {
     await until(() => prefs('document.querySelector("#checkUpdateButton").textContent.includes("0.13.0")'), 'update check shows new release');
     await prefs('document.querySelector("#checkUpdateButton").click()');
     await until(() => openedTargets.includes('https://github.com/Mark-shuai/lume-dock-windows/releases/tag/v0.13.0'), 'clicking update link opens safe release url');
+    // In-app one-click update dialog: opens when canAutoUpdate=true, renders live progress and invokes app:install-update.
+    await prefs(`(() => {
+      pendingUpdateUrl = '';
+      pendingUpdateInfo = {
+        ok: true, hasUpdate: true, updateAvailable: true, canAutoUpdate: true,
+        currentVersion: '0.14.2', latestVersion: '0.14.3', installKind: 'installer',
+        assetName: 'Lume-Dock-Tauri-Setup-0.14.3-x64.exe',
+        assetUrl: 'https://github.com/Mark-shuai/lume-dock-windows/releases/download/v0.14.3/Lume-Dock-Tauri-Setup-0.14.3-x64.exe',
+        assetSize: 4437945,
+        checksumsUrl: 'https://github.com/Mark-shuai/lume-dock-windows/releases/download/v0.14.3/SHA256SUMS.txt',
+        releaseUrl: 'https://github.com/Mark-shuai/lume-dock-windows/releases/tag/v0.14.3',
+        releaseNotes: '- One-click in-app updater',
+      };
+      openUpdateDialog(pendingUpdateInfo);
+    })()`);
+    await until(() => prefs('document.querySelector("#updateDialog").open && document.querySelector("#updateVersionBadge").textContent.includes("0.14.3") && !document.querySelector("#updateNotes").hidden'), 'in-app update dialog opens with version & notes');
+    panel.webContents.send('update:progress', { stage: 'downloading', downloaded: 2800000, total: 4437945, percent: 63, message: '正在下载更新包（2.67 / 4.23 MiB）…' });
+    await until(() => prefs('document.querySelector("#updateProgressPct").textContent === "63%" && document.querySelector("#updateProgressFill").style.width === "63%"'), 'live update progress bar renders');
+    await prefs('document.querySelector("#updateInstallButton").click()');
+    await until(() => installUpdateCalls.length === 1 && prefs('document.querySelector("#updateProgressPct").textContent === "100%"'), 'one-click update invokes app:install-update and reaches 100%');
+    assert.equal(installUpdateCalls[0].assetName, 'Lume-Dock-Tauri-Setup-0.14.3-x64.exe');
+    await prefs('updateInstalling = false; document.querySelector("#updateDialog").close();');
     // Live Windows media bar toggle & SMTC state rendering + control buttons.
     await prefs('document.querySelector("#mediaBarToggle").click()');
     await until(() => js('settings.mediaBar===true'), 'mediaBar enabled sync');
