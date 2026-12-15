@@ -53,6 +53,7 @@
     getPathForFile: (file) => (file && typeof file.path === 'string' ? file.path : ''),
     getDefaultTargets: () => invoke('cmd_get_default_targets'),
     exportConfig: (payload) => invoke('cmd_export_config', { payload }),
+    getDiagnostics: (summary) => invoke('cmd_get_diagnostics', { summary: summary || null }),
     exportDiagnostics: (summary) => invoke('cmd_export_diagnostics', { summary: summary || null }),
     reportRuntimeError: (source, message) => {
       void invoke('cmd_report_runtime_error', { source: String(source || 'renderer'), message: String(message || '') }).catch(() => {});

@@ -22,6 +22,7 @@ use state::{
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -33,7 +34,10 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListAppsResult, ScanDesktopResult};
 use win_icons::{decode_custom_icon_file, get_icon_cached};
-use win_monitor::{apply_dock_bounds, get_displays_snapshot, set_dock_visible, spawn_background_monitor};
+use win_monitor::{
+    apply_dock_bounds, get_displays_snapshot, set_click_through, set_dock_visible,
+    show_dock_and_focus, spawn_background_monitor,
+};
 use win_shell::{
     check_latest_release, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
     get_battery, open_recycle_bin, open_target, open_target_with, query_media_state,
@@ -97,6 +101,7 @@ struct SharedApp {
     pending_imports: Mutex<VecDeque<PendingDesktopImport>>,
     import_error: Mutex<String>,
     tray_controls: Mutex<Option<TrayControls>>,
+    settings_creating: AtomicBool,
 }
 
 fn sync_tray_checks(shared: &SharedApp) {
@@ -190,14 +195,25 @@ fn show_dock_window(app: &AppHandle, shared: &SharedApp, focus: bool) {
         g.auto_hide_policy.reset();
     }
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_ignore_cursor_events(false);
-        set_dock_visible(&win, true);
+        let _ = set_click_through(&win, false);
         if focus {
-            let _ = win.set_focus();
+            show_dock_and_focus(&win);
+        } else {
+            set_dock_visible(&win, true);
         }
     }
 }
 
+struct AtomicResetGuard<'a>(&'a AtomicBool);
+impl Drop for AtomicResetGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Builds or focuses the Settings WebviewWindow.
+/// MUST be invoked from a background/worker thread (never synchronously from the
+/// Win32 main UI thread) so WebView2 COM initialization never deadlocks (P0-2).
 fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("settings") {
         let _ = existing.show();
@@ -205,6 +221,23 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
         let _ = existing.set_focus();
         return Ok(());
     }
+    if shared
+        .settings_creating
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let _creating_guard = AtomicResetGuard(&shared.settings_creating);
+
+    // Re-check after acquiring the creation guard in case another thread finished first
+    if let Some(existing) = app.get_webview_window("settings") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
     let (saved_bounds, backdrop, dark) = {
         let mut g = shared.state.lock().unwrap();
         g.settings_open = true;
@@ -223,13 +256,24 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     .min_inner_size(760.0, 520.0)
     .decorations(false)
     .transparent(backdrop != "none")
+    .visible(false)
     .resizable(true)
     .always_on_top(true);
     if saved_bounds.is_none() {
         builder = builder.center();
     }
 
-    let win = builder.build().map_err(|e| e.to_string())?;
+    let win = match builder.build() {
+        Ok(w) => w,
+        Err(e) => {
+            let msg = e.to_string();
+            if let Ok(mut g) = shared.state.lock() {
+                g.settings_open = false;
+                g.record_error("settings:build", &redact_text(&msg));
+            }
+            return Err(msg);
+        }
+    };
     if let Some((bx, by, bw, bh)) = saved_bounds {
         let _ = win.set_size(PhysicalSize::new(bw, bh));
         let _ = win.set_position(PhysicalPosition::new(bx, by));
@@ -266,12 +310,18 @@ fn cmd_set_language(shared: State<'_, Arc<SharedApp>>, lang: String) {
 }
 
 #[tauri::command]
-fn cmd_open_settings(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Result<(), String> {
-    open_settings_window_inner(&app, &shared)
+async fn cmd_open_settings(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+) -> Result<(), String> {
+    let shared_arc = shared.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || open_settings_window_inner(&app, &shared_arc))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn cmd_close_settings(app: AppHandle) {
+async fn cmd_close_settings(app: AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.close();
     }
@@ -337,7 +387,7 @@ async fn cmd_show_dock_context_menu(
         }
         g.context_menu_open = true;
     }
-    let _ = win.set_ignore_cursor_events(false);
+    let _ = set_click_through(&win, false);
     let (action_tx, action_rx) = std::sync::mpsc::channel::<String>();
     if let Ok(mut slot) = shared_arc.pending_ctx_tx.lock() {
         *slot = Some(action_tx);
@@ -345,10 +395,11 @@ async fn cmd_show_dock_context_menu(
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let x = descriptor.x;
     let y = descriptor.y;
+    let is_physical = descriptor.is_physical.unwrap_or(false);
     let app_for_ui = app.clone();
     let action = tauri::async_runtime::spawn_blocking(move || {
         let _ = app_for_ui.run_on_main_thread(move || {
-            let _ = popup_menu(&win, &menu, x, y);
+            let _ = popup_menu(&win, &menu, x, y, is_physical);
             let _ = done_tx.send(());
         });
         let _ = done_rx.recv_timeout(std::time::Duration::from_secs(120));
@@ -681,37 +732,60 @@ struct DiagnosticsExportResult {
     message: Option<String>,
 }
 
+fn build_diagnostics_report(
+    app: &AppHandle,
+    shared: &SharedApp,
+    summary: Option<serde_json::Value>,
+) -> serde_json::Value {
+    let displays = get_displays_snapshot(app, &shared.state);
+    let dock_visible = app
+        .get_webview_window("main")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let g = shared.state.lock().unwrap();
+    serde_json::json!({
+        "format": "lume-dock-diagnostics",
+        "runtimeEngine": "tauri-v2-rust",
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "displays": displays,
+        "layout": g.layout,
+        "runtime": {
+            "dockVisible": dock_visible,
+            "dockScaleFactor": g.dock_scale_factor,
+            "dockBoundsPhys": g.dock_bounds_phys,
+            "hitRectsCount": g.hit_rects_phys.len(),
+            "autoHide": g.auto_hide,
+            "dodgeWindow": g.dodge_window,
+            "dodgeOccluded": g.dodge_occluded,
+            "fullscreenHide": g.fullscreen_hide,
+            "expanded": g.expanded,
+            "settingsOpen": g.settings_open,
+            "powerPaused": g.power_paused,
+            "activeHelpers": 0
+        },
+        "rendererSummary": summary,
+        "recentErrors": g.recent_errors
+    })
+}
+
+#[tauri::command]
+fn cmd_get_diagnostics(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    summary: Option<serde_json::Value>,
+) -> serde_json::Value {
+    build_diagnostics_report(&app, &shared, summary)
+}
+
 #[tauri::command]
 async fn cmd_export_diagnostics(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     summary: Option<serde_json::Value>,
 ) -> Result<DiagnosticsExportResult, String> {
-    let displays = get_displays_snapshot(&app, &shared.state);
-    let report = {
-        let g = shared.state.lock().unwrap();
-        serde_json::json!({
-            "format": "lume-dock-diagnostics",
-            "runtimeEngine": "tauri-v2-rust",
-            "version": env!("CARGO_PKG_VERSION"),
-            "platform": std::env::consts::OS,
-            "arch": std::env::consts::ARCH,
-            "displays": displays,
-            "layout": g.layout,
-            "runtime": {
-                "autoHide": g.auto_hide,
-                "dodgeWindow": g.dodge_window,
-                "dodgeOccluded": g.dodge_occluded,
-                "fullscreenHide": g.fullscreen_hide,
-                "expanded": g.expanded,
-                "settingsOpen": g.settings_open,
-                "powerPaused": g.power_paused,
-                "activeHelpers": 0
-            },
-            "rendererSummary": summary,
-            "recentErrors": g.recent_errors
-        })
-    };
+    let report = build_diagnostics_report(&app, &shared, summary);
     let serialized = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into());
     let dest = app
         .dialog()
@@ -770,17 +844,17 @@ fn cmd_set_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: f64
         g.auto_hide_policy.reset();
     }
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_ignore_cursor_events(false);
+        let _ = set_click_through(&win, false);
         apply_dock_bounds(&win, &shared.state, &app);
-        let should_focus = {
+        let (should_reveal, should_focus) = {
             let g = shared.state.lock().unwrap();
-            if !g.fullscreen_policy.should_hide() && !win.is_visible().unwrap_or(true) {
-                set_dock_visible(&win, true);
-            }
-            g.expanded
+            let reveal = !g.fullscreen_policy.should_hide() && !win.is_visible().unwrap_or(true);
+            (reveal, g.expanded)
         };
         if should_focus {
-            let _ = win.set_focus();
+            show_dock_and_focus(&win);
+        } else if should_reveal {
+            set_dock_visible(&win, true);
         }
     }
 }
@@ -804,7 +878,7 @@ fn cmd_set_popover_open(app: AppHandle, shared: State<'_, Arc<SharedApp>>, open:
     if changed {
         if let Some(win) = app.get_webview_window("main") {
             if open {
-                let _ = win.set_ignore_cursor_events(false);
+                let _ = set_click_through(&win, false);
             }
             apply_dock_bounds(&win, &shared.state, &app);
         }
@@ -815,12 +889,12 @@ fn cmd_set_popover_open(app: AppHandle, shared: State<'_, Arc<SharedApp>>, open:
 fn cmd_set_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) {
     let clean: Vec<Rect> = rects
         .into_iter()
-        .filter(|r| r.width > 0 && r.height > 0 && r.width <= 4096 && r.height <= 4096)
+        .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
         .take(8)
         .collect();
     if let Ok(mut g) = shared.state.lock() {
-        if g.hit_rects_dip != clean {
-            g.hit_rects_dip = clean;
+        if g.hit_rects_phys != clean {
+            g.hit_rects_phys = clean;
             g.hit_rects_version = g.hit_rects_version.wrapping_add(1);
         }
     }
@@ -1198,6 +1272,7 @@ pub fn run() {
         pending_imports: Mutex::new(VecDeque::new()),
         import_error: Mutex::new(String::new()),
         tray_controls: Mutex::new(None),
+        settings_creating: AtomicBool::new(false),
     });
 
     let shared_single = shared.clone();
@@ -1234,7 +1309,11 @@ pub fn run() {
             match id {
                 "tray:show" => show_dock_window(app, &shared_menu, false),
                 "tray:settings" => {
-                    let _ = open_settings_window_inner(app, &shared_menu);
+                    let app_clone = app.clone();
+                    let shared_clone = shared_menu.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = open_settings_window_inner(&app_clone, &shared_clone);
+                    });
                 }
                 "tray:auto-hide" => {
                     let next = {
@@ -1437,6 +1516,7 @@ pub fn run() {
             cmd_get_default_targets,
             cmd_export_config,
             cmd_import_config,
+            cmd_get_diagnostics,
             cmd_export_diagnostics,
             cmd_report_runtime_error,
             cmd_get_battery,

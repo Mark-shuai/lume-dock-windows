@@ -37,6 +37,7 @@ pub struct ContextMenuDescriptor {
     pub lang: Option<String>,
     pub x: Option<f64>,
     pub y: Option<f64>,
+    pub is_physical: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -265,9 +266,16 @@ pub fn popup_menu(
     menu: &Menu<tauri::Wry>,
     x: Option<f64>,
     y: Option<f64>,
+    is_physical: bool,
 ) -> tauri::Result<()> {
     if let (Some(px), Some(py)) = (x, y) {
         if px.is_finite() && py.is_finite() {
+            if is_physical {
+                return win.popup_menu_at(
+                    menu,
+                    tauri::PhysicalPosition::new(px.round() as i32, py.round() as i32),
+                );
+            }
             return win.popup_menu_at(menu, tauri::LogicalPosition::new(px, py));
         }
     }

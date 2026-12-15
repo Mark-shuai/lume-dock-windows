@@ -387,7 +387,15 @@ let lastHitRectsKey = '';
 function reportHitRectsNow() {
   hitRectsFrame = null;
   if (isSettingsWindow || !window.dockAPI?.setHitRects) return;
+  const scale = window.__TAURI__ ? (window.devicePixelRatio || 1) : 1;
   const rects = [];
+  const pushRect = (left, top, right, bottom) => {
+    const x = Math.max(0, Math.floor(left * scale));
+    const y = Math.max(0, Math.floor(top * scale));
+    const width = Math.max(0, Math.ceil(right * scale) - x);
+    const height = Math.max(0, Math.ceil(bottom * scale) - y);
+    if (width > 0 && height > 0) rects.push({ x, y, width, height });
+  };
   const rowEl = document.querySelector('#dockRow');
   if (rowEl) {
     const rowBox = rowEl.getBoundingClientRect();
@@ -408,23 +416,14 @@ function reportHitRectsNow() {
       const clipT = Math.max(rowBox.top - 12, minT - padY);
       const clipR = Math.min(rowBox.right + 12, maxR + padX);
       const clipB = Math.min(rowBox.bottom + 12, maxB + padY);
-      const x = Math.max(0, Math.floor(clipL));
-      const y = Math.max(0, Math.floor(clipT));
-      const width = Math.max(0, Math.ceil(clipR - x));
-      const height = Math.max(0, Math.ceil(clipB - y));
-      if (width > 0 && height > 0) rects.push({ x, y, width, height });
+      pushRect(clipL, clipT, clipR, clipB);
     }
   }
   const statusEl = document.querySelector('#dockStatus');
   if (statusEl && !statusEl.hidden) {
     const sr = statusEl.getBoundingClientRect();
     if (sr.width > 4 && sr.height > 4) {
-      rects.push({
-        x: Math.max(0, Math.floor(sr.left - 4)),
-        y: Math.max(0, Math.floor(sr.top - 4)),
-        width: Math.ceil(sr.width + 8),
-        height: Math.ceil(sr.height + 8),
-      });
+      pushRect(sr.left - 4, sr.top - 4, sr.right + 4, sr.bottom + 4);
     }
   }
   for (const scrollId of ['#dockScrollPrev', '#dockScrollNext']) {
@@ -432,7 +431,7 @@ function reportHitRectsNow() {
     if (btn && !btn.hidden) {
       const br = btn.getBoundingClientRect();
       if (br.width > 0 && br.height > 0) {
-        rects.push({ x: Math.max(0, Math.floor(br.left)), y: Math.max(0, Math.floor(br.top)), width: Math.ceil(br.width), height: Math.ceil(br.height) });
+        pushRect(br.left, br.top, br.right, br.bottom);
       }
     }
   }
@@ -2464,7 +2463,12 @@ dockRow.addEventListener('contextmenu', async event => {
   contextMenuPending = true;
   let action = null;
   try {
-    const result = await window.dockAPI.showDockContextMenu({ ...descriptor, lang: activeLocale() });
+    const isTauri = Boolean(window.__TAURI__);
+    const dpr = isTauri ? (window.devicePixelRatio || 1) : 1;
+    const payload = isTauri
+      ? { ...descriptor, x: Math.round(descriptor.x * dpr), y: Math.round(descriptor.y * dpr), isPhysical: true, lang: activeLocale() }
+      : { ...descriptor, lang: activeLocale() };
+    const result = await window.dockAPI.showDockContextMenu(payload);
     action = result?.action || null;
   } catch { action = null; }
   finally { contextMenuPending = false; }

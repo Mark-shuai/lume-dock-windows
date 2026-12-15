@@ -71,10 +71,13 @@ mod platform {
                 let idx = ctx.list.len() + 1;
                 let w_dip = to_dip(mr.right - mr.left);
                 let h_dip = to_dip(mr.bottom - mr.top);
+                let phys_w = (mr.right - mr.left).max(1);
+                let phys_h = (mr.bottom - mr.top).max(1);
+                let scale_pct = (sf * 100.0).round() as i32;
                 let label = if primary {
-                    format!("主显示器 ({w_dip}×{h_dip})")
+                    format!("主显示器 ({phys_w}×{phys_h} · {scale_pct}%)")
                 } else {
-                    format!("显示器 {idx} ({w_dip}×{h_dip})")
+                    format!("显示器 {idx} ({phys_w}×{phys_h} · {scale_pct}%)")
                 };
                 ctx.list.push(DisplayInfo {
                     key: format!("id:{id}"),
@@ -344,16 +347,66 @@ mod platform {
         unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
     }
 
-    pub fn show_window_no_activate(win: &WebviewWindow) -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    /// Toggles only `WS_EX_TRANSPARENT | WS_EX_LAYERED` on `GWL_EXSTYLE` directly
+    /// without invoking tao's `apply_diff()` (which rewrites `GWL_STYLE` and calls
+    /// `ShowWindow(SW_SHOW)` / `SW_HIDE`, causing P0-1 disappearance or focus steal).
+    pub fn set_click_through_exstyle(win: &WebviewWindow, ignore: bool) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowLongW, SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        };
         let Ok(raw_hwnd) = win.hwnd() else {
             return false;
         };
         let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        let mask = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as i32;
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let cur = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let next = if ignore { cur | mask } else { cur & !mask };
+            if next != cur {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_ASYNCWINDOWPOS
+                        | SWP_NOZORDER
+                        | SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOACTIVATE
+                        | SWP_FRAMECHANGED,
+                );
+            }
         }
         true
+    }
+
+    /// Reveals the Dock via `win.show()` on the main UI thread (so tao's internal
+    /// `WindowFlags::VISIBLE` updates synchronously and stays `true`, preventing P0-1)
+    /// while restoring the prior foreground window if Windows shifted activation.
+    pub fn show_sync_no_activate(win: &WebviewWindow) {
+        let win_clone = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+            let own_hwnd = win_clone
+                .hwnd()
+                .ok()
+                .map(|h| HWND(h.0 as *mut std::ffi::c_void));
+            let prev_fg = unsafe { GetForegroundWindow() };
+            let _ = win_clone.show();
+            if let Some(own) = own_hwnd {
+                if !prev_fg.0.is_null() && prev_fg != own {
+                    unsafe {
+                        if GetForegroundWindow() == own {
+                            let _ = SetForegroundWindow(prev_fg);
+                        }
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -464,23 +517,50 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         guard.panel_height,
         guard.popover_open,
     );
-    guard.dock_bounds_dip = Some(bounds);
+    let sf = display.scale_factor.max(0.5);
+    guard.dock_scale_factor = sf;
+    let phys_rect = if let Some(wp) = display.work_phys {
+        let phys_x = wp.x + ((bounds.x - display.work_area.x) as f64 * sf).round() as i32;
+        let phys_y = wp.y + ((bounds.y - display.work_area.y) as f64 * sf).round() as i32;
+        let phys_w = ((bounds.width as f64 * sf).round() as i32).max(120);
+        let phys_h = ((bounds.height as f64 * sf).round() as i32).max(120);
+        Some(Rect {
+            x: phys_x,
+            y: phys_y,
+            width: phys_w,
+            height: phys_h,
+        })
+    } else {
+        Some(Rect {
+            x: (bounds.x as f64 * sf).round() as i32,
+            y: (bounds.y as f64 * sf).round() as i32,
+            width: ((bounds.width as f64 * sf).round() as i32).max(120),
+            height: ((bounds.height as f64 * sf).round() as i32).max(120),
+        })
+    };
+    guard.dock_bounds_phys = phys_rect;
     guard.hit_rects_version = guard.hit_rects_version.wrapping_add(1);
     let _display = display.clone();
     drop(guard);
     #[cfg(windows)]
-    if let Some(wp) = _display.work_phys {
-        let sf = _display.scale_factor.max(0.5);
-        let phys_x = wp.x + ((bounds.x - _display.work_area.x) as f64 * sf).round() as i32;
-        let phys_y = wp.y + ((bounds.y - _display.work_area.y) as f64 * sf).round() as i32;
-        let phys_w = ((bounds.width as f64 * sf).round() as i32).max(120) as u32;
-        let phys_h = ((bounds.height as f64 * sf).round() as i32).max(120) as u32;
-        let _ = win.set_size(PhysicalSize::new(phys_w, phys_h));
-        let _ = win.set_position(PhysicalPosition::new(phys_x, phys_y));
+    if let Some(pr) = phys_rect {
+        let _ = win.set_size(PhysicalSize::new(pr.width as u32, pr.height as u32));
+        let _ = win.set_position(PhysicalPosition::new(pr.x, pr.y));
         return;
     }
     let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));
     let _ = win.set_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
+}
+
+pub fn set_click_through(win: &WebviewWindow, ignore: bool) -> bool {
+    #[cfg(windows)]
+    {
+        platform::set_click_through_exstyle(win, ignore)
+    }
+    #[cfg(not(windows))]
+    {
+        win.set_ignore_cursor_events(ignore).is_ok()
+    }
 }
 
 pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
@@ -489,9 +569,7 @@ pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
         if visible {
             #[cfg(windows)]
             {
-                if !platform::show_window_no_activate(win) {
-                    let _ = win.show();
-                }
+                platform::show_sync_no_activate(win);
             }
             #[cfg(not(windows))]
             {
@@ -502,6 +580,17 @@ pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
         }
     }
     let _ = win.emit("dock:visibility", visible);
+}
+
+/// Reveals the Dock and focuses it atomically on the main UI thread so tao's
+/// `WindowFlags::VISIBLE` is updated before `set_focus()` checks it.
+pub fn show_dock_and_focus(win: &WebviewWindow) {
+    let win_clone = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        let _ = win_clone.show();
+        let _ = win_clone.set_focus();
+    });
+    let _ = win.emit("dock:visibility", true);
 }
 
 pub fn spawn_background_monitor(
@@ -716,8 +805,7 @@ pub fn spawn_background_monitor(
                     g.is_effective_auto_hide()
                 };
 
-                let need_cursor_dip = (!modal_open && (effective_auto || display_mode == "cursor"))
-                    || (visible && (inputs_changed || last_ignore_cursor.is_none()));
+                let need_cursor_dip = !modal_open && (effective_auto || display_mode == "cursor");
                 let cursor_dip = if need_cursor_dip {
                     platform::cursor_dip_point(displays)
                 } else {
@@ -806,14 +894,15 @@ pub fn spawn_background_monitor(
                 if win.is_visible().unwrap_or(false) && (inputs_changed || last_ignore_cursor.is_none()) {
                     let desired_ignore = if modal_open {
                         false
-                    } else if let Some(cursor) = cursor_dip {
+                    } else if let Some((px, py)) = cursor_phys {
                         let currently_interactive = last_ignore_cursor == Some(false);
                         let g = state.lock().unwrap();
-                        if let Some(dock_bounds) = g.dock_bounds_dip {
+                        if let Some(dock_bounds) = g.dock_bounds_phys {
                             should_ignore_cursor_events(
-                                cursor,
+                                Point { x: px, y: py },
                                 dock_bounds,
-                                &g.hit_rects_dip,
+                                &g.hit_rects_phys,
+                                g.dock_scale_factor,
                                 &g.layout,
                                 currently_interactive,
                                 lbutton,
@@ -826,7 +915,7 @@ pub fn spawn_background_monitor(
                         false
                     };
                     if last_ignore_cursor != Some(desired_ignore) {
-                        if win.set_ignore_cursor_events(desired_ignore).is_ok() {
+                        if set_click_through(&win, desired_ignore) {
                             last_ignore_cursor = Some(desired_ignore);
                         }
                     }

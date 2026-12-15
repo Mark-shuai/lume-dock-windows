@@ -140,10 +140,21 @@ mod platform {
             return Err("未找到 Windows 任务栏窗口".into());
         };
         unsafe {
+            let mut get_abd = APPBARDATA {
+                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                hWnd: hwnd,
+                ..Default::default()
+            };
+            let current_bits = SHAppBarMessage(ABM_GETSTATE, &mut get_abd);
+            let next_bits = if auto_hide {
+                current_bits | (ABS_AUTOHIDE as usize)
+            } else {
+                current_bits & !(ABS_AUTOHIDE as usize)
+            };
             let mut abd = APPBARDATA {
                 cbSize: std::mem::size_of::<APPBARDATA>() as u32,
                 hWnd: hwnd,
-                lParam: LPARAM(if auto_hide { ABS_AUTOHIDE as isize } else { 0 }),
+                lParam: LPARAM(next_bits as isize),
                 ..Default::default()
             };
             let _ = SHAppBarMessage(ABM_SETSTATE, &mut abd);
@@ -229,6 +240,27 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
                 system_auto_hide: system_now,
                 ok: false,
                 message: Some(msg),
+            };
+        }
+        // Give Explorer a brief moment to apply the state, then verify via ABM_GETSTATE.
+        std::thread::sleep(std::time::Duration::from_millis(160));
+        let verified = platform::query_auto_hide().unwrap_or(system_now);
+        if verified != target_hide {
+            // Shell refused ABM_SETSTATE (e.g. modded top taskbar or Windows 11 policy):
+            // do NOT lie and report ok:true / managed:true.
+            if desired_hide {
+                *guard = None;
+                save_persisted_state(app_data_dir, None);
+            }
+            return TaskbarStatus {
+                supported: true,
+                managed: guard.as_ref().map(|s| s.taken_over).unwrap_or(false),
+                system_auto_hide: verified,
+                ok: false,
+                message: Some(
+                    "Windows 任务栏未响应自动隐藏指令（可能受第三方任务栏工具或系统策略限制）"
+                        .into(),
+                ),
             };
         }
     }

@@ -270,16 +270,19 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
 /// Determines whether the transparent Dock window should pass mouse events
 /// through (`true`) to underlying Windows apps or capture them (`false`).
 ///
-/// Uses live window-relative interactive rects reported by the renderer (the
-/// visible glass pill + status bar when shown), falling back to the geometric
-/// pill rect before first paint. Once the user hovers into the interactive
-/// zone, an asymmetric hover cushion expands in the magnification direction so
-/// rising magnified icons and tooltips never flicker or drop hover.
+/// Operates entirely in **physical pixels** so Windows OS DPI (e.g. 125%) and
+/// Chromium/WebView2 text scaling (e.g. 142.5% DPR) never drift out of sync.
+/// Uses live window-relative physical hit rects reported by the renderer
+/// (`rect * devicePixelRatio`), falling back to the scaled geometric pill rect
+/// before first paint. Once the user hovers into the interactive zone, an
+/// asymmetric hover cushion expands in the magnification direction so rising
+/// magnified icons and tooltips never flicker or drop hover.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn should_ignore_cursor_events(
-    cursor_dip: Point,
-    dock_bounds: Rect,
-    hit_rects: &[Rect],
+    cursor_phys: Point,
+    dock_bounds_phys: Rect,
+    hit_rects_phys: &[Rect],
+    scale_factor: f64,
     layout: &DockLayout,
     currently_interactive: bool,
     dragging_lbutton: bool,
@@ -288,22 +291,29 @@ pub fn should_ignore_cursor_events(
     if modal_open {
         return false;
     }
-    let lx = cursor_dip.x - dock_bounds.x;
-    let ly = cursor_dip.y - dock_bounds.y;
-    if lx < -8 || ly < -8 || lx > dock_bounds.width + 8 || ly > dock_bounds.height + 8 {
+    let sf = scale_factor.clamp(0.5, 4.0);
+    let sp = |dip: i32| ((dip as f64) * sf).round() as i32;
+    let outer = sp(8);
+    let lx = cursor_phys.x - dock_bounds_phys.x;
+    let ly = cursor_phys.y - dock_bounds_phys.y;
+    if lx < -outer
+        || ly < -outer
+        || lx > dock_bounds_phys.width + outer
+        || ly > dock_bounds_phys.height + outer
+    {
         return true;
     }
 
     let (pad_left, pad_top, pad_right, pad_bottom) = if currently_interactive {
         match layout.position {
-            DockPosition::Bottom => (18, 52, 18, 12),
-            DockPosition::Left => (12, 18, 52, 18),
-            DockPosition::Right => (52, 18, 12, 18),
+            DockPosition::Bottom => (sp(18), sp(52), sp(18), sp(12)),
+            DockPosition::Left => (sp(12), sp(18), sp(52), sp(18)),
+            DockPosition::Right => (sp(52), sp(18), sp(12), sp(18)),
         }
     } else if dragging_lbutton {
-        (16, 20, 16, 16)
+        (sp(16), sp(20), sp(16), sp(16))
     } else {
-        (4, 4, 4, 4)
+        (sp(4), sp(4), sp(4), sp(4))
     };
 
     let hit_contains = |r: Rect| -> bool {
@@ -316,18 +326,25 @@ pub fn should_ignore_cursor_events(
             && ly <= r.y + r.height + pad_bottom
     };
 
-    if !hit_rects.is_empty() {
-        return !hit_rects.iter().copied().any(hit_contains);
+    if !hit_rects_phys.is_empty() {
+        return !hit_rects_phys.iter().copied().any(hit_contains);
     }
 
-    let pill = compute_dock_visual_rect(dock_bounds, layout);
-    let local_pill = Rect {
-        x: pill.x - dock_bounds.x,
-        y: pill.y - dock_bounds.y,
-        width: pill.width,
-        height: pill.height,
+    // Fallback: scale the geometric visual pill into window-local physical pixels
+    let bounds_dip = Rect {
+        x: 0,
+        y: 0,
+        width: ((dock_bounds_phys.width as f64) / sf).round() as i32,
+        height: ((dock_bounds_phys.height as f64) / sf).round() as i32,
     };
-    !hit_contains(local_pill)
+    let pill_dip = compute_dock_visual_rect(bounds_dip, layout);
+    let local_pill_phys = Rect {
+        x: sp(pill_dip.x),
+        y: sp(pill_dip.y),
+        width: sp(pill_dip.width),
+        height: sp(pill_dip.height),
+    };
+    !hit_contains(local_pill_phys)
 }
 
 #[derive(Debug, Clone)]
@@ -488,8 +505,9 @@ pub struct RuntimeState {
     pub settings_backdrop: String,
     pub settings_dark: bool,
     pub settings_phys_bounds: Option<(i32, i32, u32, u32)>,
-    pub dock_bounds_dip: Option<Rect>,
-    pub hit_rects_dip: Vec<Rect>,
+    pub dock_bounds_phys: Option<Rect>,
+    pub dock_scale_factor: f64,
+    pub hit_rects_phys: Vec<Rect>,
     pub hit_rects_version: u64,
 }
 
@@ -502,6 +520,7 @@ impl RuntimeState {
             launcher_shortcut: "CommandOrControl+Alt+Space".to_string(),
             settings_backdrop: "mica".to_string(),
             settings_dark: true,
+            dock_scale_factor: 1.0,
             ..Default::default()
         }
     }
@@ -665,15 +684,16 @@ mod tests {
     #[test]
     fn click_through_passes_transparent_headroom_and_captures_pill_and_magnification() {
         let layout = DockLayout::default();
-        let bounds = Rect { x: 400, y: 844, width: 1120, height: 188 };
-        // Live pill occupies only the centered 500x88 bottom strip inside the 1120x188 window.
-        let hits = vec![Rect { x: 310, y: 96, width: 500, height: 88 }];
+        let bounds = Rect { x: 485, y: 1195, width: 1590, height: 235 };
+        // Live physical pill occupies the centered 720x110 bottom strip inside the 1590x235 window at 1.425x DPR.
+        let hits = vec![Rect { x: 435, y: 118, width: 720, height: 110 }];
 
         // Transparent headroom directly above the pill -> clicks pass through when not hovering
         assert!(should_ignore_cursor_events(
-            Point { x: 400 + 500, y: 844 + 30 },
+            Point { x: 485 + 750, y: 1195 + 36 },
             bounds,
             &hits,
+            1.425,
             &layout,
             false,
             false,
@@ -681,9 +701,10 @@ mod tests {
         ));
         // Transparent side margin to the left of the narrow pill -> passes through
         assert!(should_ignore_cursor_events(
-            Point { x: 400 + 80, y: 844 + 140 },
+            Point { x: 485 + 100, y: 1195 + 160 },
             bounds,
             &hits,
+            1.425,
             &layout,
             false,
             false,
@@ -691,19 +712,21 @@ mod tests {
         ));
         // Inside the visible glass pill -> captures mouse events
         assert!(!should_ignore_cursor_events(
-            Point { x: 400 + 500, y: 844 + 130 },
+            Point { x: 485 + 750, y: 1195 + 165 },
             bounds,
             &hits,
+            1.425,
             &layout,
             false,
             false,
             false
         ));
-        // Once hovering (currently_interactive = true), rising magnified icons 40px above pill stay interactive
+        // Once hovering (currently_interactive = true), rising magnified icons 60px above pill stay interactive
         assert!(!should_ignore_cursor_events(
-            Point { x: 400 + 500, y: 844 + 60 },
+            Point { x: 485 + 750, y: 1195 + 62 },
             bounds,
             &hits,
+            1.425,
             &layout,
             true,
             false,
@@ -711,9 +734,10 @@ mod tests {
         ));
         // Modal/popover open -> never ignore cursor events
         assert!(!should_ignore_cursor_events(
-            Point { x: 400 + 10, y: 844 + 10 },
+            Point { x: 485 + 10, y: 1195 + 10 },
             bounds,
             &hits,
+            1.425,
             &layout,
             false,
             false,

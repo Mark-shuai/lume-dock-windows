@@ -5,4 +5,5 @@
   DeleteRegKey HKCU "Software\Classes\lnkfile\shell\LumeDock"
   DeleteRegKey HKCU "Software\Classes\InternetShortcut\shell\LumeDock"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Lume Dock"
+  DeleteRegKey HKCU "Software\lumedock"
 !macroend
