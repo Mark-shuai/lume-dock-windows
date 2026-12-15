@@ -638,6 +638,10 @@ async function tryRevealHiddenApp(item, { article = null } = {}) {
   try {
     const res = await window.dockAPI.windowAction({ action: 'reveal-app', target: candidate });
     if (res?.ok) {
+      if (res.action === 'tray_hint') {
+        if (res.message) showToast(res.message);
+        return true;
+      }
       if (article) pulseDockArticle(article);
       setTimeout(() => void refreshOpenWindows(true), 180);
       return true;

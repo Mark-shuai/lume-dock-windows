@@ -212,6 +212,17 @@ fn collect_start_menu_dir(dir: &Path, depth: usize, out: &mut Vec<CatalogAppItem
     }
 }
 
+/// Parses a Windows GUID string like `{6D809377-6AF0-444B-8957-A3773F02200E}` into the
+/// big-endian `u128` representation accepted by `windows::core::GUID::from_u128`.
+pub fn parse_guid_u128(raw: &str) -> Option<u128> {
+    let inner = raw.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let hex: String = inner.chars().filter(|&c| c != '-').collect();
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u128::from_str_radix(&hex, 16).ok()
+}
+
 /// Expands Windows `FOLDERID_AppsFolder` AppUserModelID paths prefixed with known folder GUIDs
 /// (e.g. `{6D809377-6AF0-444B-8957-A3773F02200E}\Tencent\WeChat\WeChat.exe`) into real filesystem
 /// executable paths so AppsFolder entries merge cleanly with Start Menu & desktop shortcuts.
@@ -232,17 +243,24 @@ where
     let env_key = match guid.as_str() {
         "{6d809377-6af0-444b-8957-a3773f02200e}" | "{905e63b6-c1bf-494e-b29c-65b732d3d21a}" => "ProgramFiles",
         "{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}" => "ProgramFiles(x86)",
+        "{f7f1ed05-9f6d-47a2-aaae-29d317c6f066}" | "{6365d5a7-0f0d-45e5-87f6-0da56b6a4f7d}" => "CommonProgramFiles",
+        "{de974d24-d9c6-4d3e-bf91-f4455120b917}" => "CommonProgramFiles(x86)",
         "{f38bf404-1d43-42f2-9305-67de0b28fc23}" => "SystemRoot",
         "{1ac14e77-02e7-4e5d-b744-2eb1ae5198b7}" => "SYSTEM32_SPECIAL",
+        "{d65231b0-b2f1-4857-a4ce-a8e7c6ea7d27}" => "SYSWOW64_SPECIAL",
         "{f1b32785-6fba-4fcf-9d55-7b8e7f157091}" => "LOCALAPPDATA",
         "{3eb685db-65f9-4cf6-a03a-e3ef65729f3d}" => "APPDATA",
         "{62ab5d82-fdc1-4dc3-a9dd-070d1d495d97}" => "ProgramData",
         "{5e6c858f-0e22-4760-9afe-ea3317b67173}" => "USERPROFILE",
+        "{dfdf76a2-c82a-4d63-906a-5644ac457385}" => "PUBLIC",
         _ => return None,
     };
     let base = if env_key == "SYSTEM32_SPECIAL" {
         let root = lookup("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         format!("{}\\System32", root.trim_end_matches(['\\', '/']))
+    } else if env_key == "SYSWOW64_SPECIAL" {
+        let root = lookup("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        format!("{}\\SysWOW64", root.trim_end_matches(['\\', '/']))
     } else {
         lookup(env_key)?
     };
@@ -254,12 +272,167 @@ where
 }
 
 pub fn expand_known_folder_guid_path(raw: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let trimmed = raw.trim();
+        if trimmed.starts_with('{') {
+            if let Some(close) = trimmed.find('}') {
+                let guid_str = &trimmed[..=close];
+                let rest = trimmed[close + 1..].trim_start_matches(['\\', '/']);
+                if !rest.is_empty() {
+                    if let Some(val) = parse_guid_u128(guid_str) {
+                        let guid = windows::core::GUID::from_u128(val);
+                        if let Some(base) = known_folder(&guid) {
+                            let base_s = base.to_string_lossy();
+                            let base_clean = base_s.trim().trim_end_matches(['\\', '/']);
+                            if !base_clean.is_empty() {
+                                return Some(format!("{base_clean}\\{}", rest.replace('/', "\\")));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     expand_known_folder_guid_with(raw, |k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
 }
 
+fn tokenize_launch_args(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for ch in raw.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                current.push(ch);
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn is_harmless_source_flag_token(tok_low: &str) -> bool {
+    let unquoted = tok_low.trim_matches('"');
+    if matches!(
+        unquoted,
+        "--shortcut"
+            | "-shortcut"
+            | "/shortcut"
+            | "--desktop"
+            | "-desktop"
+            | "/desktop"
+            | "--startmenu"
+            | "-startmenu"
+            | "/startmenu"
+            | "--from-desktop"
+            | "--from-startmenu"
+            | "--from-shortcut"
+            | "--from_desktop"
+            | "--from_startmenu"
+            | "--from_shortcut"
+            | "-fromdesktop"
+            | "/fromdesktop"
+            | "-fromstartmenu"
+            | "/fromstartmenu"
+            | "--launch"
+            | "/launch"
+            | "--autorun"
+            | "/autorun"
+    ) {
+        return true;
+    }
+    if let Some((key, _val)) = unquoted.split_once('=').or_else(|| unquoted.split_once(':')) {
+        if matches!(
+            key,
+            "--from"
+                | "-from"
+                | "/from"
+                | "--source"
+                | "-source"
+                | "/source"
+                | "--launch-from"
+                | "--launch_from"
+                | "-launch-from"
+                | "--start-from"
+                | "--start_from"
+                | "-start-from"
+                | "--run-from"
+                | "--run_from"
+                | "--entry"
+                | "/entry"
+                | "--channel"
+                | "--scene"
+                | "--fromtype"
+                | "-fromtype"
+                | "/fromtype"
+                | "--starttype"
+                | "--start-type"
+                | "--start_type"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Strips harmless shortcut-origin telemetry flags (such as `--from=desktop`, `/from=startmenu`,
+/// `--source=shortcut`) so desktop shortcuts, Start Menu shortcuts, and AppsFolder entries for
+/// the exact same executable merge cleanly, while preserving meaningful arguments like
+/// `--profile Work`, `--app=...`, or file paths.
+pub fn normalize_launch_args(raw: &str) -> String {
+    let tokens = tokenize_launch_args(raw.trim());
+    if tokens.is_empty() {
+        return String::new();
+    }
+    let mut kept = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let low = tokens[i].to_ascii_lowercase();
+        if is_harmless_source_flag_token(&low) {
+            i += 1;
+            continue;
+        }
+        if matches!(
+            low.as_str(),
+            "--from" | "-from" | "/from" | "--source" | "-source" | "/source" | "--launch-from" | "--start-from"
+        ) {
+            if let Some(next) = tokens.get(i + 1) {
+                let nlow = next.trim_matches('"').to_ascii_lowercase();
+                if matches!(
+                    nlow.as_str(),
+                    "desktop" | "startmenu" | "start_menu" | "shortcut" | "start" | "icon" | "launcher" | "taskbar" | "dock"
+                ) {
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        kept.push(low);
+        i += 1;
+    }
+    kept.join(" ")
+}
+
 fn canonical_exe_and_args(raw_target: &str, raw_args: &str) -> Option<(String, String)> {
-    let mut exe_key = crate::win_windows::executable_key(raw_target);
-    let mut args = raw_args.trim().to_ascii_lowercase();
+    let trimmed_target = raw_target.trim().trim_matches('"');
+    let canonical_target = fs::canonicalize(trimmed_target)
+        .map(|p| {
+            let s = p.to_string_lossy().to_string();
+            s.strip_prefix("\\\\?\\").unwrap_or(&s).to_string()
+        })
+        .unwrap_or_else(|_| trimmed_target.to_string());
+    let mut exe_key = crate::win_windows::executable_key(&canonical_target);
+    let mut args = normalize_launch_args(raw_args);
     if exe_key.is_empty() {
         return None;
     }
@@ -302,9 +475,22 @@ fn normalize_catalog_name(raw: &str) -> String {
     s
 }
 
+fn record_plain_exe_key(rec: &AppIdentityRecord) -> Option<String> {
+    if !rec.args.trim().is_empty() {
+        return None;
+    }
+    rec.identity.iter().find_map(|k| {
+        k.strip_prefix("exe:")
+            .and_then(|rest| rest.strip_suffix('|'))
+            .filter(|p| !p.is_empty())
+            .map(|s| s.to_string())
+    })
+}
+
 /// Bridges opaque `apps-folder:<AppId>` entries (those without a resolvable `.exe` path)
-/// to a unique same-named Start Menu shortcut with no custom CLI args so the All Apps launcher
-/// does not show duplicate cards for Start Menu + Installed Apps.
+/// to same-named Start Menu / user-collected shortcuts with no custom CLI args whenever all
+/// same-named entries resolve to a single logical application (deduped across User + Common
+/// Start Menus and desktop shortcuts).
 pub fn bridge_opaque_apps_folder_identities(
     items: &[CatalogAppItem],
     identities: &mut [AppIdentityRecord],
@@ -314,8 +500,10 @@ pub fn bridge_opaque_apps_folder_identities(
         id_idx_by_source.insert(rec.source.to_ascii_lowercase(), idx);
     }
 
-    // Collect Start Menu entries by normalized display name (only those with an argument-free exe key)
-    let mut start_by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    // Collect candidate plain-exe entries by normalized display name from Start Menu items
+    // and any user-collected `.lnk`/`.exe` records present in `identities`.
+    let mut candidates_by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut indexed_rec_sources: HashSet<usize> = HashSet::new();
     for it in items {
         if it.source != "开始菜单" {
             continue;
@@ -327,11 +515,29 @@ pub fn bridge_opaque_apps_folder_identities(
         let Some(&rec_idx) = id_idx_by_source.get(&it.target.to_ascii_lowercase()) else {
             continue;
         };
-        let rec = &identities[rec_idx];
-        let has_plain_exe = rec.args.trim().is_empty()
-            && rec.identity.iter().any(|k| k.starts_with("exe:"));
-        if has_plain_exe {
-            start_by_name.entry(norm).or_default().push(rec_idx);
+        if record_plain_exe_key(&identities[rec_idx]).is_some() {
+            candidates_by_name.entry(norm).or_default().push(rec_idx);
+            indexed_rec_sources.insert(rec_idx);
+        }
+    }
+    for (rec_idx, rec) in identities.iter().enumerate() {
+        if indexed_rec_sources.contains(&rec_idx) {
+            continue;
+        }
+        if rec.source.to_ascii_lowercase().starts_with("apps-folder:") {
+            continue;
+        }
+        if record_plain_exe_key(rec).is_none() {
+            continue;
+        }
+        let file_name = rec
+            .source
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or("");
+        let norm = normalize_catalog_name(&strip_known_ext(file_name));
+        if !norm.is_empty() {
+            candidates_by_name.entry(norm).or_default().push(rec_idx);
         }
     }
 
@@ -350,12 +556,21 @@ pub fn bridge_opaque_apps_folder_identities(
             continue;
         }
         let norm = normalize_catalog_name(&it.name);
-        if let Some(matches) = start_by_name.get(&norm) {
-            if matches.len() == 1 {
-                let sm_idx = matches[0];
+        if let Some(matches) = candidates_by_name.get(&norm) {
+            let mut distinct_groups: HashSet<String> = HashSet::new();
+            for &idx in matches {
+                if let Some(exe) = record_plain_exe_key(&identities[idx]) {
+                    let group = crate::win_windows::app_install_dir_prefix_pub(&exe)
+                        .unwrap_or(exe);
+                    distinct_groups.insert(group);
+                }
+            }
+            if distinct_groups.len() == 1 {
                 let app_key = format!("app:{}", app_id.to_ascii_lowercase());
-                if !identities[sm_idx].identity.contains(&app_key) {
-                    identities[sm_idx].identity.push(app_key);
+                for &idx in matches {
+                    if !identities[idx].identity.contains(&app_key) {
+                        identities[idx].identity.push(app_key.clone());
+                    }
                 }
             }
         }
@@ -435,20 +650,40 @@ fn enumerate_apps_folder() -> (Vec<CatalogAppItem>, HashMap<String, (String, Str
                 let link_args = read_prop(&PKEY_LINK_ARGUMENTS);
                 let target = format!("apps-folder:{app_id}");
 
-                // Resolve concrete executable path for Win32 apps inside FOLDERID_AppsFolder
-                let exe_pair = if !target_parsing.trim().is_empty() {
-                    if target_parsing.to_ascii_lowercase().ends_with(".lnk") {
-                        crate::win_windows::resolve_lnk_details(&target_parsing)
-                            .and_then(|(t, a, _)| canonical_exe_and_args(&t, if link_args.trim().is_empty() { &a } else { &link_args }))
+                // Resolve concrete executable path for Win32 apps inside FOLDERID_AppsFolder,
+                // chaining TargetParsingPath -> KnownFolder GUID expansion -> raw .exe AppID.
+                let exe_pair = {
+                    let tp = target_parsing.trim();
+                    let from_tp = if !tp.is_empty() {
+                        let tp_expanded = expand_known_folder_guid_path(tp)
+                            .unwrap_or_else(|| tp.to_string());
+                        if tp_expanded.to_ascii_lowercase().ends_with(".lnk") {
+                            crate::win_windows::resolve_lnk_details(&tp_expanded).and_then(
+                                |(t, a, _)| {
+                                    canonical_exe_and_args(
+                                        &t,
+                                        if link_args.trim().is_empty() { &a } else { &link_args },
+                                    )
+                                },
+                            )
+                        } else {
+                            canonical_exe_and_args(&tp_expanded, &link_args)
+                        }
                     } else {
-                        canonical_exe_and_args(&target_parsing, &link_args)
-                    }
-                } else if let Some(expanded) = expand_known_folder_guid_path(&app_id) {
-                    canonical_exe_and_args(&expanded, &link_args)
-                } else if app_id.to_ascii_lowercase().ends_with(".exe") {
-                    canonical_exe_and_args(&app_id, &link_args)
-                } else {
-                    None
+                        None
+                    };
+                    from_tp
+                        .or_else(|| {
+                            expand_known_folder_guid_path(&app_id)
+                                .and_then(|expanded| canonical_exe_and_args(&expanded, &link_args))
+                        })
+                        .or_else(|| {
+                            if app_id.to_ascii_lowercase().ends_with(".exe") {
+                                canonical_exe_and_args(&app_id, &link_args)
+                            } else {
+                                None
+                            }
+                        })
                 };
                 if let Some(pair) = exe_pair {
                     resolved_exes.insert(target.to_ascii_lowercase(), pair);
@@ -578,27 +813,34 @@ pub fn list_apps(extra_targets: &[String], refresh: bool) -> ListAppsResult {
                 .entry(lower.clone())
                 .or_insert_with(|| crate::win_windows::resolve_lnk_details(trimmed))
                 .clone();
-            if let Some((target, args, wd)) = details {
-                let mut ids = Vec::new();
-                let mut is_exe = false;
-                if let Some((exe_key, norm_args)) = canonical_exe_and_args(&target, &args) {
-                    is_exe = true;
-                    ids.push(format!("exe:{exe_key}|{norm_args}"));
-                    if norm_args.is_empty() {
-                        if let Some(app_id) = crate::win_windows::resolve_lnk_app_id(trimmed) {
-                            let app_key = format!("app:{}", app_id.to_ascii_lowercase());
-                            if !ids.contains(&app_key) {
-                                ids.push(app_key);
-                            }
-                        }
+            let (target, raw_args, wd) = details.unwrap_or_default();
+            let norm_args_check = normalize_launch_args(&raw_args);
+            let mut ids = Vec::new();
+            let mut is_app = false;
+            let mut stored_args = norm_args_check.clone();
+            if let Some((exe_key, norm_args)) = canonical_exe_and_args(&target, &raw_args) {
+                is_app = true;
+                stored_args = norm_args.clone();
+                ids.push(format!("exe:{exe_key}|{norm_args}"));
+            }
+            // Always resolve PKEY_AppUserModel_ID for argument-free shortcuts, including MSI
+            // advertised shortcuts and Store `.lnk` files whose GetPath() is empty.
+            if stored_args.is_empty() {
+                if let Some(app_id) = crate::win_windows::resolve_lnk_app_id(trimmed) {
+                    is_app = true;
+                    let app_key = format!("app:{}", app_id.to_ascii_lowercase());
+                    if !ids.contains(&app_key) {
+                        ids.push(app_key);
                     }
                 }
+            }
+            if !target.is_empty() || !ids.is_empty() {
                 identities.push(AppIdentityRecord {
                     source: trimmed.to_string(),
                     target,
-                    args,
+                    args: stored_args,
                     working_dir: wd,
-                    kind: if is_exe { "app" } else { "shortcut" }.into(),
+                    kind: if is_app { "app" } else { "shortcut" }.into(),
                     identity: ids,
                 });
             }
@@ -613,11 +855,25 @@ pub fn list_apps(extra_targets: &[String], refresh: bool) -> ListAppsResult {
                     identity: vec![format!("exe:{exe_key}|")],
                 });
             }
+        } else if lower.ends_with(".url") {
+            if let Some(url) = extract_url_shortcut_target(trimmed) {
+                let url_low = url.to_ascii_lowercase();
+                let is_game_or_app = !url_low.starts_with("http://") && !url_low.starts_with("https://");
+                identities.push(AppIdentityRecord {
+                    source: trimmed.to_string(),
+                    target: url,
+                    args: String::new(),
+                    working_dir: String::new(),
+                    kind: if is_game_or_app { "app" } else { "shortcut" }.into(),
+                    identity: vec![format!("url:{url_low}")],
+                });
+            }
         }
     }
 
     bridge_opaque_apps_folder_identities(&items, &mut identities);
     bridge_same_dir_wrapper_launchers(&mut identities);
+    bridge_same_name_same_install_dir(&items, &mut identities);
 
     ListAppsResult {
         items,
@@ -626,27 +882,32 @@ pub fn list_apps(extra_targets: &[String], refresh: bool) -> ListAppsResult {
     }
 }
 
-/// Links argument-free launcher wrappers (e.g. `QQScLauncher.exe`, `WeChatStart.exe`)
+fn is_wrapper_launcher_exe(base: &str) -> bool {
+    base.contains("launcher")
+        || base.contains("launch")
+        || base.contains("start")
+        || base.contains("bootstrap")
+        || base.contains("loader")
+        || base.contains("stub")
+        || base.contains("updater")
+        || base == "update.exe"
+        || base.contains("wrapper")
+}
+
+/// Links argument-free launcher wrappers (e.g. `QQScLauncher.exe`, `WeChatStart.exe`, `ksolaunch.exe`)
 /// to a sibling main executable inside the same non-system installation directory so
-/// desktop shortcuts and Start Menu shortcuts for the same app merge into one entry.
+/// desktop shortcuts, Start Menu shortcuts, and AppsFolder entries merge into one card.
 pub fn bridge_same_dir_wrapper_launchers(identities: &mut [AppIdentityRecord]) {
     let mut main_by_dir: HashMap<String, Vec<String>> = HashMap::new();
     for rec in identities.iter() {
-        if !rec.args.trim().is_empty() {
-            continue;
-        }
-        let Some(exe_key) = rec.identity.iter().find_map(|k| {
-            k.strip_prefix("exe:")
-                .and_then(|rest| rest.strip_suffix('|'))
-                .filter(|p| !p.is_empty())
-        }) else {
+        let Some(exe_key) = record_plain_exe_key(rec) else {
             continue;
         };
         let base = exe_key.rsplit('\\').next().unwrap_or("");
-        if base.contains("launcher") || base.contains("start") || base.contains("bootstrap") {
+        if is_wrapper_launcher_exe(base) {
             continue;
         }
-        if let Some(dir) = crate::win_windows::app_install_dir_prefix_pub(exe_key) {
+        if let Some(dir) = crate::win_windows::app_install_dir_prefix_pub(&exe_key) {
             let entry = main_by_dir.entry(dir).or_default();
             let full_key = format!("exe:{exe_key}|");
             if !entry.contains(&full_key) {
@@ -655,18 +916,11 @@ pub fn bridge_same_dir_wrapper_launchers(identities: &mut [AppIdentityRecord]) {
         }
     }
     for rec in identities.iter_mut() {
-        if !rec.args.trim().is_empty() {
-            continue;
-        }
-        let Some(exe_key) = rec.identity.iter().find_map(|k| {
-            k.strip_prefix("exe:")
-                .and_then(|rest| rest.strip_suffix('|'))
-                .map(|s| s.to_string())
-        }) else {
+        let Some(exe_key) = record_plain_exe_key(rec) else {
             continue;
         };
         let base = exe_key.rsplit('\\').next().unwrap_or("");
-        if !(base.contains("launcher") || base.contains("start") || base.contains("bootstrap")) {
+        if !is_wrapper_launcher_exe(base) {
             continue;
         }
         if let Some(dir) = crate::win_windows::app_install_dir_prefix_pub(&exe_key) {
@@ -679,17 +933,103 @@ pub fn bridge_same_dir_wrapper_launchers(identities: &mut [AppIdentityRecord]) {
     }
 }
 
+/// Bridges versioned executables for the same app name within the same non-system installation root
+/// (e.g. `Weixin\Weixin.exe` vs `Weixin\4.0.3.22\Weixin.exe`, `QQNT\QQ.exe` vs `QQNT\versions\9.9.18\QQ.exe`)
+/// while strictly keeping distinct install directories separate.
+pub fn bridge_same_name_same_install_dir(
+    items: &[CatalogAppItem],
+    identities: &mut [AppIdentityRecord],
+) {
+    let mut name_by_source: HashMap<String, String> = HashMap::new();
+    for it in items {
+        let norm = normalize_catalog_name(&it.name);
+        if !norm.is_empty() {
+            name_by_source.insert(it.target.to_ascii_lowercase(), norm);
+        }
+    }
+    let mut groups: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (idx, rec) in identities.iter().enumerate() {
+        let Some(exe_key) = record_plain_exe_key(rec) else {
+            continue;
+        };
+        let Some(dir) = crate::win_windows::app_install_dir_prefix_pub(&exe_key) else {
+            continue;
+        };
+        let norm_name = name_by_source
+            .get(&rec.source.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_else(|| {
+                let fname = rec.source.rsplit(['\\', '/']).next().unwrap_or("");
+                normalize_catalog_name(&strip_known_ext(fname))
+            });
+        if norm_name.is_empty() {
+            continue;
+        }
+        groups.entry((norm_name, dir)).or_default().push(idx);
+    }
+    for indices in groups.values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let Some(canonical_key) = indices
+            .iter()
+            .filter_map(|&idx| record_plain_exe_key(&identities[idx]))
+            .min()
+            .map(|exe| format!("exe:{exe}|"))
+        else {
+            continue;
+        };
+        for &idx in indices {
+            if !identities[idx].identity.contains(&canonical_key) {
+                identities[idx].identity.push(canonical_key.clone());
+            }
+        }
+    }
+}
+
+fn parse_url_shortcut_content(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("URL=")
+            .or_else(|| trimmed.strip_prefix("url="))
+        {
+            let value = rest.trim();
+            if !value.is_empty() && value.len() <= 2048 {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_url_shortcut_target(path: &str) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > 64 * 1024 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    parse_url_shortcut_content(&text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn known_folder_guid_expansion_resolves_apps_folder_paths() {
+        assert_eq!(
+            parse_guid_u128("{6D809377-6AF0-444B-8957-A3773F02200E}"),
+            Some(0x6D809377_6AF0_444B_8957_A3773F02200E)
+        );
+        assert_eq!(parse_guid_u128("not-a-guid"), None);
         let lookup = |k: &str| match k {
             "ProgramFiles" => Some("C:\\Program Files".into()),
             "ProgramFiles(x86)" => Some("C:\\Program Files (x86)".into()),
+            "CommonProgramFiles" => Some("C:\\Program Files\\Common Files".into()),
             "LOCALAPPDATA" => Some("C:\\Users\\Alice\\AppData\\Local".into()),
             "SystemRoot" => Some("C:\\Windows".into()),
+            "PUBLIC" => Some("C:\\Users\\Public".into()),
             _ => None,
         };
         assert_eq!(
@@ -708,14 +1048,47 @@ mod tests {
             .as_deref(),
             Some("C:\\Windows\\System32\\notepad.exe")
         );
+        assert_eq!(
+            expand_known_folder_guid_with(
+                "{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}\\cmd.exe",
+                lookup
+            )
+            .as_deref(),
+            Some("C:\\Windows\\SysWOW64\\cmd.exe")
+        );
         assert_eq!(expand_known_folder_guid_with("Tencent.Weixin", lookup), None);
+    }
+
+    #[test]
+    fn launch_args_strip_shortcut_telemetry_but_keep_profiles_and_files() {
+        assert_eq!(normalize_launch_args("--from=desktop"), "");
+        assert_eq!(normalize_launch_args("/from=startmenu --shortcut"), "");
+        assert_eq!(normalize_launch_args("--source desktop /desktop"), "");
+        assert_eq!(
+            normalize_launch_args("--from=desktop --profile-directory=\"Profile 2\""),
+            "--profile-directory=\"profile 2\""
+        );
+        assert_eq!(
+            normalize_launch_args("--app=https://example.com"),
+            "--app=https://example.com"
+        );
+        assert_eq!(
+            parse_url_shortcut_content("[InternetShortcut]\r\nURL=steam://rungameid/730\r\n").as_deref(),
+            Some("steam://rungameid/730")
+        );
     }
 
     #[test]
     fn opaque_apps_folder_and_wrapper_launchers_bridge_into_single_identity() {
         let items = vec![
             CatalogAppItem {
-                id: "sm-wechat".into(),
+                id: "sm-user-wechat".into(),
+                name: "微信".into(),
+                target: "C:\\Users\\Alice\\Start Menu\\微信.lnk".into(),
+                source: "开始菜单".into(),
+            },
+            CatalogAppItem {
+                id: "sm-common-wechat".into(),
                 name: "微信".into(),
                 target: "C:\\ProgramData\\Start Menu\\微信.lnk".into(),
                 source: "开始菜单".into(),
@@ -728,6 +1101,14 @@ mod tests {
             },
         ];
         let mut identities = vec![
+            AppIdentityRecord {
+                source: "C:\\Users\\Alice\\Start Menu\\微信.lnk".into(),
+                target: "D:\\Program Files\\Tencent\\Weixin\\4.0.3.22\\Weixin.exe".into(),
+                args: String::new(),
+                working_dir: String::new(),
+                kind: "app".into(),
+                identity: vec!["exe:d:\\program files\\tencent\\weixin\\4.0.3.22\\weixin.exe|".into()],
+            },
             AppIdentityRecord {
                 source: "C:\\ProgramData\\Start Menu\\微信.lnk".into(),
                 target: "D:\\Program Files\\Tencent\\Weixin\\Weixin.exe".into(),
@@ -755,10 +1136,15 @@ mod tests {
         ];
         bridge_opaque_apps_folder_identities(&items, &mut identities);
         bridge_same_dir_wrapper_launchers(&mut identities);
+        bridge_same_name_same_install_dir(&items, &mut identities);
+
+        // Dual Start Menu + Desktop + AppsFolder all converge onto one logical identity
         assert!(identities[0].identity.contains(&"app:tencent.weixin".to_string()));
-        assert!(identities[2]
+        assert!(identities[1].identity.contains(&"app:tencent.weixin".to_string()));
+        assert!(identities[3].identity.contains(&"app:tencent.weixin".to_string()));
+        assert!(identities[1]
             .identity
-            .contains(&"exe:d:\\program files\\tencent\\weixin\\weixin.exe|".to_string()));
+            .contains(&"exe:d:\\program files\\tencent\\weixin\\4.0.3.22\\weixin.exe|".to_string()));
     }
 }
 

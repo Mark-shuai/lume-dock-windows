@@ -139,13 +139,26 @@ mod platform {
 
         let wide_file = HSTRING::from(trimmed);
         let wide_open = HSTRING::from("open");
+        let lower = trimmed.to_ascii_lowercase();
+        let wide_dir = if lower.ends_with(".exe") || lower.ends_with(".com") {
+            Path::new(trimmed)
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(|p| HSTRING::from(p.as_os_str()))
+        } else {
+            None
+        };
+        let dir_ptr = wide_dir
+            .as_ref()
+            .map(|d| PCWSTR(d.as_ptr()))
+            .unwrap_or(PCWSTR::null());
         let hinst = unsafe {
             ShellExecuteW(
                 None,
                 PCWSTR(wide_open.as_ptr()),
                 PCWSTR(wide_file.as_ptr()),
                 None,
-                None,
+                dir_ptr,
                 SW_SHOWNORMAL,
             )
         };

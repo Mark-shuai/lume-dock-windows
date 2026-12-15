@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.14.4`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.14.5`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.14.4-x64.exe`（`~4.2 MiB`，含开始菜单快捷方式、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.14.4-x64.zip`（`~2.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.14.5-x64.exe`（`~4.3 MiB`，含开始菜单快捷方式、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.14.5-x64.zip`（`~2.8 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 
 > **关于 Windows SmartScreen 提示**：由于开源个人项目尚未购买商业代码签名证书，首次运行 `.exe` 时 Windows 可能提示「已保护你的电脑」，核对 SHA-256 一致后点击 **「更多信息 → 仍要运行」** 即可。
@@ -150,8 +150,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.14.4）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.14.5）</strong></summary>
 
+- **`v0.14.5`（正式版）**：彻底根治微信 4.x（Qt）/ 3.x 隐藏到托盘后通过 Dock 唤起卡死在旧画面的架构难题：全面废弃对 Qt / 微信隐藏句柄的强制 `ShowWindow`，改用验证式 3 级原生唤醒链（Windows 11/10 UI Automation 静默点击系统托盘图标 → 微信官方默认全局热键 `Ctrl+Alt+W` → 自动展开隐藏溢出托盘图标点击后还原鼠标），并补全本地 `.exe` 启动工作目录；同时进一步消除「全部应用」软件库残余重复条目（剥离桌面/开始菜单快捷方式无害来源埋点参数如 `--from=desktop`、支持全量 KnownFolder GUID 动态展开、修复 MSI/Store 快捷方式缺失 `AppUserModelID` 与 `TargetParsingPath` 链路、收敛微信/QQ/WPS 版本号子目录并合并双开始菜单与用户收录入口）。
 - **`v0.14.4`（正式版）**：彻底优化 3 项 Windows 11 实机深度体验：将 `cmd_window_action` 改为异步非阻塞并用完整恢复消息链（`SW_SHOWNORMAL` + `SW_RESTORE` + `WM_SYSCOMMAND(SC_RESTORE)` + `WM_ACTIVATEAPP` + `SWP_FRAMECHANGED` + `InvalidateRect`，移除易死锁的跨进程 `AttachThreadInput`）解决微信从托盘唤起卡住不重绘问题；新增前台切换与最小化前自动快照预热（64 窗持久缩略图缓存 + 右下角「已最小化」徽章），最小化后悬停 Dock 依然直接展示窗口画面预览；升级「全部应用」软件库 3 层跨来源身份去重（展开 `AppsFolder` 的 `TargetParsingPath` 与 KnownFolder GUID、读取 `.lnk` 的 `AppUserModelID`、自动桥接不透明 AppID 与同目录启动器），彻底消除开始菜单 / 已安装应用 / 已收录入口重复显示。
 - **`v0.14.3`（正式版）**：新增**应用内一键更新**（保持平时后台零联网，仅点击设置页「检查更新」时触发）：自动读取 Windows 系统代理（`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`），强制校验同 Release 的 `SHA256SUMS.txt` 完整哈希并提供实时下载进度条与取消能力；安装版静默 `/S` 覆盖后自动重启，便携版纯 Rust 解压并原地热替换重启，并保留浏览器手动下载入口；同时修复此前 Tauri 检查更新结果字段名 `updateAvailable` / `hasUpdate` 不一致的问题。
 - **`v0.14.2`（正式版）**：修复 Windows Tauri v2 WebView2 开启原生拖放后导致 Dock 与设置页固定应用列表拖拽排序失效的问题（全面改用 Pointer Events 拖拽，并保留桌面文件外部拖入功能）；新增后台托盘隐藏主窗口精准唤起（`reveal-app`），微信 / QQ / 网易云等点 `×` 隐藏进系统托盘后，点击 Dock 图标直接唤回原已登录窗口而不再重开扫码界面。

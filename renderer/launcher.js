@@ -352,7 +352,15 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     loading = (async () => {
       try {
         if (force) await refreshLibrary();
-        const result = await window.dockAPI.listApps({ refresh: force, targets: [...getLibrary(), ...getPinned(), ...getRecent()].map(item => item.target) });
+        const pinnedTargets = getPinned().flatMap(item =>
+          item.type === 'group' && Array.isArray(item.children)
+            ? item.children.map(child => child.target)
+            : [item.target]
+        );
+        const result = await window.dockAPI.listApps({
+          refresh: force,
+          targets: [...getLibrary().map(item => item.target), ...pinnedTargets, ...getRecent().map(item => item.target)].filter(Boolean),
+        });
         if (panel.hidden) return;
         if (result.error) issue = result.error;
         else {
