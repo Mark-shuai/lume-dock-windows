@@ -186,6 +186,29 @@ app.whenReady().then(async () => {
     assert.equal(await prefs('document.querySelector("#sponsorDialogTitle").textContent'), '支持作者');
     await prefs('document.querySelector("#sponsorDialog [data-close-dialog]").click()');
     assert.equal(await prefs('document.querySelector("#sponsorDialog").open'), false);
+    // Cross-window Dock Profiles switching & deletion must replace Dock items atomically without losing default items (P1-A regression).
+    const defaultCountBefore = await js('items.length');
+    const defaultTargetsBefore = await js('items.map(i => i.target || i.type)');
+    await prefs('document.querySelector("#addProfileButton").click();document.querySelector("#profileNameInput").value="QA场景";document.querySelector("#profileCloneToggle").checked=true;document.querySelector("#profileForm").requestSubmit()');
+    await until(() => js('profileState.activeId !== "default" && profileState.list.some(p => p.name === "QA场景")'), 'profile created and synced to Dock');
+    await prefs('document.querySelector("#manageList .manage-item:first-child .remove-item").click()');
+    await until(() => js(`items.length === ${defaultCountBefore - 1}`), 'removing item in cloned profile syncs to Dock');
+    // Switch back to default profile from settings window -> Dock must immediately restore all original items!
+    await prefs('document.querySelector(\'#profileBar .profile-pill[data-profile-id="default"]\').click()');
+    await until(() => js(`profileState.activeId === "default" && items.length === ${defaultCountBefore}`), 'switching back to default profile restores Dock items live');
+    assert.deepEqual(await js('items.map(i => i.target || i.type)'), defaultTargetsBefore);
+    assert.equal(await js('JSON.parse(localStorage.getItem("lume-dock-items-v1")).length'), defaultCountBefore);
+    // Create blank profile (clone unchecked) -> Dock switches cleanly to empty, then deleting it restores default!
+    await prefs('document.querySelector("#addProfileButton").click();document.querySelector("#profileNameInput").value="空白";document.querySelector("#profileCloneToggle").checked=false;document.querySelector("#profileForm").requestSubmit()');
+    await until(() => js('items.length === 0'), 'blank profile clears Dock live');
+    await prefs('document.querySelector("#deleteProfileButton").click()');
+    await until(() => js(`profileState.activeId === "default" && items.length === ${defaultCountBefore}`), 'deleting blank profile restores default items live');
+    // Clean up cloned QA profile so reload tests persisted default items intact
+    await prefs('document.querySelector(\'#profileBar .profile-pill:not([data-profile-id="default"])\').click()');
+    await until(() => js(`items.length === ${defaultCountBefore - 1}`), 'switch to QA profile');
+    await prefs('document.querySelector("#deleteProfileButton").click()');
+    await until(() => js(`profileState.activeId === "default" && items.length === ${defaultCountBefore}`), 'deleting QA profile restores default items');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

@@ -30,7 +30,7 @@
 
   window.dockAPI = {
     openSettings: () => invoke('cmd_open_settings'),
-    closeSettings: () => { void invoke('cmd_close_settings').catch(() => {}); },
+    closeSettings: () => invoke('cmd_close_settings').catch(() => {}),
     setWindowBackdrop: (backdrop, dark) => invoke('cmd_set_window_backdrop', { backdrop: String(backdrop || 'mica'), dark: dark === true }),
     setLanguage: (lang) => {
       void invoke('cmd_set_language', { lang: String(lang || 'zh-CN') }).catch(() => {});

@@ -1133,13 +1133,13 @@ function readJSON(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch { return fallback; }
 }
 
-function writeSharedState(updates) {
+function writeSharedState(updates, { replaceItems = false } = {}) {
   const written = [];
   try {
     for (let [key, value] of updates) {
       // A launch in the Dock must not overwrite a slider in the settings window.
       // Only persist fields this renderer actually edited since its last sync.
-      if (savedState.get(key) === value) continue;
+      if (!replaceItems && savedState.get(key) === value) continue;
       if (key === SETTINGS_KEY) {
         const merged = normalizeSettings(readJSON(SETTINGS_KEY, defaultSettings));
         for (const name of Object.keys(settings)) if (settings[name] !== savedSettings[name]) merged[name] = settings[name];
@@ -1147,12 +1147,20 @@ function writeSharedState(updates) {
         value = JSON.stringify(settings);
       }
       if (key === STORAGE_KEY) {
-        const base = JSON.parse(savedState.get(key));
-        const current = normalizeItems(readJSON(key, base), base, true);
-        const merged = mergeItemChanges(base, current, items);
-        if (merged.length > 500) throw new Error('Dock capacity exceeded');
-        items = merged;
-        value = JSON.stringify(items);
+        if (replaceItems) {
+          const parsed = JSON.parse(value);
+          const replaced = normalizeItems(parsed, [], true);
+          if (replaced.length > 500) throw new Error('Dock capacity exceeded');
+          items = replaced;
+          value = JSON.stringify(items);
+        } else {
+          const base = JSON.parse(savedState.get(key));
+          const current = normalizeItems(readJSON(key, base), base, true);
+          const merged = mergeItemChanges(base, current, items);
+          if (merged.length > 500) throw new Error('Dock capacity exceeded');
+          items = merged;
+          value = JSON.stringify(items);
+        }
       }
       if (key === LIBRARY_KEY) {
         const base = JSON.parse(savedState.get(key));
@@ -1267,14 +1275,23 @@ function switchProfile(profileId) {
   const target = profileState.list.find(p => p.id === profileId);
   if (!target || target.id === profileState.activeId) return false;
   syncActiveProfileItems();
-  const nextProfiles = { activeId: target.id, list: profileState.list };
+  const prevItems = items;
   const nextItems = normalizeItems(target.items, [], true);
+  const nextProfiles = {
+    activeId: target.id,
+    list: profileState.list.map(p => p.id === target.id ? { ...p, items: nextItems } : p),
+  };
   if (!writeSharedState([
     [STORAGE_KEY, JSON.stringify(nextItems)],
     [PROFILES_KEY, JSON.stringify(nextProfiles)],
-  ])) return false;
+  ], { replaceItems: true })) {
+    items = prevItems;
+    return false;
+  }
   profileState = nextProfiles;
   items = nextItems;
+  closeGroupPopover({ restoreHeight: false });
+  closeFolderStack({ restoreHeight: false });
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
   renderProfileBar();
   renderDock();
@@ -1320,19 +1337,29 @@ document.querySelector('#deleteProfileButton')?.addEventListener('click', () => 
   const current = profileState.list.find(p => p.id === profileState.activeId);
   const remaining = profileState.list.filter(p => p.id !== profileState.activeId);
   const fallback = remaining[0];
-  const nextProfiles = { activeId: fallback.id, list: remaining };
+  const prevItems = items;
   const nextItems = normalizeItems(fallback.items, [], true);
+  const nextProfiles = {
+    activeId: fallback.id,
+    list: remaining.map(p => p.id === fallback.id ? { ...p, items: nextItems } : p),
+  };
   if (!writeSharedState([
     [STORAGE_KEY, JSON.stringify(nextItems)],
     [PROFILES_KEY, JSON.stringify(nextProfiles)],
-  ])) return;
+  ], { replaceItems: true })) {
+    items = prevItems;
+    return;
+  }
   profileState = nextProfiles;
   items = nextItems;
+  closeGroupPopover({ restoreHeight: false });
+  closeFolderStack({ restoreHeight: false });
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
   renderProfileBar();
   renderDock();
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  syncRunningTimer();
   showToast(`已删除场景“${current?.name || ''}”，已切回“${fallback.name}”`);
 });
 
@@ -1354,8 +1381,9 @@ profileForm?.addEventListener('submit', (event) => {
   }
   if (profileState.list.length >= 6) { profileError.textContent = '最多可创建 6 个场景模式'; return; }
   syncActiveProfileItems();
+  const prevItems = items;
   const id = `profile-${Date.now()}`;
-  const seeded = profileCloneToggle.checked ? items.map(entry => ({ ...entry })) : [];
+  const seeded = profileCloneToggle.checked ? normalizeItems(JSON.parse(JSON.stringify(items)), [], true) : [];
   const nextProfiles = {
     activeId: id,
     list: [...profileState.list, { id, name, items: seeded }],
@@ -1363,14 +1391,20 @@ profileForm?.addEventListener('submit', (event) => {
   if (!writeSharedState([
     [STORAGE_KEY, JSON.stringify(seeded)],
     [PROFILES_KEY, JSON.stringify(nextProfiles)],
-  ])) return;
+  ], { replaceItems: true })) {
+    items = prevItems;
+    return;
+  }
   profileState = nextProfiles;
   items = seeded;
+  closeGroupPopover({ restoreHeight: false });
+  closeFolderStack({ restoreHeight: false });
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
   renderProfileBar();
   renderDock();
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  syncRunningTimer();
   profileDialog.close();
   showToast(`已创建并切换到场景“${name}”`);
 });
@@ -2629,10 +2663,15 @@ function formatStackTime(ms) {
   return `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function isStackDirectory(entry) {
+  return Boolean(entry && (entry.isDirectory || entry.isDir || entry.kind === 'folder'));
+}
+
 function stackBadgeLabel(entry) {
   const map = { folder: '文件夹', image: 'IMG', pdf: 'PDF', archive: 'ZIP', audio: 'AUD', video: 'VID', code: '</>', doc: 'DOC', app: 'APP' };
-  if (map[entry.kind]) return map[entry.kind];
-  const ext = String(entry.ext || '').replace(/^\./, '').toUpperCase().slice(0, 4);
+  const kind = entry?.kind || (isStackDirectory(entry) ? 'folder' : 'file');
+  if (map[kind]) return map[kind];
+  const ext = String(entry?.ext || '').replace(/^\./, '').toUpperCase().slice(0, 4);
   return ext || 'FILE';
 }
 
@@ -2701,16 +2740,18 @@ function renderFolderStack(result) {
   }
   const frag = document.createDocumentFragment();
   for (const entry of entries) {
+    const isDir = isStackDirectory(entry);
+    const kind = entry.kind || (isDir ? 'folder' : 'file');
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'stack-entry';
     btn.setAttribute('role', 'listitem');
     btn.dataset.path = entry.path;
-    btn.dataset.dir = entry.isDirectory ? '1' : '0';
+    btn.dataset.dir = isDir ? '1' : '0';
     btn.title = entry.name;
     const badge = document.createElement('span');
-    const cached = !entry.isDirectory ? dockIconCache.get(targetKey(entry.path)) : null;
-    badge.className = `stack-badge kind-${entry.kind || 'file'}${cached ? ' has-icon' : ''}`;
+    const cached = !isDir ? dockIconCache.get(targetKey(entry.path)) : null;
+    badge.className = `stack-badge kind-${kind}${cached ? ' has-icon' : ''}`;
     if (cached) badge.innerHTML = `<img src="${escapeHtml(cached)}" alt="" draggable="false" />`;
     else badge.textContent = stackBadgeLabel(entry);
     const name = document.createElement('span');
@@ -2718,7 +2759,7 @@ function renderFolderStack(result) {
     name.textContent = entry.name;
     const sub = document.createElement('span');
     sub.className = 'stack-sub';
-    sub.textContent = entry.isDirectory ? '文件夹' : [formatStackSize(entry.size), formatStackTime(entry.mtimeMs)].filter(Boolean).join(' · ');
+    sub.textContent = isDir ? '文件夹' : [formatStackSize(entry.size), formatStackTime(entry.mtimeMs)].filter(Boolean).join(' · ');
     btn.append(badge, name, sub);
     frag.appendChild(btn);
   }
@@ -3688,6 +3729,12 @@ function syncSharedState() {
   document.body.classList.toggle('no-magnify', !settings.magnify);
   dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
   if (itemsChanged || iconsChanged || previous.showRecycleBin !== settings.showRecycleBin) {
+    if (itemsChanged && groupPopoverState && !items.some(i => i.type === 'group' && i.id === groupPopoverState.groupId)) {
+      closeGroupPopover();
+    }
+    if (itemsChanged && folderStackState && !items.some(i => i.id === folderStackState.itemId)) {
+      closeFolderStack();
+    }
     renderDock();
     if (groupPopoverState) renderGroupPopover();
     if (settingsPanel.classList.contains('is-open')) renderManageList();

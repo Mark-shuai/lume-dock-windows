@@ -15,7 +15,9 @@ pub struct FolderStackOptions {
 pub struct FolderStackEntry {
     pub name: String,
     pub path: String,
+    pub is_directory: bool,
     pub is_dir: bool,
+    pub kind: String,
     pub ext: String,
     pub size: u64,
     pub mtime_ms: u64,
@@ -26,7 +28,11 @@ pub struct FolderStackEntry {
 pub struct FolderStackResult {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_directory: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,12 +55,36 @@ fn is_noise_name(name: &str) -> bool {
         || lower.starts_with("~$")
 }
 
+fn classify_kind(ext: &str, is_dir: bool) -> &'static str {
+    if is_dir {
+        return "folder";
+    }
+    match ext {
+        ".png" | ".jpg" | ".jpeg" | ".webp" | ".gif" | ".svg" | ".bmp" | ".heic" | ".ico" => {
+            "image"
+        }
+        ".pdf" => "pdf",
+        ".zip" | ".7z" | ".rar" | ".tar" | ".gz" | ".xz" => "archive",
+        ".mp3" | ".wav" | ".flac" | ".m4a" | ".ogg" | ".aac" => "audio",
+        ".mp4" | ".mkv" | ".mov" | ".avi" | ".webm" => "video",
+        ".js" | ".ts" | ".jsx" | ".tsx" | ".json" | ".html" | ".css" | ".py" | ".ps1" | ".sh"
+        | ".md" | ".yml" | ".yaml" | ".c" | ".cpp" | ".go" | ".rs" | ".java" => "code",
+        ".doc" | ".docx" | ".xls" | ".xlsx" | ".ppt" | ".pptx" | ".txt" | ".rtf" | ".csv" => {
+            "doc"
+        }
+        ".exe" | ".msi" | ".lnk" | ".appref-ms" => "app",
+        _ => "file",
+    }
+}
+
 pub fn list_folder_stack(target: &str, options: Option<FolderStackOptions>) -> FolderStackResult {
     let trimmed = target.trim();
     if trimmed.is_empty() {
         return FolderStackResult {
             ok: false,
+            not_directory: Some(true),
             message: Some("未指定文件夹路径".to_string()),
+            path: None,
             folder: None,
             name: None,
             sort: None,
@@ -69,7 +99,9 @@ pub fn list_folder_stack(target: &str, options: Option<FolderStackOptions>) -> F
         _ => {
             return FolderStackResult {
                 ok: false,
+                not_directory: Some(true),
                 message: Some("不是有效的本地文件夹".to_string()),
+                path: None,
                 folder: None,
                 name: None,
                 sort: None,
@@ -98,7 +130,9 @@ pub fn list_folder_stack(target: &str, options: Option<FolderStackOptions>) -> F
         Err(err) => {
             return FolderStackResult {
                 ok: false,
+                not_directory: Some(false),
                 message: Some(format!("无法读取文件夹：{err}")),
+                path: None,
                 folder: None,
                 name: None,
                 sort: None,
@@ -129,6 +163,7 @@ pub fn list_folder_stack(target: &str, options: Option<FolderStackOptions>) -> F
                 .map(|e| format!(".{}", e.to_string_lossy().to_ascii_lowercase()))
                 .unwrap_or_default()
         };
+        let kind = classify_kind(&ext, is_dir).to_string();
         let mtime_ms = meta
             .modified()
             .ok()
@@ -138,7 +173,9 @@ pub fn list_folder_stack(target: &str, options: Option<FolderStackOptions>) -> F
         entries.push(FolderStackEntry {
             name,
             path: item_path.to_string_lossy().to_string(),
+            is_directory: is_dir,
             is_dir,
+            kind,
             ext,
             size: if is_dir { 0 } else { meta.len() },
             mtime_ms,
@@ -170,7 +207,9 @@ pub fn list_folder_stack(target: &str, options: Option<FolderStackOptions>) -> F
 
     FolderStackResult {
         ok: true,
+        not_directory: None,
         message: None,
+        path: Some(trimmed.to_string()),
         folder: Some(trimmed.to_string()),
         name: Some(folder_name),
         sort: Some(sort_mode),
@@ -192,6 +231,7 @@ mod tests {
         fs::write(dir.join("desktop.ini"), "noise").unwrap();
         fs::write(dir.join(".hidden"), "noise").unwrap();
         fs::write(dir.join("notes.txt"), "hello").unwrap();
+        fs::write(dir.join("readme.md"), "# hi").unwrap();
 
         let res = list_folder_stack(
             &dir.to_string_lossy(),
@@ -201,12 +241,30 @@ mod tests {
             }),
         );
         assert!(res.ok);
-        let items = res.items.unwrap();
-        assert_eq!(items.len(), 2);
+        assert_eq!(res.path.as_deref(), Some(dir.to_string_lossy().as_ref()));
+        let items = res.items.as_ref().unwrap();
+        assert_eq!(items.len(), 3);
         assert_eq!(items[0].name, "SubFolder");
-        assert!(items[0].is_dir);
+        assert!(items[0].is_directory && items[0].is_dir);
+        assert_eq!(items[0].kind, "folder");
         assert_eq!(items[1].name, "notes.txt");
+        assert!(!items[1].is_directory && !items[1].is_dir);
         assert_eq!(items[1].ext, ".txt");
+        assert_eq!(items[1].kind, "doc");
+        assert_eq!(items[2].name, "readme.md");
+        assert_eq!(items[2].kind, "code");
+
+        // Verify JSON contract matches frontend expectations (`isDirectory`, `kind`, `path`)
+        let json = serde_json::to_value(&res).unwrap();
+        assert_eq!(json["items"][0]["isDirectory"], true);
+        assert_eq!(json["items"][0]["isDir"], true);
+        assert_eq!(json["items"][0]["kind"], "folder");
+        assert_eq!(json["items"][1]["isDirectory"], false);
+        assert_eq!(json["items"][1]["kind"], "doc");
+
         let _ = fs::remove_dir_all(&dir);
+        let missing = list_folder_stack(&dir.to_string_lossy(), None);
+        assert!(!missing.ok);
+        assert_eq!(missing.not_directory, Some(true));
     }
 }
