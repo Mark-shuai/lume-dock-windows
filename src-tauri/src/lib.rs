@@ -1028,8 +1028,8 @@ async fn cmd_capture_window_thumbnail(hwnd: String) -> Option<String> {
 }
 
 #[tauri::command]
-fn cmd_window_action(payload: WindowActionPayload) -> WindowActionResult {
-    match payload.action.as_str() {
+async fn cmd_window_action(payload: WindowActionPayload) -> WindowActionResult {
+    tauri::async_runtime::spawn_blocking(move || match payload.action.as_str() {
         "activate" => activate_window(payload.hwnd.as_deref().unwrap_or("")),
         "minimize" => minimize_window(payload.hwnd.as_deref().unwrap_or("")),
         "close" => close_window(payload.hwnd.as_deref().unwrap_or("")),
@@ -1070,7 +1070,15 @@ fn cmd_window_action(payload: WindowActionPayload) -> WindowActionResult {
             total: None,
             message: Some("不支持的窗口操作".into()),
         },
-    }
+    })
+    .await
+    .unwrap_or_else(|_| WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("窗口操作任务异常".into()),
+    })
 }
 
 #[tauri::command]

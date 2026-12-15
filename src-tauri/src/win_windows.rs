@@ -234,6 +234,10 @@ fn is_generic_shared_exe(base: &str) -> bool {
     )
 }
 
+pub fn app_install_dir_prefix_pub(exe_key: &str) -> Option<String> {
+    app_install_dir_prefix(exe_key)
+}
+
 fn app_install_dir_prefix(exe_key: &str) -> Option<String> {
     let parts: Vec<&str> = exe_key.split('\\').filter(|s| !s.is_empty()).collect();
     if parts.len() < 4 || parts[0].len() != 2 || !parts[0].ends_with(':') {
@@ -337,8 +341,20 @@ pub fn score_hidden_tray_window(
     ) {
         return None;
     }
-    // Never force-show hidden auxiliary/login/splash/toast windows (e.g. WeChatLoginWndForPC).
-    for reject in ["loginwnd", "splash", "toast", "trayicon", "messageonly", "tooltip"] {
+    // Never force-show hidden auxiliary/login/splash/toast/shadow/overlay windows (e.g. WeChatLoginWndForPC).
+    for reject in [
+        "loginwnd",
+        "splash",
+        "toast",
+        "trayicon",
+        "messageonly",
+        "tooltip",
+        "shadow",
+        "ghost",
+        "snapshot",
+        "overlay",
+        "popup",
+    ] {
         if cls_low.contains(reject) {
             return None;
         }
@@ -443,21 +459,31 @@ mod platform {
         AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+    use windows::Win32::UI::Shell::{IShellItem2, IShellLinkW, SHCreateItemFromParsingName, ShellLink};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW,
         GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
         GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-        IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindow, ShowWindowAsync, ASFW_ANY,
-        GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT,
-        WM_CLOSE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        IsWindowEnabled, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos,
+        ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SC_RESTORE, SWP_ASYNCWINDOWPOS,
+        SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE,
+        SW_SHOWNORMAL, WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION,
+        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MINIMIZEBOX, WS_SYSMENU,
+        WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
         std::sync::OnceLock::new();
     static LNK_CACHE: std::sync::OnceLock<
         Mutex<HashMap<String, (std::time::Instant, Option<(String, String, String)>)>>,
+    > = std::sync::OnceLock::new();
+    static LNK_APPID_CACHE: std::sync::OnceLock<
+        Mutex<HashMap<String, (std::time::Instant, Option<String>)>>,
+    > = std::sync::OnceLock::new();
+    static THUMB_CACHE: std::sync::OnceLock<
+        Mutex<HashMap<String, (std::time::Instant, String)>>,
     > = std::sync::OnceLock::new();
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -755,14 +781,35 @@ mod platform {
         }
     }
 
-    unsafe fn focus_hwnd(hwnd: HWND, reveal_hidden: bool) {
+    /// Non-blocking restoration sequence for tray-hidden main windows (e.g. WeChat / QQ / Qt).
+    /// Avoids synchronous cross-process `ShowWindow` and `AttachThreadInput` deadlocks while
+    /// sending `SW_RESTORE`, `WM_SYSCOMMAND(SC_RESTORE)`, `WM_ACTIVATEAPP`, `SWP_FRAMECHANGED`,
+    /// and `InvalidateRect` so the target app's own UI loop wakes up and repaints cleanly.
+    unsafe fn reveal_hwnd_async(hwnd: HWND) {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
-        if reveal_hidden {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-            }
-        } else if IsIconic(hwnd).as_bool() {
+        let _ = ShowWindowAsync(hwnd, SW_SHOWNORMAL);
+        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+        let _ = PostMessageW(hwnd, WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        let _ = PostMessageW(hwnd, WM_ACTIVATEAPP, WPARAM(1), LPARAM(0));
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS,
+        );
+        let _ = InvalidateRect(hwnd, None, true);
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+    }
+
+    unsafe fn focus_hwnd(hwnd: HWND) {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        if IsIconic(hwnd).as_bool() {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
         let fg = GetForegroundWindow();
@@ -800,7 +847,7 @@ mod platform {
             };
         };
         unsafe {
-            focus_hwnd(hwnd, false);
+            focus_hwnd(hwnd);
         }
         WindowActionResult {
             ok: true,
@@ -862,7 +909,7 @@ mod platform {
 
         unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let ctx = &mut *(lparam.0 as *mut Ctx);
-            if IsWindowVisible(hwnd).as_bool() {
+            if IsWindowVisible(hwnd).as_bool() || !IsWindowEnabled(hwnd).as_bool() {
                 return BOOL(1);
             }
             let mut pid = 0u32;
@@ -947,7 +994,7 @@ mod platform {
         }
         if let Some((_, best_hwnd)) = ctx.best {
             unsafe {
-                focus_hwnd(best_hwnd, true);
+                reveal_hwnd_async(best_hwnd);
             }
             WindowActionResult {
                 ok: true,
@@ -977,6 +1024,8 @@ mod platform {
                 message: Some("窗口已关闭".into()),
             };
         };
+        // Snapshot the live frame before minimizing so hover preview keeps showing its content.
+        let _ = capture_window_thumbnail(raw, 240, 150);
         unsafe {
             let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
         }
@@ -1011,6 +1060,14 @@ mod platform {
         }
     }
 
+    pub fn prewarm_window_thumbnail(hwnd_raw: usize) {
+        if hwnd_raw == 0 {
+            return;
+        }
+        let key = hwnd_raw.to_string();
+        let _ = capture_window_thumbnail(&key, 240, 150);
+    }
+
     pub fn capture_window_thumbnail(raw_hwnd: &str, max_w: u32, max_h: u32) -> Option<String> {
         use std::ffi::c_void;
         use windows::Win32::Graphics::Gdi::{
@@ -1021,28 +1078,34 @@ mod platform {
         use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
         use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT};
 
-        static THUMB_CACHE: std::sync::OnceLock<
-            Mutex<HashMap<String, (std::time::Instant, String)>>,
-        > = std::sync::OnceLock::new();
-
         let key = raw_hwnd.trim().to_string();
         if !is_valid_hwnd(&key) {
             return None;
         }
         let cache = THUMB_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let Some(hwnd) = parse_hwnd(&key) else {
+            if let Ok(mut guard) = cache.lock() {
+                guard.remove(&key);
+            }
+            return None;
+        };
+
+        let is_iconic = unsafe { IsIconic(hwnd).as_bool() };
+        let is_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
         if let Ok(guard) = cache.lock() {
             if let Some((at, data)) = guard.get(&key) {
-                if at.elapsed() < std::time::Duration::from_millis(1500) {
+                // For minimized windows, always serve the last captured live snapshot so
+                // hovering a minimized Dock item still shows a crisp window preview.
+                if is_iconic || at.elapsed() < std::time::Duration::from_millis(1500) {
                     return Some(data.clone());
                 }
             }
         }
+        if !is_visible || is_iconic {
+            return None;
+        }
 
-        let hwnd = parse_hwnd(&key)?;
         let pixels_and_dims: Option<(u32, u32, Vec<u8>)> = unsafe {
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                return None;
-            }
             let mut rect = RECT::default();
             if GetWindowRect(hwnd, &mut rect).is_err() {
                 return None;
@@ -1140,15 +1203,63 @@ mod platform {
         let (w, h, bgra) = pixels_and_dims?;
         let data_url = encode_bgra_thumbnail_jpeg(w, h, &bgra)?;
         if let Ok(mut guard) = cache.lock() {
-            if guard.len() >= 24 {
-                guard.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_millis(1500));
-                if guard.len() >= 24 {
-                    guard.clear();
+            if guard.len() >= 64 {
+                guard.retain(|k, _| parse_hwnd(k).is_some());
+                if guard.len() >= 64 {
+                    if let Some(oldest_key) = guard
+                        .iter()
+                        .min_by_key(|(_, (at, _))| *at)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.remove(&oldest_key);
+                    }
                 }
             }
             guard.insert(key, (std::time::Instant::now(), data_url.clone()));
         }
         Some(data_url)
+    }
+
+    pub fn resolve_lnk_app_id(lnk_path: &str) -> Option<String> {
+        use windows::core::GUID;
+        use windows::Win32::System::Com::CoTaskMemFree;
+
+        const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+            pid: 5,
+        };
+
+        let cache = LNK_APPID_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let key = lnk_path.trim().to_ascii_lowercase();
+        if let Ok(guard) = cache.lock() {
+            if let Some((at, val)) = guard.get(&key) {
+                if at.elapsed() < std::time::Duration::from_secs(300) {
+                    return val.clone();
+                }
+            }
+        }
+        let resolved = unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let res = (|| -> Option<String> {
+                let wide = HSTRING::from(lnk_path);
+                let item: IShellItem2 = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+                let pw = item.GetString(&PKEY_APP_USER_MODEL_ID).ok()?;
+                let s = pw.to_string().ok();
+                CoTaskMemFree(Some(pw.0 as *const _));
+                s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+            res
+        };
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 512 {
+                guard.clear();
+            }
+            guard.insert(key, (std::time::Instant::now(), resolved.clone()));
+        }
+        resolved
     }
 
     pub fn resolve_lnk_details(lnk_path: &str) -> Option<(String, String, String)> {
@@ -1306,7 +1417,8 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
-    minimize_window, resolve_lnk_details, reveal_hidden_app_window,
+    minimize_window, prewarm_window_thumbnail, resolve_lnk_app_id, resolve_lnk_details,
+    reveal_hidden_app_window,
 };
 
 #[cfg(not(windows))]
@@ -1365,6 +1477,15 @@ pub fn get_running_targets(_targets: &[String]) -> RunningTargetsResult {
 pub fn resolve_lnk_details(_lnk_path: &str) -> Option<(String, String, String)> {
     None
 }
+
+#[cfg(not(windows))]
+pub fn resolve_lnk_app_id(_lnk_path: &str) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn prewarm_window_thumbnail(_hwnd_raw: usize) {}
 
 #[cfg(not(windows))]
 pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Option<String> {

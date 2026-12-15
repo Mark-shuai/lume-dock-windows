@@ -5,13 +5,17 @@
 //! (zero DLL injection). Callbacks perform only O(1) atomic increments so the
 //! Win32 message loop never stalls.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 #[derive(Debug, Default)]
 pub struct WindowEventSignal {
     fg_seq: AtomicU64,
     list_seq: AtomicU64,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fg_hwnd: AtomicUsize,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    minimize_hwnd: AtomicUsize,
     #[cfg_attr(not(windows), allow(dead_code))]
     hook_active: AtomicBool,
 }
@@ -27,6 +31,28 @@ impl WindowEventSignal {
 
     pub fn list_seq(&self) -> u64 {
         self.list_seq.load(Ordering::Acquire)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn fg_hwnd(&self) -> usize {
+        self.fg_hwnd.load(Ordering::Acquire)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_fg_hwnd(&self, hwnd: usize) {
+        self.fg_hwnd.store(hwnd, Ordering::Release);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_minimize_hwnd(&self, hwnd: usize) {
+        if hwnd != 0 {
+            self.minimize_hwnd.store(hwnd, Ordering::Release);
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn take_minimize_hwnd(&self) -> usize {
+        self.minimize_hwnd.swap(0, Ordering::AcqRel)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -128,7 +154,14 @@ pub fn spawn_win_event_hook(signal: Arc<WindowEventSignal>) {
         };
         match classify_win_event(event, id_object, id_child, !hwnd.0.is_null()) {
             WindowEventKind::Ignore => {}
-            WindowEventKind::ForegroundAndList => sig.mark_foreground_and_list(),
+            WindowEventKind::ForegroundAndList => {
+                if event == EV_SYSTEM_FOREGROUND {
+                    sig.set_fg_hwnd(hwnd.0 as usize);
+                } else if event == EV_SYSTEM_MINIMIZESTART {
+                    sig.set_minimize_hwnd(hwnd.0 as usize);
+                }
+                sig.mark_foreground_and_list();
+            }
             WindowEventKind::ListOnly => sig.mark_list_only(),
         }
     }

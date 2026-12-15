@@ -2528,41 +2528,50 @@ function positionWindowPopover(article) {
   }
 }
 
+function renderThumbIntoFrame(frame, src, isMinimized) {
+  const img = document.createElement('img');
+  img.alt = '';
+  img.draggable = false;
+  img.onload = () => img.classList.add('is-loaded');
+  img.src = src;
+  if (isMinimized) {
+    const badge = document.createElement('span');
+    badge.className = 'window-thumb-badge';
+    badge.textContent = tr('window.minimized');
+    frame.replaceChildren(img, badge);
+  } else {
+    frame.replaceChildren(img);
+  }
+}
+
 function hydrateWindowThumbnails(generation) {
   if (typeof window.dockAPI?.captureWindowThumbnail !== 'function' || !windowPopoverList) return;
   const frames = [...windowPopoverList.querySelectorAll('.window-thumb-frame[data-thumb-hwnd]')];
   for (const frame of frames) {
     const hwnd = frame.dataset.thumbHwnd;
     if (!hwnd) continue;
+    const isMinimized = frame.dataset.minimized === '1';
     const cached = windowThumbCache.get(hwnd);
-    if (cached && Date.now() - cached.at < 1500) {
-      const img = document.createElement('img');
-      img.alt = '';
-      img.draggable = false;
-      img.src = cached.src;
-      img.classList.add('is-loaded');
-      frame.replaceChildren(img);
+    if (cached && (isMinimized || Date.now() - cached.at < 1500)) {
+      renderThumbIntoFrame(frame, cached.src, isMinimized);
+      const img = frame.querySelector('img');
+      if (img) img.classList.add('is-loaded');
       continue;
     }
     window.dockAPI.captureWindowThumbnail(hwnd).then((src) => {
       if (generation !== windowThumbGeneration || !frame.isConnected) return;
       if (!src) {
         const ph = frame.querySelector('.window-thumb-placeholder');
-        if (ph) ph.textContent = '点击切换到窗口';
+        if (ph) ph.textContent = isMinimized ? `${tr('window.minimized')} · ${tr('window.clickToFocus')}` : tr('window.clickToFocus');
         return;
       }
       windowThumbCache.set(hwnd, { at: Date.now(), src });
-      while (windowThumbCache.size > 24) windowThumbCache.delete(windowThumbCache.keys().next().value);
-      const img = document.createElement('img');
-      img.alt = '';
-      img.draggable = false;
-      img.onload = () => img.classList.add('is-loaded');
-      img.src = src;
-      frame.replaceChildren(img);
+      while (windowThumbCache.size > 48) windowThumbCache.delete(windowThumbCache.keys().next().value);
+      renderThumbIntoFrame(frame, src, isMinimized);
     }).catch(() => {
       if (generation !== windowThumbGeneration || !frame.isConnected) return;
       const ph = frame.querySelector('.window-thumb-placeholder');
-      if (ph) ph.textContent = '点击切换到窗口';
+      if (ph) ph.textContent = isMinimized ? tr('window.minimized') : tr('window.clickToFocus');
     });
   }
 }
@@ -2599,9 +2608,10 @@ function renderWindowPopover(group) {
       frame.className = 'window-thumb-frame';
       const placeholder = document.createElement('span');
       placeholder.className = 'window-thumb-placeholder';
-      placeholder.textContent = w.minimized ? '已最小化' : '加载预览…';
+      placeholder.textContent = w.minimized ? tr('window.minimized') : tr('window.loadingPreview');
       frame.appendChild(placeholder);
-      if (!w.minimized) frame.dataset.thumbHwnd = w.hwnd;
+      frame.dataset.thumbHwnd = w.hwnd;
+      frame.dataset.minimized = w.minimized ? '1' : '0';
       mainBtn.append(head, frame);
     } else {
       mainBtn.append(dot, titleSpan);

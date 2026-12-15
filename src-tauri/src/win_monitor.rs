@@ -645,10 +645,17 @@ pub fn spawn_background_monitor(
     events: Arc<WindowEventSignal>,
 ) {
     std::thread::spawn(move || {
-        let mut last_probe = Instant::now() - Duration::from_secs(10);
-        let mut last_media = Instant::now() - Duration::from_secs(10);
-        let mut last_displays_at = Instant::now() - Duration::from_secs(10);
-        let mut last_dirty_emit = Instant::now() - Duration::from_secs(10);
+        let past = Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .unwrap_or_else(Instant::now);
+        let mut last_probe = past;
+        let mut last_media = past;
+        let mut last_displays_at = past;
+        let mut last_dirty_emit = past;
+        #[cfg(windows)]
+        let mut last_thumb_prewarm = past;
+        #[cfg(windows)]
+        let mut prev_fg_hwnd: usize = 0;
         let mut cached_displays: Vec<DisplayInfo> = Vec::new();
         let mut last_fg_seq: u64 = 0;
         let mut last_list_seq: u64 = 0;
@@ -709,6 +716,24 @@ pub fn spawn_background_monitor(
                     last_list_seq = list_seq;
                     last_dirty_emit = Instant::now();
                     let _ = win.emit("dock:windows-dirty", list_seq);
+                }
+
+                // Pre-capture crisp window snapshots on minimize start & foreground switch so
+                // hovering minimized windows in the Dock still shows their last live preview frame.
+                let min_hwnd = events.take_minimize_hwnd();
+                if min_hwnd != 0 {
+                    crate::win_windows::prewarm_window_thumbnail(min_hwnd);
+                }
+                if fg_changed && last_thumb_prewarm.elapsed() >= Duration::from_millis(700) {
+                    let cur_fg = events.fg_hwnd();
+                    if prev_fg_hwnd != 0 && prev_fg_hwnd != cur_fg {
+                        crate::win_windows::prewarm_window_thumbnail(prev_fg_hwnd);
+                    }
+                    if cur_fg != 0 {
+                        crate::win_windows::prewarm_window_thumbnail(cur_fg);
+                        prev_fg_hwnd = cur_fg;
+                    }
+                    last_thumb_prewarm = Instant::now();
                 }
 
                 // Refresh display geometry only every 2s or when foreground changes (avoids 20Hz EnumDisplayMonitors)
