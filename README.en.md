@@ -61,8 +61,8 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 
 Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.14.0-x64.exe` (`~4.21 MiB`)
-- **Portable**: `Lume-Dock-Tauri-Portable-0.14.0-x64.zip` (`~2.68 MiB`, extract and run `Lume Dock.exe`)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.14.1-x64.exe` (`~4.2 MiB`)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.14.1-x64.zip` (`~2.7 MiB`, extract and run `Lume Dock.exe`)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
 
 > **Windows SmartScreen note**: Because this open-source build is not yet code-signed with a commercial certificate, Windows may show a SmartScreen warning on first launch. Verify the SHA-256 hash, then choose **More info → Run anyway**.
@@ -74,7 +74,7 @@ Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lum
 Requires Rust stable (`x86_64-pc-windows-msvc` on Windows) and Node.js 22+:
 
 ```powershell
-# Run Rust unit tests (18 tests)
+# Run Rust unit tests (20 tests)
 cd src-tauri
 cargo test --lib
 

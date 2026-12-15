@@ -2,13 +2,13 @@ use crate::state::{
     compute_dock_bounds, select_display, DisplayInfo, DisplaySnapshot, Rect, RuntimeState,
 };
 #[cfg(windows)]
-use crate::state::{compute_dock_visual_rect, should_ignore_cursor_events, Point};
+use crate::state::{
+    compute_dock_visual_rect, select_display_by_phys, should_ignore_cursor_events, Point,
+};
 use crate::win_events::WindowEventSignal;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
-#[cfg(windows)]
-use tauri::{PhysicalPosition, PhysicalSize};
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn now_ms() -> u64 {
@@ -384,6 +384,41 @@ mod platform {
         true
     }
 
+    /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`.
+    /// When crossing monitors with different DPI scale factors, performs a second alignment
+    /// pass so Windows' automatic `WM_DPICHANGED` scaling never distorts the Dock window.
+    pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, dpi_changed: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+        };
+        let Ok(raw_hwnd) = win.hwnd() else {
+            return;
+        };
+        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND::default(),
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            if dpi_changed {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    rect.height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
     /// Reveals the Dock via `win.show()` on the main UI thread (so tao's internal
     /// `WindowFlags::VISIBLE` updates synchronously and stays `true`, preventing P0-1)
     /// while restoring the prior foreground window if Windows shifted activation.
@@ -488,27 +523,37 @@ pub fn enumerate_all_displays(app: &AppHandle) -> Vec<DisplayInfo> {
 pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, app: &AppHandle) {
     let displays = enumerate_all_displays(app);
     let mut guard = state.lock().unwrap();
+    #[cfg_attr(not(windows), allow(unused_variables))]
     let allow_cursor = !guard.expanded && !guard.context_menu_open && !guard.popover_open;
-    let cursor = if guard.display_mode == "cursor" && allow_cursor {
+    let display = {
         #[cfg(windows)]
         {
-            platform::cursor_dip_point(&displays)
+            let cursor_phys = if guard.display_mode == "cursor" && allow_cursor {
+                platform::cursor_phys_point().map(|(x, y)| Point { x, y })
+            } else {
+                None
+            };
+            select_display_by_phys(
+                &guard.display_mode,
+                &displays,
+                cursor_phys,
+                guard.current_display_id.as_deref(),
+            )
         }
         #[cfg(not(windows))]
         {
-            None
+            select_display(
+                &guard.display_mode,
+                &displays,
+                None,
+                guard.current_display_id.as_deref(),
+            )
         }
-    } else {
-        None
     };
-    let Some(display) = select_display(
-        &guard.display_mode,
-        &displays,
-        cursor,
-        guard.current_display_id.as_deref(),
-    ) else {
+    let Some(display) = display else {
         return;
     };
+    let prev_sf = guard.dock_scale_factor;
     guard.current_display_id = Some(display.id.clone());
     let bounds = compute_dock_bounds(
         display.work_area,
@@ -518,6 +563,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         guard.popover_open,
     );
     let sf = display.scale_factor.max(0.5);
+    let dpi_changed = (prev_sf - sf).abs() > 0.01;
     guard.dock_scale_factor = sf;
     let phys_rect = if let Some(wp) = display.work_phys {
         let phys_x = wp.x + ((bounds.x - display.work_area.x) as f64 * sf).round() as i32;
@@ -544,10 +590,10 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     drop(guard);
     #[cfg(windows)]
     if let Some(pr) = phys_rect {
-        let _ = win.set_size(PhysicalSize::new(pr.width as u32, pr.height as u32));
-        let _ = win.set_position(PhysicalPosition::new(pr.x, pr.y));
+        platform::set_window_bounds_phys(win, pr, dpi_changed);
         return;
     }
+    let _ = dpi_changed;
     let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));
     let _ = win.set_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
 }
@@ -780,6 +826,9 @@ pub fn spawn_background_monitor(
 
                 // Cursor check: pixel-accurate transparent click-through + cursor display switch + auto-hide
                 let modal_open = expanded || ctx_open || pop_open || settings_open;
+                // Keep cursor-display switching active even while the floating Settings window is open
+                // so users immediately see multi-monitor cursor following take effect.
+                let cursor_switch_allowed = !expanded && !ctx_open && !pop_open && display_mode == "cursor";
                 let cursor_phys = platform::cursor_phys_point();
                 let lbutton = platform::is_left_mouse_down();
                 let cursor_moved = cursor_phys != last_cursor_phys;
@@ -805,86 +854,95 @@ pub fn spawn_background_monitor(
                     g.is_effective_auto_hide()
                 };
 
-                let need_cursor_dip = !modal_open && (effective_auto || display_mode == "cursor");
-                let cursor_dip = if need_cursor_dip {
-                    platform::cursor_dip_point(displays)
-                } else {
-                    None
-                };
-
-                if !modal_open && (effective_auto || display_mode == "cursor") {
-                    if let Some(cursor) = cursor_dip {
-                        let mut switched_display = None;
-                        {
+                // Multi-monitor cursor follow uses physical coordinates directly so mixed-DPI
+                // displays whose DIP ranges overlap never misroute or bounce.
+                if cursor_switch_allowed {
+                    if let Some((px, py)) = cursor_phys {
+                        let switched = {
                             let mut g = state.lock().unwrap();
-                            if g.display_mode == "cursor" {
-                                if let Some(chosen) = select_display(
-                                    "cursor",
-                                    displays,
-                                    Some(cursor),
-                                    g.current_display_id.as_deref(),
-                                ) {
-                                    if g.current_display_id.as_deref() != Some(chosen.id.as_str()) {
-                                        g.current_display_id = Some(chosen.id.clone());
-                                        g.auto_hide_policy.reset();
-                                        switched_display = Some(chosen.clone());
-                                    }
+                            if let Some(chosen) = select_display_by_phys(
+                                "cursor",
+                                displays,
+                                Some(Point { x: px, y: py }),
+                                g.current_display_id.as_deref(),
+                            ) {
+                                if g.current_display_id.as_deref() != Some(chosen.id.as_str()) {
+                                    g.current_display_id = Some(chosen.id.clone());
+                                    g.auto_hide_policy.reset();
+                                    g.dodge_occluded = false;
+                                    true
+                                } else {
+                                    false
                                 }
+                            } else {
+                                false
                             }
-                        }
-                        if switched_display.is_some() {
-                            {
-                                let mut g = state.lock().unwrap();
-                                g.dodge_occluded = false;
-                            }
+                        };
+                        if switched {
                             last_probe = Instant::now() - Duration::from_secs(10);
+                            last_ignore_cursor = None;
                             apply_dock_bounds(&win, &state, &app);
                             let should_show_now = {
                                 let g = state.lock().unwrap();
-                                !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
+                                (!g.is_effective_auto_hide() || g.settings_open)
+                                    && !g.fullscreen_policy.should_hide()
                             };
                             if should_show_now && !win.is_visible().unwrap_or(true) {
                                 set_dock_visible(&win, true);
                             }
                         }
-                        if effective_auto {
-                            let cur_vis = win.is_visible().unwrap_or(true);
-                            let desired = {
-                                let mut g = state.lock().unwrap();
-                                let disp = select_display(
-                                    &g.display_mode,
-                                    displays,
-                                    Some(cursor),
-                                    g.current_display_id.as_deref(),
-                                )
-                                .cloned();
-                                if let Some(d) = disp {
-                                    let bounds = compute_dock_bounds(
-                                        d.work_area,
-                                        &g.layout,
-                                        false,
-                                        g.panel_height,
-                                        false,
-                                    );
-                                    let pos = g.layout.position;
-                                    g.auto_hide_policy.update(
-                                        cursor,
-                                        bounds,
-                                        d.bounds,
-                                        d.work_area,
-                                        cur_vis,
-                                        now_ms(),
-                                        pos,
+                    }
+                }
+
+                if !modal_open && effective_auto {
+                    if let Some(cursor) = platform::cursor_dip_point(displays) {
+                        let cur_vis = win.is_visible().unwrap_or(true);
+                        let desired = {
+                            let mut g = state.lock().unwrap();
+                            let disp = cursor_phys
+                                .and_then(|(px, py)| {
+                                    select_display_by_phys(
+                                        &g.display_mode,
+                                        displays,
+                                        Some(Point { x: px, y: py }),
+                                        g.current_display_id.as_deref(),
                                     )
-                                } else {
-                                    cur_vis
-                                }
-                            };
-                            if desired != cur_vis {
-                                set_dock_visible(&win, desired);
-                                if !desired {
-                                    last_ignore_cursor = None;
-                                }
+                                })
+                                .or_else(|| {
+                                    select_display(
+                                        &g.display_mode,
+                                        displays,
+                                        Some(cursor),
+                                        g.current_display_id.as_deref(),
+                                    )
+                                })
+                                .cloned();
+                            if let Some(d) = disp {
+                                let bounds = compute_dock_bounds(
+                                    d.work_area,
+                                    &g.layout,
+                                    false,
+                                    g.panel_height,
+                                    false,
+                                );
+                                let pos = g.layout.position;
+                                g.auto_hide_policy.update(
+                                    cursor,
+                                    bounds,
+                                    d.bounds,
+                                    d.work_area,
+                                    cur_vis,
+                                    now_ms(),
+                                    pos,
+                                )
+                            } else {
+                                cur_vis
+                            }
+                        };
+                        if desired != cur_vis {
+                            set_dock_visible(&win, desired);
+                            if !desired {
+                                last_ignore_cursor = None;
                             }
                         }
                     }

@@ -311,8 +311,8 @@ ipcMain.handle('desktop-integration:pending', async () => {
   const error = importError; importError = '';
   return { items, error };
 });
-ipcMain.handle('desktop-integration:ack', async (_event, id) => {
-  try { return await integration().acknowledge(id); }
+ipcMain.handle('desktop-integration:ack', async (_event, id, trashSource) => {
+  try { return await integration().acknowledge(id, { trashSource: trashSource === true }); }
   catch (error) { return { ok: false, message: error.message }; }
 });
 
@@ -444,7 +444,8 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
   if (!isExpanded && (layout.position === 'left' || layout.position === 'right')) {
     const baseThickness = collapsedHeight();
     const dockThickness = Math.min(isPopover ? baseThickness + 286 : baseThickness, width - 16);
-    const shelfLength = Math.min(Math.max(Math.round(height * layout.dockWidth / 100), 460), 960);
+    const maxShelfLen = Math.max(460, height - DOCK_SIDE_GUTTER * 2 - 16);
+    const shelfLength = Math.min(Math.max(Math.round(height * layout.dockWidth / 100), 460), maxShelfLen);
     const dockLength = Math.min(shelfLength + DOCK_SIDE_GUTTER * 2, height - 16);
     const posX = layout.position === 'left'
       ? Math.min(x + width - dockThickness - 8, x + layout.bottomGap)
@@ -456,7 +457,8 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
       height: dockLength,
     };
   }
-  const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), 1080);
+  const maxShelfWidth = Math.max(600, width - DOCK_SIDE_GUTTER * 2 - 16);
+  const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), maxShelfWidth);
   const dockWidth = Math.min((isExpanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, width - 16);
   const baseHeight = isExpanded ? panelHeight : (isPopover ? Math.max(collapsedHeight() + 210, 380) : collapsedHeight());
   const dockHeight = Math.min(baseHeight, height - 16);
@@ -641,8 +643,6 @@ function createWindow() {
     ...bounds,
     minWidth: 120,
     minHeight: 120,
-    maxWidth: 1600,
-    maxHeight: 1600,
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: false,
@@ -1263,6 +1263,7 @@ ipcMain.handle('media:control', (_event, action) => {
 });
 
 ipcMain.handle('dock:set-shortcut', (_event, accelerator) => applyLauncherShortcut(accelerator));
+ipcMain.handle('dock:set-slot-shortcut', (_event, mode) => ({ ok: true, mode: String(mode || 'off'), registeredCount: 0 }));
 
 ipcMain.handle('app:check-update', async () => {
   if (quitting) return { ok: false, message: '程序坞正在退出' };

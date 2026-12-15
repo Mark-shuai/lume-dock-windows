@@ -172,7 +172,31 @@ app.whenReady().then(async () => {
     await js(`ungroupItem(${JSON.stringify(groupId)})`);
     await until(`!items.some(i => i.type === 'group') && items.some(i => i.id === 'vscode')`, 'ungroup restores apps cleanly');
 
-    // 9. Bilingual UI toggle: switch to en-US and verify live DOM + Dock built-in labels, then restore zh-CN
+    // 9. Three-layer shortcut window matching (wrapper/versioned dir) + slot shortcut skips separators
+    mockWindows.push({
+      hwnd: '3001', pid: 603, title: 'WeChat',
+      exe: 'D:\\Apps\\WeChat\\WeChat.exe', exeKey: 'd:\\apps\\wechat\\wechat.exe',
+      appName: 'WeChat', minimized: false, active: false, topmostExternal: false,
+    });
+    const launchesBeforeWrap = launches.length;
+    await js(`(() => {
+      resolvedTargetExes.set(targetKey('C:\\\\Desktop\\\\WeChat.lnk'), 'd:\\\\apps\\\\wechat\\\\wechatlauncher.exe');
+      commitItems([
+        { id: 'vscode', name: 'VS Code', target: 'C:\\\\Desktop\\\\Code.lnk', color: 'blue', glyph: 'V', pinned: true },
+        { id: 'sep-slot', type: 'separator', name: '分隔线' },
+        { id: 'wechat', name: 'WeChat', target: 'C:\\\\Desktop\\\\WeChat.lnk', color: 'mint', glyph: 'W', pinned: true },
+      ]);
+      renderDock();
+    })()`);
+    await js(`refreshOpenWindows(true)`);
+    await until(`document.querySelector('.dock-item[data-id="wechat"].is-running') !== null`, 'wrapper launcher .lnk matches sibling main exe in same install dir');
+    // Activate slot 1 (2nd pinned app) via global slot shortcut -> skips separator and activates WeChat without launching duplicate
+    win.webContents.send('shortcut:activate-slot', 1);
+    await pause(80);
+    assert.equal(launches.length, launchesBeforeWrap, 'activating wrapper shortcut via slot 1 must focus existing window instead of relaunching');
+    assert.deepEqual(windowActions.at(-1), { action: 'activate', hwnd: '3001' });
+
+    // 10. Bilingual UI toggle: switch to en-US and verify live DOM + Dock built-in labels, then restore zh-CN
     await js(`(() => {
       const sel = document.querySelector('#languageSelect');
       sel.value = 'en-US';

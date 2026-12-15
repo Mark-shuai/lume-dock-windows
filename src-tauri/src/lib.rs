@@ -4,6 +4,7 @@ mod state;
 mod win_apps;
 mod win_backdrop;
 mod win_events;
+mod win_hotkeys;
 mod win_icons;
 mod win_migration;
 mod win_monitor;
@@ -27,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
     WebviewWindowBuilder,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -102,6 +103,9 @@ struct SharedApp {
     import_error: Mutex<String>,
     tray_controls: Mutex<Option<TrayControls>>,
     settings_creating: AtomicBool,
+    registered_launcher_shortcut: Mutex<Option<String>>,
+    registered_slot_shortcuts: Mutex<Vec<String>>,
+    win_slot_hook: Mutex<win_hotkeys::WinSlotHookManager>,
 }
 
 fn sync_tray_checks(shared: &SharedApp) {
@@ -763,6 +767,7 @@ fn build_diagnostics_report(
             "expanded": g.expanded,
             "settingsOpen": g.settings_open,
             "powerPaused": g.power_paused,
+            "slotShortcutMode": g.slot_shortcut_mode,
             "activeHelpers": 0
         },
         "rendererSummary": summary,
@@ -1080,7 +1085,11 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
             message: Some("快捷键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）".into()),
         };
     };
-    let _ = app.global_shortcut().unregister_all();
+    if let Ok(mut prev) = shared.registered_launcher_shortcut.lock() {
+        if let Some(old_combo) = prev.take() {
+            let _ = app.global_shortcut().unregister(old_combo.as_str());
+        }
+    }
     if norm.is_empty() {
         shared.state.lock().unwrap().launcher_shortcut = String::new();
         return ShortcutResult {
@@ -1102,6 +1111,9 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
             }
         }) {
         Ok(_) => {
+            if let Ok(mut prev) = shared.registered_launcher_shortcut.lock() {
+                *prev = Some(tauri_combo);
+            }
             shared.state.lock().unwrap().launcher_shortcut = norm.clone();
             ShortcutResult {
                 ok: true,
@@ -1122,6 +1134,121 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
             )),
         },
     }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SlotShortcutResult {
+    ok: bool,
+    mode: String,
+    registered_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+fn clear_slot_shortcuts(app: &AppHandle, shared: &SharedApp) {
+    if let Ok(mut list) = shared.registered_slot_shortcuts.lock() {
+        for combo in list.drain(..) {
+            let _ = app.global_shortcut().unregister(combo.as_str());
+        }
+    }
+    if let Ok(mut hook) = shared.win_slot_hook.lock() {
+        hook.stop();
+    }
+}
+
+fn apply_slot_shortcut_mode(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -> SlotShortcutResult {
+    let mode = win_hotkeys::normalize_slot_shortcut_mode(raw).to_string();
+    clear_slot_shortcuts(app, shared);
+
+    if mode == "off" {
+        shared.state.lock().unwrap().slot_shortcut_mode = mode.clone();
+        return SlotShortcutResult {
+            ok: true,
+            mode,
+            registered_count: 0,
+            message: None,
+        };
+    }
+
+    if mode == "win" {
+        let started = shared
+            .win_slot_hook
+            .lock()
+            .map(|mut h| h.start(app.clone()))
+            .unwrap_or(false);
+        if started {
+            shared.state.lock().unwrap().slot_shortcut_mode = mode.clone();
+            return SlotShortcutResult {
+                ok: true,
+                mode,
+                registered_count: 9,
+                message: None,
+            };
+        }
+        shared.state.lock().unwrap().slot_shortcut_mode = "off".to_string();
+        return SlotShortcutResult {
+            ok: false,
+            mode: "off".to_string(),
+            registered_count: 0,
+            message: Some(if cfg!(windows) {
+                "未能启用 Win + 1~9 接管钩子，建议改用 Alt + 1~9 或 Ctrl + Alt + 1~9".into()
+            } else {
+                "Win + 1~9 接管仅在 Windows 上可用".into()
+            }),
+        };
+    }
+
+    let mut registered = Vec::new();
+    for digit in 1..=9u8 {
+        if let Some(combo) = win_hotkeys::slot_accelerator(&mode, digit) {
+            let slot_idx = (digit - 1) as usize;
+            let res = app.global_shortcut().on_shortcut(
+                combo.as_str(),
+                move |app_handle, _sc, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let _ = app_handle.emit("shortcut:activate-slot", slot_idx);
+                    }
+                },
+            );
+            if res.is_ok() {
+                registered.push(combo);
+            }
+        }
+    }
+    let count = registered.len();
+    if let Ok(mut list) = shared.registered_slot_shortcuts.lock() {
+        *list = registered;
+    }
+    if count == 0 {
+        shared.state.lock().unwrap().slot_shortcut_mode = "off".to_string();
+        return SlotShortcutResult {
+            ok: false,
+            mode: "off".to_string(),
+            registered_count: 0,
+            message: Some("该数字快捷键组合已被其他软件占用，请换一组快捷键".into()),
+        };
+    }
+    shared.state.lock().unwrap().slot_shortcut_mode = mode.clone();
+    SlotShortcutResult {
+        ok: true,
+        mode,
+        registered_count: count,
+        message: if count < 9 {
+            Some(format!("已注册 {count}/9 个数字快捷键（部分按键被其他软件占用）"))
+        } else {
+            None
+        },
+    }
+}
+
+#[tauri::command]
+fn cmd_set_slot_shortcut_mode(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    mode: String,
+) -> SlotShortcutResult {
+    apply_slot_shortcut_mode(&app, &shared, &mode)
 }
 
 #[tauri::command]
@@ -1200,6 +1327,7 @@ fn cmd_acknowledge_desktop_import(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     id: String,
+    trash_source: Option<bool>,
 ) -> BasicResult {
     let removed = shared.pending_imports.lock().ok().and_then(|mut q| {
         let idx = q.iter().position(|it| it.id == id)?;
@@ -1208,6 +1336,9 @@ fn cmd_acknowledge_desktop_import(
     let Some(entry) = removed else {
         return BasicResult { ok: true, message: None, count: None, canceled: None };
     };
+    if trash_source != Some(true) {
+        return BasicResult { ok: true, message: None, count: None, canceled: None };
+    }
     let dir = app_data_dir(&app).to_string_lossy().to_string();
     let trash = trash_files(&[entry.source], &dir);
     BasicResult {
@@ -1259,7 +1390,8 @@ fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResu
 }
 
 #[tauri::command]
-fn cmd_quit(app: AppHandle) {
+fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
+    clear_slot_shortcuts(&app, &shared);
     win_taskbar::restore_if_taken_over(&app_data_dir(&app));
     win_icons::clear_negative_cache();
     app.exit(0);
@@ -1273,6 +1405,9 @@ pub fn run() {
         import_error: Mutex::new(String::new()),
         tray_controls: Mutex::new(None),
         settings_creating: AtomicBool::new(false),
+        registered_launcher_shortcut: Mutex::new(None),
+        registered_slot_shortcuts: Mutex::new(Vec::new()),
+        win_slot_hook: Mutex::new(win_hotkeys::WinSlotHookManager::new()),
     });
 
     let shared_single = shared.clone();
@@ -1285,6 +1420,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
             if argv.iter().any(|a| a == "--quit") {
+                clear_slot_shortcuts(app, &shared_single);
                 win_taskbar::restore_if_taken_over(&app_data_dir(app));
                 app.exit(0);
                 return;
@@ -1380,6 +1516,7 @@ pub fn run() {
                     let _ = app.emit("tray:display-mode", mode);
                 }
                 "tray:quit" => {
+                    clear_slot_shortcuts(app, &shared_menu);
                     win_taskbar::restore_if_taken_over(&app_data_dir(app));
                     app.exit(0);
                 }
@@ -1473,8 +1610,6 @@ pub fn run() {
 
             if let Some(win) = app.get_webview_window("main") {
                 apply_dock_bounds(&win, &shared_setup.state, &handle);
-                let _ = win.set_size(LogicalSize::new(1000.0, 188.0));
-                apply_dock_bounds(&win, &shared_setup.state, &handle);
                 set_dock_visible(&win, true);
             }
 
@@ -1535,6 +1670,7 @@ pub fn run() {
             cmd_window_action,
             cmd_set_login_item,
             cmd_set_launcher_shortcut,
+            cmd_set_slot_shortcut_mode,
             cmd_check_for_updates,
             cmd_set_media_enabled,
             cmd_control_media,
@@ -1553,6 +1689,9 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            if let Some(shared) = app_handle.try_state::<Arc<SharedApp>>() {
+                clear_slot_shortcuts(app_handle, &shared);
+            }
             win_taskbar::restore_if_taken_over(&app_data_dir(app_handle));
         }
     });

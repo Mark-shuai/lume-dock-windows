@@ -117,3 +117,16 @@ test('changed desktop shortcut is kept, archive corruption prevents deletion, pu
   assert.equal(await fs.readFile(publicSource, 'utf8'), 'public');
   assert.equal(await fs.readFile(publicItem.target, 'utf8'), 'public');
 });
+
+test('acknowledge with trashSource: false keeps desktop shortcut intact while clearing pending queue', async t => {
+  const f = await fixture(t); await f.service.setEnabled(true);
+  const source = path.join(f.desktop, 'KeepMe.lnk');
+  await fs.writeFile(source, 'keep-bytes');
+  const item = await f.service.prepare(source);
+  const ack = await f.service.acknowledge(item.id, { trashSource: false });
+  assert.equal(ack.ok, true);
+  assert.equal(ack.warning, '');
+  assert.equal(f.calls.filter(call => call[0] === 'trash').length, 0);
+  assert.equal(await fs.readFile(source, 'utf8'), 'keep-bytes');
+  assert.equal((await f.service.pending()).length, 0);
+});

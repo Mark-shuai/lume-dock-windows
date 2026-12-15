@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   },
   setLoginItem: (enabled) => ipcRenderer.invoke('dock:set-login-item', enabled),
   setLauncherShortcut: (accelerator) => ipcRenderer.invoke('dock:set-shortcut', accelerator),
+  setSlotShortcutMode: (mode) => ipcRenderer.invoke('dock:set-slot-shortcut', mode),
   checkForUpdates: () => ipcRenderer.invoke('app:check-update'),
   setMediaEnabled: (enabled) => ipcRenderer.invoke('media:set-enabled', enabled),
   controlMedia: (action) => ipcRenderer.invoke('media:control', action),
@@ -69,7 +70,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   integrationStatus: () => ipcRenderer.invoke('desktop-integration:status'),
   setDesktopIntegration: (enabled) => ipcRenderer.invoke('desktop-integration:set', enabled),
   pendingDesktopImports: () => ipcRenderer.invoke('desktop-integration:pending'),
-  acknowledgeDesktopImport: (id) => ipcRenderer.invoke('desktop-integration:ack', id),
+  acknowledgeDesktopImport: (id, trashSource = false) => ipcRenderer.invoke('desktop-integration:ack', id, trashSource === true),
   onTrayOpenSettings: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('tray:open-settings', listener);
@@ -84,6 +85,11 @@ contextBridge.exposeInMainWorld('dockAPI', {
     const listener = () => callback();
     ipcRenderer.on('shortcut:open-launcher', listener);
     return () => ipcRenderer.removeListener('shortcut:open-launcher', listener);
+  },
+  onShortcutActivateSlot: (callback) => {
+    const listener = (_event, idx) => callback(Number(idx));
+    ipcRenderer.on('shortcut:activate-slot', listener);
+    return () => ipcRenderer.removeListener('shortcut:activate-slot', listener);
   },
   onDesktopImportsChanged: (callback) => {
     const listener = () => callback();

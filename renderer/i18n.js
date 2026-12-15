@@ -77,6 +77,8 @@
       'toast.configExported': '配置已导出',
       'toast.diagnosticsExported': '诊断报告已导出（已脱敏，未上传）',
       'toast.upToDate': '当前已是最新版本',
+      'toast.slotShortcutSet': '已启用数字快捷键：{label}',
+      'toast.slotShortcutOff': '已关闭数字键切换应用快捷键',
     },
     'en-US': {
       'dock.apps': 'All Apps',
@@ -140,6 +142,8 @@
       'toast.configExported': 'Configuration exported',
       'toast.diagnosticsExported': 'Diagnostics exported (redacted, offline)',
       'toast.upToDate': 'Lume Dock is up to date',
+      'toast.slotShortcutSet': 'App slot shortcuts enabled: {label}',
+      'toast.slotShortcutOff': 'App slot shortcuts disabled',
     },
   };
 
@@ -223,6 +227,10 @@
     ['#dockPositionSelect option[value="right"]', 'Right (Vertical)'],
     ['#launcherShortcutSelect option[value=""]', 'Disabled'],
     ['#recordShortcutButton', 'Record'],
+    ['#slotShortcutModeSelect option[value="off"]', 'Off'],
+    ['#slotShortcutModeSelect option[value="alt"]', 'Alt + 1~9'],
+    ['#slotShortcutModeSelect option[value="ctrl-alt"]', 'Ctrl + Alt + 1~9'],
+    ['#slotShortcutModeSelect option[value="win"]', 'Win + 1~9 (Experimental Taskbar Override)'],
   ];
 
   // Setting row labels mapped by control ID for crisp two-line (strong + small) translation
@@ -239,6 +247,7 @@
     ['displayModeSelect', 'Dock Monitor', 'Pin to primary monitor, a specific display, or follow cursor'],
     ['dockPositionSelect', 'Dock Position', 'Horizontal at bottom, or vertical on left/right edge'],
     ['launcherShortcutSelect', 'Launcher Shortcut', 'Open All Apps from anywhere using a preset or custom key combo'],
+    ['slotShortcutModeSelect', 'Number Key App Switcher', 'Launch or focus the first 9 pinned Dock apps (Win + 1~9 overrides Windows taskbar experimentally)'],
     ['themeSelect', 'Theme', 'Light, dark, or match Windows appearance'],
     ['languageSelect', 'Language', 'Switch between Simplified Chinese, English, or follow system'],
     ['nativeBackdropSelect', 'Settings Window Backdrop', 'Enable native Windows 11 Mica or Acrylic backdrop'],
@@ -247,6 +256,7 @@
     ['lyricsToggle', 'Show Status Lyrics', 'Display custom scrolling lyrics above the Dock'],
     ['mediaBarToggle', 'Show Now Playing (SMTC)', 'Display live Windows media track and playback controls'],
     ['desktopIntegrationToggle', 'Desktop Context Menu', 'Right-click desktop shortcuts to collect into Lume Dock'],
+    ['trashCollectedShortcutsToggle', 'Clean Desktop Shortcut After Collecting', 'Move original desktop shortcut to Recycle Bin after collecting (off by default)'],
   ];
 
   const EN_SECTION_HEADINGS = [

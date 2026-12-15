@@ -200,6 +200,15 @@
                 <button class="text-button" id="recordShortcutButton" type="button">录制</button>
               </div>
             </div>
+            <label class="setting-row theme-setting">
+              <span><strong>数字键切换应用</strong><small>快速启动或切换程序坞前 9 个固定应用（选 Win + 1~9 将实验性接管任务栏）</small></span>
+              <select id="slotShortcutModeSelect" aria-label="数字键切换应用快捷键">
+                <option value="off">关闭</option>
+                <option value="alt">Alt + 1~9</option>
+                <option value="ctrl-alt">Ctrl + Alt + 1~9</option>
+                <option value="win">Win + 1~9（实验性接管任务栏）</option>
+              </select>
+            </label>
             <div class="material-section" aria-labelledby="dockSizeTitle">
               <div class="section-heading"><p class="section-title" id="dockSizeTitle">程序坞尺寸</p><button class="text-button" id="resetDockSize" type="button">恢复默认</button></div>
               <label class="range-row"><span>图标 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="40" max="72" step="1" /></label>
@@ -288,8 +297,12 @@
               <input class="switch" id="mediaBarToggle" type="checkbox" />
             </label>
             <label class="setting-row">
-              <span><strong>桌面右键收纳</strong><small id="desktopIntegrationHint">右键加入后，将桌面快捷方式移入回收站</small></span>
+              <span><strong>桌面右键收纳</strong><small id="desktopIntegrationHint">在桌面快捷方式上右键「加入 Lume Dock」即可收录</small></span>
               <input class="switch" id="desktopIntegrationToggle" type="checkbox" aria-describedby="desktopIntegrationHint" disabled />
+            </label>
+            <label class="setting-row">
+              <span><strong>收纳后清理桌面原快捷方式</strong><small>开启后，右键收纳进程序坞时会将原桌面快捷方式移入回收站（默认关闭，保留桌面图标）</small></span>
+              <input class="switch" id="trashCollectedShortcutsToggle" type="checkbox" />
             </label>
           </div>
           <div class="panel-column">

@@ -6,4 +6,5 @@
   DeleteRegKey HKCU "Software\Classes\InternetShortcut\shell\LumeDock"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Lume Dock"
   DeleteRegKey HKCU "Software\lumedock"
+  nsExec::ExecToLog 'schtasks.exe /Delete /TN "LumeDockAutoStart" /F'
 !macroend

@@ -520,7 +520,20 @@ mod platform {
         }
     }
 
-    pub fn set_login_item(enabled: bool) -> bool {
+    const AUTOSTART_TASK_NAME: &str = "LumeDockAutoStart";
+
+    fn run_schtasks(args: &[&str]) -> bool {
+        Command::new("schtasks.exe")
+            .args(args)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    fn set_run_registry_entry(enabled: bool, exe_quoted: &str) -> bool {
         let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
         let name = to_wide("Lume Dock");
         unsafe {
@@ -541,10 +554,7 @@ mod platform {
                 return false;
             }
             let ok = if enabled {
-                let exe = std::env::current_exe()
-                    .map(|p| format!("\"{}\"", p.to_string_lossy()))
-                    .unwrap_or_default();
-                let val = to_wide(&exe);
+                let val = to_wide(exe_quoted);
                 let bytes = std::slice::from_raw_parts(val.as_ptr() as *const u8, val.len() * 2);
                 RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes)).is_ok()
             } else {
@@ -552,7 +562,45 @@ mod platform {
                 true
             };
             let _ = RegCloseKey(hkey);
-            ok && enabled
+            ok
+        }
+    }
+
+    /// Configures instant login autostart via a zero-delay Windows Task Scheduler
+    /// ONLOGON task (non-elevated `/RL LIMITED`, bypassing Windows' 5-10s `Run` startup
+    /// delay throttle). Automatically falls back to `HKCU\...\Run` if Task Scheduler is
+    /// restricted, and clears both entries when disabled.
+    pub fn set_login_item(enabled: bool) -> bool {
+        let exe_quoted = std::env::current_exe()
+            .map(|p| format!("\"{}\"", p.to_string_lossy()))
+            .unwrap_or_default();
+        if enabled {
+            if exe_quoted.is_empty() {
+                return false;
+            }
+            let task_ok = run_schtasks(&[
+                "/Create",
+                "/TN",
+                AUTOSTART_TASK_NAME,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "LIMITED",
+                "/F",
+                "/TR",
+                &exe_quoted,
+            ]);
+            if task_ok {
+                // Remove legacy Run key so Windows does not launch twice.
+                let _ = set_run_registry_entry(false, "");
+                return true;
+            }
+            // Fallback to HKCU\Run if Task Scheduler is disabled by policy.
+            set_run_registry_entry(true, &exe_quoted)
+        } else {
+            let _ = run_schtasks(&["/Delete", "/TN", AUTOSTART_TASK_NAME, "/F"]);
+            let _ = set_run_registry_entry(false, "");
+            false
         }
     }
 

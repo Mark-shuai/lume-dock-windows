@@ -109,19 +109,21 @@ function createIntegration({ directory, desktops, executable, supported, registr
       return item;
     }),
     pending: () => enqueue(async () => state.pending.map(({ digest, ...item }) => item)),
-    acknowledge: (id) => enqueue(async () => {
+    acknowledge: (id, options = {}) => enqueue(async () => {
       const item = state.pending.find(entry => entry.id === id);
       if (!item) return { ok: true };
       // An acknowledgement is issued only after the renderer has saved the new entry.
       if (hash(await fs.readFile(item.target)) !== item.digest) throw new Error('收纳副本校验失败，桌面快捷方式已保留');
       let warning = '';
-      try {
-        const info = await fs.lstat(item.source);
-        if (!info.isFile() || info.isSymbolicLink() || hash(await fs.readFile(item.source)) !== item.digest) {
-          warning = '桌面快捷方式已发生变化，已保留';
-        } else { await trashItem(item.source); }
-      } catch (error) {
-        if (error.code !== 'ENOENT') warning = '已加入程序坞，桌面快捷方式未能移入回收站，可手动移除';
+      if (options?.trashSource !== false) {
+        try {
+          const info = await fs.lstat(item.source);
+          if (!info.isFile() || info.isSymbolicLink() || hash(await fs.readFile(item.source)) !== item.digest) {
+            warning = '桌面快捷方式已发生变化，已保留';
+          } else { await trashItem(item.source); }
+        } catch (error) {
+          if (error.code !== 'ENOENT') warning = '已加入程序坞，桌面快捷方式未能移入回收站，可手动移除';
+        }
       }
       await persist({ ...state, pending: state.pending.filter(entry => entry.id !== id) });
       return { ok: true, warning };

@@ -29,7 +29,8 @@ const defaultSettings = {
   autoHide: false, dodgeWindow: false, hideTaskbar: false, launch: false, magnify: true, systemInfo: false, theme: 'dark',
   language: 'zh-CN',
   nativeBackdrop: 'mica', folderStackView: 'grid',
-  displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space',
+  displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space', slotShortcutMode: 'off',
+  trashCollectedShortcuts: false,
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
   showRecycleBin: true, runningIndicators: true, showRunningApps: true, windowFocusOnClick: true, hideOnFullscreen: true,
@@ -133,7 +134,7 @@ function hasPinnedTarget(target, list = items) {
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   result.language = ['zh-CN', 'en-US', 'system'].includes(source.language) ? source.language : defaultSettings.language;
   result.nativeBackdrop = ['mica', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
@@ -147,6 +148,7 @@ function normalizeSettings(value) {
     ? ''
     : (typeof rawShortcut === 'string' && /^(?:(?:CommandOrControl|Ctrl|Alt|Shift|Super)\+){1,3}(?:Space|Tab|[A-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(rawShortcut)
       ? rawShortcut : defaultSettings.launcherShortcut);
+  result.slotShortcutMode = ['off', 'alt', 'ctrl-alt', 'win'].includes(source.slotShortcutMode) ? source.slotShortcutMode : defaultSettings.slotShortcutMode;
   for (const key of ['lyricsTitle', 'lyricsArtist']) result[key] = boundedString(source[key], 80);
   result.lyricsText = typeof source.lyricsText === 'string' ? source.lyricsText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000) : '';
   result.lyricsInterval = Math.max(1, Math.min(12, Number(source.lyricsInterval) || defaultSettings.lyricsInterval));
@@ -317,6 +319,7 @@ const languageSelect = document.querySelector('#languageSelect');
 const displayModeSelect = document.querySelector('#displayModeSelect');
 const dockPositionSelect = document.querySelector('#dockPositionSelect');
 const launcherShortcutSelect = document.querySelector('#launcherShortcutSelect');
+const slotShortcutModeSelect = document.querySelector('#slotShortcutModeSelect');
 const recordShortcutButton = document.querySelector('#recordShortcutButton');
 let recordingShortcut = false;
 let knownDisplays = [];
@@ -544,13 +547,14 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'hideTaskbar', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar']) {
+  for (const key of ['dodgeWindow', 'hideTaskbar', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'trashCollectedShortcuts']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
   if (dockPositionSelect) dockPositionSelect.value = settings.dockPosition;
   if (languageSelect) languageSelect.value = settings.language;
   if (nativeBackdropSelect) nativeBackdropSelect.value = settings.nativeBackdrop;
+  if (slotShortcutModeSelect) slotShortcutModeSelect.value = settings.slotShortcutMode;
   syncShortcutSelect();
   syncDisplaySelect();
   syncPresetButtons();
@@ -562,22 +566,95 @@ function exeBasename(value) {
   return (slash >= 0 ? cleaned.slice(slash + 1) : cleaned).toLowerCase();
 }
 
+const GENERIC_SHARED_EXES = new Set([
+  'explorer.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'rundll32.exe', 'msiexec.exe',
+  'update.exe', 'javaw.exe', 'java.exe', 'python.exe', 'pythonw.exe', 'node.exe', 'conhost.exe',
+  'wscript.exe', 'cscript.exe', 'mshta.exe', 'applicationframehost.exe',
+]);
+
+function appInstallDirPrefix(exePath) {
+  if (typeof exePath !== 'string' || !exePath) return '';
+  const norm = exePath.trim().replaceAll('/', '\\').toLowerCase().replace(/^\\\\\?\\/, '');
+  const parts = norm.split('\\').filter(Boolean);
+  if (parts.length < 4 || !/^[a-z]:$/.test(parts[0])) return '';
+  const dirs = parts.slice(0, -1);
+  // Strip Squirrel/Electron versioned subdir (e.g. app-1.0.9012) to match app root folder.
+  if (dirs.length >= 4 && /^app-\d+\.\d+/.test(dirs[dirs.length - 1])) dirs.pop();
+  if (dirs.length < 3) return '';
+  const joined = `${dirs.join('\\')}\\`;
+  if (/^[a-z]:\\(?:windows|program files|program files \(x86\)|programdata)\\$/i.test(joined)) return '';
+  if (/^[a-z]:\\windows\\(?:system32|syswow64)\\$/i.test(joined)) return '';
+  if (/^[a-z]:\\users\\[^\\]+\\(?:desktop|downloads|documents|appdata\\(?:local|roaming))\\$/i.test(joined)) return '';
+  return joined;
+}
+
 function matchItemWindows(item) {
   if (!item || item.type === 'separator' || !item.target || !openWindowsByExe.size) return null;
   const key = targetKey(item.target);
   const resolved = resolvedTargetExes.get(key);
+  // Layer 1: exact resolved or direct executable path match
   if (resolved && openWindowsByExe.has(resolved)) return openWindowsByExe.get(resolved);
   if (/\.exe$/i.test(key) && openWindowsByExe.has(key)) return openWindowsByExe.get(key);
-  const base = exeBasename(item.target);
+
+  // Layer 2: safe unique basename fallback (covers 8.3 short paths, versioned subdirs, symlinks)
+  const candidateExe = resolved || (/\.exe$/i.test(item.target) ? item.target : '');
+  const base = exeBasename(candidateExe || item.target);
   if (base === 'wt.exe' || base === 'wt') {
     const wt = openWindowsByBase.get('windowsterminal.exe') || openWindowsByBase.get('wt.exe');
     if (wt?.length) return wt[0];
   }
-  if (/^[\w.-]+\.exe$/i.test(item.target.trim())) {
+  if (base && base.endsWith('.exe') && !GENERIC_SHARED_EXES.has(base)) {
     const byBase = openWindowsByBase.get(base);
     if (byBase?.length === 1) return byBase[0];
   }
+
+  // Layer 3: unique running app inside the same non-system installation directory
+  // (handles launchers/wrappers like Update.exe or WeChatStart.exe spawning a sibling main exe)
+  const installDir = appInstallDirPrefix(candidateExe);
+  if (installDir) {
+    let match = null;
+    for (const group of openWindowsByExe.values()) {
+      if (group.exeKey.startsWith(installDir)) {
+        if (match) { match = null; break; }
+        match = group;
+      }
+    }
+    if (match) return match;
+  }
   return null;
+}
+
+async function resolveLiveItemWindows(item) {
+  let winGroup = matchItemWindows(item);
+  if (winGroup?.windows?.length) return winGroup;
+  if (!item?.target) return null;
+  const key = targetKey(item.target);
+  const isLnk = /\.lnk$/i.test(item.target);
+  const looksRunning = runningTargets.has(key);
+  const missingResolved = isLnk && !resolvedTargetExes.has(key);
+  if (!looksRunning && !missingResolved && openWindowsByExe.size > 0) return null;
+  try {
+    const jobs = [];
+    if (missingResolved && window.dockAPI?.getRunningTargets) {
+      jobs.push(
+        window.dockAPI.getRunningTargets([item.target], true).then((res) => {
+          if (res?.resolved && typeof res.resolved === 'object') {
+            for (const [t, exe] of Object.entries(res.resolved)) {
+              if (typeof t === 'string' && typeof exe === 'string' && exe) {
+                resolvedTargetExes.set(targetKey(t), exe.toLowerCase());
+              }
+            }
+          }
+        }).catch(() => {})
+      );
+    }
+    if (window.dockAPI?.listWindows && !windowsPending) {
+      jobs.push(refreshOpenWindows(true));
+    }
+    if (jobs.length) await Promise.all(jobs);
+  } catch {}
+  winGroup = matchItemWindows(item);
+  return winGroup?.windows?.length ? winGroup : null;
 }
 
 function computeDynamicRunningApps() {
@@ -677,7 +754,7 @@ function paintRunningIndicators() {
   if (typeof refreshGroupPopoverRunning === 'function') refreshGroupPopoverRunning();
 }
 function canRefreshRunning() {
-  return !isSettingsWindow && settings.runningIndicators && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
+  return !isSettingsWindow && (settings.runningIndicators || settings.windowFocusOnClick) && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
 }
 function canRefreshWindows() {
   return !isSettingsWindow && (settings.runningIndicators || settings.showRunningApps || settings.windowFocusOnClick) && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
@@ -702,13 +779,13 @@ async function refreshRunningIndicators(refresh = false) {
   } catch { if (generation === runningGeneration) runningTargets.clear(); }
   finally { runningPending = false; syncDynamicRunningSection(); }
 }
-async function refreshOpenWindows() {
-  if (!canRefreshWindows() || windowsPending || !window.dockAPI?.listWindows) return;
+async function refreshOpenWindows(force = false) {
+  if ((!force && !canRefreshWindows()) || windowsPending || !window.dockAPI?.listWindows) return;
   windowsPending = true;
   const generation = windowsGeneration;
   try {
     const result = await window.dockAPI.listWindows();
-    if (generation === windowsGeneration && canRefreshWindows()) {
+    if (generation === windowsGeneration && (force || canRefreshWindows())) {
       const list = Array.isArray(result?.windows) ? result.windows : [];
       openWindows = list;
       const byExe = new Map();
@@ -922,6 +999,30 @@ async function applyShortcutPreference(nextShortcut) {
   } catch { showToast('快捷键设置失败'); }
 }
 launcherShortcutSelect?.addEventListener('change', () => void applyShortcutPreference(launcherShortcutSelect.value));
+async function applySlotShortcutPreference(nextMode) {
+  const clean = normalizeSettings({ ...settings, slotShortcutMode: nextMode }).slotShortcutMode;
+  settings.slotShortcutMode = clean;
+  if (slotShortcutModeSelect) slotShortcutModeSelect.value = clean;
+  persistPreferences();
+  if (!window.dockAPI?.setSlotShortcutMode) return;
+  try {
+    const res = await window.dockAPI.setSlotShortcutMode(clean);
+    if (!res?.ok) {
+      settings.slotShortcutMode = res?.mode || 'off';
+      if (slotShortcutModeSelect) slotShortcutModeSelect.value = settings.slotShortcutMode;
+      persistPreferences();
+      showToast(res?.message || '数字快捷键设置失败');
+    } else if (res?.message) {
+      showToast(res.message);
+    } else if (clean === 'off') {
+      showToast(tr('toast.slotShortcutOff'));
+    } else {
+      const label = clean === 'win' ? 'Win + 1~9' : (clean === 'ctrl-alt' ? 'Ctrl + Alt + 1~9' : 'Alt + 1~9');
+      showToast(tr('toast.slotShortcutSet', { label }));
+    }
+  } catch { showToast('数字快捷键设置失败'); }
+}
+slotShortcutModeSelect?.addEventListener('change', () => void applySlotShortcutPreference(slotShortcutModeSelect.value));
 recordShortcutButton?.addEventListener('click', () => {
   recordingShortcut = !recordingShortcut;
   recordShortcutButton.textContent = recordingShortcut ? '请按键…' : '录制';
@@ -1590,6 +1691,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
   void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
+  void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
   void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
   syncSystemInfoTimers();
   syncDynamicRunningSection();
@@ -3076,7 +3178,7 @@ async function launchGroupChild(groupId, childId, { forceNew = false } = {}) {
   if (!child?.target) return;
   if (!window.dockAPI?.openTarget) { showToast('请在桌面应用中打开快捷方式'); return; }
   if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
-    const winGroup = matchItemWindows(child);
+    const winGroup = await resolveLiveItemWindows(child);
     if (winGroup?.windows?.length) {
       closeGroupPopover();
       const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`);
@@ -3150,7 +3252,7 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
   if (!item.target) { openSettings(); showToast(`请先为“${item.name}”设置打开位置`); return; }
   if (!window.dockAPI?.openTarget) { showToast('请在 Electron 应用中打开快捷方式'); return; }
   if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
-    const winGroup = matchItemWindows(item);
+    const winGroup = await resolveLiveItemWindows(item);
     if (winGroup?.windows?.length) {
       closeFolderStack();
       const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(item.id)}"]`);
@@ -3478,6 +3580,14 @@ const iconEditor = window.createIconEditor({
   },
 });
 window.dockAPI?.onShortcutOpenLauncher?.(() => void launcher.open());
+window.dockAPI?.onShortcutActivateSlot?.((slotIndex) => {
+  if (isSettingsWindow) return;
+  const idx = Number(slotIndex);
+  if (!Number.isInteger(idx) || idx < 0 || idx > 8) return;
+  const slotItems = items.filter((item) => item && item.type !== 'separator');
+  const target = slotItems[idx];
+  if (target) void openItem(target.id);
+});
 if (!isSettingsWindow) window.dockAPI?.onSettingsPreview?.(() => {
   launcher.close(false); dockMotion.reset(); syncRunningTimer();
 });
@@ -3492,7 +3602,7 @@ async function loadIntegrationStatus() {
     const result = await window.dockAPI.integrationStatus();
     integrationToggle.checked = result.enabled;
     integrationToggle.disabled = !result.supported;
-    integrationHint.textContent = result.message || (result.supported ? '加入后移入回收站 · 菜单位于“显示更多选项”' : '请在安装后的 Windows 版本中开启');
+    integrationHint.textContent = result.message || (result.supported ? '右键桌面快捷方式即可收录 · 菜单位于“显示更多选项”' : '请在安装后的 Windows 版本中开启');
   } catch { integrationHint.textContent = '设置读取失败，重新打开设置可重试'; }
 }
 integrationToggle.addEventListener('change', async () => {
@@ -3502,7 +3612,7 @@ integrationToggle.addEventListener('change', async () => {
     const result = await window.dockAPI.setDesktopIntegration(desired);
     integrationToggle.checked = result.enabled;
     if (!result.ok) showToast(result.message || '右键菜单设置失败');
-    else showToast(desired ? '已开启右键收纳，加入成功后桌面快捷方式会移入回收站' : '已关闭桌面右键菜单');
+    else showToast(desired ? '已开启桌面右键收纳菜单' : '已关闭桌面右键菜单');
   } catch { integrationToggle.checked = !desired; showToast('右键菜单设置失败，请重试'); }
   finally { integrationToggle.disabled = false; }
 });
@@ -3531,8 +3641,13 @@ async function receiveDesktopImports() {
         renderDock();
         if (settingsPanel.classList.contains('is-open')) renderManageList();
         if (launcher.isOpen()) launcher.render();
-        const ack = await window.dockAPI.acknowledgeDesktopImport(entry.id);
-        showToast(ack.ok ? ack.warning || `已收纳 ${entry.name}，桌面快捷方式已移入回收站` : ack.message || '已加入，桌面快捷方式已保留，请重启后重试');
+        const trashSource = Boolean(settings.trashCollectedShortcuts);
+        const ack = await window.dockAPI.acknowledgeDesktopImport(entry.id, trashSource);
+        showToast(
+          ack.ok
+            ? ack.warning || ack.message || (trashSource ? `已收纳 ${entry.name}，桌面快捷方式已移入回收站` : `已加入程序坞：${entry.name}（桌面原快捷方式已保留）`)
+            : ack.message || '已加入，桌面快捷方式已保留，请重启后重试'
+        );
       }
     } while (importAgain);
   } catch { showToast('收纳未完成，桌面快捷方式已保留，可重启程序重试'); }
@@ -3554,7 +3669,11 @@ window.dockReady = (async () => {
   }
   try { await hydrateDefaultTargets(); }
   catch { showToast('默认位置读取失败，可手动添加'); }
-  await scanDesktop({ automatic: true });
+  if (window.__TAURI__?.core?.invoke) {
+    setTimeout(() => { if (!isSettingsWindow) void scanDesktop({ automatic: true }); }, 1800);
+  } else {
+    await scanDesktop({ automatic: true });
+  }
   await loadIntegrationStatus();
   await receiveDesktopImports();
 })();
@@ -3630,7 +3749,7 @@ hideTaskbarToggle?.addEventListener('change', async () => {
   }
 });
 
-for (const key of ['dodgeWindow', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen']) {
+for (const key of ['dodgeWindow', 'runningIndicators', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked; persistPreferences();
     if (key === 'hideOnFullscreen') void window.dockAPI?.setFullscreenHide?.(settings[key]);
@@ -3674,6 +3793,9 @@ if (!isSettingsWindow) {
   if (settings.mediaBar) void window.dockAPI?.setMediaEnabled?.(true);
   if (settings.launcherShortcut !== defaultSettings.launcherShortcut) {
     void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
+  }
+  if (settings.slotShortcutMode !== 'off') {
+    void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
   }
 }
 
@@ -3756,6 +3878,7 @@ function syncSharedState() {
     if (previous.displayMode !== settings.displayMode) void window.dockAPI?.setDisplayMode?.(settings.displayMode);
     if (previous.mediaBar !== settings.mediaBar) { renderMediaBar(); void window.dockAPI?.setMediaEnabled?.(settings.mediaBar); }
     if (previous.launcherShortcut !== settings.launcherShortcut) void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
+    if (previous.slotShortcutMode !== settings.slotShortcutMode) void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
     if (previous.launch !== settings.launch) void window.dockAPI?.setLoginItem?.(settings.launch);
   }
   if (previous.iconSize !== settings.iconSize || previous.magnify !== settings.magnify || previous.magnifyScale !== settings.magnifyScale || previous.dockPosition !== settings.dockPosition) { dockMotion.reset(); dockMotion.refresh(); }

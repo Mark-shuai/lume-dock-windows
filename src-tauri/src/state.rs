@@ -112,6 +112,53 @@ pub fn normalize_display_mode(raw: &str) -> String {
     "primary".to_string()
 }
 
+/// Selects target display using physical cursor coordinates (`bounds_phys`) when
+/// available so mixed-DPI multi-monitor layouts (whose scaled DIP bounds can overlap)
+/// never flicker or misroute the Dock back to the primary monitor.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn select_display_by_phys<'a>(
+    mode: &str,
+    displays: &'a [DisplayInfo],
+    cursor_phys: Option<Point>,
+    current_id: Option<&str>,
+) -> Option<&'a DisplayInfo> {
+    if displays.is_empty() {
+        return None;
+    }
+    let primary = displays.iter().find(|d| d.primary).unwrap_or(&displays[0]);
+    if mode == "primary" {
+        return Some(primary);
+    }
+    if mode == "cursor" {
+        if let Some(pt) = cursor_phys {
+            if let Some(found) = displays.iter().find(|d| {
+                d.bounds_phys
+                    .map(|bp| {
+                        pt.x >= bp.x
+                            && pt.x < bp.x + bp.width
+                            && pt.y >= bp.y
+                            && pt.y < bp.y + bp.height
+                    })
+                    .unwrap_or(false)
+            }) {
+                return Some(found);
+            }
+        }
+        if let Some(cid) = current_id {
+            if let Some(found) = displays.iter().find(|d| d.id == cid) {
+                return Some(found);
+            }
+        }
+        return Some(primary);
+    }
+    if let Some(wanted) = mode.strip_prefix("id:") {
+        if let Some(found) = displays.iter().find(|d| d.id == wanted) {
+            return Some(found);
+        }
+    }
+    Some(primary)
+}
+
 pub fn select_display<'a>(
     mode: &str,
     displays: &'a [DisplayInfo],
@@ -173,8 +220,10 @@ pub fn compute_dock_bounds(
             base_thickness
         })
         .min((width - 16).max(120));
+        let max_shelf = (height - DOCK_SIDE_GUTTER * 2 - 16).max(460);
+        let min_shelf = 420.min(max_shelf);
         let shelf_len = ((height as f64 * layout.dock_width as f64 / 100.0).round() as i32)
-            .clamp(460, 960);
+            .clamp(min_shelf, max_shelf);
         let dock_len = (shelf_len + DOCK_SIDE_GUTTER * 2).min((height - 16).max(120));
         let pos_x = match layout.position {
             DockPosition::Left => (x + layout.bottom_gap).min(x + width - dock_thickness - 8),
@@ -189,10 +238,12 @@ pub fn compute_dock_bounds(
         };
     }
 
+    let max_shelf = (width - DOCK_SIDE_GUTTER * 2 - 16).max(600);
+    let min_shelf = 480.min(max_shelf);
     let shelf_width = ((width as f64 * layout.dock_width as f64 / 100.0).round() as i32)
-        .clamp(600, 1080);
+        .clamp(min_shelf, max_shelf);
     let inner_width = if expanded {
-        shelf_width.max(720)
+        shelf_width.max(720.min(max_shelf))
     } else {
         shelf_width
     };
@@ -499,6 +550,7 @@ pub struct RuntimeState {
     pub display_mode: String,
     pub current_display_id: Option<String>,
     pub launcher_shortcut: String,
+    pub slot_shortcut_mode: String,
     pub auto_hide_policy: AutoHidePolicy,
     pub fullscreen_policy: FullscreenPolicy,
     pub recent_errors: VecDeque<RuntimeErrorEntry>,
@@ -518,6 +570,7 @@ impl RuntimeState {
             fullscreen_hide: true,
             display_mode: "primary".to_string(),
             launcher_shortcut: "CommandOrControl+Alt+Space".to_string(),
+            slot_shortcut_mode: "off".to_string(),
             settings_backdrop: "mica".to_string(),
             settings_dark: true,
             dock_scale_factor: 1.0,
@@ -657,6 +710,46 @@ mod tests {
         let rpop = compute_dock_bounds(wa, &right_layout, false, 600, true);
         assert_eq!(rpop.x + rpop.width, rb.x + rb.width);
         assert!(rpop.width > rb.width);
+
+        // Ultrawide displays can stretch well beyond the legacy 1080px cap.
+        let ultrawide = Rect { x: 0, y: 0, width: 3440, height: 1400 };
+        let wide_layout = DockLayout { dock_width: 96, ..Default::default() };
+        let wb = compute_dock_bounds(ultrawide, &wide_layout, false, 600, false);
+        assert!(wb.width > 3000 && wb.width <= ultrawide.width - 16);
+    }
+
+    #[test]
+    fn select_display_by_phys_handles_mixed_dpi_without_dip_overlap() {
+        // Primary 1920x1080 @ 100% (DIP [0, 1920)) + Secondary 2560x1440 @ 150% on right
+        // (phys [1920, 4480), naive DIP x=1920/1.5=1280 overlaps primary!)
+        let displays = vec![
+            DisplayInfo {
+                id: "1".into(),
+                key: "id:1".into(),
+                label: "Primary".into(),
+                primary: true,
+                scale_factor: 1.0,
+                bounds: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+                work_area: Rect { x: 0, y: 0, width: 1920, height: 1040 },
+                bounds_phys: Some(Rect { x: 0, y: 0, width: 1920, height: 1080 }),
+                work_phys: Some(Rect { x: 0, y: 0, width: 1920, height: 1040 }),
+            },
+            DisplayInfo {
+                id: "2".into(),
+                key: "id:2".into(),
+                label: "Secondary".into(),
+                primary: false,
+                scale_factor: 1.5,
+                bounds: Rect { x: 1280, y: 0, width: 1707, height: 960 },
+                work_area: Rect { x: 1280, y: 0, width: 1707, height: 920 },
+                bounds_phys: Some(Rect { x: 1920, y: 0, width: 2560, height: 1440 }),
+                work_phys: Some(Rect { x: 1920, y: 0, width: 2560, height: 1380 }),
+            },
+        ];
+        let on_sec = select_display_by_phys("cursor", &displays, Some(Point { x: 2100, y: 500 }), Some("1"));
+        assert_eq!(on_sec.map(|d| d.id.as_str()), Some("2"));
+        let on_pri = select_display_by_phys("cursor", &displays, Some(Point { x: 1500, y: 500 }), Some("2"));
+        assert_eq!(on_pri.map(|d| d.id.as_str()), Some("1"));
     }
 
     #[test]

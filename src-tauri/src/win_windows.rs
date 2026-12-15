@@ -59,12 +59,75 @@ pub struct RunningTargetsResult {
     pub error: Option<String>,
 }
 
+pub fn expand_env_vars(value: &str) -> String {
+    if !value.contains('%') {
+        return value.to_string();
+    }
+    let mut out = String::with_capacity(value.len());
+    let bytes = value.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let Some(rel_end) = value[i + 1..].find('%') {
+                let var_name = &value[i + 1..i + 1 + rel_end];
+                if !var_name.is_empty()
+                    && var_name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'(' || b == b')' || b == b' ')
+                {
+                    if let Ok(val) = std::env::var(var_name) {
+                        out.push_str(&val);
+                        i += rel_end + 2;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = value[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub fn extract_squirrel_process_start(args: &str) -> Option<String> {
+    let lower = args.to_ascii_lowercase();
+    let idx = lower.find("--processstart")?;
+    let rest = args[idx + "--processstart".len()..].trim_start();
+    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+    let token = if let Some(after) = rest.strip_prefix('"') {
+        after.split('"').next().unwrap_or("")
+    } else {
+        rest.split_whitespace().next().unwrap_or("")
+    }
+    .trim();
+    if token.is_empty() {
+        return None;
+    }
+    let base = token.replace('/', "\\");
+    let fname = base.rsplit('\\').next().unwrap_or(&base).trim();
+    if fname.to_ascii_lowercase().ends_with(".exe") {
+        Some(fname.to_ascii_lowercase())
+    } else if !fname.contains('.') {
+        Some(format!("{}.exe", fname.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
 pub fn executable_key(value: &str) -> String {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
+    let expanded = expand_env_vars(value.trim());
+    let trimmed = expanded.trim().trim_matches('"');
+    let stripped = trimmed
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(trimmed);
+    if stripped.is_empty() {
         return String::new();
     }
-    let norm = trimmed.replace('/', "\\");
+    let norm = stripped.replace('/', "\\");
     let lower = norm.to_ascii_lowercase();
     if (lower.len() >= 3 && lower.as_bytes()[1] == b':' && lower.as_bytes()[2] == b'\\'
         || lower.starts_with("\\\\"))
@@ -215,7 +278,7 @@ mod platform {
         AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW,
         GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
@@ -416,8 +479,15 @@ mod platform {
             if (ex & WS_EX_NOACTIVATE.0) != 0 && !is_app {
                 return BOOL(1);
             }
-            if !is_app && GetWindow(hwnd, GW_OWNER).map(|o| !o.0.is_null()).unwrap_or(false) {
-                return BOOL(1);
+            if !is_app {
+                if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
+                    // Per Windows taskbar rules, only skip owned windows whose owner is
+                    // itself visible (e.g. modal dialogs); apps like Qt/Electron/WeChat often
+                    // own their main window via a hidden helper owner window.
+                    if !owner.0.is_null() && IsWindowVisible(owner).as_bool() {
+                        return BOOL(1);
+                    }
+                }
             }
             let title_len = GetWindowTextLengthW(hwnd);
             if title_len <= 0 || is_cloaked(hwnd) {
@@ -768,9 +838,17 @@ mod platform {
                 persist.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
                 let mut target_buf = [0u16; 1024];
                 let mut fd = std::mem::zeroed();
-                link.GetPath(&mut target_buf, &mut fd, SLGP_RAWPATH.0 as u32).ok()?;
+                // Flag 0 resolves full expanded long path (not raw short/unexpanded env paths).
+                link.GetPath(&mut target_buf, &mut fd, 0).ok()?;
                 let t_len = target_buf.iter().position(|&c| c == 0).unwrap_or(target_buf.len());
-                let target = String::from_utf16_lossy(&target_buf[..t_len]).trim().to_string();
+                let raw_target = String::from_utf16_lossy(&target_buf[..t_len]).trim().to_string();
+                let expanded_target = expand_env_vars(&raw_target);
+                let target = std::fs::canonicalize(&expanded_target)
+                    .map(|p| {
+                        let s = p.to_string_lossy().to_string();
+                        s.strip_prefix("\\\\?\\").unwrap_or(&s).to_string()
+                    })
+                    .unwrap_or(expanded_target);
 
                 let mut args_buf = [0u16; 1024];
                 let _ = link.GetArguments(&mut args_buf);
@@ -834,13 +912,49 @@ mod platform {
             if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
                 continue;
             }
-            let exe = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
+            let (mut exe, squirrel_name) = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
                 resolve_lnk_details(trimmed)
-                    .map(|(t, _, _)| executable_key(&t))
+                    .map(|(t, args, _)| {
+                        let k = executable_key(&t);
+                        let sq = if k.ends_with("\\update.exe") {
+                            extract_squirrel_process_start(&args)
+                        } else {
+                            None
+                        };
+                        (k, sq)
+                    })
                     .unwrap_or_default()
             } else {
-                executable_key(trimmed)
+                (executable_key(trimmed), None)
             };
+            // Resolve Squirrel Update.exe --processStart <RealApp.exe> to the actual running child exe
+            if let Some(sq_name) = squirrel_name {
+                let parent_dir = exe
+                    .rsplit_once('\\')
+                    .map(|(d, _)| format!("{d}\\"))
+                    .unwrap_or_default();
+                let needle = format!("\\{sq_name}");
+                if let Some(actual) = running
+                    .iter()
+                    .find(|p| p.ends_with(&needle) && (parent_dir.is_empty() || p.starts_with(&parent_dir)))
+                {
+                    exe = actual.clone();
+                } else if !parent_dir.is_empty() {
+                    // Best-effort locate latest app-*\<sq_name> on disk even before launch
+                    if let Ok(rd) = std::fs::read_dir(parent_dir.trim_end_matches('\\')) {
+                        for ent in rd.flatten() {
+                            let cand = ent.path().join(&sq_name);
+                            if cand.is_file() {
+                                let ck = executable_key(&cand.to_string_lossy());
+                                if !ck.is_empty() {
+                                    exe = ck;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if !exe.is_empty() {
                 if running.contains(&exe) {
                     matched.push(trimmed.to_string());
@@ -961,5 +1075,18 @@ mod tests {
         let encoded = encode_bgra_thumbnail_jpeg(32, 24, &colorful).expect("valid jpeg");
         assert!(encoded.starts_with("data:image/jpeg;base64,"));
         assert!(encoded.len() > 100);
+        assert_eq!(
+            executable_key("\\\\?\\C:/Program Files/App/App.exe"),
+            "c:\\program files\\app\\app.exe"
+        );
+        assert_eq!(
+            extract_squirrel_process_start("--processStart Discord.exe").as_deref(),
+            Some("discord.exe")
+        );
+        assert_eq!(
+            extract_squirrel_process_start("--processStart=\"Postman.exe\" --foo").as_deref(),
+            Some("postman.exe")
+        );
+        assert_eq!(extract_squirrel_process_start("--foo bar"), None);
     }
 }

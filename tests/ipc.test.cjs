@@ -369,12 +369,12 @@ test('layout clamps values, keeps expansion height and restores the selected ico
   await h.invoke('dock:set-layout', { iconSize: 40, dockWidth: 40 });
   assert.equal(h.window.bounds.height, 147); assert.equal(h.window.bounds.width, 960);
   await h.invoke('dock:set-layout', { iconSize: 72, dockWidth: 80 });
-  assert.equal(h.window.bounds.height, 202); assert.equal(h.window.bounds.width, 1272);
+  assert.equal(h.window.bounds.height, 202); assert.equal(h.window.bounds.width, 1728);
   await h.invoke('dock:set-layout', { iconSize: 40, dockWidth: 40 });
   assert.equal(h.window.bounds.height, 147); assert.equal(h.window.bounds.width, 960);
   await h.invoke('dock:set-height', 740);
   await h.invoke('dock:set-layout', { iconSize: 1000, dockWidth: 1000 });
-  assert.equal(h.window.bounds.height, 740); assert.equal(h.window.bounds.width, 1272);
+  assert.equal(h.window.bounds.height, 740); assert.equal(h.window.bounds.width, 1904);
   await h.invoke('dock:set-height', 188); assert.equal(h.window.bounds.height, 202);
   const value = await h.invoke('dock:set-layout', { iconSize: 'bad', dockWidth: -1 });
   assert.equal(value.iconSize, 72); assert.equal(value.dockWidth, 40); assert.equal(value.bottomGap, 8);

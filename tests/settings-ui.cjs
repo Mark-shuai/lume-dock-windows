@@ -70,7 +70,12 @@ app.whenReady().then(async () => {
     let settingsBoundsWrites = 0;
     const setSettingsBounds = panel.setBounds.bind(panel);
     panel.setBounds = (...args) => { settingsBoundsWrites++; return setSettingsBounds(...args); };
-    const expectedDockWidth = percent => Math.min(Math.min(Math.max(Math.round(screen.getPrimaryDisplay().workArea.width * percent / 100), 600), 1080) + 192, screen.getPrimaryDisplay().workArea.width - 16);
+    const expectedDockWidth = percent => {
+      const workW = screen.getPrimaryDisplay().workArea.width;
+      const maxShelf = Math.max(600, workW - 192 - 16);
+      const shelf = Math.min(Math.max(Math.round(workW * percent / 100), 600), maxShelf);
+      return Math.min(shelf + 192, workW - 16);
+    };
     await js('openSettings()');
     assert.equal(BrowserWindow.getAllWindows().length, 2, 'repeated open reuses the settings window');
     boundsNear(panel.getBounds(), moved, 2, 'reopening preserves drag position');
@@ -117,7 +122,16 @@ app.whenReady().then(async () => {
     assert.equal(settingsBoundsWrites, 0, 'switching dock position never moves settings window');
     await prefs('(()=>{const sel=document.querySelector("#dockPositionSelect");sel.value="bottom";sel.dispatchEvent(new Event("change"));})()');
     await until(() => js('settings.dockPosition==="bottom"&&document.body.dataset.dockPosition==="bottom"'), 'bottom dock restore');
-    // Custom global launcher shortcut and manual GitHub update check.
+    // Custom global launcher shortcut, slot number shortcuts, trashCollectedShortcuts default & manual GitHub update check.
+    assert.equal(await js('settings.slotShortcutMode === "off" && settings.trashCollectedShortcuts === false'), true, 'new v0.14.1 defaults stay safe');
+    await prefs('(()=>{const sel=document.querySelector("#slotShortcutModeSelect");sel.value="alt";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.slotShortcutMode==="alt"'), 'slotShortcutMode alt syncs live');
+    await prefs('(()=>{const sel=document.querySelector("#slotShortcutModeSelect");sel.value="off";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.slotShortcutMode==="off"'), 'slotShortcutMode off restores');
+    await prefs('document.querySelector("#trashCollectedShortcutsToggle").click()');
+    await until(() => js('settings.trashCollectedShortcuts===true'), 'trashCollectedShortcuts toggle syncs live');
+    await prefs('document.querySelector("#trashCollectedShortcutsToggle").click()');
+    await until(() => js('settings.trashCollectedShortcuts===false'), 'trashCollectedShortcuts toggle restores off');
     await prefs('(()=>{const sel=document.querySelector("#launcherShortcutSelect");sel.value="Alt+Q";sel.dispatchEvent(new Event("change"));})()');
     await until(() => shortcutCalls.includes('Alt+Q'), 'custom shortcut registered');
     await prefs('document.querySelector("#checkUpdateButton").click()');
