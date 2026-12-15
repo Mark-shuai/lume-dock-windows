@@ -94,6 +94,10 @@ mod platform {
         RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE,
         REG_OPTION_NON_VOLATILE, REG_SZ,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+    };
     use windows::Win32::UI::Shell::{
         SHEmptyRecycleBinW, SHFileOperationW, SHQueryRecycleBinW, ShellExecuteW, FOF_ALLOWUNDO,
         FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHERB_NOCONFIRMATION,
@@ -635,13 +639,63 @@ mod platform {
             BasicResult { ok: false, message: Some("媒体播放器未响应控制命令".into()), count: None, canceled: None }
         }
     }
+    pub fn adjust_system_volume(delta: i32, mute: bool) -> BasicResult {
+        let make_pair = |vk: VIRTUAL_KEY| -> [INPUT; 2] {
+            [
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: vk,
+                            wScan: 0,
+                            dwFlags: Default::default(),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: vk,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+            ]
+        };
+        if mute {
+            let inputs = make_pair(VK_VOLUME_MUTE);
+            unsafe {
+                let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            }
+            return BasicResult { ok: true, message: None, count: None, canceled: None };
+        }
+        let steps = delta.clamp(-5, 5);
+        if steps == 0 {
+            return BasicResult { ok: true, message: None, count: None, canceled: None };
+        }
+        let vk = if steps > 0 { VK_VOLUME_UP } else { VK_VOLUME_DOWN };
+        let count = steps.unsigned_abs() as usize;
+        for _ in 0..count {
+            let inputs = make_pair(vk);
+            unsafe {
+                let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            }
+        }
+        BasicResult { ok: true, message: None, count: Some(count), canceled: None }
+    }
 }
 
 #[cfg(windows)]
 pub use platform::{
-    control_media, desktop_integration_enabled, empty_recycle_bin_confirmed, get_battery,
-    open_recycle_bin, open_target, open_target_with, query_media_state, query_recycle_bin,
-    reveal_target, set_desktop_integration, set_login_item, trash_files,
+    adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
+    get_battery, open_recycle_bin, open_target, open_target_with, query_media_state,
+    query_recycle_bin, reveal_target, set_desktop_integration, set_login_item, trash_files,
 };
 
 #[cfg(not(windows))]
@@ -686,6 +740,10 @@ pub fn set_desktop_integration(_enabled: bool) -> BasicResult {
 pub fn query_media_state() -> MediaState { MediaState::default() }
 #[cfg(not(windows))]
 pub fn control_media(_action: &str) -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn adjust_system_volume(_delta: i32, _mute: bool) -> BasicResult {
     BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
 }
 

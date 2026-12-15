@@ -520,8 +520,89 @@ pub fn enumerate_all_displays(app: &AppHandle) -> Vec<DisplayInfo> {
     out
 }
 
+fn compute_phys_bounds_for_display(
+    display: &DisplayInfo,
+    layout: &crate::state::DockLayout,
+    expanded: bool,
+    panel_height: i32,
+    popover_open: bool,
+) -> (Rect, Rect, f64) {
+    let bounds = compute_dock_bounds(display.work_area, layout, expanded, panel_height, popover_open);
+    let sf = display.scale_factor.max(0.5);
+    let phys_rect = if let Some(wp) = display.work_phys {
+        let phys_x = wp.x + ((bounds.x - display.work_area.x) as f64 * sf).round() as i32;
+        let phys_y = wp.y + ((bounds.y - display.work_area.y) as f64 * sf).round() as i32;
+        let phys_w = ((bounds.width as f64 * sf).round() as i32).max(120);
+        let phys_h = ((bounds.height as f64 * sf).round() as i32).max(120);
+        Rect {
+            x: phys_x,
+            y: phys_y,
+            width: phys_w,
+            height: phys_h,
+        }
+    } else {
+        Rect {
+            x: (bounds.x as f64 * sf).round() as i32,
+            y: (bounds.y as f64 * sf).round() as i32,
+            width: ((bounds.width as f64 * sf).round() as i32).max(120),
+            height: ((bounds.height as f64 * sf).round() as i32).max(120),
+        }
+    };
+    (bounds, phys_rect, sf)
+}
+
+fn apply_rect_to_window(win: &WebviewWindow, bounds: Rect, phys_rect: Rect, dpi_changed: bool) {
+    #[cfg(windows)]
+    {
+        platform::set_window_bounds_phys(win, phys_rect, dpi_changed);
+        let _ = bounds;
+        return;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (phys_rect, dpi_changed);
+        let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));
+        let _ = win.set_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
+    }
+}
+
 pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, app: &AppHandle) {
+    let label = win.label().to_string();
     let displays = enumerate_all_displays(app);
+    if label != "main" {
+        let (target_display, layout, expanded, panel_height, popover_open, prev_sf) = {
+            let guard = state.lock().unwrap();
+            let Some(m) = guard.mirrors.get(&label) else {
+                return;
+            };
+            let disp = displays.iter().find(|d| d.id == m.display_id).cloned();
+            (
+                disp,
+                guard.layout.clone(),
+                m.expanded,
+                m.panel_height,
+                m.popover_open,
+                m.dock_scale_factor,
+            )
+        };
+        let Some(display) = target_display else {
+            return;
+        };
+        let (bounds, phys_rect, sf) =
+            compute_phys_bounds_for_display(&display, &layout, expanded, panel_height, popover_open);
+        let dpi_changed = (prev_sf - sf).abs() > 0.01;
+        {
+            let mut guard = state.lock().unwrap();
+            if let Some(m) = guard.mirrors.get_mut(&label) {
+                m.dock_scale_factor = sf;
+                m.dock_bounds_phys = Some(phys_rect);
+                m.hit_rects_version = m.hit_rects_version.wrapping_add(1);
+            }
+        }
+        apply_rect_to_window(win, bounds, phys_rect, dpi_changed);
+        return;
+    }
+
     let mut guard = state.lock().unwrap();
     #[cfg_attr(not(windows), allow(unused_variables))]
     let allow_cursor = !guard.expanded && !guard.context_menu_open && !guard.popover_open;
@@ -555,47 +636,168 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     };
     let prev_sf = guard.dock_scale_factor;
     guard.current_display_id = Some(display.id.clone());
-    let bounds = compute_dock_bounds(
-        display.work_area,
+    let (bounds, phys_rect, sf) = compute_phys_bounds_for_display(
+        display,
         &guard.layout,
         guard.expanded,
         guard.panel_height,
         guard.popover_open,
     );
-    let sf = display.scale_factor.max(0.5);
     let dpi_changed = (prev_sf - sf).abs() > 0.01;
     guard.dock_scale_factor = sf;
-    let phys_rect = if let Some(wp) = display.work_phys {
-        let phys_x = wp.x + ((bounds.x - display.work_area.x) as f64 * sf).round() as i32;
-        let phys_y = wp.y + ((bounds.y - display.work_area.y) as f64 * sf).round() as i32;
-        let phys_w = ((bounds.width as f64 * sf).round() as i32).max(120);
-        let phys_h = ((bounds.height as f64 * sf).round() as i32).max(120);
-        Some(Rect {
-            x: phys_x,
-            y: phys_y,
-            width: phys_w,
-            height: phys_h,
-        })
-    } else {
-        Some(Rect {
-            x: (bounds.x as f64 * sf).round() as i32,
-            y: (bounds.y as f64 * sf).round() as i32,
-            width: ((bounds.width as f64 * sf).round() as i32).max(120),
-            height: ((bounds.height as f64 * sf).round() as i32).max(120),
-        })
-    };
-    guard.dock_bounds_phys = phys_rect;
+    guard.dock_bounds_phys = Some(phys_rect);
     guard.hit_rects_version = guard.hit_rects_version.wrapping_add(1);
-    let _display = display.clone();
     drop(guard);
-    #[cfg(windows)]
-    if let Some(pr) = phys_rect {
-        platform::set_window_bounds_phys(win, pr, dpi_changed);
+    apply_rect_to_window(win, bounds, phys_rect, dpi_changed);
+}
+
+/// Synchronizes secondary mirror Dock windows when `display_mode == "all"` (one independent
+/// transparent Dock per connected non-primary monitor) and destroys them in single-monitor modes.
+pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    use crate::state::MirrorDockRuntime;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    static SYNCING: AtomicBool = AtomicBool::new(false);
+    if SYNCING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return;
     }
-    let _ = dpi_changed;
-    let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));
-    let _ = win.set_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SYNCING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard;
+
+    let displays = enumerate_all_displays(app);
+    let (mode, layout, should_show) = {
+        let g = state.lock().unwrap();
+        let show = !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide();
+        (g.display_mode.clone(), g.layout.clone(), show)
+    };
+
+    let desired_displays: Vec<DisplayInfo> = if mode == "all" && displays.len() > 1 {
+        let primary_id = displays
+            .iter()
+            .find(|d| d.primary)
+            .or_else(|| displays.first())
+            .map(|d| d.id.clone())
+            .unwrap_or_default();
+        displays
+            .into_iter()
+            .filter(|d| d.id != primary_id)
+            .take(5)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let desired_labels: Vec<(String, DisplayInfo)> = desired_displays
+        .into_iter()
+        .map(|d| (format!("dock-mirror-{}", d.id.replace('-', "n")), d))
+        .collect();
+    let keep_set: std::collections::HashSet<String> =
+        desired_labels.iter().map(|(l, _)| l.clone()).collect();
+
+    // Destroy stale mirror windows first
+    let stale_labels: Vec<String> = {
+        let mut g = state.lock().unwrap();
+        let stale: Vec<String> = g
+            .mirrors
+            .keys()
+            .filter(|k| !keep_set.contains(*k))
+            .cloned()
+            .collect();
+        for k in &stale {
+            g.mirrors.remove(k);
+        }
+        stale
+    };
+    for label in stale_labels {
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.destroy();
+        }
+    }
+
+    // Create or reposition desired mirror windows
+    for (label, disp) in desired_labels {
+        {
+            let mut g = state.lock().unwrap();
+            g.mirrors
+                .entry(label.clone())
+                .or_insert_with(|| MirrorDockRuntime {
+                    display_id: disp.id.clone(),
+                    panel_height: 600,
+                    dock_scale_factor: disp.scale_factor.max(0.5),
+                    ..Default::default()
+                });
+        }
+        if let Some(existing) = app.get_webview_window(&label) {
+            apply_dock_bounds(&existing, state, app);
+            continue;
+        }
+        let (bounds, phys_rect, sf) =
+            compute_phys_bounds_for_display(&disp, &layout, false, 600, false);
+        let url = format!("index.html?view=dock&mirror={}", disp.id);
+        let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+            .title("Lume Dock")
+            .inner_size(bounds.width as f64, bounds.height as f64)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .resizable(false)
+            .visible(false);
+        if let Ok(win) = builder.build() {
+            {
+                let mut g = state.lock().unwrap();
+                if let Some(m) = g.mirrors.get_mut(&label) {
+                    m.dock_scale_factor = sf;
+                    m.dock_bounds_phys = Some(phys_rect);
+                    m.hit_rects_version = m.hit_rects_version.wrapping_add(1);
+                }
+            }
+            apply_rect_to_window(&win, bounds, phys_rect, true);
+            if should_show {
+                set_dock_visible(&win, true);
+            }
+        }
+    }
+}
+
+pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        apply_dock_bounds(&main_win, state, app);
+    }
+    let mirror_labels: Vec<String> = state
+        .lock()
+        .map(|g| g.mirrors.keys().cloned().collect())
+        .unwrap_or_default();
+    for label in mirror_labels {
+        if let Some(w) = app.get_webview_window(&label) {
+            apply_dock_bounds(&w, state, app);
+        }
+    }
+}
+
+pub fn set_all_docks_visible(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, visible: bool) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        set_dock_visible(&main_win, visible);
+    }
+    let mirror_labels: Vec<String> = state
+        .lock()
+        .map(|g| g.mirrors.keys().cloned().collect())
+        .unwrap_or_default();
+    for label in mirror_labels {
+        if let Some(w) = app.get_webview_window(&label) {
+            set_dock_visible(&w, visible);
+        }
+    }
 }
 
 pub fn set_click_through(win: &WebviewWindow, ignore: bool) -> bool {
@@ -711,11 +913,11 @@ pub fn spawn_background_monitor(
                 let fg_changed = fg_seq != last_fg_seq;
                 let list_changed = list_seq != last_list_seq;
 
-                // Push OS-driven window list invalidations to renderer (<80ms latency, replaces fast polling)
+                // Push OS-driven window list invalidations to all Dock windows (<80ms latency)
                 if list_changed && last_dirty_emit.elapsed() >= Duration::from_millis(80) {
                     last_list_seq = list_seq;
                     last_dirty_emit = Instant::now();
-                    let _ = win.emit("dock:windows-dirty", list_seq);
+                    let _ = app.emit("dock:windows-dirty", list_seq);
                 }
 
                 // Pre-capture crisp window snapshots on minimize start & foreground switch so
@@ -743,8 +945,17 @@ pub fn spawn_background_monitor(
                 {
                     let fresh = platform::enumerate_displays();
                     if !fresh.is_empty() {
+                        let topology_changed = fresh.len() != cached_displays.len()
+                            || fresh.iter().zip(cached_displays.iter()).any(|(a, b)| a.id != b.id || a.bounds != b.bounds);
                         cached_displays = fresh;
                         last_displays_at = Instant::now();
+                        if topology_changed && display_mode == "all" {
+                            let app_c = app.clone();
+                            let state_c = state.clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                sync_mirror_dock_windows(&app_c, &state_c);
+                            });
+                        }
                     }
                 }
                 if cached_displays.is_empty() {
@@ -1004,6 +1215,190 @@ pub fn spawn_background_monitor(
                     }
                 }
 
+                // Independent click-through, auto-hide & fullscreen/dodge management for secondary mirror Docks
+                if display_mode == "all" {
+                    let mirror_labels: Vec<String> = state
+                        .lock()
+                        .map(|g| g.mirrors.keys().cloned().collect())
+                        .unwrap_or_default();
+                    let cursor_dip = platform::cursor_dip_point(displays);
+                    for mlabel in mirror_labels {
+                        let Some(mwin) = app.get_webview_window(&mlabel) else {
+                            continue;
+                        };
+                        let (m_disp_id, m_expanded, m_popover, m_bounds_phys, m_hit_rects, m_sf, m_layout, m_last_ign, m_auto_hide_global) = {
+                            let g = state.lock().unwrap();
+                            let Some(m) = g.mirrors.get(&mlabel) else {
+                                continue;
+                            };
+                            (
+                                m.display_id.clone(),
+                                m.expanded,
+                                m.popover_open,
+                                m.dock_bounds_phys,
+                                m.hit_rects_phys.clone(),
+                                m.dock_scale_factor,
+                                g.layout.clone(),
+                                m.last_ignore_cursor,
+                                g.auto_hide,
+                            )
+                        };
+                        let m_modal = m_expanded || ctx_open || m_popover || settings_open;
+                        let Some(disp) = displays.iter().find(|d| d.id == m_disp_id) else {
+                            continue;
+                        };
+
+                        if (fs_hide || dodge) && (event_triggered || last_probe.elapsed() >= fallback_interval) {
+                            let sf = disp.scale_factor.max(0.5);
+                            let target_pt = if let Some(bp) = disp.bounds_phys {
+                                Point { x: bp.x + bp.width / 2, y: bp.y + bp.height / 2 }
+                            } else {
+                                Point {
+                                    x: ((disp.bounds.x + disp.bounds.width / 2) as f64 * sf).round() as i32,
+                                    y: ((disp.bounds.y + disp.bounds.height / 2) as f64 * sf).round() as i32,
+                                }
+                            };
+                            let dodge_rect = if dodge {
+                                let collapsed = compute_dock_bounds(disp.work_area, &m_layout, false, 600, false);
+                                let pill = compute_dock_visual_rect(collapsed, &m_layout);
+                                let (left, top) = if let Some(wp) = disp.work_phys {
+                                    (
+                                        wp.x + ((pill.x - disp.work_area.x) as f64 * sf).round() as i32,
+                                        wp.y + ((pill.y - disp.work_area.y) as f64 * sf).round() as i32,
+                                    )
+                                } else {
+                                    ((pill.x as f64 * sf).round() as i32, (pill.y as f64 * sf).round() as i32)
+                                };
+                                Some(windows::Win32::Foundation::RECT {
+                                    left,
+                                    top,
+                                    right: left + (pill.width as f64 * sf).round() as i32,
+                                    bottom: top + (pill.height as f64 * sf).round() as i32,
+                                })
+                            } else {
+                                None
+                            };
+                            let outcome = platform::probe_foreground_and_dodge(std::process::id(), target_pt, dodge_rect);
+                            let mut m_need_show = false;
+                            let mut m_need_hide = false;
+                            if let Ok(mut g) = state.lock() {
+                                if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                    if fs_hide && !outcome.own {
+                                        let was_h = m.fullscreen_policy.should_hide();
+                                        m.fullscreen_policy.update(outcome.fullscreen);
+                                        if settings_open {
+                                            m_need_show = true;
+                                        } else if m.fullscreen_policy.should_hide() {
+                                            m_need_hide = true;
+                                        } else if was_h {
+                                            m.auto_hide_policy.reset();
+                                            m_need_show = true;
+                                        }
+                                    }
+                                    if dodge && outcome.occluded != m.dodge_occluded {
+                                        m.dodge_occluded = outcome.occluded;
+                                        if !m.dodge_occluded
+                                            && !m_auto_hide_global
+                                            && !m.fullscreen_policy.should_hide()
+                                            && !m_expanded
+                                            && !settings_open
+                                        {
+                                            m.auto_hide_policy.reset();
+                                            m_need_show = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if m_need_hide {
+                                set_dock_visible(&mwin, false);
+                                if let Ok(mut g) = state.lock() {
+                                    if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                        m.last_ignore_cursor = None;
+                                    }
+                                }
+                            } else if m_need_show {
+                                set_dock_visible(&mwin, true);
+                            }
+                        }
+
+                        let (m_fs_hide, m_eff_auto) = {
+                            let g = state.lock().unwrap();
+                            if let Some(m) = g.mirrors.get(&mlabel) {
+                                (
+                                    m.fullscreen_policy.should_hide(),
+                                    g.auto_hide || (g.dodge_window && m.dodge_occluded),
+                                )
+                            } else {
+                                (false, false)
+                            }
+                        };
+                        if !m_modal && m_fs_hide {
+                            if mwin.is_visible().unwrap_or(true) {
+                                set_dock_visible(&mwin, false);
+                            }
+                            continue;
+                        }
+                        if !m_modal && m_eff_auto {
+                            if let Some(cur_dip) = cursor_dip {
+                                let cur_vis = mwin.is_visible().unwrap_or(true);
+                                let desired = {
+                                    let mut g = state.lock().unwrap();
+                                    let pos = g.layout.position;
+                                    let bounds = compute_dock_bounds(disp.work_area, &g.layout, false, 600, false);
+                                    if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                        m.auto_hide_policy.update(
+                                            cur_dip,
+                                            bounds,
+                                            disp.bounds,
+                                            disp.work_area,
+                                            cur_vis,
+                                            now_ms(),
+                                            pos,
+                                        )
+                                    } else {
+                                        cur_vis
+                                    }
+                                };
+                                if desired != cur_vis {
+                                    set_dock_visible(&mwin, desired);
+                                    if !desired {
+                                        if let Ok(mut g) = state.lock() {
+                                            if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                                m.last_ignore_cursor = None;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if mwin.is_visible().unwrap_or(false) {
+                            let desired_ignore = if m_modal {
+                                false
+                            } else if let (Some((px, py)), Some(mb)) = (cursor_phys, m_bounds_phys) {
+                                should_ignore_cursor_events(
+                                    Point { x: px, y: py },
+                                    mb,
+                                    &m_hit_rects,
+                                    m_sf,
+                                    &m_layout,
+                                    m_last_ign == Some(false),
+                                    lbutton,
+                                    false,
+                                )
+                            } else {
+                                false
+                            };
+                            if m_last_ign != Some(desired_ignore) && set_click_through(&mwin, desired_ignore) {
+                                if let Ok(mut g) = state.lock() {
+                                    if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                        m.last_ignore_cursor = Some(desired_ignore);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Live SMTC media bar polling (only when enabled, visible and collapsed)
                 if media_enabled
                     && !expanded
@@ -1014,7 +1409,7 @@ pub fn spawn_background_monitor(
                     let next = crate::win_shell::query_media_state();
                     if next != last_media_state {
                         last_media_state = next.clone();
-                        let _ = win.emit("dock:media-state", next);
+                        let _ = app.emit("dock:media-state", next);
                     }
                 }
             }

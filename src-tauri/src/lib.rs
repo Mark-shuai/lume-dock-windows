@@ -9,7 +9,9 @@ mod win_icons;
 mod win_migration;
 mod win_monitor;
 mod win_power;
+mod win_recent;
 mod win_shell;
+mod win_sysmon;
 mod win_taskbar;
 mod win_updater;
 mod win_windows;
@@ -30,30 +32,32 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
-    WebviewWindowBuilder,
+    WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListAppsResult, ScanDesktopResult};
 use win_icons::{decode_custom_icon_file, get_icon_cached};
 use win_monitor::{
-    apply_dock_bounds, get_displays_snapshot, set_click_through, set_dock_visible,
-    show_dock_and_focus, spawn_background_monitor,
+    apply_all_dock_bounds, apply_dock_bounds, get_displays_snapshot, set_all_docks_visible,
+    set_click_through, set_dock_visible, show_dock_and_focus, spawn_background_monitor,
+    sync_mirror_dock_windows,
 };
 use win_shell::{
-    control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
+    adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
     get_battery, open_recycle_bin, open_target, open_target_with, query_media_state,
     query_recycle_bin, reveal_target, set_desktop_integration, set_login_item, trash_files,
     BasicResult, BatteryState, MediaState, RecycleBinInfo, TrashResult,
 };
+use win_sysmon::{query_system_monitor, SystemMonitorSnapshot};
 use win_updater::{
     cancel_update, check_latest_release, download_and_install_update, InstallUpdateRequest,
     InstallUpdateResult, UpdateCheckResult,
 };
 use win_windows::{
-    activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
-    minimize_window, reveal_hidden_app_window, RunningTargetsResult, WindowActionPayload,
-    WindowActionResult, WindowListResult,
+    activate_window, capture_window_thumbnail, close_window, get_running_targets,
+    list_windows_with_attention, minimize_window, reveal_hidden_app_window, RunningTargetsResult,
+    WindowActionPayload, WindowActionResult, WindowListResult,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,6 +80,7 @@ struct TrayControls {
     disp_submenu: Submenu<tauri::Wry>,
     disp_primary: CheckMenuItem<tauri::Wry>,
     disp_cursor: CheckMenuItem<tauri::Wry>,
+    disp_all: CheckMenuItem<tauri::Wry>,
     settings: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
@@ -95,6 +100,7 @@ fn apply_tray_language(shared: &SharedApp, lang: &str) {
             let _ = ctrl.disp_submenu.set_text(tr("停靠显示器", "Dock Monitor"));
             let _ = ctrl.disp_primary.set_text(tr("主显示器", "Primary Display"));
             let _ = ctrl.disp_cursor.set_text(tr("跟随鼠标所在屏幕", "Follow Cursor Display"));
+            let _ = ctrl.disp_all.set_text(tr("全部显示器（每屏独立）", "All Displays"));
             let _ = ctrl.settings.set_text(tr("打开设置", "Dock Settings"));
             let _ = ctrl.quit.set_text(tr("退出 Lume Dock", "Quit Lume Dock"));
         }
@@ -103,6 +109,7 @@ fn apply_tray_language(shared: &SharedApp, lang: &str) {
 
 struct SharedApp {
     state: Arc<Mutex<RuntimeState>>,
+    events: Arc<win_events::WindowEventSignal>,
     pending_ctx_tx: Mutex<Option<std::sync::mpsc::Sender<String>>>,
     pending_imports: Mutex<VecDeque<PendingDesktopImport>>,
     import_error: Mutex<String>,
@@ -132,6 +139,7 @@ fn sync_tray_checks(shared: &SharedApp) {
             let _ = ctrl.pos_right.set_checked(position == DockPosition::Right);
             let _ = ctrl.disp_primary.set_checked(display_mode == "primary");
             let _ = ctrl.disp_cursor.set_checked(display_mode == "cursor");
+            let _ = ctrl.disp_all.set_checked(display_mode == "all");
         }
     }
 }
@@ -379,13 +387,31 @@ fn cmd_set_window_backdrop(
 #[tauri::command]
 async fn cmd_show_dock_context_menu(
     app: AppHandle,
+    window: WebviewWindow,
     shared: State<'_, Arc<SharedApp>>,
     descriptor: ContextMenuDescriptor,
 ) -> Result<ContextMenuResult, String> {
-    let Some(win) = app.get_webview_window("main") else {
+    let win = if window.label() == "main" || window.label().starts_with("dock-mirror-") {
+        window
+    } else if let Some(main_win) = app.get_webview_window("main") {
+        main_win
+    } else {
         return Ok(ContextMenuResult { action: None });
     };
-    let menu = match build_context_menu(&app, &descriptor) {
+    let app_target = descriptor.target.as_deref().unwrap_or("").trim().to_string();
+    let recent_docs = if (descriptor.kind == "item" || descriptor.kind == "running-app")
+        && !app_target.is_empty()
+    {
+        let t_clone = app_target.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            win_recent::query_recent_docs_for_target(&t_clone, 5)
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let menu = match build_context_menu(&app, &descriptor, &recent_docs) {
         Ok(Some(m)) => m,
         _ => return Ok(ContextMenuResult { action: None }),
     };
@@ -427,6 +453,31 @@ async fn cmd_show_dock_context_menu(
     if let Ok(mut g) = shared_arc.state.lock() {
         g.context_menu_open = false;
         g.auto_hide_policy.reset();
+    }
+    if let Some(ref act) = action {
+        if let Some(idx_str) = act.strip_prefix("open-recent:") {
+            if let Ok(idx) = idx_str.parse::<usize>() {
+                if let Some(doc) = recent_docs.get(idx).cloned() {
+                    let t_open = app_target.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        if doc.is_dir {
+                            let _ = open_target(&doc.path);
+                        } else if !t_open.is_empty() {
+                            let res = open_target_with(&t_open, &[doc.path.clone()]);
+                            if !res.ok {
+                                let _ = open_target(&doc.path);
+                            }
+                        } else {
+                            let _ = open_target(&doc.path);
+                        }
+                    })
+                    .await;
+                    return Ok(ContextMenuResult {
+                        action: Some("opened-recent".into()),
+                    });
+                }
+            }
+        }
     }
     Ok(ContextMenuResult { action })
 }
@@ -843,8 +894,50 @@ fn cmd_get_battery() -> Option<BatteryState> {
 }
 
 #[tauri::command]
-fn cmd_set_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: f64) {
+async fn cmd_get_system_monitor() -> SystemMonitorSnapshot {
+    tauri::async_runtime::spawn_blocking(query_system_monitor)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn cmd_adjust_volume(delta: i32, mute: Option<bool>) -> BasicResult {
+    adjust_system_volume(delta, mute.unwrap_or(false))
+}
+
+#[tauri::command]
+fn cmd_set_height(
+    app: AppHandle,
+    window: WebviewWindow,
+    shared: State<'_, Arc<SharedApp>>,
+    height: f64,
+) {
     let h = height.round() as i32;
+    let label = window.label().to_string();
+    if label != "main" {
+        let (should_reveal, should_focus) = {
+            let mut g = shared.state.lock().unwrap();
+            let Some(m) = g.mirrors.get_mut(&label) else {
+                return;
+            };
+            m.expanded = h >= 300;
+            m.popover_open = false;
+            if m.expanded {
+                m.panel_height = h.clamp(300, 760);
+            }
+            m.auto_hide_policy.reset();
+            let rev = !m.fullscreen_policy.should_hide() && !window.is_visible().unwrap_or(true);
+            (rev, m.expanded)
+        };
+        let _ = set_click_through(&window, false);
+        apply_dock_bounds(&window, &shared.state, &app);
+        if should_focus {
+            show_dock_and_focus(&window);
+        } else if should_reveal {
+            set_dock_visible(&window, true);
+        }
+        return;
+    }
     {
         let mut g = shared.state.lock().unwrap();
         g.expanded = h >= 300;
@@ -871,7 +964,39 @@ fn cmd_set_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: f64
 }
 
 #[tauri::command]
-fn cmd_set_popover_open(app: AppHandle, shared: State<'_, Arc<SharedApp>>, open: bool) {
+fn cmd_set_popover_open(
+    app: AppHandle,
+    window: WebviewWindow,
+    shared: State<'_, Arc<SharedApp>>,
+    open: bool,
+) {
+    let label = window.label().to_string();
+    if label != "main" {
+        let changed = {
+            let mut g = shared.state.lock().unwrap();
+            let Some(m) = g.mirrors.get_mut(&label) else {
+                return;
+            };
+            if m.expanded {
+                m.popover_open = false;
+                return;
+            }
+            if m.popover_open == open {
+                false
+            } else {
+                m.popover_open = open;
+                m.auto_hide_policy.reset();
+                true
+            }
+        };
+        if changed {
+            if open {
+                let _ = set_click_through(&window, false);
+            }
+            apply_dock_bounds(&window, &shared.state, &app);
+        }
+        return;
+    }
     let changed = {
         let mut g = shared.state.lock().unwrap();
         if g.expanded {
@@ -897,14 +1022,26 @@ fn cmd_set_popover_open(app: AppHandle, shared: State<'_, Arc<SharedApp>>, open:
 }
 
 #[tauri::command]
-fn cmd_set_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) {
+fn cmd_set_hit_rects(
+    window: WebviewWindow,
+    shared: State<'_, Arc<SharedApp>>,
+    rects: Vec<Rect>,
+) {
     let clean: Vec<Rect> = rects
         .into_iter()
         .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
         .take(8)
         .collect();
+    let label = window.label();
     if let Ok(mut g) = shared.state.lock() {
-        if g.hit_rects_phys != clean {
+        if label != "main" {
+            if let Some(m) = g.mirrors.get_mut(label) {
+                if m.hit_rects_phys != clean {
+                    m.hit_rects_phys = clean;
+                    m.hit_rects_version = m.hit_rects_version.wrapping_add(1);
+                }
+            }
+        } else if g.hit_rects_phys != clean {
             g.hit_rects_phys = clean;
             g.hit_rects_version = g.hit_rects_version.wrapping_add(1);
         }
@@ -923,9 +1060,7 @@ fn cmd_set_layout(
         g.layout = clean.clone();
     }
     sync_tray_checks(&shared);
-    if let Some(win) = app.get_webview_window("main") {
-        apply_dock_bounds(&win, &shared.state, &app);
-    }
+    apply_all_dock_bounds(&app, &shared.state);
     clean
 }
 
@@ -937,13 +1072,14 @@ fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, en
         g.fullscreen_hide = enabled;
         if !enabled {
             g.fullscreen_policy.update(false);
+            for m in g.mirrors.values_mut() {
+                m.fullscreen_policy.update(false);
+            }
             reveal = !g.is_effective_auto_hide();
         }
     }
     if reveal {
-        if let Some(win) = app.get_webview_window("main") {
-            set_dock_visible(&win, true);
-        }
+        set_all_docks_visible(&app, &shared.state, true);
     }
 }
 
@@ -956,14 +1092,16 @@ fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabl
         if !enabled {
             g.dodge_occluded = false;
             g.auto_hide_policy.reset();
+            for m in g.mirrors.values_mut() {
+                m.dodge_occluded = false;
+                m.auto_hide_policy.reset();
+            }
             reveal = !g.auto_hide && !g.fullscreen_policy.should_hide();
         }
     }
     sync_tray_checks(&shared);
     if reveal {
-        if let Some(win) = app.get_webview_window("main") {
-            set_dock_visible(&win, true);
-        }
+        set_all_docks_visible(&app, &shared.state, true);
     }
 }
 
@@ -973,13 +1111,14 @@ fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled:
         let mut g = shared.state.lock().unwrap();
         g.auto_hide = enabled;
         g.auto_hide_policy.reset();
+        for m in g.mirrors.values_mut() {
+            m.auto_hide_policy.reset();
+        }
         !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
     };
     sync_tray_checks(&shared);
     if reveal {
-        if let Some(win) = app.get_webview_window("main") {
-            set_dock_visible(&win, true);
-        }
+        set_all_docks_visible(&app, &shared.state, true);
     }
 }
 
@@ -989,11 +1128,11 @@ fn cmd_get_displays(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Displa
 }
 
 #[tauri::command]
-fn cmd_set_display_mode(
+async fn cmd_set_display_mode(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     mode: String,
-) -> DisplaySnapshot {
+) -> Result<DisplaySnapshot, String> {
     {
         let mut g = shared.state.lock().unwrap();
         g.display_mode = normalize_display_mode(&mode);
@@ -1003,7 +1142,13 @@ fn cmd_set_display_mode(
     if let Some(win) = app.get_webview_window("main") {
         apply_dock_bounds(&win, &shared.state, &app);
     }
-    get_displays_snapshot(&app, &shared.state)
+    let app_c = app.clone();
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        sync_mirror_dock_windows(&app_c, &state_c);
+    })
+    .await;
+    Ok(get_displays_snapshot(&app, &shared.state))
 }
 
 #[tauri::command]
@@ -1012,11 +1157,12 @@ fn cmd_get_running_targets(targets: Vec<String>) -> RunningTargetsResult {
 }
 
 #[tauri::command]
-fn cmd_list_windows() -> WindowListResult {
+fn cmd_list_windows(shared: State<'_, Arc<SharedApp>>) -> WindowListResult {
     let own_exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
-    list_windows(std::process::id(), &own_exe)
+    let (flashing_hwnds, flashing_exes) = shared.events.snapshot_flashing();
+    list_windows_with_attention(std::process::id(), &own_exe, &flashing_hwnds, &flashing_exes)
 }
 
 #[tauri::command]
@@ -1028,20 +1174,32 @@ async fn cmd_capture_window_thumbnail(hwnd: String) -> Option<String> {
 }
 
 #[tauri::command]
-async fn cmd_window_action(payload: WindowActionPayload) -> WindowActionResult {
+async fn cmd_window_action(
+    app: AppHandle,
+    payload: WindowActionPayload,
+) -> WindowActionResult {
+    let events = app.state::<Arc<SharedApp>>().events.clone();
     tauri::async_runtime::spawn_blocking(move || match payload.action.as_str() {
-        "activate" => activate_window(payload.hwnd.as_deref().unwrap_or("")),
+        "activate" => {
+            let raw = payload.hwnd.as_deref().unwrap_or("");
+            if let Ok(hw) = raw.trim().parse::<usize>() {
+                let exe = win_windows::query_process_exe_key_for_hwnd(hw);
+                events.clear_flash(hw, exe.as_deref());
+            }
+            activate_window(raw)
+        }
         "minimize" => minimize_window(payload.hwnd.as_deref().unwrap_or("")),
         "close" => close_window(payload.hwnd.as_deref().unwrap_or("")),
         "reveal-app" => {
             let own_exe = std::env::current_exe()
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_default();
-            reveal_hidden_app_window(
-                std::process::id(),
-                &own_exe,
-                payload.target.as_deref().unwrap_or(""),
-            )
+            let raw_t = payload.target.as_deref().unwrap_or("");
+            let ek = win_windows::executable_key(raw_t);
+            if !ek.is_empty() {
+                events.clear_flash(0, Some(&ek));
+            }
+            reveal_hidden_app_window(std::process::id(), &own_exe, raw_t)
         }
         "close-all" => {
             let hwnds = payload.hwnds.unwrap_or_default();
@@ -1469,8 +1627,10 @@ fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
 }
 
 pub fn run() {
+    let win_events_signal = Arc::new(win_events::WindowEventSignal::new());
     let shared = Arc::new(SharedApp {
         state: Arc::new(Mutex::new(RuntimeState::new())),
+        events: win_events_signal.clone(),
         pending_ctx_tx: Mutex::new(None),
         pending_imports: Mutex::new(VecDeque::new()),
         import_error: Mutex::new(String::new()),
@@ -1568,13 +1728,15 @@ pub fn run() {
                         g.auto_hide_policy.reset();
                     }
                     sync_tray_checks(&shared_menu);
-                    if let Some(w) = app.get_webview_window("main") {
-                        apply_dock_bounds(&w, &shared_menu.state, app);
-                    }
+                    apply_all_dock_bounds(app, &shared_menu.state);
                     let _ = app.emit("tray:dock-position", label);
                 }
-                "tray:display-primary" | "tray:display-cursor" => {
-                    let mode = if id == "tray:display-cursor" { "cursor" } else { "primary" };
+                "tray:display-primary" | "tray:display-cursor" | "tray:display-all" => {
+                    let mode = match id {
+                        "tray:display-cursor" => "cursor",
+                        "tray:display-all" => "all",
+                        _ => "primary",
+                    };
                     {
                         let mut g = shared_menu.state.lock().unwrap();
                         g.display_mode = mode.to_string();
@@ -1584,6 +1746,11 @@ pub fn run() {
                     if let Some(w) = app.get_webview_window("main") {
                         apply_dock_bounds(&w, &shared_menu.state, app);
                     }
+                    let app_c = app.clone();
+                    let state_c = shared_menu.state.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        sync_mirror_dock_windows(&app_c, &state_c);
+                    });
                     let _ = app.emit("tray:display-mode", mode);
                 }
                 "tray:quit" => {
@@ -1621,11 +1788,12 @@ pub fn run() {
 
             let disp_primary = CheckMenuItem::with_id(&handle, "tray:display-primary", "主显示器", true, true, None::<&str>)?;
             let disp_cursor = CheckMenuItem::with_id(&handle, "tray:display-cursor", "跟随鼠标所在屏幕", true, false, None::<&str>)?;
+            let disp_all = CheckMenuItem::with_id(&handle, "tray:display-all", "全部显示器（每屏独立）", true, false, None::<&str>)?;
             let disp_submenu = Submenu::with_items(
                 &handle,
                 "停靠显示器",
                 true,
-                &[&disp_primary, &disp_cursor],
+                &[&disp_primary, &disp_cursor, &disp_all],
             )?;
 
             let settings_item = MenuItem::with_id(&handle, "tray:settings", "打开设置", true, None::<&str>)?;
@@ -1643,6 +1811,7 @@ pub fn run() {
                     disp_submenu: disp_submenu.clone(),
                     disp_primary: disp_primary.clone(),
                     disp_cursor: disp_cursor.clone(),
+                    disp_all: disp_all.clone(),
                     settings: settings_item.clone(),
                     quit: quit_item.clone(),
                 });
@@ -1695,7 +1864,7 @@ pub fn run() {
                 }
             }
 
-            let win_events_signal = Arc::new(win_events::WindowEventSignal::new());
+            let win_events_signal = shared_setup.events.clone();
             win_events::spawn_win_event_hook(win_events_signal.clone());
             win_power::spawn_power_monitor(handle.clone(), shared_setup.state.clone());
             spawn_background_monitor(handle, shared_setup.state.clone(), win_events_signal);
@@ -1727,6 +1896,8 @@ pub fn run() {
             cmd_export_diagnostics,
             cmd_report_runtime_error,
             cmd_get_battery,
+            cmd_get_system_monitor,
+            cmd_adjust_volume,
             cmd_set_height,
             cmd_set_popover_open,
             cmd_set_hit_rects,

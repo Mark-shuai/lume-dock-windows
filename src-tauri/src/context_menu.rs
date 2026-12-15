@@ -77,6 +77,7 @@ fn clip_title(raw: &str, is_en: bool) -> String {
 pub fn build_context_menu(
     app: &AppHandle,
     descriptor: &ContextMenuDescriptor,
+    recent_docs: &[crate::win_recent::RecentDocEntry],
 ) -> tauri::Result<Option<Menu<tauri::Wry>>> {
     let is_en = descriptor.lang.as_deref() == Some("en-US");
     let tr = |zh: &'static str, en: &'static str| -> &'static str {
@@ -169,6 +170,21 @@ pub fn build_context_menu(
             if can_reveal(target) {
                 add("ctx:reveal-running", tr("在资源管理器中显示", "Show in Explorer"))?;
             }
+            if !recent_docs.is_empty() {
+                let recent_sub = Submenu::new(app, tr("最近打开", "Recent"), true)?;
+                for (idx, doc) in recent_docs.iter().take(5).enumerate() {
+                    let prefix = if doc.is_dir { "📁 " } else { "" };
+                    let r_item = MenuItem::with_id(
+                        app,
+                        &format!("ctx:open-recent:{idx}"),
+                        format!("{prefix}{}", clip_title(&doc.name, is_en)),
+                        true,
+                        None::<&str>,
+                    )?;
+                    recent_sub.append(&r_item)?;
+                }
+                menu.append(&recent_sub)?;
+            }
             if !windows.is_empty() {
                 sep()?;
                 let label = if windows.len() > 1 {
@@ -211,6 +227,21 @@ pub fn build_context_menu(
             }
             if can_reveal(target) {
                 add("ctx:reveal", tr("在资源管理器中显示", "Show in Explorer"))?;
+            }
+            if !recent_docs.is_empty() {
+                let recent_sub = Submenu::new(app, tr("最近打开", "Recent"), true)?;
+                for (idx, doc) in recent_docs.iter().take(5).enumerate() {
+                    let prefix = if doc.is_dir { "📁 " } else { "" };
+                    let r_item = MenuItem::with_id(
+                        app,
+                        &format!("ctx:open-recent:{idx}"),
+                        format!("{prefix}{}", clip_title(&doc.name, is_en)),
+                        true,
+                        None::<&str>,
+                    )?;
+                    recent_sub.append(&r_item)?;
+                }
+                menu.append(&recent_sub)?;
             }
             sep()?;
             if let Some(groups) = descriptor.groups.as_deref() {

@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-#[cfg(windows)]
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,12 +14,18 @@ pub struct WindowRecord {
     pub minimized: bool,
     pub active: bool,
     pub topmost_external: bool,
+    #[serde(default)]
+    pub attention: bool,
+    #[serde(default)]
+    pub unread_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowListResult {
     pub windows: Vec<WindowRecord>,
+    #[serde(default)]
+    pub attention_exes: Vec<String>,
     pub supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -190,6 +194,48 @@ pub fn clean_title(raw: &str, max: usize) -> String {
         .chars()
         .take(max)
         .collect()
+}
+
+/// Extracts a safe unread message count (1..=999) from common chat/mail window titles such as
+/// `(3) Discord`, `[12] 飞书`, `微信 (2)`, or `QQ（5）`, while ignoring years, versions & `(x64)`.
+pub fn extract_unread_count_from_title(title: &str) -> u32 {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let parse_bounded = |s: &str| -> u32 {
+        let t = s.trim();
+        if t.is_empty() || t.len() > 4 || !t.bytes().all(|b| b.is_ascii_digit()) {
+            return 0;
+        }
+        let n = t.parse::<u32>().unwrap_or(0);
+        if (1..=999).contains(&n) { n } else { 0 }
+    };
+    let strip_prefix_bullet = trimmed
+        .trim_start_matches(['•', '·', '*', '●', ' ']);
+    for (open, close) in [('(', ')'), ('[', ']'), ('（', '）'), ('【', '】')] {
+        if let Some(rest) = strip_prefix_bullet.strip_prefix(open) {
+            if let Some((num_part, after)) = rest.split_once(close) {
+                if !after.trim().is_empty() {
+                    let n = parse_bounded(num_part);
+                    if n > 0 {
+                        return n;
+                    }
+                }
+            }
+        }
+        if let Some(before) = trimmed.strip_suffix(close) {
+            if let Some((lead, num_part)) = before.rsplit_once(open) {
+                if !lead.trim().is_empty() {
+                    let n = parse_bounded(num_part);
+                    if n > 0 {
+                        return n;
+                    }
+                }
+            }
+        }
+    }
+    0
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -831,18 +877,48 @@ mod platform {
         name
     }
 
+    pub fn query_process_exe_key_for_hwnd(hwnd_raw: usize) -> Option<String> {
+        if hwnd_raw == 0 {
+            return None;
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        unsafe {
+            if !IsWindow(hwnd).as_bool() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 {
+                return None;
+            }
+            let raw_exe = query_process_path(pid);
+            let k = executable_key(&raw_exe);
+            if k.is_empty() { None } else { Some(k) }
+        }
+    }
+
     pub fn list_windows(own_pid: u32, own_exe: &str) -> WindowListResult {
-        struct Ctx {
+        list_windows_with_attention(own_pid, own_exe, &HashSet::new(), &HashSet::new())
+    }
+
+    pub fn list_windows_with_attention(
+        own_pid: u32,
+        own_exe: &str,
+        flashing_hwnds: &HashSet<usize>,
+        flashing_exes: &HashSet<String>,
+    ) -> WindowListResult {
+        struct Ctx<'a> {
             own_pid: u32,
             own_exe: String,
             fg: HWND,
             assigned_frontmost: bool,
             seen: HashSet<isize>,
+            flashing_hwnds: &'a HashSet<usize>,
             results: Vec<WindowRecord>,
         }
 
         unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-            let ctx = &mut *(lparam.0 as *mut Ctx);
+            let ctx = &mut *(lparam.0 as *mut Ctx<'_>);
             if ctx.results.len() >= 120 {
                 return BOOL(0);
             }
@@ -864,9 +940,6 @@ mod platform {
             }
             if !is_app {
                 if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
-                    // Per Windows taskbar rules, only skip owned windows whose owner is
-                    // itself visible (e.g. modal dialogs); apps like Qt/Electron/WeChat often
-                    // own their main window via a hidden helper owner window.
                     if !owner.0.is_null() && IsWindowVisible(owner).as_bool() {
                         return BOOL(1);
                     }
@@ -925,6 +998,9 @@ mod platform {
             if topmost_external {
                 ctx.assigned_frontmost = true;
             }
+            let unread_count = extract_unread_count_from_title(&title);
+            let is_flashing = !active && ctx.flashing_hwnds.contains(&(hwnd.0 as usize));
+            let attention = is_flashing || unread_count > 0;
             ctx.results.push(WindowRecord {
                 hwnd: (hwnd.0 as usize).to_string(),
                 pid: eff_pid,
@@ -935,24 +1011,34 @@ mod platform {
                 minimized,
                 active,
                 topmost_external,
+                attention,
+                unread_count,
             });
             BOOL(1)
         }
 
         let fg = unsafe { GetForegroundWindow() };
+        let fg_exe = query_process_exe_key_for_hwnd(fg.0 as usize).unwrap_or_default();
         let mut ctx = Ctx {
             own_pid,
             own_exe: own_exe.to_string(),
             fg,
             assigned_frontmost: false,
             seen: HashSet::new(),
+            flashing_hwnds,
             results: Vec::new(),
         };
         unsafe {
-            let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+            let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx<'_> as isize));
         }
+        let attention_exes: Vec<String> = flashing_exes
+            .iter()
+            .filter(|k| *k != &fg_exe)
+            .cloned()
+            .collect();
         WindowListResult {
             windows: ctx.results,
+            attention_exes,
             supported: true,
             error: None,
         }
@@ -2167,17 +2253,41 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
-    minimize_window, prewarm_window_thumbnail, resolve_lnk_app_id, resolve_lnk_details,
+    list_windows_with_attention, minimize_window, prewarm_window_thumbnail,
+    query_process_exe_key_for_hwnd, resolve_lnk_app_id, resolve_lnk_details,
     reveal_hidden_app_window,
 };
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn list_windows(_own_pid: u32, _own_exe: &str) -> WindowListResult {
     WindowListResult {
         windows: Vec::new(),
+        attention_exes: Vec::new(),
         supported: false,
         error: None,
     }
+}
+
+#[cfg(not(windows))]
+pub fn list_windows_with_attention(
+    _own_pid: u32,
+    _own_exe: &str,
+    _flashing_hwnds: &HashSet<usize>,
+    _flashing_exes: &HashSet<String>,
+) -> WindowListResult {
+    WindowListResult {
+        windows: Vec::new(),
+        attention_exes: Vec::new(),
+        supported: false,
+        error: None,
+    }
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn query_process_exe_key_for_hwnd(_hwnd_raw: usize) -> Option<String> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -2366,5 +2476,14 @@ mod tests {
         assert!(is_overflow_chevron_button("SystemTrayIcon", ""));
         assert!(is_overflow_chevron_button("", "显示隐藏的图标"));
         assert!(!is_overflow_chevron_button("NotifyItemIcon", "微信"));
+
+        assert_eq!(extract_unread_count_from_title("(3) Discord"), 3);
+        assert_eq!(extract_unread_count_from_title("[12] 飞书"), 12);
+        assert_eq!(extract_unread_count_from_title("微信 (5)"), 5);
+        assert_eq!(extract_unread_count_from_title("QQ（18）"), 18);
+        assert_eq!(extract_unread_count_from_title("• (2) Slack"), 2);
+        assert_eq!(extract_unread_count_from_title("Report (2026)"), 0);
+        assert_eq!(extract_unread_count_from_title("App (x64)"), 0);
+        assert_eq!(extract_unread_count_from_title("WeChat (0)"), 0);
     }
 }

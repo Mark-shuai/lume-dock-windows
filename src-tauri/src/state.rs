@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 pub const DOCK_HEIGHT: i32 = 188;
 pub const DOCK_SIDE_GUTTER: i32 = 96;
@@ -95,7 +95,7 @@ pub struct DisplaySnapshot {
 
 pub fn normalize_display_mode(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed == "primary" || trimmed == "cursor" {
+    if trimmed == "primary" || trimmed == "cursor" || trimmed == "all" {
         return trimmed.to_string();
     }
     if let Some(rest) = trimmed.strip_prefix("id:") {
@@ -126,7 +126,7 @@ pub fn select_display_by_phys<'a>(
         return None;
     }
     let primary = displays.iter().find(|d| d.primary).unwrap_or(&displays[0]);
-    if mode == "primary" {
+    if mode == "primary" || mode == "all" {
         return Some(primary);
     }
     if mode == "cursor" {
@@ -169,7 +169,7 @@ pub fn select_display<'a>(
         return None;
     }
     let primary = displays.iter().find(|d| d.primary).unwrap_or(&displays[0]);
-    if mode == "primary" {
+    if mode == "primary" || mode == "all" {
         return Some(primary);
     }
     if mode == "cursor" {
@@ -533,6 +533,23 @@ pub struct RuntimeErrorEntry {
     pub message: String,
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct MirrorDockRuntime {
+    pub display_id: String,
+    pub expanded: bool,
+    pub popover_open: bool,
+    pub panel_height: i32,
+    pub dock_bounds_phys: Option<Rect>,
+    pub dock_scale_factor: f64,
+    pub hit_rects_phys: Vec<Rect>,
+    pub hit_rects_version: u64,
+    pub auto_hide_policy: AutoHidePolicy,
+    pub dodge_occluded: bool,
+    pub fullscreen_policy: FullscreenPolicy,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub last_ignore_cursor: Option<bool>,
+}
+
 #[derive(Debug, Default)]
 pub struct RuntimeState {
     pub layout: DockLayout,
@@ -561,6 +578,7 @@ pub struct RuntimeState {
     pub dock_scale_factor: f64,
     pub hit_rects_phys: Vec<Rect>,
     pub hit_rects_version: u64,
+    pub mirrors: HashMap<String, MirrorDockRuntime>,
 }
 
 impl RuntimeState {

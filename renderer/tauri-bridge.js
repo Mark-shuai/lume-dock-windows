@@ -60,6 +60,8 @@
     },
     importConfig: () => invoke('cmd_import_config'),
     getBattery: () => invoke('cmd_get_battery'),
+    getSystemMonitor: () => invoke('cmd_get_system_monitor'),
+    adjustVolume: (delta, mute = false) => invoke('cmd_adjust_volume', { delta: Number(delta) || 0, mute: mute === true }),
     setHeight: (height) => invoke('cmd_set_height', { height: Number(height) || 188 }),
     setPopoverOpen: (open) => invoke('cmd_set_popover_open', { open: open === true }),
     setHitRects: (rects) => {

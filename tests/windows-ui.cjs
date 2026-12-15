@@ -45,7 +45,8 @@ ipcMain.handle('dock:running-targets', (_event, targets) => ({
   resolved: { 'C:\\Desktop\\Code.lnk': 'c:\\apps\\vscode\\code.exe' },
   supported: true,
 }));
-ipcMain.handle('dock:list-windows', () => ({ windows: mockWindows, supported: true }));
+let mockAttentionExes = [];
+ipcMain.handle('dock:list-windows', () => ({ windows: mockWindows, attentionExes: mockAttentionExes, supported: true }));
 ipcMain.handle('dock:window-action', (_event, payload) => {
   windowActions.push(payload);
   if (payload?.action === 'close') {
@@ -233,7 +234,45 @@ app.whenReady().then(async () => {
     })()`);
     await until(`document.documentElement.lang === 'zh-CN' && document.querySelector('#settingsPanel .panel-header h1').textContent === '程序坞设置' && document.querySelector('.launcher-dock-item .dock-label').textContent === '全部应用'`, 'UI restores cleanly to zh-CN');
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles, Virtual App Groups and bilingual i18n.');
+    // 14. Unread badges & background Shell Flash dot, Liquid Glass preset, wheel window cycling, and All-Displays mode
+    mockWindows = [
+      {
+        hwnd: '3001', pid: 601, title: '(5) VS Code',
+        exe: 'C:\\Apps\\VSCode\\Code.exe', exeKey: 'c:\\apps\\vscode\\code.exe',
+        appName: 'Visual Studio Code', minimized: false, active: false, topmostExternal: false,
+        attention: true, unreadCount: 5,
+      },
+      {
+        hwnd: '3002', pid: 601, title: 'Settings - VS Code',
+        exe: 'C:\\Apps\\VSCode\\Code.exe', exeKey: 'c:\\apps\\vscode\\code.exe',
+        appName: 'Visual Studio Code', minimized: false, active: true, topmostExternal: true,
+        attention: false, unreadCount: 0,
+      },
+    ];
+    mockAttentionExes = ['c:\\apps\\traywechat\\weixin.exe'];
+    await js(`commitItems([
+      { id: 'vscode', name: 'VS Code', target: 'C:\\\\Desktop\\\\Code.lnk', color: 'blue', glyph: 'V', pinned: true },
+      { id: 'wx', name: 'WeChat', target: 'C:\\\\Apps\\\\TrayWeChat\\\\Weixin.exe', color: 'mint', glyph: 'W', pinned: true },
+    ]); renderDock(); void refreshOpenWindows(true);`);
+    await until(`document.querySelector('.dock-item[data-id="vscode"] .dock-badge')?.textContent === '5'`, 'unread numeric badge renders on Dock icon');
+    await until(`document.querySelector('.dock-item[data-id="wx"] .dock-badge.is-dot') !== null`, 'background Shell Flash red dot renders on tray-hidden app');
+
+    // Wheel scroll over multi-window VS Code icon cycles to the next window
+    const beforeWheel = windowActions.length;
+    await js(`(() => {
+      const icon = document.querySelector('.dock-item[data-id="vscode"] .dock-icon');
+      icon.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }));
+    })()`);
+    await pause(80);
+    const wheelAct = windowActions.slice(beforeWheel).find(a => a.action === 'activate');
+    assert.ok(wheelAct && wheelAct.hwnd === '3001', 'wheel scroll over multi-window icon cycles to next window');
+
+    // Liquid Glass preset sets optical data-glass-style="liquid" and All-Displays option is selectable
+    await js(`document.querySelector('[data-preset="liquid-glass"]').click()`);
+    assert.equal(await js(`document.documentElement.dataset.glassStyle`), 'liquid', 'Liquid Glass preset activates optical style');
+    assert.equal(await js(`Boolean(document.querySelector('#displayModeSelect option[value="all"]'))`), true, 'All-Displays mode option exists');
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle & all-displays.');
     app.exit(0);
   } catch (error) {
     console.error(error);
