@@ -47,8 +47,8 @@ use win_shell::{
 };
 use win_windows::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
-    minimize_window, RunningTargetsResult, WindowActionPayload, WindowActionResult,
-    WindowListResult,
+    minimize_window, reveal_hidden_app_window, RunningTargetsResult, WindowActionPayload,
+    WindowActionResult, WindowListResult,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -262,7 +262,8 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     .transparent(backdrop != "none")
     .visible(false)
     .resizable(true)
-    .always_on_top(true);
+    .always_on_top(true)
+    .disable_drag_drop_handler();
     if saved_bounds.is_none() {
         builder = builder.center();
     }
@@ -1027,6 +1028,16 @@ fn cmd_window_action(payload: WindowActionPayload) -> WindowActionResult {
         "activate" => activate_window(payload.hwnd.as_deref().unwrap_or("")),
         "minimize" => minimize_window(payload.hwnd.as_deref().unwrap_or("")),
         "close" => close_window(payload.hwnd.as_deref().unwrap_or("")),
+        "reveal-app" => {
+            let own_exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            reveal_hidden_app_window(
+                std::process::id(),
+                &own_exe,
+                payload.target.as_deref().unwrap_or(""),
+            )
+        }
         "close-all" => {
             let hwnds = payload.hwnds.unwrap_or_default();
             let mut closed = 0usize;

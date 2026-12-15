@@ -624,6 +624,28 @@ function matchItemWindows(item) {
   return null;
 }
 
+function isRevealableAppTarget(target) {
+  if (typeof target !== 'string' || !target) return false;
+  const trimmed = target.trim();
+  if (!trimmed || /^(?:https?:|apps-folder:|ms-settings:)/i.test(trimmed)) return false;
+  return /\.(?:exe|lnk)$/i.test(trimmed);
+}
+
+async function tryRevealHiddenApp(item, { article = null } = {}) {
+  if (!item?.target || !window.dockAPI?.windowAction || !isRevealableAppTarget(item.target)) return false;
+  const key = targetKey(item.target);
+  const candidate = resolvedTargetExes.get(key) || item.target;
+  try {
+    const res = await window.dockAPI.windowAction({ action: 'reveal-app', target: candidate });
+    if (res?.ok) {
+      if (article) pulseDockArticle(article);
+      setTimeout(() => void refreshOpenWindows(true), 180);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 async function resolveLiveItemWindows(item) {
   let winGroup = matchItemWindows(item);
   if (winGroup?.windows?.length) return winGroup;
@@ -2027,13 +2049,14 @@ function renderDock() {
   </article>`;
     }).join('')
     : '';
+  const nativeDragAttr = window.__TAURI__?.core?.invoke ? 'draggable="false"' : 'draggable="true"';
   dockRow.innerHTML = `<article class="dock-item launcher-dock-item">
     <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="${escapeHtml(tr('dock.openAppsAria'))}" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: tr('dock.apps') })}</button>
     <span class="dock-label">${escapeHtml(tr('dock.apps'))}</span>
   </article>` + (settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
     <button class="dock-icon" id="recycleBinButton" type="button" aria-label="${escapeHtml(recycleBinCount > 0 ? tr('dock.openRecycleCountAria', { count: recycleBinCount }) : tr('dock.openRecycleAria'))}">${iconContent({ id: 'recycle-bin', name: tr('dock.recycleBin'), full: recycleBinCount > 0 })}</button>
     <span class="dock-label">${escapeHtml(recycleBinCount > 0 ? tr('dock.recycleBinCount', { count: recycleBinCount }) : tr('dock.recycleBin'))}</span>
-  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" draggable="true" role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" draggable="true">
+  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" ${nativeDragAttr} role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" ${nativeDragAttr}>
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
   </article>`).join('') + runningSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>`;
@@ -2045,8 +2068,37 @@ function renderDock() {
 
 let draggingDockId = null;
 let draggingDockCommitted = false;
+let pointerDockDrag = null;
+let suppressNextDockClick = false;
+let suppressNextDockClickTimer = null;
+
+function reorderDockNodeAtPoint(draggingNode, clientX, clientY) {
+  const siblings = [...dockRow.querySelectorAll('.dock-item[data-id]')].filter(node => node !== draggingNode);
+  if (!siblings.length) return;
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const coord = vertical ? clientY : clientX;
+  let insertTarget = null;
+  for (const node of siblings) {
+    const rect = node.getBoundingClientRect();
+    const mid = vertical ? (rect.top + rect.height / 2) : (rect.left + rect.width / 2);
+    if (coord < mid) {
+      insertTarget = node;
+      break;
+    }
+  }
+  const lastSibling = siblings[siblings.length - 1];
+  const refNode = insertTarget || lastSibling.nextSibling;
+  if (refNode !== draggingNode && draggingNode.nextSibling !== refNode) {
+    dockRow.insertBefore(draggingNode, refNode);
+  }
+}
 
 function finishDockReorder({ commit = false } = {}) {
+  document.body.classList.remove('is-reordering-dock');
+  if (pointerDockDrag?.article && pointerDockDrag.pointerId != null) {
+    try { pointerDockDrag.article.releasePointerCapture?.(pointerDockDrag.pointerId); } catch {}
+  }
+  pointerDockDrag = null;
   if (!draggingDockId) return;
   const activeId = draggingDockId;
   const alreadyCommitted = draggingDockCommitted;
@@ -2069,9 +2121,69 @@ function finishDockReorder({ commit = false } = {}) {
   if (!alreadyCommitted && activeId) renderDock();
 }
 
+// Pointer-based Dock reordering works reliably on Windows Tauri v2 WebView2 where
+// native dragDropEnabled intercepts HTML5 dragstart/dragover events.
+dockRow.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || isSettingsWindow) return;
+  const article = event.target.closest('.dock-item[data-id]');
+  if (!article) return;
+  pointerDockDrag = {
+    pointerId: event.pointerId,
+    itemId: article.dataset.id,
+    article,
+    startX: event.clientX,
+    startY: event.clientY,
+    active: false,
+  };
+});
+window.addEventListener('pointermove', event => {
+  if (!pointerDockDrag || event.pointerId !== pointerDockDrag.pointerId) return;
+  if (!pointerDockDrag.active) {
+    if (Math.hypot(event.clientX - pointerDockDrag.startX, event.clientY - pointerDockDrag.startY) < 6) return;
+    pointerDockDrag.active = true;
+    draggingDockId = pointerDockDrag.itemId;
+    draggingDockCommitted = false;
+    pointerDockDrag.article.classList.add('is-dragging');
+    document.body.classList.add('is-reordering-dock');
+    closeWindowPopover();
+    closeFolderStack();
+    closeGroupPopover();
+    dockMotion.reset();
+    try { pointerDockDrag.article.setPointerCapture?.(event.pointerId); } catch {}
+  }
+  if (!pointerDockDrag.article.isConnected) {
+    finishDockReorder({ commit: false });
+    return;
+  }
+  reorderDockNodeAtPoint(pointerDockDrag.article, event.clientX, event.clientY);
+});
+window.addEventListener('pointerup', event => {
+  if (!pointerDockDrag || event.pointerId !== pointerDockDrag.pointerId) return;
+  const wasActive = pointerDockDrag.active;
+  if (wasActive) {
+    suppressNextDockClick = true;
+    clearTimeout(suppressNextDockClickTimer);
+    suppressNextDockClickTimer = setTimeout(() => { suppressNextDockClick = false; }, 260);
+    finishDockReorder({ commit: true });
+  } else {
+    pointerDockDrag = null;
+  }
+});
+window.addEventListener('pointercancel', event => {
+  if (!pointerDockDrag || event.pointerId !== pointerDockDrag.pointerId) return;
+  finishDockReorder({ commit: false });
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && pointerDockDrag?.active) {
+    event.preventDefault();
+    finishDockReorder({ commit: false });
+  }
+});
+
 dockRow.addEventListener('dragstart', event => {
   const article = event.target.closest('.dock-item[data-id]');
   if (!article) return;
+  pointerDockDrag = null;
   draggingDockId = article.dataset.id;
   draggingDockCommitted = false;
   article.classList.add('is-dragging');
@@ -2473,6 +2585,13 @@ document.addEventListener('pointerdown', (event) => {
 
 // Keep one set of handlers as the Dock is rebuilt after edits.
 dockRow.addEventListener('click', event => {
+  if (suppressNextDockClick) {
+    suppressNextDockClick = false;
+    clearTimeout(suppressNextDockClickTimer);
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   const button = event.target.closest('.dock-icon');
   if (!button) return;
   if (button.id === 'appsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); void launcher.open(); }
@@ -2669,9 +2788,86 @@ async function emptyRecycleBin() {
   } catch { showToast('清空回收站失败，请重试'); }
 }
 
+let pointerManageDrag = null;
+
+function finishManageReorder({ commit = false } = {}) {
+  document.body.classList.remove('is-reordering-manage');
+  if (!pointerManageDrag) return;
+  const { row, pointerId, active } = pointerManageDrag;
+  pointerManageDrag = null;
+  if (row && pointerId != null) {
+    try { row.releasePointerCapture?.(pointerId); } catch {}
+  }
+  manageList.querySelectorAll('.manage-item.dragging').forEach(node => node.classList.remove('dragging'));
+  if (!active) return;
+  if (commit) {
+    const byId = new Map(items.map(item => [item.id, item]));
+    const order = [...manageList.querySelectorAll('.manage-item')].map(node => byId.get(node.dataset.id)).filter(Boolean);
+    if (order.length === items.length && order.some((entry, idx) => entry.id !== items[idx]?.id)) {
+      commitItems(order);
+    }
+  }
+  renderDock();
+  renderManageList();
+}
+
+manageList?.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || event.target.closest('button')) return;
+  const row = event.target.closest('.manage-item[data-id]');
+  if (!row) return;
+  pointerManageDrag = {
+    pointerId: event.pointerId,
+    row,
+    startY: event.clientY,
+    active: false,
+  };
+});
+window.addEventListener('pointermove', event => {
+  if (!pointerManageDrag || event.pointerId !== pointerManageDrag.pointerId) return;
+  if (!pointerManageDrag.active) {
+    if (Math.abs(event.clientY - pointerManageDrag.startY) < 5) return;
+    pointerManageDrag.active = true;
+    pointerManageDrag.row.classList.add('dragging');
+    document.body.classList.add('is-reordering-manage');
+    try { pointerManageDrag.row.setPointerCapture?.(event.pointerId); } catch {}
+  }
+  if (!pointerManageDrag.row.isConnected) {
+    finishManageReorder({ commit: false });
+    return;
+  }
+  const siblings = [...manageList.querySelectorAll('.manage-item[data-id]')].filter(node => node !== pointerManageDrag.row);
+  let insertTarget = null;
+  for (const node of siblings) {
+    const rect = node.getBoundingClientRect();
+    if (event.clientY < rect.top + rect.height / 2) {
+      insertTarget = node;
+      break;
+    }
+  }
+  if (siblings.length) {
+    const refNode = insertTarget || siblings[siblings.length - 1].nextSibling;
+    if (refNode !== pointerManageDrag.row && pointerManageDrag.row.nextSibling !== refNode) {
+      manageList.insertBefore(pointerManageDrag.row, refNode);
+    }
+  }
+  const listRect = manageList.getBoundingClientRect();
+  if (event.clientY < listRect.top + 28) manageList.scrollTop -= 12;
+  else if (event.clientY > listRect.bottom - 28) manageList.scrollTop += 12;
+});
+window.addEventListener('pointerup', event => {
+  if (!pointerManageDrag || event.pointerId !== pointerManageDrag.pointerId) return;
+  finishManageReorder({ commit: true });
+});
+window.addEventListener('pointercancel', event => {
+  if (!pointerManageDrag || event.pointerId !== pointerManageDrag.pointerId) return;
+  finishManageReorder({ commit: false });
+});
+window.addEventListener('blur', () => finishManageReorder({ commit: false }));
+
 function renderManageList() {
   const byId = new Map(items.map(item => [item.id, item]));
-  manageList.innerHTML = items.map((item) => `<div class="manage-item${item.type === 'group' ? ' is-group' : ''}" draggable="true" data-id="${escapeHtml(item.id)}">
+  const manageDragAttr = window.__TAURI__?.core?.invoke ? 'draggable="false"' : 'draggable="true"';
+  manageList.innerHTML = items.map((item) => `<div class="manage-item${item.type === 'group' ? ' is-group' : ''}" ${manageDragAttr} data-id="${escapeHtml(item.id)}">
     <div class="manage-left"><span class="manage-icon" style="${stylesFor(item)}">${item.type === 'separator' ? '│' : iconContent(item)}</span><div class="manage-name"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.type === 'separator' ? tr('manage.separatorSub') : item.type === 'group' ? tr('group.manageSub', { count: (item.children || []).length }) : item.target || tr('manage.pendingTarget'))}</small></div></div>
     <div class="manage-actions">${item.type === 'group' ? `<button class="text-button rename-group" type="button" aria-label="${escapeHtml(tr('manage.rename'))} ${escapeHtml(item.name)}">${escapeHtml(tr('manage.rename'))}</button><button class="text-button ungroup-item" type="button" aria-label="${escapeHtml(tr('manage.ungroup'))} ${escapeHtml(item.name)}">${escapeHtml(tr('manage.ungroup'))}</button>` : ''}${item.type !== 'separator' ? `<button class="change-icon" type="button" aria-label="${escapeHtml(tr('manage.icon'))} ${escapeHtml(item.name)}">${escapeHtml(tr('manage.icon'))}</button>` : ''}<button class="remove-item" type="button" aria-label="移除 ${escapeHtml(item.name)}">×</button></div>
   </div>`).join('');
@@ -2697,7 +2893,7 @@ function renderManageList() {
   }));
   hydrateManageIcons();
   manageList.querySelectorAll('.manage-item').forEach((row) => {
-    row.addEventListener('dragstart', () => row.classList.add('dragging'));
+    row.addEventListener('dragstart', () => { pointerManageDrag = null; row.classList.add('dragging'); });
     row.addEventListener('dragend', () => {
       row.classList.remove('dragging');
       const order = [...manageList.querySelectorAll('.manage-item')].map((node) => node.dataset.id);
@@ -3178,11 +3374,15 @@ async function launchGroupChild(groupId, childId, { forceNew = false } = {}) {
   if (!child?.target) return;
   if (!window.dockAPI?.openTarget) { showToast('请在桌面应用中打开快捷方式'); return; }
   if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
+    const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`);
     const winGroup = await resolveLiveItemWindows(child);
     if (winGroup?.windows?.length) {
       closeGroupPopover();
-      const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`);
       await focusOrToggleWindows(winGroup.windows, { article, targetForFallback: child.target });
+      return;
+    }
+    if (await tryRevealHiddenApp(child, { article })) {
+      closeGroupPopover();
       return;
     }
   }
@@ -3252,11 +3452,16 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
   if (!item.target) { openSettings(); showToast(`请先为“${item.name}”设置打开位置`); return; }
   if (!window.dockAPI?.openTarget) { showToast('请在 Electron 应用中打开快捷方式'); return; }
   if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
+    const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(item.id)}"]`);
     const winGroup = await resolveLiveItemWindows(item);
     if (winGroup?.windows?.length) {
       closeFolderStack();
-      const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(item.id)}"]`);
       await focusOrToggleWindows(winGroup.windows, { article, targetForFallback: item.target });
+      return;
+    }
+    if (await tryRevealHiddenApp(item, { article })) {
+      closeFolderStack();
+      closeGroupPopover();
       return;
     }
   }

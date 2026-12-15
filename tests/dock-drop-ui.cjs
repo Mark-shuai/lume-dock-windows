@@ -133,6 +133,23 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js('items.slice(0, 2).map(i => i.id)'), ['web', 'editor']);
     assert.equal(await js('dropHint.hidden'), true, 'internal Dock reorder never triggers external file dropHint');
 
+    // 6. Pointer-based Dock reordering (used in Tauri v2 WebView2 where HTML5 drag is intercepted)
+    //    must reorder cleanly and suppress the trailing click so the dragged app is not launched.
+    const opensBeforePointerDrag = opened.length;
+    await js(`(() => {
+      const first = document.querySelector('.dock-item[data-id="web"]');
+      const second = document.querySelector('.dock-item[data-id="editor"]');
+      const r1 = first.getBoundingClientRect();
+      const r2 = second.getBoundingClientRect();
+      first.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 7, clientX: r1.left + 10, clientY: r1.top + 10 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: r2.right - 2, clientY: r2.top + 10 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, clientX: r2.right - 2, clientY: r2.top + 10 }));
+      first.querySelector('.dock-icon')?.click();
+    })()`);
+    await pause(60);
+    assert.deepEqual(await js('items.slice(0, 2).map(i => i.id)'), ['editor', 'web'], 'pointer drag reorders Dock icons');
+    assert.equal(opened.length, opensBeforePointerDrag, 'pointer drag suppresses trailing click launch');
+
     assert.deepEqual(errors, []);
     console.log('Dock drop UI passed: open-with executable icon, URL/folder pin fallback, recycle-bin drop, cancel cleanup, launch bounce and direct Dock reorder.');
     app.exit(0);

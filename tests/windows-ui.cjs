@@ -51,6 +51,10 @@ ipcMain.handle('dock:window-action', (_event, payload) => {
   if (payload?.action === 'close') {
     mockWindows = mockWindows.filter(w => w.hwnd !== payload.hwnd);
   }
+  if (payload?.action === 'reveal-app') {
+    const matched = /traywechat/i.test(String(payload?.target || ''));
+    return matched ? { ok: true, action: 'revealed' } : { ok: false };
+  }
   return { ok: true, action: payload?.action };
 });
 ipcMain.handle('dock:set-dodge-window', (_event, enabled) => { dodgeChanges.push(Boolean(enabled)); });
@@ -195,6 +199,25 @@ app.whenReady().then(async () => {
     await pause(80);
     assert.equal(launches.length, launchesBeforeWrap, 'activating wrapper shortcut via slot 1 must focus existing window instead of relaunching');
     assert.deepEqual(windowActions.at(-1), { action: 'activate', hwnd: '3001' });
+
+    // 9b. Tray-hidden app (e.g. WeChat closed via X to system tray): clicking icon invokes reveal-app
+    //     and restores the hidden main window instead of calling open-target (which spawns a duplicate login window).
+    await js(`(() => {
+      commitItems([
+        ...items,
+        { id: 'tray-wechat', name: 'TrayWeChat', target: 'D:\\\\Apps\\\\TrayWeChat\\\\TrayWeChat.exe', color: 'mint', glyph: 'W', pinned: true },
+      ]);
+      renderDock();
+    })()`);
+    const launchesBeforeTrayReveal = launches.length;
+    await js(`document.querySelector('.dock-item[data-id="tray-wechat"] .dock-icon').click()`);
+    await pause(80);
+    assert.equal(launches.length, launchesBeforeTrayReveal, 'tray-hidden app reveal must not call open-target');
+    assert.deepEqual(windowActions.at(-1), { action: 'reveal-app', target: 'D:\\Apps\\TrayWeChat\\TrayWeChat.exe' });
+    // Shift+click still bypasses reveal-app and launches a new instance directly
+    await js(`document.querySelector('.dock-item[data-id="tray-wechat"] .dock-icon').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`);
+    await pause(80);
+    assert.equal(launches.at(-1), 'D:\\Apps\\TrayWeChat\\TrayWeChat.exe', 'Shift+click still launches new instance');
 
     // 10. Bilingual UI toggle: switch to en-US and verify live DOM + Dock built-in labels, then restore zh-CN
     await js(`(() => {

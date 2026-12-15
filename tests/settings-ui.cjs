@@ -169,6 +169,29 @@ app.whenReady().then(async () => {
     await until(() => prefs('items.at(-1).target==="C:/Apps/FromDock.exe"'), 'Dock additions sync back');
     await prefs('document.querySelector("#addButton").click();document.querySelector("#addForm").elements.name.value="From Settings";document.querySelector("#addForm").elements.target.value="C:/Apps/FromSettings.exe";document.querySelector("#addForm").requestSubmit()');
     await until(() => js('items.at(-1).target==="C:/Apps/FromSettings.exe"'), 'manual add sync');
+    // Pointer-based reordering inside Settings manage list syncs back to Dock (works even when WebView2 intercepts HTML5 drag).
+    await prefs(`(() => {
+      const rows = [...document.querySelectorAll('#manageList .manage-item[data-id]')];
+      const last = rows.at(-1);
+      const prev = rows.at(-2);
+      const rl = last.getBoundingClientRect();
+      const rp = prev.getBoundingClientRect();
+      last.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 9, clientX: rl.left + 20, clientY: rl.top + 10 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, clientX: rp.left + 20, clientY: rp.top + 2 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, clientX: rp.left + 20, clientY: rp.top + 2 }));
+    })()`);
+    await until(() => js('items.at(-2).target==="C:/Apps/FromSettings.exe"&&items.at(-1).target==="C:/Apps/FromDock.exe"'), 'pointer reorder in Settings syncs to Dock');
+    await prefs(`(() => {
+      const rows = [...document.querySelectorAll('#manageList .manage-item[data-id]')];
+      const last = rows.at(-1);
+      const prev = rows.at(-2);
+      const rl = last.getBoundingClientRect();
+      const rp = prev.getBoundingClientRect();
+      last.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 10, clientX: rl.left + 20, clientY: rl.top + 10 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 10, clientX: rp.left + 20, clientY: rp.top + 2 }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 10, clientX: rp.left + 20, clientY: rp.top + 2 }));
+    })()`);
+    await until(() => js('items.at(-1).target==="C:/Apps/FromSettings.exe"'), 'pointer reorder back restores order for subsequent assertions');
     // A recent-use save and a slider update must preserve both independently changed fields.
     await prefs('document.querySelector("#iconSize").value=48;document.querySelector("#iconSize").dispatchEvent(new Event("input"))');
     await js('recordRecent(items.find(item=>item.target==="C:/Apps/FromDock.exe"));save()');

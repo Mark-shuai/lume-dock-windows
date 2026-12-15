@@ -33,6 +33,7 @@ pub struct WindowActionPayload {
     pub action: String,
     pub hwnd: Option<String>,
     pub hwnds: Option<Vec<String>>,
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -206,6 +207,170 @@ pub fn fallback_app_name(exe: &str, class_name: &str) -> String {
         .unwrap_or_else(|| file.to_string())
 }
 
+fn exe_basename(key: &str) -> &str {
+    key.rsplit('\\').next().unwrap_or(key)
+}
+
+fn is_generic_shared_exe(base: &str) -> bool {
+    matches!(
+        base,
+        "explorer.exe"
+            | "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "rundll32.exe"
+            | "msiexec.exe"
+            | "update.exe"
+            | "javaw.exe"
+            | "java.exe"
+            | "python.exe"
+            | "pythonw.exe"
+            | "node.exe"
+            | "conhost.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+            | "mshta.exe"
+            | "applicationframehost.exe"
+    )
+}
+
+fn app_install_dir_prefix(exe_key: &str) -> Option<String> {
+    let parts: Vec<&str> = exe_key.split('\\').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 4 || parts[0].len() != 2 || !parts[0].ends_with(':') {
+        return None;
+    }
+    let mut dirs = parts[..parts.len() - 1].to_vec();
+    if dirs.len() >= 4 {
+        if let Some(last) = dirs.last() {
+            if let Some(rest) = last.strip_prefix("app-") {
+                if rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    dirs.pop();
+                }
+            }
+        }
+    }
+    if dirs.len() < 3 {
+        return None;
+    }
+    let joined = format!("{}\\", dirs.join("\\"));
+    let second = dirs[1];
+    if dirs.len() == 2
+        || (dirs.len() == 3
+            && (second == "windows"
+                || second == "program files"
+                || second == "program files (x86)"
+                || second == "programdata"))
+    {
+        // Only reject shallow system roots like C:\Windows\System32\, keep real C:\Program Files\<App>\
+        if second == "windows" {
+            return None;
+        }
+    }
+    if dirs[1] == "users" && dirs.len() <= 4 {
+        if let Some(sub) = dirs.get(3).copied() {
+            if matches!(sub, "desktop" | "downloads" | "documents" | "appdata") {
+                return None;
+            }
+        }
+    }
+    if dirs[1] == "users" && dirs.len() == 5 && dirs[3] == "appdata" {
+        if matches!(dirs[4], "local" | "roaming" | "locallow") {
+            return None;
+        }
+    }
+    Some(joined)
+}
+
+/// Matches a running process executable against a pinned Dock target executable using:
+/// 1) exact normalized path, 2) safe non-generic basename, or 3) same non-system app install directory.
+pub fn exe_matches_target(candidate_exe: &str, target_exe: &str) -> bool {
+    let cand = executable_key(candidate_exe);
+    let targ = executable_key(target_exe);
+    if cand.is_empty() || targ.is_empty() {
+        return false;
+    }
+    if cand == targ {
+        return true;
+    }
+    let cb = exe_basename(&cand);
+    let tb = exe_basename(&targ);
+    if !cb.is_empty() && cb == tb && cb.ends_with(".exe") && !is_generic_shared_exe(cb) {
+        return true;
+    }
+    if let Some(prefix) = app_install_dir_prefix(&targ) {
+        if cand.starts_with(&prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Scores a hidden (`!IsWindowVisible`) top-level window belonging to a running app to decide
+/// whether it is the real tray-minimized main window (e.g. WeChat/QQ/NetEase Music after closing
+/// with X) while strictly rejecting invisible helper/message/splash/login windows.
+pub fn score_hidden_tray_window(
+    class_name: &str,
+    title: &str,
+    width: i32,
+    height: i32,
+    has_frame_style: bool,
+    is_app_window: bool,
+) -> Option<i64> {
+    if title.trim().is_empty() || width < 240 || height < 160 {
+        return None;
+    }
+    let cls_low = class_name.to_ascii_lowercase();
+    if matches!(
+        cls_low.as_str(),
+        "ime"
+            | "msctfime ui"
+            | "gdi+ hook window class"
+            | "cicmarshalwndclass"
+            | "olechannelwnd"
+            | "progman"
+            | "workerw"
+            | "shell_traywnd"
+            | "shell_secondarytraywnd"
+            | "notifyiconoverflowwindow"
+            | "tooltips_class32"
+            | "combolbox"
+    ) {
+        return None;
+    }
+    // Never force-show hidden auxiliary/login/splash/toast windows (e.g. WeChatLoginWndForPC).
+    for reject in ["loginwnd", "splash", "toast", "trayicon", "messageonly", "tooltip"] {
+        if cls_low.contains(reject) {
+            return None;
+        }
+    }
+    let known_main_class = cls_low.contains("mainwnd")
+        || cls_low.contains("txguifoundation")
+        || cls_low.contains("orpheusbrowserhost")
+        || cls_low.contains("qwindowicon")
+        || cls_low.contains("chrome_widgetwin")
+        || cls_low.contains("wechat")
+        || cls_low.contains("weixin");
+    if !has_frame_style && !is_app_window && !known_main_class {
+        return None;
+    }
+    let mut score = (width as i64).saturating_mul(height as i64);
+    if cls_low.contains("mainwnd") || cls_low.contains("txguifoundation") || cls_low.contains("orpheusbrowserhost") {
+        score += 5_000_000;
+    } else if known_main_class {
+        score += 1_000_000;
+    }
+    if is_app_window {
+        score += 500_000;
+    }
+    if has_frame_style {
+        score += 200_000;
+    }
+    if cls_low.contains("login") || cls_low.contains("updater") || cls_low.contains("notify") {
+        score -= 2_000_000;
+    }
+    Some(score)
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn compute_thumbnail_size(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> Option<(u32, u32)> {
     if src_w < 16 || src_h < 16 || max_w < 16 || max_h < 16 {
@@ -281,10 +446,12 @@ mod platform {
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW,
-        GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-        SetForegroundWindow, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GW_OWNER, SW_MINIMIZE,
-        SW_RESTORE, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+        IsWindowVisible, PostMessageW, SetForegroundWindow, ShowWindow, ShowWindowAsync, ASFW_ANY,
+        GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT,
+        WM_CLOSE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
@@ -588,6 +755,40 @@ mod platform {
         }
     }
 
+    unsafe fn focus_hwnd(hwnd: HWND, reveal_hidden: bool) {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        if reveal_hidden {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+        } else if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+        let fg = GetForegroundWindow();
+        let cur_thread = GetCurrentThreadId();
+        let fg_thread = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let target_thread = GetWindowThreadProcessId(hwnd, None);
+        let attach_fg = fg_thread != 0
+            && fg_thread != cur_thread
+            && AttachThreadInput(cur_thread, fg_thread, true).as_bool();
+        let attach_target = target_thread != 0
+            && target_thread != cur_thread
+            && AttachThreadInput(cur_thread, target_thread, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attach_target {
+            let _ = AttachThreadInput(cur_thread, target_thread, false);
+        }
+        if attach_fg {
+            let _ = AttachThreadInput(cur_thread, fg_thread, false);
+        }
+    }
+
     pub fn activate_window(raw: &str) -> WindowActionResult {
         let Some(hwnd) = parse_hwnd(raw) else {
             return WindowActionResult {
@@ -599,32 +800,7 @@ mod platform {
             };
         };
         unsafe {
-            let _ = AllowSetForegroundWindow(ASFW_ANY);
-            if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-            }
-            let fg = GetForegroundWindow();
-            let cur_thread = GetCurrentThreadId();
-            let fg_thread = if !fg.0.is_null() {
-                GetWindowThreadProcessId(fg, None)
-            } else {
-                0
-            };
-            let target_thread = GetWindowThreadProcessId(hwnd, None);
-            let attach_fg = fg_thread != 0
-                && fg_thread != cur_thread
-                && AttachThreadInput(cur_thread, fg_thread, true).as_bool();
-            let attach_target = target_thread != 0
-                && target_thread != cur_thread
-                && AttachThreadInput(cur_thread, target_thread, true).as_bool();
-            let _ = BringWindowToTop(hwnd);
-            let _ = SetForegroundWindow(hwnd);
-            if attach_target {
-                let _ = AttachThreadInput(cur_thread, target_thread, false);
-            }
-            if attach_fg {
-                let _ = AttachThreadInput(cur_thread, fg_thread, false);
-            }
+            focus_hwnd(hwnd, false);
         }
         WindowActionResult {
             ok: true,
@@ -632,6 +808,162 @@ mod platform {
             closed: None,
             total: None,
             message: None,
+        }
+    }
+
+    /// Finds and restores a tray-hidden main window (`!IsWindowVisible`) for an already-running
+    /// desktop application (e.g. WeChat / QQ / NetEase Music minimized to system tray via X) so
+    /// clicking its Dock icon resumes the existing session instead of spawning a duplicate login window.
+    pub fn reveal_hidden_app_window(own_pid: u32, own_exe: &str, raw_target: &str) -> WindowActionResult {
+        let trimmed = raw_target.trim();
+        if trimmed.is_empty() {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: None,
+            };
+        }
+        let target_exe = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
+            resolve_lnk_details(trimmed)
+                .map(|(t, args, _)| {
+                    let k = executable_key(&t);
+                    if k.ends_with("\\update.exe") {
+                        if let Some(sq) = extract_squirrel_process_start(&args) {
+                            let parent = k.rsplit_once('\\').map(|(d, _)| d).unwrap_or("");
+                            if !parent.is_empty() {
+                                return format!("{parent}\\{sq}");
+                            }
+                        }
+                    }
+                    k
+                })
+                .unwrap_or_default()
+        } else {
+            executable_key(trimmed)
+        };
+        if target_exe.is_empty() || !target_exe.ends_with(".exe") {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: None,
+            };
+        }
+
+        struct Ctx {
+            own_pid: u32,
+            own_exe: String,
+            target_exe: String,
+            best: Option<(i64, HWND)>,
+        }
+
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam.0 as *mut Ctx);
+            if IsWindowVisible(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == ctx.own_pid {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let is_app = (ex & WS_EX_APPWINDOW.0) != 0;
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 && !is_app {
+                return BOOL(1);
+            }
+            if (ex & WS_EX_NOACTIVATE.0) != 0 && !is_app {
+                return BOOL(1);
+            }
+            if !is_app {
+                if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
+                    if !owner.0.is_null() && IsWindowVisible(owner).as_bool() {
+                        return BOOL(1);
+                    }
+                }
+            }
+            let raw_exe = query_process_path(pid);
+            if raw_exe.is_empty() || !exe_matches_target(&raw_exe, &ctx.target_exe) {
+                return BOOL(1);
+            }
+            let mut cls_buf = [0u16; 256];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf);
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len.max(0) as usize]);
+            if is_noise_executable(&raw_exe, &cls, &ctx.own_exe) {
+                return BOOL(1);
+            }
+            let title_len = GetWindowTextLengthW(hwnd);
+            if title_len <= 0 {
+                return BOOL(1);
+            }
+            let mut title_buf = vec![0u16; (title_len as usize).min(256) + 2];
+            let got = GetWindowTextW(hwnd, &mut title_buf);
+            let title = clean_title(&String::from_utf16_lossy(&title_buf[..got.max(0) as usize]), 120);
+            if title.is_empty() {
+                return BOOL(1);
+            }
+
+            let mut cur_rect = RECT::default();
+            let (cw, ch) = if GetWindowRect(hwnd, &mut cur_rect).is_ok() {
+                (cur_rect.right - cur_rect.left, cur_rect.bottom - cur_rect.top)
+            } else {
+                (0, 0)
+            };
+            let mut wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let (nw, nh) = if GetWindowPlacement(hwnd, &mut wp).is_ok() {
+                let nr = wp.rcNormalPosition;
+                (nr.right - nr.left, nr.bottom - nr.top)
+            } else {
+                (0, 0)
+            };
+            let eff_w = cw.max(nw);
+            let eff_h = ch.max(nh);
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let has_frame_style =
+                (style & (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_MINIMIZEBOX.0 | WS_SYSMENU.0)) != 0;
+
+            if let Some(score) = score_hidden_tray_window(&cls, &title, eff_w, eff_h, has_frame_style, is_app) {
+                if ctx.best.map(|(best_score, _)| score > best_score).unwrap_or(true) {
+                    ctx.best = Some((score, hwnd));
+                }
+            }
+            BOOL(1)
+        }
+
+        let mut ctx = Ctx {
+            own_pid,
+            own_exe: own_exe.to_string(),
+            target_exe,
+            best: None,
+        };
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+        }
+        if let Some((_, best_hwnd)) = ctx.best {
+            unsafe {
+                focus_hwnd(best_hwnd, true);
+            }
+            WindowActionResult {
+                ok: true,
+                action: Some("revealed".into()),
+                closed: None,
+                total: None,
+                message: None,
+            }
+        } else {
+            WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: None,
+            }
         }
     }
 
@@ -974,7 +1306,7 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
-    minimize_window, resolve_lnk_details,
+    minimize_window, resolve_lnk_details, reveal_hidden_app_window,
 };
 
 #[cfg(not(windows))]
@@ -1039,6 +1371,17 @@ pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Op
     None
 }
 
+#[cfg(not(windows))]
+pub fn reveal_hidden_app_window(_own_pid: u32, _own_exe: &str, _raw_target: &str) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,5 +1431,31 @@ mod tests {
             Some("postman.exe")
         );
         assert_eq!(extract_squirrel_process_start("--foo bar"), None);
+    }
+
+    #[test]
+    fn hidden_tray_window_matcher_prefers_main_chat_window_and_rejects_login_or_blank() {
+        assert!(exe_matches_target(
+            "D:\\Program Files\\Tencent\\WeChat\\WeChat.exe",
+            "D:\\Program Files\\Tencent\\WeChat\\WeChat.exe"
+        ));
+        assert!(exe_matches_target(
+            "D:\\Program Files\\Tencent\\WeChat\\WeChat.exe",
+            "D:\\Program Files\\Tencent\\WeChat\\WeChatStart.exe"
+        ));
+        assert!(!exe_matches_target(
+            "C:\\Windows\\System32\\notepad.exe",
+            "C:\\Windows\\System32\\calc.exe"
+        ));
+
+        let main_score = score_hidden_tray_window("WeChatMainWndForPC", "微信", 900, 680, true, false)
+            .expect("WeChat main window must score high");
+        let qt_score = score_hidden_tray_window("Qt51514QWindowIcon", "微信", 960, 700, true, false)
+            .expect("WeChat 4.0 Qt main window must match");
+        assert!(main_score > qt_score);
+        assert!(score_hidden_tray_window("WeChatLoginWndForPC", "微信", 280, 400, true, false).is_none());
+        assert!(score_hidden_tray_window("Chrome_WidgetWin_0", "", 800, 600, true, false).is_none());
+        assert!(score_hidden_tray_window("Chrome_WidgetWin_1", "Hidden Helper", 0, 0, true, false).is_none());
+        assert!(score_hidden_tray_window("IME", "Default IME", 400, 300, false, false).is_none());
     }
 }
