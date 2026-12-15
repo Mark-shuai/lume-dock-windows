@@ -4,14 +4,14 @@
 
 **冷静、克制、极速的 Windows 11 桌面程序坞与启动台**
 
-**4.14 MB 安装包 · 2.60 MB 便携版 · Rust + Tauri v2 · 0 PowerShell · 原生 Win32 / DWM**
+**4.21 MiB 安装包 · 2.68 MiB 便携版 · Rust + Tauri v2 · 0 PowerShell · 原生 Win32 / DWM**
 
-[简体中文](./README.md) · [English](./README.en.md) · [下载预体验版 (Releases)](https://github.com/Mark-shuai/lume-dock-windows/releases)
+[简体中文](./README.md) · [English](./README.en.md) · [下载正式版 (Releases)](https://github.com/Mark-shuai/lume-dock-windows/releases/latest)
 
 ![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0A84FF?style=flat-square&logo=windows11)
 ![Rust + Tauri v2](https://img.shields.io/badge/Rust%20%2B-Tauri%20v2-F97316?style=flat-square&logo=tauri)
-![Installer 4.14 MB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-4.14%20MB-30D158?style=flat-square)
-![Portable 2.60 MB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-2.60%20MB-30D158?style=flat-square)
+![Installer 4.21 MiB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-4.21%20MiB-30D158?style=flat-square)
+![Portable 2.68 MiB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-2.68%20MiB-30D158?style=flat-square)
 ![Zero PowerShell](https://img.shields.io/badge/PowerShell%20%E5%AD%90%E8%BF%9B%E7%A8%8B-0-6366F1?style=flat-square)
 ![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
 
@@ -23,15 +23,15 @@
 
 ---
 
-## 为什么选择 Lume Dock（`v0.14` Tauri v2 精简架构）
+## 为什么选择 Lume Dock（`v0.14.0` Rust + Tauri v2 正式架构）
 
-旧版 Electron 主线（`v0.13.0`）虽功能完整，但安装包超过 **110 MB** 且需依赖多个 PowerShell 辅助脚本。
-在 `tauri-v2` 架构升级中，我们将底层全面重写为 **纯 Rust + 原生 Win32 / COM / DWM / WinRT / WinHTTP + Tauri v2（复用系统内置 WebView2）**，在体积缩小 **96%+** 的同时补齐了旗舰级原生桌面体验：
+旧版 Electron 主线（`v0.13.0`）虽功能完整，但安装包超过 **110 MiB** 且需依赖多个 PowerShell 辅助脚本。
+在 `v0.14.0` 正式架构中，我们将底层全面重写为 **纯 Rust + 原生 Win32 / COM / DWM / WinRT / WinHTTP + Tauri v2（复用系统内置 WebView2）**，并通过三轮 Windows 11 实机验收，在体积缩小 **96%+** 的同时补齐了旗舰级原生桌面体验：
 
-| 对比维度 | Electron 稳定版 (`v0.13.0`) | **Rust + Tauri v2 (`v0.14.0-tauri.5`)** |
+| 对比维度 | 旧版 Electron (`v0.13.0`) | **Rust + Tauri v2 (`v0.14.0` 正式版)** |
 | :--- | :--- | :--- |
-| **NSIS 安装包体积** | `110.42 MiB` | **`4.14 MiB`**（缩小 **96.2%**） |
-| **免安装便携版体积** | `156.57 MiB` | **`2.60 MiB`**（缩小 **98.3%**） |
+| **NSIS 安装包体积** | `110.42 MiB` | **`4.21 MiB`**（缩小 **96.2%**） |
+| **免安装便携版体积** | `156.57 MiB` | **`2.68 MiB`**（缩小 **98.3%**） |
 | **PowerShell 辅助进程** | 7 个 `.ps1` 脚本 | **`0` 个**（100% 原生 Win32 / COM / WinRT） |
 | **透明留白区点击穿透** | 否 | **像素级精准穿透**（留白不挡点击、放大/拖拽不丢焦） |
 | **前窗避让与状态响应** | 750ms–3000ms 定时轮询 | **`SetWinEventHook` 事件驱动（`<80ms` 瞬时响应）** |
@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases) 下载最新 **`v0.14.0-tauri.*`** 预体验版（或稳定主线 `v0.13.0` Electron 版）：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.14.0`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.14.0-x64.exe`（`~4.14 MiB`，含开始菜单快捷方式与卸载清理钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.14.0-x64.zip`（`~2.60 MiB`，解压运行 `lume-dock.exe`）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.14.0-x64.exe`（`~4.21 MiB`，含开始菜单快捷方式与卸载注册表零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.14.0-x64.zip`（`~2.68 MiB`，解压运行 `Lume Dock.exe`）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 
 > **关于 Windows SmartScreen 提示**：由于开源个人项目尚未购买商业代码签名证书，首次运行 `.exe` 时 Windows 可能提示「已保护你的电脑」，核对 SHA-256 一致后点击 **「更多信息 → 仍要运行」** 即可。
@@ -150,8 +150,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.14.0-tauri.5）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.14.0）</strong></summary>
 
+- **`v0.14.0`（正式版）**：Rust + Tauri v2 全面转正为主线架构，完成三轮 Windows 11 实机验收（冷启动 `~1.13s`、静置 CPU `0.16%`、0 PowerShell、`recentErrors=[]`）；包含原生 `GWL_EXSTYLE` 像素级透明点击穿透、异步设置窗与 Win11 Mica/Acrylic、全链路中英双语、多场景模式、虚拟分组、文件夹堆叠子目录钻取、任务栏自动隐藏校验联动、非阻塞诊断接口与设置页赞赏支持弹窗。
 - **`v0.14.0-tauri.5`**：新增 NSIS 卸载注册表零残留钩子、Win32 `SHQueryRecycleBinW` 回收站满/空动态状态与图标、启用严格本地 CSP（零内联脚本）。
 - **`v0.14.0-tauri.4`**：新增透明留白区像素级点击穿透、Win32 `SetWinEventHook` 事件驱动引擎、悬停窗口 `PrintWindow` 实景缩略图卡片预览。
 - **`v0.14.0-tauri.3`**：新增 Dock 虚拟应用分组（2×2 缩略图标 + 浮层管理）、文件夹堆叠网格/列表视图与真实系统图标、Win32 任务栏自动隐藏联动与退出无损恢复、零依赖 Snappy+LevelDB 旧版 Electron 一键迁移、托盘快捷控制增强。

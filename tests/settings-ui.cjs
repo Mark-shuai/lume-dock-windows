@@ -184,6 +184,9 @@ app.whenReady().then(async () => {
     assert.equal(await prefs('Boolean(document.querySelector("#sponsorAlipayLabel .sponsor-dot")) && document.querySelector("#sponsorAlipayLabel").textContent.trim() === "Alipay"'), true);
     await prefs('window.lumeI18n.applyDOM("zh-CN")');
     assert.equal(await prefs('document.querySelector("#sponsorDialogTitle").textContent'), '支持作者');
+    // Pressing Escape while sponsorDialog is open must NOT close the settings window itself.
+    await prefs('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
+    assert.equal(panel.isDestroyed(), false, 'Esc in sponsor dialog must keep settings window open');
     await prefs('document.querySelector("#sponsorDialog [data-close-dialog]").click()');
     assert.equal(await prefs('document.querySelector("#sponsorDialog").open'), false);
     // Cross-window Dock Profiles switching & deletion must replace Dock items atomically without losing default items (P1-A regression).

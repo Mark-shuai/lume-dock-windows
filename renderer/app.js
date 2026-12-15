@@ -3762,21 +3762,23 @@ function syncSharedState() {
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
 }
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && windowPopover && !windowPopover.hidden && !addDialog.open && !lyricsDialog.open && !document.querySelector('#iconDialog').open) {
+  if (event.key !== 'Escape') return;
+  if (document.querySelector('dialog[open]')) return;
+  if (windowPopover && !windowPopover.hidden) {
     event.preventDefault();
     closeWindowPopover();
     return;
   }
-  if (event.key === 'Escape' && groupPopover && !groupPopover.hidden && !addDialog.open && !lyricsDialog.open && !groupDialog?.open && !document.querySelector('#iconDialog').open) {
+  if (groupPopover && !groupPopover.hidden) {
     event.preventDefault();
     closeGroupPopover();
     return;
   }
-  if (event.key === 'Escape' && folderStackPanel && !folderStackPanel.hidden && !addDialog.open && !lyricsDialog.open && !groupDialog?.open && !document.querySelector('#iconDialog').open) {
+  if (folderStackPanel && !folderStackPanel.hidden) {
     event.preventDefault();
     closeFolderStack();
     return;
   }
-  if (isSettingsWindow && event.key === 'Escape' && !addDialog.open && !lyricsDialog.open && !groupDialog?.open && !profileDialog?.open && !document.querySelector('#iconDialog').open) closeSettings();
+  if (isSettingsWindow) closeSettings();
 });
 window.addEventListener('beforeunload', () => clearTimeout(sharedStateTimer));

@@ -4,14 +4,14 @@
 
 **A calm, ultra-compact Windows 11 desktop dock and app launcher.**
 
-**4.14 MB Installer · 2.60 MB Portable · Rust + Tauri v2 · 0 PowerShell · Native Win32 / DWM**
+**4.21 MiB Installer · 2.68 MiB Portable · Rust + Tauri v2 · 0 PowerShell · Native Win32 / DWM**
 
-[简体中文](./README.md) · [English](./README.en.md) · [Download Releases](https://github.com/Mark-shuai/lume-dock-windows/releases)
+[简体中文](./README.md) · [English](./README.en.md) · [Download Latest Release](https://github.com/Mark-shuai/lume-dock-windows/releases/latest)
 
 ![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0A84FF?style=flat-square&logo=windows11)
 ![Rust + Tauri v2](https://img.shields.io/badge/Rust%20%2B-Tauri%20v2-F97316?style=flat-square&logo=tauri)
-![Installer 4.14 MB](https://img.shields.io/badge/NSIS%20Installer-4.14%20MB-30D158?style=flat-square)
-![Portable 2.60 MB](https://img.shields.io/badge/Portable%20ZIP-2.60%20MB-30D158?style=flat-square)
+![Installer 4.21 MiB](https://img.shields.io/badge/NSIS%20Installer-4.21%20MiB-30D158?style=flat-square)
+![Portable 2.68 MiB](https://img.shields.io/badge/Portable%20ZIP-2.68%20MiB-30D158?style=flat-square)
 ![Zero PowerShell](https://img.shields.io/badge/PowerShell%20Helpers-0-6366F1?style=flat-square)
 ![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
 
@@ -23,14 +23,14 @@
 
 ---
 
-## Why Lume Dock (`v0.14` Tauri v2)
+## Why Lume Dock (`v0.14.0` Rust + Tauri v2)
 
-Rebuilt from a `110 MB` Electron app into a **pure Rust + Win32 / COM / DWM / WinRT / WinHTTP + Tauri v2** desktop dock that reuses Windows 11's built-in WebView2 runtime — cutting installer size by **96.2%** while eliminating every PowerShell background helper:
+Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / WinRT / WinHTTP + Tauri v2** desktop dock that reuses Windows 11's built-in WebView2 runtime — cutting installer size by **96.2%** while eliminating every PowerShell background helper:
 
-| Dimension | Legacy Electron (`v0.13.0`) | **Rust + Tauri v2 (`v0.14.0-tauri.5`)** |
+| Dimension | Legacy Electron (`v0.13.0`) | **Rust + Tauri v2 (`v0.14.0`)** |
 | :--- | :--- | :--- |
-| **NSIS Installer** | `110.42 MiB` | **`4.14 MiB`** (**-96.2%**) |
-| **Portable ZIP** | `156.57 MiB` | **`2.60 MiB`** (**-98.3%**) |
+| **NSIS Installer** | `110.42 MiB` | **`4.21 MiB`** (**-96.2%**) |
+| **Portable ZIP** | `156.57 MiB` | **`2.68 MiB`** (**-98.3%**) |
 | **PowerShell Helpers** | 7 `.ps1` scripts | **`0`** (100% native Win32 / COM / WinRT) |
 | **Transparent Click-Through** | No | **Pixel-aware click-through** (zero dead-zone blocking) |
 | **Window / Dodge Detection** | 750ms–3000ms polling | **Win32 `SetWinEventHook` event-driven (`<80ms`)** |
@@ -59,10 +59,10 @@ Rebuilt from a `110 MB` Electron app into a **pure Rust + Win32 / COM / DWM / Wi
 
 ## Download (Windows 11 x64)
 
-Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases):
+Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.14.0-x64.exe` (`~4.14 MiB`)
-- **Portable**: `Lume-Dock-Tauri-Portable-0.14.0-x64.zip` (`~2.60 MiB`)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.14.0-x64.exe` (`~4.21 MiB`)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.14.0-x64.zip` (`~2.68 MiB`, extract and run `Lume Dock.exe`)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
 
 > **Windows SmartScreen note**: Because this open-source build is not yet code-signed with a commercial certificate, Windows may show a SmartScreen warning on first launch. Verify the SHA-256 hash, then choose **More info → Run anyway**.
