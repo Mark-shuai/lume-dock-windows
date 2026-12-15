@@ -460,13 +460,14 @@ mod platform {
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
     use windows::Win32::UI::Shell::{IShellItem2, IShellLinkW, SHCreateItemFromParsingName, ShellLink};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW,
         GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
         GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-        IsWindowEnabled, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos,
+        IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowPos,
         ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, SC_RESTORE, SWP_ASYNCWINDOWPOS,
         SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE,
         SW_SHOWNORMAL, WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION,
