@@ -385,27 +385,31 @@ mod platform {
     }
 
     /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`.
-    /// When crossing monitors with different DPI scale factors, performs a second alignment
-    /// pass so Windows' automatic `WM_DPICHANGED` scaling never distorts the Dock window.
-    pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, dpi_changed: bool) {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
-        };
-        let Ok(raw_hwnd) = win.hwnd() else {
-            return;
-        };
-        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-        unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                HWND::default(),
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-            if dpi_changed {
+    /// When size/orientation flips (e.g. bottom → left) or crossing monitors with different DPI,
+    /// runs on the main UI thread, syncs Tauri/wry WebView2 controller bounds via `set_size` +
+    /// `SWP_FRAMECHANGED`, and emits `dock:resized` so frontend layout recalculates post-resize.
+    pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, force_resync: bool) {
+        let win_clone = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+            };
+            if force_resync {
+                let _ = win_clone.set_size(tauri::PhysicalSize::new(
+                    rect.width.max(1) as u32,
+                    rect.height.max(1) as u32,
+                ));
+            }
+            let Ok(raw_hwnd) = win_clone.hwnd() else {
+                return;
+            };
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            let flags = if force_resync {
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            } else {
+                SWP_NOZORDER | SWP_NOACTIVATE
+            };
+            unsafe {
                 let _ = SetWindowPos(
                     hwnd,
                     HWND::default(),
@@ -413,10 +417,24 @@ mod platform {
                     rect.y,
                     rect.width,
                     rect.height,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
+                    flags,
                 );
+                if force_resync {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
             }
-        }
+            if force_resync {
+                let _ = win_clone.emit("dock:resized", true);
+            }
+        });
     }
 
     /// Reveals the Dock via `win.show()` on the main UI thread (so tao's internal
@@ -571,7 +589,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     let label = win.label().to_string();
     let displays = enumerate_all_displays(app);
     if label != "main" {
-        let (target_display, layout, expanded, panel_height, popover_open, prev_sf) = {
+        let (target_display, layout, expanded, panel_height, popover_open, prev_sf, prev_bounds) = {
             let guard = state.lock().unwrap();
             let Some(m) = guard.mirrors.get(&label) else {
                 return;
@@ -584,6 +602,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
                 m.panel_height,
                 m.popover_open,
                 m.dock_scale_factor,
+                m.dock_bounds_phys,
             )
         };
         let Some(display) = target_display else {
@@ -592,6 +611,13 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         let (bounds, phys_rect, sf) =
             compute_phys_bounds_for_display(&display, &layout, expanded, panel_height, popover_open);
         let dpi_changed = (prev_sf - sf).abs() > 0.01;
+        let size_or_axis_changed = prev_bounds
+            .map(|pb| {
+                (pb.width - phys_rect.width).abs() > 2
+                    || (pb.height - phys_rect.height).abs() > 2
+                    || (pb.width > pb.height) != (phys_rect.width > phys_rect.height)
+            })
+            .unwrap_or(true);
         {
             let mut guard = state.lock().unwrap();
             if let Some(m) = guard.mirrors.get_mut(&label) {
@@ -600,7 +626,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
                 m.hit_rects_version = m.hit_rects_version.wrapping_add(1);
             }
         }
-        apply_rect_to_window(win, bounds, phys_rect, dpi_changed);
+        apply_rect_to_window(win, bounds, phys_rect, dpi_changed || size_or_axis_changed);
         return;
     }
 
@@ -636,6 +662,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         return;
     };
     let prev_sf = guard.dock_scale_factor;
+    let prev_bounds = guard.dock_bounds_phys;
     guard.current_display_id = Some(display.id.clone());
     let (bounds, phys_rect, sf) = compute_phys_bounds_for_display(
         display,
@@ -645,11 +672,18 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         guard.popover_open,
     );
     let dpi_changed = (prev_sf - sf).abs() > 0.01;
+    let size_or_axis_changed = prev_bounds
+        .map(|pb| {
+            (pb.width - phys_rect.width).abs() > 2
+                || (pb.height - phys_rect.height).abs() > 2
+                || (pb.width > pb.height) != (phys_rect.width > phys_rect.height)
+        })
+        .unwrap_or(true);
     guard.dock_scale_factor = sf;
     guard.dock_bounds_phys = Some(phys_rect);
     guard.hit_rects_version = guard.hit_rects_version.wrapping_add(1);
     drop(guard);
-    apply_rect_to_window(win, bounds, phys_rect, dpi_changed);
+    apply_rect_to_window(win, bounds, phys_rect, dpi_changed || size_or_axis_changed);
 }
 
 /// Synchronizes secondary mirror Dock windows when `display_mode == "all"` (one independent

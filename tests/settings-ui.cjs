@@ -154,13 +154,17 @@ app.whenReady().then(async () => {
     await until(() => BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar'), 'standalone Top Bar window created');
     await prefs('document.querySelector("#topBarToggle").click()');
     await until(() => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar'), 'standalone Top Bar window destroyed');
-    // Left/right vertical dock position switches live without moving settings window.
+    // Left/right vertical dock position switches live without moving settings window or breaking proportions.
     await prefs('(()=>{const sel=document.querySelector("#dockPositionSelect");sel.value="left";sel.dispatchEvent(new Event("change"));})()');
-    await until(() => js('settings.dockPosition==="left"&&document.body.dataset.dockPosition==="left"'), 'left vertical dock sync');
+    await until(() => js('settings.dockPosition==="left"&&document.body.dataset.dockPosition==="left"&&window.innerWidth<window.innerHeight'), 'left vertical dock sync');
+    await new Promise(r => setTimeout(r, 160));
+    const leftMetrics = await js(`(() => { const d = document.querySelector('.dock'); const r = d.getBoundingClientRect(); return { w: r.width, h: r.height, inlineW: d.style.width, vw: window.innerWidth, vh: window.innerHeight }; })()`);
     assert.ok(dock.getBounds().width < dock.getBounds().height, 'left dock uses vertical bounds');
+    assert.equal(leftMetrics.inlineW, '', 'left dock clears stale horizontal inline width');
+    assert.ok(leftMetrics.h > leftMetrics.w && leftMetrics.w <= leftMetrics.vw, `left dock proportions must stay vertical: ${JSON.stringify(leftMetrics)}`);
     assert.equal(settingsBoundsWrites, 0, 'switching dock position never moves settings window');
     await prefs('(()=>{const sel=document.querySelector("#dockPositionSelect");sel.value="bottom";sel.dispatchEvent(new Event("change"));})()');
-    await until(() => js('settings.dockPosition==="bottom"&&document.body.dataset.dockPosition==="bottom"'), 'bottom dock restore');
+    await until(() => js('settings.dockPosition==="bottom"&&document.body.dataset.dockPosition==="bottom"&&window.innerWidth>window.innerHeight'), 'bottom dock restore');
     // Custom global launcher shortcut, slot number shortcuts, trashCollectedShortcuts default & manual GitHub update check.
     assert.equal(await js('settings.slotShortcutMode === "off" && settings.trashCollectedShortcuts === false'), true, 'new v0.14.1 defaults stay safe');
     await prefs('(()=>{const sel=document.querySelector("#slotShortcutModeSelect");sel.value="alt";sel.dispatchEvent(new Event("change"));})()');
@@ -270,9 +274,13 @@ app.whenReady().then(async () => {
     assert.ok(await js('/\\d+\\/\\d+/.test(document.querySelector("#systemTime").textContent)'), 'systemTime renders date + weekday + time');
     assert.equal(panel.isAlwaysOnTop(), false, 'settings window must not stay forced always-on-top');
     assert.deepEqual(await prefs('[...document.querySelectorAll("#taskbarModeSelect option")].map(o => o.value)'), ['off', 'auto-hide', 'full-hide'], '3-mode taskbar select present');
-    // System status bar must fit completely inside the Dock viewport without top/left/right clipping (even at small iconSize=48).
-    const statusRect = await js('(() => { const r = document.querySelector("#dockStatus").getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, vw: window.innerWidth, vh: window.innerHeight }; })()');
+    // System status bar must fit completely inside the Dock viewport without clipping AND sit tightly above the glass pill (no huge gap).
+    const statusRect = await js(`(() => { const d = document.querySelector('.dock').getBoundingClientRect(); const st = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--shelf-top')) || 0; const pillTop = d.top + st; const r = document.querySelector('#dockStatus').getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, pillTop, gap: Math.round(pillTop - r.bottom), vw: window.innerWidth, vh: window.innerHeight }; })()`);
     assert.ok(statusRect.top >= 0 && statusRect.left >= 0 && statusRect.right <= statusRect.vw && statusRect.bottom <= statusRect.vh, `system status bar clipped: ${JSON.stringify(statusRect)}`);
+    assert.ok(statusRect.gap >= 4 && statusRect.gap <= 22, `system status bar gap above dock pill must stay compact (4-22px), got: ${JSON.stringify(statusRect)}`);
+    // Pointer-clicking an app icon must clear focus so its tooltip never stays stuck after Dock hides and re-appears.
+    const stuckTooltip = await js(`(() => { const entry = items.find(i => i.target === 'C:/Apps/FromDock.exe'); const btn = document.querySelector('.dock-item[data-id="' + entry.id + '"] .dock-icon'); btn.focus(); btn.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); return { focused: document.activeElement === btn, opacity: getComputedStyle(btn.closest('.dock-item').querySelector('.dock-label')).opacity }; })()`);
+    assert.deepEqual(stuckTooltip, { focused: false, opacity: '0' }, 'mouse-clicking an icon must clear focus and not leave its label tooltip stuck visible');
     // All Apps launcher size, opacity, blur, fullscreen mode & aspect-grid controls sync live to Dock and reset cleanly.
     await prefs(`(() => { for (const [id, val] of Object.entries({ launcherWidth: 82, launcherHeight: 620, launcherOpacity: 55, launcherBlur: 0, launcherIconScale: 72 })) { const el = document.getElementById(id); el.value = val; el.dispatchEvent(new Event('input', { bubbles: true })); } const m = document.getElementById('launcherModeSelect'); m.value = 'fullscreen'; m.dispatchEvent(new Event('change', { bubbles: true })); const g = document.getElementById('launcherGridModeSelect'); g.value = 'custom'; g.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until(() => js('settings.launcherWidth === 82 && settings.launcherHeight === 620 && settings.launcherOpacity === 55 && settings.launcherBlur === 0 && settings.launcherMode === "fullscreen" && settings.launcherGridMode === "custom" && settings.launcherIconScale === 72 && dockShell.style.getPropertyValue("--launcher-opacity") === "0.55" && dockShell.style.getPropertyValue("--launcher-blur") === "0px"'), 'launcher size, fullscreen mode & transparency live sync');

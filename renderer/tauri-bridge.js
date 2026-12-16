@@ -99,6 +99,7 @@
     onWindowsDirty: (cb) => subscribe('dock:windows-dirty', (seq) => cb(seq)),
     windowAction: (payload) => invoke('cmd_window_action', { payload }),
     onVisibilityChanged: (cb) => subscribe('dock:visibility', (v) => cb(v === true)),
+    onResized: (cb) => subscribe('dock:resized', () => cb()),
     onPowerStateChanged: (cb) => subscribe('dock:power-state', (v) => cb(v === true)),
     setAutoHide: (enabled) => invoke('cmd_set_auto_hide', { enabled: Boolean(enabled) }),
     getDisplays: () => invoke('cmd_get_displays'),

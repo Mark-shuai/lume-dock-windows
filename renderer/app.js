@@ -1287,8 +1287,8 @@ document.addEventListener('keydown', (event) => {
 }, true);
 dockPositionSelect?.addEventListener('change', () => {
   settings.dockPosition = normalizeSettings({ ...settings, dockPosition: dockPositionSelect.value }).dockPosition;
-  applyDockPreferences();
   persistPreferences();
+  applyDockPreferences();
   dockMotion.refresh();
 });
 window.dockAPI?.onDisplaysChanged?.((snapshot) => {
@@ -3156,6 +3156,10 @@ dockRow.addEventListener('click', event => {
   }
   const button = event.target.closest('.dock-icon');
   if (!button) return;
+  if (event.detail > 0) {
+    button.blur();
+    dockMotion.reset();
+  }
   if (button.id === 'appsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); void launcher.open(); }
   else if (button.id === 'settingsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); openSettings(); }
   else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
@@ -3184,6 +3188,8 @@ dockRow.addEventListener('auxclick', event => {
   if (event.button !== 1) return;
   const button = event.target.closest('.dock-icon');
   if (!button) return;
+  button.blur();
+  dockMotion.reset();
   const article = button.closest('.dock-item');
   if (!article) return;
   if (article.dataset.runningExe) {
@@ -4906,18 +4912,41 @@ function refreshVisibleDockStyles() {
     scheduleReportHitRects();
   });
 }
+function clearDockRowFocus() {
+  if (isSettingsWindow || isTopBarWindow || !dockRow) return;
+  if (document.activeElement && dockRow.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
+}
 function syncActivityState() {
   const active = isForegroundActive();
-  if (active && !isSettingsWindow) refreshVisibleDockStyles();
+  if (active && !isSettingsWindow) {
+    if (document.activeElement && dockRow?.contains(document.activeElement) && !document.activeElement.matches(':focus-visible')) {
+      document.activeElement.blur();
+    }
+    refreshVisibleDockStyles();
+  }
   dockMotion.setVisible(nativeVisible && !powerPaused);
   launcher.setPaused?.(powerPaused);
   syncRunningTimer();
   syncSystemInfoTimers();
   renderLyrics();
-  if (!active) { resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
+  if (!active) { clearDockRowFocus(); resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
   if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); void refreshRecycleBinState(false); }
 }
 window.dockAPI?.onVisibilityChanged?.(visible => { nativeVisible = visible; syncActivityState(); });
+window.dockAPI?.onResized?.(() => {
+  if (isSettingsWindow || isTopBarWindow) return;
+  dockMotion.reset();
+  dockMotion.refresh();
+  scheduleReportHitRects();
+  requestAnimationFrame(() => { dockMotion.refresh(); scheduleReportHitRects(); });
+});
+window.addEventListener('blur', () => {
+  if (isSettingsWindow || isTopBarWindow) return;
+  clearDockRowFocus();
+  dockMotion.reset();
+});
 window.dockAPI?.onPowerStateChanged?.(paused => {
   if (powerPaused === paused) return;
   powerPaused = paused;
@@ -4929,7 +4958,10 @@ document.addEventListener('visibilitychange', () => {
   syncRunningTimer();
 });
 new MutationObserver(syncRunningTimer).observe(document.querySelector('#launcherPanel'), {attributes: true, attributeFilter: ['hidden']});
-window.addEventListener('resize', () => scheduleReportHitRects());
+window.addEventListener('resize', () => {
+  if (!isSettingsWindow && !isTopBarWindow) dockMotion.refresh();
+  scheduleReportHitRects();
+});
 dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
 window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
@@ -5081,7 +5113,14 @@ function syncSharedState(hint = null) {
     window.lumeDynamicIconsEnabled = settings.dynamicIcons !== false;
     renderDock();
   }
-  if (previous.iconSize !== settings.iconSize || previous.iconGap !== settings.iconGap || previous.magnify !== settings.magnify || previous.hoverEffect !== settings.hoverEffect || previous.magnifyScale !== settings.magnifyScale || previous.dockPosition !== settings.dockPosition) { dockMotion.reset(); dockMotion.refresh(); }
+  if (previous.iconSize !== settings.iconSize || previous.iconGap !== settings.iconGap || previous.magnify !== settings.magnify || previous.hoverEffect !== settings.hoverEffect || previous.magnifyScale !== settings.magnifyScale || previous.dockPosition !== settings.dockPosition) {
+    dockMotion.reset();
+    dockMotion.refresh();
+    if (previous.dockPosition !== settings.dockPosition && !isSettingsWindow && !isTopBarWindow) {
+      requestAnimationFrame(() => { dockMotion.refresh(); scheduleReportHitRects(); });
+      setTimeout(() => { dockMotion.refresh(); scheduleReportHitRects(); }, 140);
+    }
+  }
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
 }
 document.addEventListener('keydown', event => {

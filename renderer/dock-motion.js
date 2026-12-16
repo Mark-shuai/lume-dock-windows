@@ -23,6 +23,7 @@ window.createDockMotion = function createDockMotion(row) {
     const pos = document.body?.dataset?.dockPosition;
     return pos === 'left' || pos === 'right';
   }
+  let lastVertical = isVertical();
   function syncNavigation() {
     const scrollable = row.classList.contains('is-scrollable');
     const vertical = isVertical();
@@ -33,6 +34,20 @@ window.createDockMotion = function createDockMotion(row) {
   }
   function syncOverflow() {
     const vertical = isVertical();
+    if (vertical !== lastVertical) {
+      lastVertical = vertical;
+      row.scrollLeft = 0;
+      row.scrollTop = 0;
+      dock.style.width = '';
+      dock.style.height = '';
+      dock.style.setProperty('--glass-expansion', '0px');
+      cells.forEach((cell, index) => {
+        scales[index] = 1; offsets[index] = 0;
+        cell.style.setProperty('--dock-scale', '1');
+        cell.style.setProperty('--dock-shift', '0px');
+        cell.style.setProperty('--icon-rise', '0px');
+      });
+    }
     const rowStyle = getComputedStyle(row);
     const gap = parseFloat(vertical ? rowStyle.rowGap : rowStyle.columnGap) || 0;
     const contentSpan = cells.reduce((sum, cell) => {
@@ -42,17 +57,32 @@ window.createDockMotion = function createDockMotion(row) {
       const mEnd = parseFloat(vertical ? style.marginBottom : style.marginRight) || 0;
       return sum + primary + mStart + mEnd;
     }, 0) + Math.max(0, cells.length - 1) * gap;
+    const shell = dock.parentElement;
+    const shellW = (shell && shell.clientWidth) || window.innerWidth || 0;
+    const shellH = (shell && shell.clientHeight) || window.innerHeight || 0;
     // Measure untransformed content against the original shelf span.
     if (vertical) {
       dock.style.width = '';
-      const availH = (dock.parentElement && dock.parentElement.clientHeight) || dock.clientHeight || 0;
-      const scrollable = availH > 0 && contentSpan + 192 > availH + 1;
-      dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + 192)}px`;
-      row.classList.toggle('is-scrollable', scrollable);
+      // If the native window hasn't finished flipping from horizontal to vertical yet,
+      // avoid trapping the dock in a tiny 188px height overflow state.
+      if (shellW > 0 && shellH > 0 && shellW > shellH + 20) {
+        dock.style.height = '';
+        row.classList.remove('is-scrollable');
+      } else {
+        const availH = shellH || dock.clientHeight || 0;
+        const scrollable = availH > 0 && contentSpan + 192 > availH + 1;
+        dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + 192)}px`;
+        row.classList.toggle('is-scrollable', scrollable);
+      }
     } else {
       dock.style.height = '';
-      dock.style.width = `${Math.ceil(contentSpan + 192)}px`;
-      row.classList.toggle('is-scrollable', contentSpan + 192 > dock.clientWidth + 1);
+      if (shellW > 0 && shellH > 0 && shellH > shellW + 20) {
+        dock.style.width = `${Math.ceil(contentSpan + 192)}px`;
+        row.classList.remove('is-scrollable');
+      } else {
+        dock.style.width = `${Math.ceil(contentSpan + 192)}px`;
+        row.classList.toggle('is-scrollable', contentSpan + 192 > dock.clientWidth + 1);
+      }
     }
     metricsDirty = true;
     syncNavigation();
@@ -69,11 +99,15 @@ window.createDockMotion = function createDockMotion(row) {
     }));
     metricsDirty = false;
   }
-  new ResizeObserver(() => {
+  const scheduleResizeSync = () => {
     metricsDirty = true;
     if (!visible || overflowFrame !== null) return;
     overflowFrame = requestAnimationFrame(() => { overflowFrame = null; syncOverflow(); schedule(); });
-  }).observe(row);
+  };
+  const resizeObserver = new ResizeObserver(scheduleResizeSync);
+  resizeObserver.observe(row);
+  if (dock?.parentElement) resizeObserver.observe(dock.parentElement);
+  window.addEventListener?.('resize', scheduleResizeSync);
   function enabled() { return !reduced.matches && !document.body.classList.contains('no-magnify'); }
   function tick(time) {
     frame = null;
@@ -154,6 +188,9 @@ window.createDockMotion = function createDockMotion(row) {
       cell.style.setProperty('--icon-rise', '0px');
     });
     dock.style.setProperty('--glass-expansion', '0px');
+    if (document.activeElement && row.contains?.(document.activeElement)) {
+      document.activeElement.blur?.();
+    }
   }
   document.addEventListener('visibilitychange', () => setVisible(nativeVisible));
   row.addEventListener('pointermove', (event) => {
@@ -163,6 +200,7 @@ window.createDockMotion = function createDockMotion(row) {
   });
   row.addEventListener('pointerleave', () => { pointer = null; schedule(); });
   row.addEventListener('focusin', (event) => {
+    if (event.target?.matches && !event.target.matches(':focus-visible')) return;
     const cell = event.target.closest('.dock-item');
     if (cell) {
       const vertical = isVertical();
