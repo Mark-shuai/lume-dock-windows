@@ -2,16 +2,16 @@
 
 # Lume Dock
 
-**A calm, ultra-compact Windows 11 desktop dock and app launcher.**
+**A calm, ultra-compact Windows 10 / 11 desktop dock and app launcher.**
 
-**4.21 MiB Installer · 2.68 MiB Portable · Rust + Tauri v2 · 0 PowerShell · Native Win32 / DWM**
+**~4.3 MiB Installer · ~2.8 MiB Portable · Rust + Tauri v2 · 0 PowerShell · Native Win32 / DWM**
 
 [简体中文](./README.md) · [English](./README.en.md) · [Download Latest Release](https://github.com/Mark-shuai/lume-dock-windows/releases/latest)
 
-![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0A84FF?style=flat-square&logo=windows11)
+![Windows 10 / 11 x64](https://img.shields.io/badge/Windows%2010%20%2F%2011-x64-0A84FF?style=flat-square&logo=windows11)
 ![Rust + Tauri v2](https://img.shields.io/badge/Rust%20%2B-Tauri%20v2-F97316?style=flat-square&logo=tauri)
-![Installer 4.21 MiB](https://img.shields.io/badge/NSIS%20Installer-4.21%20MiB-30D158?style=flat-square)
-![Portable 2.68 MiB](https://img.shields.io/badge/Portable%20ZIP-2.68%20MiB-30D158?style=flat-square)
+![Installer 4.3 MiB](https://img.shields.io/badge/NSIS%20Installer-~4.3%20MiB-30D158?style=flat-square)
+![Portable 2.8 MiB](https://img.shields.io/badge/Portable%20ZIP-~2.8%20MiB-30D158?style=flat-square)
 ![Zero PowerShell](https://img.shields.io/badge/PowerShell%20Helpers-0-6366F1?style=flat-square)
 ![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
 
@@ -57,13 +57,19 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 
 ---
 
-## Download (Windows 11 x64)
+## Download (Windows 10 / 11 x64)
 
 Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.15.3-x64.exe` (`~4.3 MiB`, supports silent in-app one-click updates)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.15.3-x64.exe` (`~4.3 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
 - **Portable**: `Lume-Dock-Tauri-Portable-0.15.3-x64.zip` (`~2.8 MiB`, supports in-place one-click updates)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
+
+### Windows 10 Compatibility
+
+- **Supported OS**: **Windows 10 (1809+ x64, e.g. 20H2 / 21H2 / 22H2)** and **Windows 11 x64**.
+- **WebView2 Runtime**: Use the **Installer (`.exe`)** on Windows 10 so the embedded bootstrapper installs WebView2 Runtime automatically if missing (the Portable `.zip` requires Microsoft Edge / WebView2 Runtime already installed).
+- **Graceful Fallback**: Native Mica / Acrylic window materials and DWM rounded corners on the Settings window are Windows 11-only; on Windows 10 the Settings window cleanly falls back to a solid dark/light surface while all Dock features (glass/liquid glass, auto-hide, smart dodge, live window previews, unread badges, taskbar sync, and launcher) remain available. Primary hardware QA has been run on Windows 11; please open an Issue if you hit any Windows 10-specific quirk.
 
 > **Windows SmartScreen note**: Because this open-source build is not yet code-signed with a commercial certificate, Windows may show a SmartScreen warning on first launch. Verify the SHA-256 hash, then choose **More info → Run anyway**.
 

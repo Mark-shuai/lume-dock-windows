@@ -2,16 +2,16 @@
 
 # Lume Dock
 
-**冷静、克制、极速的 Windows 11 桌面程序坞与启动台**
+**冷静、克制、极速的 Windows 10 / 11 桌面程序坞与启动台**
 
-**4.21 MiB 安装包 · 2.68 MiB 便携版 · Rust + Tauri v2 · 0 PowerShell · 原生 Win32 / DWM**
+**~4.3 MiB 安装包 · ~2.8 MiB 便携版 · Rust + Tauri v2 · 0 PowerShell · 原生 Win32 / DWM**
 
 [简体中文](./README.md) · [English](./README.en.md) · [下载正式版 (Releases)](https://github.com/Mark-shuai/lume-dock-windows/releases/latest)
 
-![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0A84FF?style=flat-square&logo=windows11)
+![Windows 10 / 11 x64](https://img.shields.io/badge/Windows%2010%20%2F%2011-x64-0A84FF?style=flat-square&logo=windows11)
 ![Rust + Tauri v2](https://img.shields.io/badge/Rust%20%2B-Tauri%20v2-F97316?style=flat-square&logo=tauri)
-![Installer 4.21 MiB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-4.21%20MiB-30D158?style=flat-square)
-![Portable 2.68 MiB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-2.68%20MiB-30D158?style=flat-square)
+![Installer 4.3 MiB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-~4.3%20MiB-30D158?style=flat-square)
+![Portable 2.8 MiB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-~2.8%20MiB-30D158?style=flat-square)
 ![Zero PowerShell](https://img.shields.io/badge/PowerShell%20%E5%AD%90%E8%BF%9B%E7%A8%8B-0-6366F1?style=flat-square)
 ![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
 
@@ -72,13 +72,20 @@
 
 ---
 
-## 下载与安装（Windows 11 x64）
+## 下载与安装（Windows 10 / 11 x64）
 
 前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.15.3`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.15.3-x64.exe`（`~4.3 MiB`，含开始菜单快捷方式、应用内一键静默更新重启与卸载零残留钩子）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.15.3-x64.exe`（`~4.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
 - **免安装便携版**：`Lume-Dock-Tauri-Portable-0.15.3-x64.zip`（`~2.8 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
+
+### Windows 10 适配说明
+
+- **支持版本**：**Windows 10 1809 及以上 x64**（如常见的 20H2 / 21H2 / 22H2）与 **Windows 11 x64**，底层 Win32 / COM / WinRT / WinHTTP 接口均兼容。
+- **安装包建议**：Win10 精简版或旧系统可能未预装 WebView2，**建议优先下载安装版（`Setup.exe`）**（内置引导器会自动补装 WebView2）；便携版需系统已安装 Microsoft Edge 或 WebView2 Runtime。
+- **与 Win11 的唯一视觉差异**：设置窗口的原生 **Mica / Acrylic** 材质与系统圆角属于 Win11 专属 DWM 能力，在 Win10 下会自动安全降级为深色/浅色纯色背景，程序坞本体的毛玻璃 / 液态玻璃、自动隐藏、智能避让、窗口缩略图预览、未读红点、任务栏联动等核心功能均一致可用。
+- **实机验证说明**：目前主线已完成多轮 Windows 11 实机验收，Windows 10 若遇到任何细节兼容问题欢迎在 Issues 反馈。
 
 > **关于 Windows SmartScreen 提示**：由于开源个人项目尚未购买商业代码签名证书，首次运行 `.exe` 时 Windows 可能提示「已保护你的电脑」，核对 SHA-256 一致后点击 **「更多信息 → 仍要运行」** 即可。
 
