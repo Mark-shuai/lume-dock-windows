@@ -25,6 +25,8 @@ pub struct DockLayout {
     pub dock_width: i32,
     pub bottom_gap: i32,
     pub position: DockPosition,
+    #[serde(default)]
+    pub launcher_width: Option<i32>,
 }
 
 impl Default for DockLayout {
@@ -34,6 +36,7 @@ impl Default for DockLayout {
             dock_width: 56,
             bottom_gap: 8,
             position: DockPosition::Bottom,
+            launcher_width: None,
         }
     }
 }
@@ -45,6 +48,7 @@ impl DockLayout {
             dock_width: self.dock_width.clamp(40, 100),
             bottom_gap: self.bottom_gap.clamp(0, 32),
             position: self.position,
+            launcher_width: self.launcher_width.map(|w| w.clamp(45, 96)),
         }
     }
 
@@ -242,14 +246,21 @@ pub fn compute_dock_bounds(
     let min_shelf = 480.min(max_shelf);
     let shelf_width = ((width as f64 * layout.dock_width as f64 / 100.0).round() as i32)
         .clamp(min_shelf, max_shelf);
-    let inner_width = if expanded {
-        shelf_width.max(720.min(max_shelf))
+    let max_win_width = (width - 16).max(120);
+    let dock_width = if expanded {
+        if let Some(lw) = layout.launcher_width {
+            let min_launcher = 560.min(max_win_width);
+            ((width as f64 * lw.clamp(45, 96) as f64 / 100.0).round() as i32)
+                .clamp(min_launcher, max_win_width)
+        } else {
+            let inner_width = shelf_width.max(720.min(max_shelf));
+            (inner_width + DOCK_SIDE_GUTTER * 2).min(max_win_width)
+        }
     } else {
-        shelf_width
+        (shelf_width + DOCK_SIDE_GUTTER * 2).min(max_win_width)
     };
-    let dock_width = (inner_width + DOCK_SIDE_GUTTER * 2).min((width - 16).max(120));
     let base_height = if expanded {
-        panel_height.clamp(300, 760)
+        panel_height.clamp(300, 920)
     } else if is_popover {
         (layout.collapsed_height() + 210).max(380)
     } else {
@@ -734,6 +745,16 @@ mod tests {
         let wide_layout = DockLayout { dock_width: 96, ..Default::default() };
         let wb = compute_dock_bounds(ultrawide, &wide_layout, false, 600, false);
         assert!(wb.width > 3000 && wb.width <= ultrawide.width - 16);
+
+        // Custom launcher width & height scale cleanly and clamp to display work area.
+        let compact_launcher = DockLayout { launcher_width: Some(50), ..Default::default() };
+        let cl = compute_dock_bounds(wa, &compact_launcher, true, 520, false);
+        assert_eq!(cl.width, 960);
+        assert_eq!(cl.height, 520);
+        let tall_launcher = DockLayout { launcher_width: Some(90), ..Default::default() };
+        let tl = compute_dock_bounds(wa, &tall_launcher, true, 900, false);
+        assert_eq!(tl.width, 1728);
+        assert_eq!(tl.height, 900);
     }
 
     #[test]

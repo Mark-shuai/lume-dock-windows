@@ -288,6 +288,19 @@
               <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
               <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
             </div>
+            <div class="material-section" aria-labelledby="launcherStyleTitle">
+              <div class="section-heading material-heading">
+                <div>
+                  <p class="section-title" id="launcherStyleTitle">全部应用界面</p>
+                  <p class="section-description">调节「全部应用」启动台面板的尺寸、背景透明度与模糊</p>
+                </div>
+                <button class="text-button" id="resetLauncherStyle" type="button">恢复默认</button>
+              </div>
+              <label class="range-row"><span>面板宽度 <output id="launcherWidthValue">68%</output></span><input id="launcherWidth" type="range" min="45" max="96" step="1" /></label>
+              <label class="range-row"><span>面板高度 <output id="launcherHeightValue">740px</output></span><input id="launcherHeight" type="range" min="440" max="900" step="20" /></label>
+              <label class="range-row"><span>背景透明度 <output id="launcherOpacityValue">94%</output></span><input id="launcherOpacity" type="range" min="25" max="98" step="1" /></label>
+              <label class="range-row"><span>背景模糊 <output id="launcherBlurValue">36px</output></span><input id="launcherBlur" type="range" min="0" max="48" step="1" /></label>
+            </div>
             <label class="setting-row">
               <span><strong>显示系统信息栏</strong><small>在程序坞上方显示时间、电池、网络/蓝牙/显示和音频快捷入口（音频区支持滚轮调音量、中键静音）</small></span>
               <input class="switch" id="systemInfoToggle" type="checkbox" />

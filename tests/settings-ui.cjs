@@ -242,6 +242,14 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#wifiStatus").click();document.querySelector("#bluetoothStatus").click();document.querySelector("#displayStatus").click()');
     await until(() => openedTargets.includes('ms-settings:display'), 'system info quick chips');
     assert.ok(openedTargets.includes('ms-settings:network-wifi') && openedTargets.includes('ms-settings:bluetooth'));
+    // System status bar must fit completely inside the Dock viewport without top/left/right clipping (even at small iconSize=48).
+    const statusRect = await js('(() => { const r = document.querySelector("#dockStatus").getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, vw: window.innerWidth, vh: window.innerHeight }; })()');
+    assert.ok(statusRect.top >= 0 && statusRect.left >= 0 && statusRect.right <= statusRect.vw && statusRect.bottom <= statusRect.vh, `system status bar clipped: ${JSON.stringify(statusRect)}`);
+    // All Apps launcher size, opacity & blur controls sync live to Dock (including 0px blur) and reset cleanly.
+    await prefs(`(() => { for (const [id, val] of Object.entries({ launcherWidth: 82, launcherHeight: 620, launcherOpacity: 55, launcherBlur: 0 })) { const el = document.getElementById(id); el.value = val; el.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+    await until(() => js('settings.launcherWidth === 82 && settings.launcherHeight === 620 && settings.launcherOpacity === 55 && settings.launcherBlur === 0 && dockShell.style.getPropertyValue("--launcher-opacity") === "0.55" && dockShell.style.getPropertyValue("--launcher-blur") === "0px"'), 'launcher size & transparency live sync');
+    await prefs('document.querySelector("#resetLauncherStyle").click()');
+    await until(() => js('settings.launcherWidth === 68 && settings.launcherHeight === 740 && settings.launcherOpacity === 94 && settings.launcherBlur === 36'), 'launcher style reset');
     // Two dialogs close independently; Esc in a dialog must not also close settings.
     await prefs('openAddDialog();document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
     assert.equal(panel.isDestroyed(), false);

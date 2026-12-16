@@ -973,7 +973,7 @@ fn cmd_set_height(
             m.expanded = h >= 300;
             m.popover_open = false;
             if m.expanded {
-                m.panel_height = h.clamp(300, 760);
+                m.panel_height = h.clamp(300, 920);
             }
             m.auto_hide_policy.reset();
             let rev = !m.fullscreen_policy.should_hide() && !window.is_visible().unwrap_or(true);
@@ -993,7 +993,7 @@ fn cmd_set_height(
         g.expanded = h >= 300;
         g.popover_open = false;
         if g.expanded {
-            g.panel_height = h.clamp(300, 760);
+            g.panel_height = h.clamp(300, 920);
         }
         g.auto_hide_policy.reset();
     }

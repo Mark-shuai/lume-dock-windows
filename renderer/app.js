@@ -36,6 +36,7 @@ const defaultSettings = {
   showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, windowFocusOnClick: true, hideOnFullscreen: true,
   accentColor: '#0A84FF', iconSize: 64, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
+  launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
 };
 
 function boundedString(value, max = 4096) {
@@ -153,7 +154,7 @@ function normalizeSettings(value) {
   for (const key of ['lyricsTitle', 'lyricsArtist']) result[key] = boundedString(source[key], 80);
   result.lyricsText = typeof source.lyricsText === 'string' ? source.lyricsText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000) : '';
   result.lyricsInterval = Math.max(1, Math.min(12, Number(source.lyricsInterval) || defaultSettings.lyricsInterval));
-  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 10, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['dockBottomGap', 0, 32]]) {
+  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 10, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['dockBottomGap', 0, 32], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48]]) {
     const number = Number(source[key]);
     result[key] = Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : defaultSettings[key];
   }
@@ -472,10 +473,10 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   root.setProperty('--on-primary', rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > .179 ? '#111111' : '#ffffff');
   if (!isSettingsWindow) document.body.dataset.dockPosition = settings.dockPosition;
   if (typeof dockMotion !== 'undefined') dockMotion.setMaxScale?.(settings.magnifyScale / 100);
-  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}`;
+  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${settings.launcherWidth}`;
   if ((!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
     lastAppliedLayoutKey = layoutKey;
-    void window.dockAPI?.setLayout?.({ iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition });
+    void window.dockAPI?.setLayout?.({ iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition, launcherWidth: settings.launcherWidth });
   }
   scheduleReportHitRects();
 }
@@ -547,7 +548,7 @@ async function loadDisplays() {
   } catch { renderDisplayOptions(); }
 }
 function syncPreferenceControls() {
-  for (const [id, unit] of [['iconSize', 'px'], ['dockWidth', '%'], ['dockBottomGap', 'px']]) {
+  for (const [id, unit] of [['iconSize', 'px'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px']]) {
     const input = document.querySelector(`#${id}`);
     const out = document.querySelector(`#${id}Value`);
     if (input) input.value = settings[id];
@@ -992,6 +993,8 @@ function applyGlassSettings() {
     '--dock-highlight-low': `${highlight * 0.3}`,
     '--dock-highlight-edge': `${highlight * 0.4}`,
     '--dock-shadow-opacity': `${settings.glassShadow / 100}`,
+    '--launcher-opacity': `${Math.max(25, Math.min(98, Number(settings.launcherOpacity) || 94)) / 100}`,
+    '--launcher-blur': `${Math.max(0, Math.min(48, Number.isFinite(Number(settings.launcherBlur)) ? Number(settings.launcherBlur) : 36))}px`,
   };
   Object.entries(values).forEach(([name, value]) => shell.style.setProperty(name, value));
 }
@@ -1275,6 +1278,7 @@ function renderBattery(battery) {
   batteryStatus.title = battery.charging ? `电量 ${battery.level}% · 正在充电` : `电量 ${battery.level}%`;
   batteryStatus.setAttribute('aria-label', batteryStatus.title);
   batteryStatus.textContent = `${battery.level}%`;
+  scheduleReportHitRects();
 }
 
 async function refreshBattery() {
@@ -1350,6 +1354,7 @@ function syncSystemInfoTimers() {
   timeTimer = setInterval(updateSystemTime, 30_000);
   void refreshBattery();
   batteryTimer = setInterval(() => void refreshBattery(), 60_000);
+  scheduleReportHitRects();
 }
 
 syncSystemInfoTimers();
@@ -4132,6 +4137,7 @@ async function hydrateDefaultTargets() {
 
 const launcher = window.createLauncher({
   getPinned: () => flattenPinnedApps(items), getLibrary: () => libraryItems, getRecent: () => recentItems, recordRecent, keyForTarget: targetKey, escape: escapeHtml,
+  getLauncherHeight: () => settings.launcherHeight,
   refreshLibrary: () => scanDesktop({ automatic: true }),
   editIcon: item => void iconEditor.open(item),
   notify: showToast, beforeOpen: () => { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: () => openAddDialog(null), openSettings,
@@ -4298,6 +4304,27 @@ document.querySelector('#resetDockSize').addEventListener('click', () => {
   settings.magnifyScale = defaultSettings.magnifyScale;
   settings.dockBottomGap = defaultSettings.dockBottomGap;
   syncPreferenceControls(); applyDockPreferences(); persistPreferences(); dockMotion.refresh();
+});
+for (const id of ['launcherWidth', 'launcherHeight', 'launcherOpacity', 'launcherBlur']) {
+  document.querySelector(`#${id}`)?.addEventListener('input', event => {
+    settings[id] = Number(event.currentTarget.value);
+    syncPreferenceControls();
+    applyGlassSettings();
+    applyDockPreferences();
+    if (id === 'launcherHeight' && !isSettingsWindow) launcher.syncSize?.();
+    persistPreferences();
+  });
+}
+document.querySelector('#resetLauncherStyle')?.addEventListener('click', () => {
+  settings.launcherWidth = defaultSettings.launcherWidth;
+  settings.launcherHeight = defaultSettings.launcherHeight;
+  settings.launcherOpacity = defaultSettings.launcherOpacity;
+  settings.launcherBlur = defaultSettings.launcherBlur;
+  syncPreferenceControls();
+  applyGlassSettings();
+  applyDockPreferences();
+  if (!isSettingsWindow) launcher.syncSize?.();
+  persistPreferences();
 });
 document.querySelector('#addSeparator').addEventListener('click', () => {
   if (items.length >= 500) { showToast('最多可保存 500 个入口'); return; }
@@ -4502,7 +4529,10 @@ function syncSharedState(hint = null) {
     if (settingsPanel.classList.contains('is-open')) renderManageList();
   }
   if (folderStackState && previous.folderStackView !== settings.folderStackView) applyFolderStackView();
-  if ((itemsChanged || libraryChanged || recentChanged || iconsChanged) && launcher.isOpen()) launcher.render({ preserveScroll: true });
+  if (launcher.isOpen()) {
+    if (previous.launcherHeight !== settings.launcherHeight) launcher.syncSize?.();
+    if (itemsChanged || libraryChanged || recentChanged || iconsChanged) launcher.render({ preserveScroll: true });
+  }
   if (iconsChanged) iconEditor.refresh();
   if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
     syncDynamicRunningSection();

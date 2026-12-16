@@ -43,18 +43,19 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); o
 /* Native-looking icon shelf; space above is reserved for magnification. */
 .dock-shell { width: 100%; height: 100%; position: relative; }
 .dock { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 100%; isolation: isolate; }
-.dock-status { position: absolute; z-index: 1; right: 58px; bottom: calc(var(--row-height) - 9px); display: flex; align-items: center; gap: 6px; padding: 5px 7px; border: 1px solid rgb(255 255 255 / .16); border-radius: 999px; background: rgb(34 35 40 / .62); box-shadow: 0 5px 16px rgb(0 0 0 / .16), inset 0 1px 0 rgb(255 255 255 / .16); backdrop-filter: blur(16px) saturate(140%); color: rgb(255 255 255 / .86); font-size: 10px; white-space: nowrap; }
+.dock-status { position: absolute; z-index: 2; left: 50%; top: -12px; transform: translateX(-50%); max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid rgb(255 255 255 / .16); border-radius: 999px; background: rgb(34 35 40 / .68); box-shadow: 0 4px 14px rgb(0 0 0 / .18), inset 0 1px 0 rgb(255 255 255 / .18); backdrop-filter: blur(16px) saturate(140%); color: rgb(255 255 255 / .9); font-size: 11px; line-height: 1.2; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.dock-status::-webkit-scrollbar { display: none; }
 .dock-shell.system-info-disabled.has-lyrics .dock-status, .dock-shell.system-info-disabled.has-media .dock-status, .dock-shell.system-info-disabled.has-sysmon .dock-status { display: flex; }
 .dock-shell.system-info-disabled .system-chip:not(.lyrics-chip):not(.media-chip):not(.sysmon-chip) { display: none; }
-.system-chip { display: inline-flex; align-items: center; min-height: 20px; padding: 0 5px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; }
+.system-chip { flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 20px; padding: 0 5px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; }
 .sound-chip, .quick-chip, .sysmon-chip { cursor: pointer; }
 .sound-chip:hover, .sound-chip:focus-visible, .quick-chip:hover, .quick-chip:focus-visible, .sysmon-chip:hover, .sysmon-chip:focus-visible { background: rgb(255 255 255 / .14); color: white; }
 .sysmon-chip { font-variant-numeric: tabular-nums; letter-spacing: .01em; gap: 4px; color: rgb(255 255 255 / .92); }
-.media-chip { gap: 3px; max-width: 240px; }
+.media-chip { flex: 0 1 auto; min-width: 0; gap: 3px; max-width: 220px; }
 .media-btn { width: 18px; height: 18px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 11px; line-height: 1; cursor: pointer; }
 .media-btn:hover, .media-btn:focus-visible { background: rgb(255 255 255 / .18); color: white; }
-.media-track { max-width: 164px; margin-left: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lyrics-chip { gap: 5px; max-width: 290px; cursor: pointer; overflow: hidden; text-align: left; }
+.media-track { max-width: 150px; margin-left: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lyrics-chip { flex: 0 1 auto; min-width: 0; gap: 5px; max-width: 260px; cursor: pointer; overflow: hidden; text-align: left; }
 .lyrics-chip:hover, .lyrics-chip:focus-visible { background: rgb(255 255 255 / .14); color: white; }
 .lyrics-meta { max-width: 105px; overflow: hidden; color: rgb(255 255 255 / .58); text-overflow: ellipsis; white-space: nowrap; }
 .lyrics-line { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity 160ms ease-out, transform 160ms ease-out; }
@@ -79,7 +80,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); o
 .dock-scroll:not(:disabled):hover { background: rgb(35 37 44 / .85); }
 .dock-row::-webkit-scrollbar { display: none; }
 .dock-item { position: relative; flex: 0 0 var(--icon-size); width: var(--icon-size); height: var(--icon-size); display: grid; place-items: center; transform: translateX(var(--dock-shift, 0px)); }
-.dock-item:hover, .dock-item:focus-within { z-index: 2; }
+.dock-item:hover, .dock-item:focus-within { z-index: 4; }
 .launcher-dock-item { margin-right: 12px; }
 .launcher-dock-item::after { content: ""; position: absolute; right: -9px; bottom: 0; height: calc(var(--icon-size) * .75); width: 1px; background: rgb(255 255 255 / .28); }
 .dock-icon { position: relative; display: grid; place-items: center; width: var(--icon-size); height: var(--icon-size); padding: 0; border: 0; border-radius: 14px; background: transparent; cursor: pointer; transform: scale(var(--dock-scale, 1)); transform-origin: center bottom; }
@@ -222,8 +223,8 @@ button:disabled { opacity: .55; cursor: default; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast { z-index: 4; max-width: calc(100% - 48px); text-align: center; }
 
-.launcher-panel { --ink: #fff; --muted: #f0f0f2; --quiet: #f0f0f2; --primary: #b8dcff; --surface-strong: rgb(255 255 255 / .15); --line: rgb(255 255 255 / .18); position: absolute; inset: 12px; z-index: 3; padding: 18px 24px 14px; display: flex; flex-direction: column; border-radius: 16px; background: linear-gradient(180deg, rgb(102 103 107 / .97), rgb(76 77 81 / .97)); backdrop-filter: blur(36px) saturate(110%); box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / .32), inset 0 0 0 1px rgb(255 255 255 / .1); animation: launcher-in 240ms cubic-bezier(.16,1,.3,1); }
-:root[data-theme="light"] .launcher-panel { --ink: #242527; --muted: #47494f; --quiet: #47494f; --primary: #005bb5; --surface-strong: rgb(255 255 255 / .65); --line: rgb(0 0 0 / .13); background: linear-gradient(180deg, rgb(228 229 232 / .97), rgb(205 206 211 / .97)); box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / .85), inset 0 0 0 1px rgb(255 255 255 / .3); }
+.launcher-panel { --ink: #fff; --muted: #f0f0f2; --quiet: #f0f0f2; --primary: #b8dcff; --surface-strong: rgb(255 255 255 / .15); --line: rgb(255 255 255 / .18); position: absolute; inset: 12px; z-index: 3; padding: 18px 24px 14px; display: flex; flex-direction: column; border-radius: 16px; background: linear-gradient(180deg, rgb(92 94 100 / var(--launcher-opacity, .94)), rgb(64 66 72 / var(--launcher-opacity, .94))); backdrop-filter: blur(var(--launcher-blur, 36px)) saturate(125%); box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / .32), inset 0 0 0 1px rgb(255 255 255 / .12); animation: launcher-in 240ms cubic-bezier(.16,1,.3,1); }
+:root[data-theme="light"] .launcher-panel { --ink: #242527; --muted: #47494f; --quiet: #47494f; --primary: #005bb5; --surface-strong: rgb(255 255 255 / .65); --line: rgb(0 0 0 / .13); background: linear-gradient(180deg, rgb(232 234 238 / var(--launcher-opacity, .94)), rgb(206 208 214 / var(--launcher-opacity, .94))); box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / .85), inset 0 0 0 1px rgb(255 255 255 / .32); }
 .launcher-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .launcher-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; }
 .launcher-kinds { display: flex; padding: 3px; border-radius: 10px; background: rgb(0 0 0 / .12); }
@@ -551,5 +552,7 @@ body[data-dock-position="right"] .folder-stack, body[data-dock-position="right"]
 :root[data-glass-style="liquid"][data-theme="light"] .window-popover,
 :root[data-glass-style="liquid"][data-theme="light"] .folder-stack,
 :root[data-glass-style="liquid"][data-theme="light"] .group-popover { border-color: rgb(255 255 255 / .82); background: linear-gradient(165deg, rgb(252 254 255 / .82), rgb(230 238 248 / .78)); }
+:root[data-glass-style="liquid"] .launcher-panel { border: 1px solid rgb(255 255 255 / .34); box-shadow: 0 24px 56px rgb(0 0 0 / .36), inset 0 1.5px 0 rgb(255 255 255 / .52), inset 0 -1px 0 rgb(140 205 255 / .22); backdrop-filter: blur(var(--launcher-blur, 36px)) saturate(175%); }
+:root[data-glass-style="liquid"][data-theme="light"] .launcher-panel { border-color: rgb(255 255 255 / .82); box-shadow: 0 22px 48px rgb(0 0 0 / .18), inset 0 1.5px 0 rgb(255 255 255 / .92); }
 :root[data-glass-style="liquid"] body[data-dock-position="left"] .dock::after,
 :root[data-glass-style="liquid"] body[data-dock-position="right"] .dock::after { display: none; }

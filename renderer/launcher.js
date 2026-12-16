@@ -1,5 +1,5 @@
 window.createLauncher = function createLauncher({ getPinned, getLibrary = () => [], getRecent = () => [], recordRecent = () => {}, keyForTarget, addPinned, removePinned, escape,
-  notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {} }) {
+  notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740 }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
   const grid = document.querySelector('#appGrid');
@@ -386,7 +386,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     panel.hidden = false;
     document.querySelector('#dock').inert = true;
     document.querySelector('#settingsPanel').inert = true;
-    try { await window.dockAPI?.setHeight?.(740); }
+    const targetHeight = Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
+    try { await window.dockAPI?.setHeight?.(targetHeight); }
     catch { notify('启动台窗口调整失败，请重试'); }
     if (panel.hidden) return;
     search.value = '';
@@ -553,5 +554,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   refresh.addEventListener('click', () => void load(true));
   document.querySelector('#closeLauncher').addEventListener('click', () => close());
   document.querySelector('#launcherAdd').addEventListener('click', openAdd);
-  return { open, close, render, refresh: () => load(true), isOpen: () => !panel.hidden, setPaused };
+  function syncSize() {
+    if (panel.hidden) return;
+    const targetHeight = Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
+    void window.dockAPI?.setHeight?.(targetHeight);
+  }
+  return { open, close, render, syncSize, refresh: () => load(true), isOpen: () => !panel.hidden, setPaused };
 };

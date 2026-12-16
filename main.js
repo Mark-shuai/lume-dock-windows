@@ -459,7 +459,10 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
   }
   const maxShelfWidth = Math.max(600, width - DOCK_SIDE_GUTTER * 2 - 16);
   const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), maxShelfWidth);
-  const dockWidth = Math.min((isExpanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, width - 16);
+  const maxWinWidth = Math.max(120, width - 16);
+  const dockWidth = isExpanded && Number.isFinite(layout.launcherWidth)
+    ? Math.min(Math.max(Math.round(width * layout.launcherWidth / 100), Math.min(560, maxWinWidth)), maxWinWidth)
+    : Math.min((isExpanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, maxWinWidth);
   const baseHeight = isExpanded ? panelHeight : (isPopover ? Math.max(collapsedHeight() + 210, 380) : collapsedHeight());
   const dockHeight = Math.min(baseHeight, height - 16);
   return {
@@ -1140,7 +1143,7 @@ ipcMain.handle('dock:set-height', (_event, height) => {
   popoverOpen = false;
   syncAutoHideTimer();
   syncMediaMonitor();
-  panelHeight = Math.min(Math.max(Number(height) || 600, 300), 760);
+  panelHeight = Math.min(Math.max(Number(height) || 600, 300), 920);
   autoHidePolicy.reset();
   win.setBounds(dockBounds());
   if (!fullscreenPolicy.shouldHide && !win.isVisible()) setDockVisible(true);
@@ -1196,12 +1199,17 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
   const size = Number(value.iconSize), width = Number(value.dockWidth);
   const hasGap = value.bottomGap !== undefined && value.bottomGap !== null && value.bottomGap !== '';
   const gap = hasGap ? Number(value.bottomGap) : NaN;
+  const hasLauncherW = value.launcherWidth !== undefined && value.launcherWidth !== null && value.launcherWidth !== '';
+  const launcherW = hasLauncherW ? Number(value.launcherWidth) : NaN;
   const position = ['bottom', 'left', 'right'].includes(value.position) ? value.position : layout.position;
   layout = {
     iconSize: Number.isFinite(size) ? Math.max(40, Math.min(72, size)) : layout.iconSize,
     dockWidth: Number.isFinite(width) ? Math.max(40, Math.min(100, width)) : layout.dockWidth,
     bottomGap: Number.isFinite(gap) ? Math.max(0, Math.min(32, Math.round(gap))) : layout.bottomGap,
     position,
+    ...(Number.isFinite(launcherW)
+      ? { launcherWidth: Math.max(45, Math.min(96, Math.round(launcherW))) }
+      : (Number.isFinite(layout.launcherWidth) ? { launcherWidth: layout.launcherWidth } : {})),
   };
   updateDisplayBounds();
   return layout;
