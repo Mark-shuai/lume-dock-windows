@@ -2703,11 +2703,29 @@ function positionWindowPopover(article) {
   }
 }
 
-function renderThumbIntoFrame(frame, src, isMinimized) {
+function renderThumbIntoFrame(frame, src, isMinimized, immediate = false) {
+  const existingImg = frame.querySelector('img');
+  if (existingImg) {
+    if (existingImg.src !== src) existingImg.src = src;
+    existingImg.classList.add('is-loaded');
+    let badge = frame.querySelector('.window-thumb-badge');
+    if (isMinimized) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'window-thumb-badge';
+        frame.appendChild(badge);
+      }
+      badge.textContent = tr('window.minimized');
+    } else if (badge) {
+      badge.remove();
+    }
+    return;
+  }
   const img = document.createElement('img');
   img.alt = '';
   img.draggable = false;
-  img.onload = () => img.classList.add('is-loaded');
+  if (immediate) img.classList.add('is-loaded');
+  else img.onload = () => img.classList.add('is-loaded');
   img.src = src;
   if (isMinimized) {
     const badge = document.createElement('span');
@@ -2727,26 +2745,29 @@ function hydrateWindowThumbnails(generation) {
     if (!hwnd) continue;
     const isMinimized = frame.dataset.minimized === '1';
     const cached = windowThumbCache.get(hwnd);
-    if (cached && (isMinimized || Date.now() - cached.at < 1500)) {
-      renderThumbIntoFrame(frame, cached.src, isMinimized);
-      const img = frame.querySelector('img');
-      if (img) img.classList.add('is-loaded');
-      continue;
+    if (cached) {
+      // Paint any cached frame immediately with zero placeholder flash, then refresh silently if stale.
+      renderThumbIntoFrame(frame, cached.src, isMinimized, true);
+      if (isMinimized || Date.now() - cached.at < 1500) continue;
     }
     window.dockAPI.captureWindowThumbnail(hwnd).then((src) => {
       if (generation !== windowThumbGeneration || !frame.isConnected) return;
       if (!src) {
-        const ph = frame.querySelector('.window-thumb-placeholder');
-        if (ph) ph.textContent = isMinimized ? `${tr('window.minimized')} · ${tr('window.clickToFocus')}` : tr('window.clickToFocus');
+        if (!frame.querySelector('img')) {
+          const ph = frame.querySelector('.window-thumb-placeholder');
+          if (ph) ph.textContent = isMinimized ? `${tr('window.minimized')} · ${tr('window.clickToFocus')}` : tr('window.clickToFocus');
+        }
         return;
       }
       windowThumbCache.set(hwnd, { at: Date.now(), src });
       while (windowThumbCache.size > 48) windowThumbCache.delete(windowThumbCache.keys().next().value);
-      renderThumbIntoFrame(frame, src, isMinimized);
+      renderThumbIntoFrame(frame, src, isMinimized, Boolean(cached));
     }).catch(() => {
       if (generation !== windowThumbGeneration || !frame.isConnected) return;
-      const ph = frame.querySelector('.window-thumb-placeholder');
-      if (ph) ph.textContent = isMinimized ? tr('window.minimized') : tr('window.clickToFocus');
+      if (!frame.querySelector('img')) {
+        const ph = frame.querySelector('.window-thumb-placeholder');
+        if (ph) ph.textContent = isMinimized ? tr('window.minimized') : tr('window.clickToFocus');
+      }
     });
   }
 }
@@ -2758,6 +2779,43 @@ function renderWindowPopover(group) {
   windowPopoverTitle.textContent = windowPopoverState.name || group.appName || '窗口';
   windowPopoverCount.textContent = String(group.windows.length);
   windowPopoverNew.hidden = !windowPopoverState.target;
+
+  // In-place update when the exact same window list is already rendered so live windows-dirty
+  // refreshes never destroy loaded thumbnails or flash the preview card.
+  const existingRows = [...windowPopoverList.querySelectorAll(':scope > .window-row[data-hwnd]')];
+  const sameWindows = existingRows.length === group.windows.length
+    && existingRows.every((row, idx) => row.dataset.hwnd === String(group.windows[idx].hwnd));
+  if (sameWindows) {
+    for (let i = 0; i < group.windows.length; i++) {
+      const w = group.windows[i];
+      const row = existingRows[i];
+      row.classList.toggle('is-active', Boolean(w.active));
+      row.classList.toggle('is-minimized', Boolean(w.minimized));
+      const mainBtn = row.querySelector('.window-row-main');
+      if (mainBtn) mainBtn.title = w.title;
+      const titleSpan = row.querySelector('.window-row-title');
+      if (titleSpan && titleSpan.textContent !== w.title) titleSpan.textContent = w.title;
+      const closeBtn = row.querySelector('.window-row-close');
+      if (closeBtn) closeBtn.setAttribute('aria-label', `关闭 ${w.title}`);
+      const frame = row.querySelector('.window-thumb-frame[data-thumb-hwnd]');
+      if (frame) {
+        frame.dataset.minimized = w.minimized ? '1' : '0';
+        const existingBadge = frame.querySelector('.window-thumb-badge');
+        if (w.minimized && frame.querySelector('img')) {
+          if (!existingBadge) {
+            const badge = document.createElement('span');
+            badge.className = 'window-thumb-badge';
+            badge.textContent = tr('window.minimized');
+            frame.appendChild(badge);
+          }
+        } else if (!w.minimized && existingBadge) {
+          existingBadge.remove();
+        }
+      }
+    }
+    return;
+  }
+
   windowPopoverList.replaceChildren();
   const thumbGen = ++windowThumbGeneration;
   for (const w of group.windows) {
@@ -2781,12 +2839,17 @@ function renderWindowPopover(group) {
       head.append(dot, titleSpan);
       const frame = document.createElement('div');
       frame.className = 'window-thumb-frame';
-      const placeholder = document.createElement('span');
-      placeholder.className = 'window-thumb-placeholder';
-      placeholder.textContent = w.minimized ? tr('window.minimized') : tr('window.loadingPreview');
-      frame.appendChild(placeholder);
       frame.dataset.thumbHwnd = w.hwnd;
       frame.dataset.minimized = w.minimized ? '1' : '0';
+      const cached = windowThumbCache.get(w.hwnd);
+      if (cached) {
+        renderThumbIntoFrame(frame, cached.src, w.minimized, true);
+      } else {
+        const placeholder = document.createElement('span');
+        placeholder.className = 'window-thumb-placeholder';
+        placeholder.textContent = w.minimized ? tr('window.minimized') : tr('window.loadingPreview');
+        frame.appendChild(placeholder);
+      }
       mainBtn.append(head, frame);
     } else {
       mainBtn.append(dot, titleSpan);
@@ -2809,21 +2872,43 @@ function renderWindowPopover(group) {
   if (supportsThumbs) hydrateWindowThumbnails(thumbGen);
 }
 
+let popoverOpenSeq = 0;
+
 function openWindowPopover(ctx) {
   if (!windowPopover || !ctx?.group?.windows?.length) return;
   if (isSettingsWindow || !document.querySelector('#launcherPanel').hidden || (folderStackPanel && !folderStackPanel.hidden) || (groupPopover && !groupPopover.hidden) || contextMenuPending || draggingDockId) return;
   clearTimeout(windowPopoverOpenTimer);
   clearTimeout(windowPopoverCloseTimer);
+  const seq = ++popoverOpenSeq;
   const wasOpen = Boolean(windowPopoverState);
   windowPopoverState = { exeKey: ctx.exeKey, name: ctx.name, target: ctx.target, itemId: ctx.item?.id || null };
   document.body.classList.add('has-window-popover');
+  if (!wasOpen) {
+    // Keep opacity 0 while the native Dock window expands to popover height so the
+    // preview never renders a clipped frame or jumps during SetWindowPos.
+    windowPopover.classList.add('is-preparing');
+    windowPopover.hidden = false;
+    renderWindowPopover(ctx.group);
+    const finishReveal = () => {
+      if (seq !== popoverOpenSeq || !windowPopoverState || windowPopover.hidden) return;
+      positionWindowPopover(ctx.article);
+      windowPopover.classList.remove('is-preparing');
+    };
+    const expandResult = window.dockAPI?.setPopoverOpen?.(true);
+    Promise.resolve(expandResult).then(() => {
+      if (seq !== popoverOpenSeq || !windowPopoverState || windowPopover.hidden) return;
+      requestAnimationFrame(() => requestAnimationFrame(finishReveal));
+    }).catch(() => finishReveal());
+    return;
+  }
+  windowPopover.classList.remove('is-preparing');
   windowPopover.hidden = false;
-  if (!wasOpen) void window.dockAPI?.setPopoverOpen?.(true);
   renderWindowPopover(ctx.group);
   positionWindowPopover(ctx.article);
 }
 
 function closeWindowPopover({ notify = true } = {}) {
+  popoverOpenSeq++;
   windowThumbGeneration++;
   clearTimeout(windowPopoverOpenTimer);
   clearTimeout(windowPopoverCloseTimer);
@@ -2832,7 +2917,10 @@ function closeWindowPopover({ notify = true } = {}) {
   if (!windowPopoverState && (!windowPopover || windowPopover.hidden)) return;
   windowPopoverState = null;
   document.body.classList.remove('has-window-popover');
-  if (windowPopover) windowPopover.hidden = true;
+  if (windowPopover) {
+    windowPopover.classList.remove('is-preparing');
+    windowPopover.hidden = true;
+  }
   if (notify) void window.dockAPI?.setPopoverOpen?.(false);
 }
 
@@ -3134,8 +3222,9 @@ dockRow.addEventListener('wheel', (event) => {
   }
   const wins = winGroup?.windows || [];
   if (!wins.length) return;
-  // Let horizontal dock scroll keep working if scrollable and app has only 1 window.
-  if (wins.length === 1 && dockRow.classList.contains('is-scrollable')) return;
+  // Never steal scroll wheel when the Dock itself is overflowing (especially vertical side Docks);
+  // holding Shift still allows wheel-cycling windows over a scrollable Dock.
+  if (dockRow.classList.contains('is-scrollable') && !event.shiftKey) return;
   event.preventDefault();
   event.stopPropagation();
   const now = Date.now();
@@ -3931,7 +4020,14 @@ if (!isMirrorDock) {
   window.dockAPI?.onTrayDodgeWindow?.((enabled) => {
     settings.dodgeWindow = enabled;
     syncPreferenceControls();
-    persistPreferences();
+    if (isSettingsWindow) savedSettings.dodgeWindow = enabled;
+    else persistPreferences();
+  });
+  window.dockAPI?.onTrayHideTaskbar?.((enabled) => {
+    settings.hideTaskbar = enabled;
+    syncPreferenceControls();
+    if (isSettingsWindow) savedSettings.hideTaskbar = enabled;
+    else persistPreferences();
   });
   window.dockAPI?.onTrayDockPosition?.((position) => {
     if (!['bottom', 'left', 'right'].includes(position)) return;
@@ -4298,6 +4394,14 @@ function changeAccent(color) {
 }
 document.querySelector('#accentColor').addEventListener('input', event => changeAccent(event.currentTarget.value));
 document.querySelectorAll('[data-accent]').forEach(button => button.addEventListener('click', () => changeAccent(button.dataset.accent)));
+document.querySelector('#compactDockSize')?.addEventListener('click', () => {
+  settings.iconSize = 44;
+  settings.dockWidth = 68;
+  settings.magnifyScale = 142;
+  settings.dockBottomGap = 4;
+  syncPreferenceControls(); applyDockPreferences(); persistPreferences(); dockMotion.refresh();
+  showToast('已切换为 14 寸小屏紧凑尺寸');
+});
 document.querySelector('#resetDockSize').addEventListener('click', () => {
   settings.iconSize = defaultSettings.iconSize;
   settings.dockWidth = defaultSettings.dockWidth;

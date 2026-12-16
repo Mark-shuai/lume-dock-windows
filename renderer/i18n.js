@@ -194,6 +194,7 @@
     ['.launcher-bottom span:first-child', 'Click to open · ☆ Pin · Right-click icon'],
     ['.launcher-bottom span:last-child', 'Esc to close'],
     ['#dockSizeTitle', 'Dock Size'],
+    ['#compactDockSize', '14" Compact'],
     ['#resetDockSize', 'Reset'],
     ['#presetTitle', 'Appearance Presets'],
     ['[data-preset="macos-dark"] span:last-child', 'Dark Slate'],

@@ -45,8 +45,10 @@ window.createDockMotion = function createDockMotion(row) {
     // Measure untransformed content against the original shelf span.
     if (vertical) {
       dock.style.width = '';
-      dock.style.height = `${Math.ceil(contentSpan + 192)}px`;
-      row.classList.toggle('is-scrollable', contentSpan + 192 > dock.clientHeight + 1);
+      const availH = (dock.parentElement && dock.parentElement.clientHeight) || dock.clientHeight || 0;
+      const scrollable = availH > 0 && contentSpan + 192 > availH + 1;
+      dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + 192)}px`;
+      row.classList.toggle('is-scrollable', scrollable);
     } else {
       dock.style.height = '';
       dock.style.width = `${Math.ceil(contentSpan + 192)}px`;
@@ -109,6 +111,31 @@ window.createDockMotion = function createDockMotion(row) {
     });
     const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - 148) / Math.max(1, rowSpan) / 2;
     dock.style.setProperty('--glass-expansion', `${expansion.toFixed(2)}px`);
+    // Smooth edge auto-pan when hovering near the ends of a scrollable Dock (especially side Docks).
+    if (pointer !== null && row.classList.contains('is-scrollable')) {
+      const startEdge = vertical ? rect.top : rect.left;
+      const endEdge = vertical ? rect.bottom : rect.right;
+      const zone = 46;
+      if (Number.isFinite(startEdge) && Number.isFinite(endEdge) && endEdge - startEdge > zone * 2) {
+        const maxScroll = vertical ? (row.scrollHeight - row.clientHeight) : (row.scrollWidth - row.clientWidth);
+        const curScroll = vertical ? row.scrollTop : row.scrollLeft;
+        let pan = 0;
+        if (pointer < startEdge + zone && curScroll > 0) {
+          pan = -((startEdge + zone - pointer) / zone);
+        } else if (pointer > endEdge - zone && curScroll < maxScroll - 1) {
+          pan = (pointer - (endEdge - zone)) / zone;
+        }
+        if (pan !== 0) {
+          const step = pan * 340 * (elapsed / 1000);
+          autoScrolling = true;
+          if (vertical) row.scrollTop = Math.max(0, Math.min(maxScroll, curScroll + step));
+          else row.scrollLeft = Math.max(0, Math.min(maxScroll, curScroll + step));
+          autoScrolling = false;
+          syncNavigation();
+          settling = true;
+        }
+      }
+    }
     if (settling) frame = requestAnimationFrame(tick);
     else lastTime = null;
   }
@@ -159,7 +186,8 @@ window.createDockMotion = function createDockMotion(row) {
     }
   });
   row.addEventListener('focusout', () => { pointer = null; schedule(); });
-  row.addEventListener('scroll', () => { pointer = null; schedule(); syncNavigation(); }, { passive: true });
+  let autoScrolling = false;
+  row.addEventListener('scroll', () => { if (!autoScrolling) pointer = null; schedule(); syncNavigation(); }, { passive: true });
   const scrollPage = direction => {
     const vertical = isVertical();
     const delta = direction * Math.max(120, (vertical ? row.clientHeight : row.clientWidth) - 192);
@@ -167,20 +195,24 @@ window.createDockMotion = function createDockMotion(row) {
   };
   previous?.addEventListener('click', () => scrollPage(-1));
   next?.addEventListener('click', () => scrollPage(1));
-  row.addEventListener('wheel', event => {
-    if (!row.classList.contains('is-scrollable') || event.ctrlKey || event.metaKey) return;
+  const handleWheel = event => {
+    if (event.defaultPrevented || !row.classList.contains('is-scrollable') || event.ctrlKey || event.metaKey) return;
     const vertical = isVertical();
     if (vertical) {
       const multiplier = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? row.clientHeight : 1;
       row.scrollTop += event.deltaY * multiplier;
+      syncNavigation();
       event.preventDefault();
       return;
     }
     if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
     const multiplier = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? row.clientWidth : 1;
     row.scrollLeft += event.deltaY * multiplier;
+    syncNavigation();
     event.preventDefault();
-  }, { passive: false });
+  };
+  row.addEventListener('wheel', handleWheel, { passive: false });
+  dock?.addEventListener?.('wheel', handleWheel, { passive: false });
   reduced.addEventListener('change', schedule);
   return {
     setVisible,

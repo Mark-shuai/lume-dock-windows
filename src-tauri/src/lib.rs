@@ -73,6 +73,7 @@ struct TrayControls {
     show: MenuItem<tauri::Wry>,
     auto_hide: CheckMenuItem<tauri::Wry>,
     dodge_window: CheckMenuItem<tauri::Wry>,
+    hide_taskbar: CheckMenuItem<tauri::Wry>,
     pos_submenu: Submenu<tauri::Wry>,
     pos_bottom: CheckMenuItem<tauri::Wry>,
     pos_left: CheckMenuItem<tauri::Wry>,
@@ -93,6 +94,9 @@ fn apply_tray_language(shared: &SharedApp, lang: &str) {
             let _ = ctrl.show.set_text(tr("打开 Lume Dock", "Show Lume Dock"));
             let _ = ctrl.auto_hide.set_text(tr("自动隐藏", "Auto-Hide Dock"));
             let _ = ctrl.dodge_window.set_text(tr("智能避让窗口", "Smart Window Dodge"));
+            let _ = ctrl
+                .hide_taskbar
+                .set_text(tr("联动隐藏系统任务栏", "Auto-Hide Windows Taskbar"));
             let _ = ctrl.pos_submenu.set_text(tr("停靠位置", "Dock Position"));
             let _ = ctrl.pos_bottom.set_text(tr("屏幕底部（横排）", "Bottom (Horizontal)"));
             let _ = ctrl.pos_left.set_text(tr("屏幕左侧（竖排）", "Left (Vertical)"));
@@ -121,11 +125,12 @@ struct SharedApp {
 }
 
 fn sync_tray_checks(shared: &SharedApp) {
-    let (auto_hide, dodge_window, position, display_mode) = {
+    let (auto_hide, dodge_window, hide_taskbar, position, display_mode) = {
         let g = shared.state.lock().unwrap();
         (
             g.auto_hide,
             g.dodge_window,
+            g.hide_taskbar,
             g.layout.position,
             g.display_mode.clone(),
         )
@@ -134,6 +139,7 @@ fn sync_tray_checks(shared: &SharedApp) {
         if let Some(ctrl) = slot.as_ref() {
             let _ = ctrl.auto_hide.set_checked(auto_hide);
             let _ = ctrl.dodge_window.set_checked(dodge_window);
+            let _ = ctrl.hide_taskbar.set_checked(hide_taskbar);
             let _ = ctrl.pos_bottom.set_checked(position == DockPosition::Bottom);
             let _ = ctrl.pos_left.set_checked(position == DockPosition::Left);
             let _ = ctrl.pos_right.set_checked(position == DockPosition::Right);
@@ -1632,14 +1638,16 @@ fn cmd_set_taskbar_auto_hide(
 ) -> win_taskbar::TaskbarStatus {
     let res = win_taskbar::set_taskbar_auto_hide(&app_data_dir(&app), enabled);
     if res.ok && res.supported {
+        if let Ok(mut g) = shared.state.lock() {
+            g.hide_taskbar = enabled;
+        }
+        sync_tray_checks(&shared);
         let app_clone = app.clone();
         let state_clone = shared.state.clone();
         std::thread::spawn(move || {
             // Allow Explorer a brief moment to update monitor work area (rcWork)
             std::thread::sleep(std::time::Duration::from_millis(240));
-            if let Some(win) = app_clone.get_webview_window("main") {
-                apply_dock_bounds(&win, &state_clone, &app_clone);
-            }
+            apply_all_dock_bounds(&app_clone, &state_clone);
         });
     }
     res
@@ -1753,6 +1761,29 @@ pub fn run() {
                     }
                     let _ = app.emit("tray:dodge-window", next);
                 }
+                "tray:hide-taskbar" => {
+                    let desired = {
+                        let g = shared_menu.state.lock().unwrap();
+                        !g.hide_taskbar
+                    };
+                    let res = win_taskbar::set_taskbar_auto_hide(&app_data_dir(app), desired);
+                    let applied = if res.ok && res.supported {
+                        if let Ok(mut g) = shared_menu.state.lock() {
+                            g.hide_taskbar = desired;
+                        }
+                        let app_clone = app.clone();
+                        let state_clone = shared_menu.state.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(240));
+                            apply_all_dock_bounds(&app_clone, &state_clone);
+                        });
+                        desired
+                    } else {
+                        shared_menu.state.lock().map(|g| g.hide_taskbar).unwrap_or(false)
+                    };
+                    sync_tray_checks(&shared_menu);
+                    let _ = app.emit("tray:hide-taskbar", applied);
+                }
                 "tray:pos-bottom" | "tray:pos-left" | "tray:pos-right" => {
                     let (pos, label) = match id {
                         "tray:pos-left" => (DockPosition::Left, "left"),
@@ -1812,6 +1843,7 @@ pub fn run() {
             let sep1 = PredefinedMenuItem::separator(&handle)?;
             let auto_item = CheckMenuItem::with_id(&handle, "tray:auto-hide", "自动隐藏", true, false, None::<&str>)?;
             let dodge_item = CheckMenuItem::with_id(&handle, "tray:dodge-window", "智能避让窗口", true, false, None::<&str>)?;
+            let hide_tb_item = CheckMenuItem::with_id(&handle, "tray:hide-taskbar", "联动隐藏系统任务栏", true, false, None::<&str>)?;
 
             let pos_bottom = CheckMenuItem::with_id(&handle, "tray:pos-bottom", "屏幕底部（横排）", true, true, None::<&str>)?;
             let pos_left = CheckMenuItem::with_id(&handle, "tray:pos-left", "屏幕左侧（竖排）", true, false, None::<&str>)?;
@@ -1841,6 +1873,7 @@ pub fn run() {
                     show: show_item.clone(),
                     auto_hide: auto_item.clone(),
                     dodge_window: dodge_item.clone(),
+                    hide_taskbar: hide_tb_item.clone(),
                     pos_submenu: pos_submenu.clone(),
                     pos_bottom: pos_bottom.clone(),
                     pos_left: pos_left.clone(),
@@ -1860,6 +1893,7 @@ pub fn run() {
                     &sep1,
                     &auto_item,
                     &dodge_item,
+                    &hide_tb_item,
                     &pos_submenu,
                     &disp_submenu,
                     &settings_item,

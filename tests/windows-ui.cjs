@@ -272,7 +272,38 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.documentElement.dataset.glassStyle`), 'liquid', 'Liquid Glass preset activates optical style');
     assert.equal(await js(`Boolean(document.querySelector('#displayModeSelect option[value="all"]'))`), true, 'All-Displays mode option exists');
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle & all-displays.');
+    // 15. Zero-flicker popover in-place refresh preserves row DOM nodes across live windows-dirty updates
+    await js(`(() => {
+      const art = document.querySelector('.dock-item[data-id="vscode"]');
+      openWindowPopover(getArticleWindowContext(art));
+    })()`);
+    await until(`!document.querySelector('#windowPopover').hidden && !document.querySelector('#windowPopover').classList.contains('is-preparing')`, 'window popover reveals cleanly after resize settle');
+    await js(`window.__firstPopoverRow = document.querySelector('#windowPopoverList .window-row');`);
+    mockWindows[0].title = '(6) VS Code - Updated';
+    await js(`void refreshOpenWindows(true);`);
+    await until(`document.querySelector('#windowPopoverList .window-row .window-row-title')?.textContent === '(6) VS Code - Updated'`, 'popover updates window title in-place');
+    assert.equal(await js(`document.querySelector('#windowPopoverList .window-row') === window.__firstPopoverRow`), true, 'in-place popover refresh preserves existing DOM nodes without flicker');
+    await js(`closeWindowPopover()`);
+
+    // 16. Vertical side Dock with overflowing items really scrolls via mouse wheel
+    await js(`(() => {
+      const many = Array.from({ length: 18 }, (_, i) => ({
+        id: 'side-app-' + i, name: 'App ' + i, target: 'C:\\\\Apps\\\\App' + i + '.exe', color: 'blue', glyph: 'A', pinned: true,
+      }));
+      commitItems(many);
+      settings.dockPosition = 'left';
+      applyDockPreferences({ forceLayout: true });
+      renderDock();
+    })()`);
+    await until(`document.querySelector('#dockRow').classList.contains('is-scrollable') && document.querySelector('#dockRow').scrollHeight > document.querySelector('#dockRow').clientHeight`, 'vertical side dock computes real scrollable overflow');
+    await js(`(() => {
+      const row = document.querySelector('#dockRow');
+      row.dispatchEvent(new WheelEvent('wheel', { deltaY: 160, bubbles: true, cancelable: true }));
+    })()`);
+    assert.ok(await js(`document.querySelector('#dockRow').scrollTop > 0`), 'mouse wheel scrolls vertical side dock smoothly');
+    await js(`settings.dockPosition = 'bottom'; applyDockPreferences({ forceLayout: true }); renderDock();`);
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll & zero-flicker popover.');
     app.exit(0);
   } catch (error) {
     console.error(error);

@@ -52,11 +52,73 @@ pub fn clear_negative_cache() {
     }
 }
 
+const ICON_CANVAS_SIZE: u32 = 128;
+/// Matches the 83.6%–84.8% optical fill of the built-in Dock icons so full-bleed
+/// Windows icons (Edge/Chrome/VS Code) and small padded legacy icons align uniformly.
+const ICON_TARGET_CONTENT: u32 = 108;
+
+pub fn normalize_icon_canvas(img: RgbaImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return img;
+    }
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut found = false;
+    for (x, y, px) in img.enumerate_pixels() {
+        if px[3] >= 16 {
+            if x < min_x {
+                min_x = x;
+            }
+            if y < min_y {
+                min_y = y;
+            }
+            if x > max_x {
+                max_x = x;
+            }
+            if y > max_y {
+                max_y = y;
+            }
+            found = true;
+        }
+    }
+    if !found {
+        return img;
+    }
+    let bw = max_x - min_x + 1;
+    let bh = max_y - min_y + 1;
+    let cropped = image::imageops::crop_imm(&img, min_x, min_y, bw, bh).to_image();
+    let longest = bw.max(bh) as f64;
+    let scale = (ICON_TARGET_CONTENT as f64) / longest;
+    let dst_w = ((bw as f64 * scale).round() as u32).clamp(1, ICON_TARGET_CONTENT);
+    let dst_h = ((bh as f64 * scale).round() as u32).clamp(1, ICON_TARGET_CONTENT);
+    let resized = image::imageops::resize(&cropped, dst_w, dst_h, FilterType::Lanczos3);
+    let mut canvas = RgbaImage::new(ICON_CANVAS_SIZE, ICON_CANVAS_SIZE);
+    let off_x = ((ICON_CANVAS_SIZE - dst_w) / 2) as i64;
+    let off_y = ((ICON_CANVAS_SIZE - dst_h) / 2) as i64;
+    image::imageops::overlay(&mut canvas, &resized, off_x, off_y);
+    canvas
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn encode_rgba_png_data_url(width: u32, height: u32, rgba: Vec<u8>) -> Option<String> {
     let img = RgbaImage::from_raw(width, height, rgba)?;
     let mut out = Cursor::new(Vec::new());
     DynamicImage::ImageRgba8(img)
+        .write_to(&mut out, ImageFormat::Png)
+        .ok()?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
+    Some(format!("data:image/png;base64,{b64}"))
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn encode_normalized_rgba_png_data_url(width: u32, height: u32, rgba: Vec<u8>) -> Option<String> {
+    let img = RgbaImage::from_raw(width, height, rgba)?;
+    let normalized = normalize_icon_canvas(img);
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(normalized)
         .write_to(&mut out, ImageFormat::Png)
         .ok()?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
@@ -73,13 +135,9 @@ pub fn decode_custom_icon_file(file_path: &str) -> Result<String, String> {
     if w == 0 || h == 0 || w > 4096 || h > 4096 {
         return Err("图片尺寸超出限制".to_string());
     }
-    let resized = if w > 128 || h > 128 {
-        decoded.resize(128, 128, FilterType::Lanczos3)
-    } else {
-        decoded
-    };
+    let normalized = normalize_icon_canvas(decoded.to_rgba8());
     let mut out = Cursor::new(Vec::new());
-    resized
+    DynamicImage::ImageRgba8(normalized)
         .write_to(&mut out, ImageFormat::Png)
         .map_err(|_| "图标编码失败".to_string())?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
@@ -182,7 +240,7 @@ fn extract_windows_icon_uncached(target: &str) -> Option<String> {
                 let a = if any_alpha { px[3] } else { 255 };
                 rgba.extend_from_slice(&[r, g, b, a]);
             }
-            encode_rgba_png_data_url(width, height, rgba)
+            encode_normalized_rgba_png_data_url(width, height, rgba)
         })();
         if com_ok {
             CoUninitialize();
@@ -228,5 +286,40 @@ mod tests {
         let img = image::load_from_memory(&raw).unwrap().to_rgba8();
         assert_eq!(img.get_pixel(0, 0).0, [255, 0, 0, 128]);
         assert_eq!(img.get_pixel(0, 1).0, [0, 0, 255, 0]);
+    }
+
+    #[test]
+    fn normalizes_oversized_and_undersized_icons_to_uniform_optical_fill() {
+        let bbox = |img: &RgbaImage| -> (u32, u32, u32, u32) {
+            let (mut x0, mut y0, mut x1, mut y1) = (img.width(), img.height(), 0, 0);
+            for (x, y, px) in img.enumerate_pixels() {
+                if px[3] >= 16 {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+            }
+            (x0, y0, x1, y1)
+        };
+
+        // 1. Full-bleed 128x128 icon (like Edge/Chrome) shrinks to centered 108x108 (84.4% fill)
+        let full_bleed = RgbaImage::from_pixel(128, 128, image::Rgba([20, 120, 240, 255]));
+        let norm_full = normalize_icon_canvas(full_bleed);
+        assert_eq!(norm_full.dimensions(), (128, 128));
+        let (x0, y0, x1, y1) = bbox(&norm_full);
+        assert_eq!((x0, y0, x1, y1), (10, 10, 117, 117));
+
+        // 2. Tiny 32x32 legacy icon padded inside 128x128 scales up to centered 108x108
+        let mut tiny = RgbaImage::new(128, 128);
+        for y in 48..80 {
+            for x in 48..80 {
+                tiny.put_pixel(x, y, image::Rgba([240, 90, 40, 255]));
+            }
+        }
+        let norm_tiny = normalize_icon_canvas(tiny);
+        assert_eq!(norm_tiny.dimensions(), (128, 128));
+        let (tx0, ty0, tx1, ty1) = bbox(&norm_tiny);
+        assert_eq!((tx0, ty0, tx1, ty1), (10, 10, 117, 117));
     }
 }

@@ -111,6 +111,7 @@
     onTrayOpenSettings: (cb) => subscribe('tray:open-settings', () => cb()),
     onTrayAutoHide: (cb) => subscribe('tray:auto-hide', (v) => cb(Boolean(v))),
     onTrayDodgeWindow: (cb) => subscribe('tray:dodge-window', (v) => cb(Boolean(v))),
+    onTrayHideTaskbar: (cb) => subscribe('tray:hide-taskbar', (v) => cb(Boolean(v))),
     onTrayDockPosition: (cb) => subscribe('tray:dock-position', (v) => cb(String(v || 'bottom'))),
     onTrayDisplayMode: (cb) => subscribe('tray:display-mode', (v) => cb(String(v || 'primary'))),
     onShortcutOpenLauncher: (cb) => subscribe('shortcut:open-launcher', () => cb()),

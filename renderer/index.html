@@ -159,6 +159,10 @@
               <span><strong>智能避让窗口</strong><small>有普通或最大化窗口遮挡程序坞时自动隐藏，空桌面常驻，贴边可唤出</small></span>
               <input class="switch" id="dodgeWindowToggle" type="checkbox" />
             </label>
+            <label class="setting-row" id="hideTaskbarRow">
+              <span><strong>联动隐藏 Windows 任务栏</strong><small id="hideTaskbarHint">开启后自动隐藏原生任务栏（解决底部重复占用，退出 Lume Dock 自动无损恢复）</small></span>
+              <input class="switch" id="hideTaskbarToggle" type="checkbox" />
+            </label>
             <label class="setting-row">
               <span><strong>启动时运行</strong><small>登录 Windows 后自动打开</small></span>
               <input class="switch" id="launchToggle" type="checkbox" checked />
@@ -172,7 +176,6 @@
             <label class="setting-row"><span><strong>显示未固定的运行中应用</strong><small>在程序坞右侧动态列出当前打开的未固定应用，可切窗或右键固定</small></span><input class="switch" id="showRunningAppsToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>点击已运行图标切换窗口</strong><small>优先聚焦、最小化或轮换已有窗口；按住 Shift 或中键可新建窗口，图标上滚轮可快速切窗</small></span><input class="switch" id="windowFocusOnClickToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>当前停靠屏幕游戏或视频全屏时避让，默认开启</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
-            <label class="setting-row" id="hideTaskbarRow"><span><strong>联动隐藏 Windows 任务栏</strong><small id="hideTaskbarHint">开启后自动隐藏原生任务栏，关闭或退出 Lume Dock 时无损恢复</small></span><input class="switch" id="hideTaskbarToggle" type="checkbox" /></label>
             <label class="setting-row theme-setting">
               <span><strong>停靠显示器</strong><small>主屏、指定屏、跟随鼠标切屏，或全部显示器每屏独立显示</small></span>
               <select id="displayModeSelect" aria-label="停靠显示器">
@@ -213,7 +216,13 @@
               </select>
             </label>
             <div class="material-section" aria-labelledby="dockSizeTitle">
-              <div class="section-heading"><p class="section-title" id="dockSizeTitle">程序坞尺寸</p><button class="text-button" id="resetDockSize" type="button">恢复默认</button></div>
+              <div class="section-heading">
+                <p class="section-title" id="dockSizeTitle">程序坞尺寸</p>
+                <div class="heading-actions">
+                  <button class="text-button" id="compactDockSize" type="button">14寸紧凑</button>
+                  <button class="text-button" id="resetDockSize" type="button">恢复默认</button>
+                </div>
+              </div>
               <label class="range-row"><span>图标 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="40" max="72" step="1" /></label>
               <label class="range-row"><span>宽度 <output id="dockWidthValue">56%</output></span><input id="dockWidth" type="range" min="40" max="100" step="1" /></label>
               <label class="range-row"><span>放大倍率 <output id="magnifyScaleValue">1.62×</output></span><input id="magnifyScale" type="range" min="120" max="200" step="2" /></label>

@@ -569,6 +569,7 @@ pub struct RuntimeState {
     pub panel_height: i32,
     pub auto_hide: bool,
     pub dodge_window: bool,
+    pub hide_taskbar: bool,
     pub dodge_occluded: bool,
     pub fullscreen_hide: bool,
     pub context_menu_open: bool,
