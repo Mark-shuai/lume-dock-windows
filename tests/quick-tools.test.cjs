@@ -42,4 +42,17 @@ test('matchSystemCommands matches Chinese, pinyin initials and English system co
   assert.deepEqual(matchSystemCommands('zzzzz'), []);
   assert.equal(resolveQuickTools('128*2').calc.formatted, '256');
   assert.equal(resolveQuickTools('128*2').actions.length, 0);
+  assert.equal(matchSystemCommands('rwst')[0].action, 'open-task-view');
+  assert.equal(matchSystemCommands('截图')[0].target, 'ms-screenclip:');
+});
+
+test('matchWebSearch resolves Bilibili, Google, Baidu, GitHub, Zhihu and Xiaohongshu prefix queries safely', () => {
+  const { matchWebSearch } = require('../renderer/quick-tools.js');
+  assert.equal(matchWebSearch('b Lume Dock').target, 'https://search.bilibili.com/all?keyword=Lume%20Dock');
+  assert.equal(matchWebSearch('g rust tauri').target, 'https://www.google.com/search?q=rust%20tauri');
+  assert.equal(matchWebSearch('gh tauri').target, 'https://github.com/search?q=tauri');
+  assert.equal(matchWebSearch('bd 天气').target, 'https://www.baidu.com/s?wd=%E5%A4%A9%E6%B0%94');
+  assert.equal(matchWebSearch('xhs 桌搭').target, 'https://www.xiaohongshu.com/search_result?keyword=%E6%A1%8C%E6%90%AD');
+  assert.equal(matchWebSearch('unknown foo'), null);
+  assert.equal(resolveQuickTools('b 桌面美化').actions[0].badge, 'B站');
 });

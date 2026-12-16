@@ -6,6 +6,9 @@ const helperProcesses = require('./helper-processes');
 
 let win;
 let settingsWin;
+let topBarWin = null;
+let topBarEnabled = false;
+let topBarHeight = 32;
 let settingsBounds;
 let quitting = false;
 const DOCK_HEIGHT = 188;
@@ -468,9 +471,12 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
     : Math.min((isExpanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, maxWinWidth);
   const baseHeight = isExpanded ? panelHeight : (isPopover ? Math.max(collapsedHeight() + 210, 380) : collapsedHeight());
   const dockHeight = Math.min(baseHeight, height - 16);
+  const posY = !isExpanded && layout.position === 'top'
+    ? Math.min(y + height - dockHeight - 8, y + layout.bottomGap)
+    : Math.max(y + 8, y + height - dockHeight - layout.bottomGap);
   return {
     x: x + Math.round((width - dockWidth) / 2),
-    y: Math.max(y + 8, y + height - dockHeight - layout.bottomGap),
+    y: posY,
     width: dockWidth,
     height: dockHeight,
   };
@@ -516,9 +522,64 @@ function syncAutoHideTimer() {
   }, isEffectiveAutoHide() ? 150 : 250);
 }
 
+function topBarBounds() {
+  const display = targetDisplay({ allowCursorSwitch: false });
+  const area = display.bounds || display.workArea;
+  return {
+    x: area.x,
+    y: area.y,
+    width: Math.max(320, area.width),
+    height: Math.max(32, Math.min(360, topBarHeight)),
+  };
+}
+
+function syncTopBarWindow() {
+  if (quitting) return;
+  if (!topBarEnabled) {
+    if (topBarWin && !topBarWin.isDestroyed()) topBarWin.destroy();
+    topBarWin = null;
+    return;
+  }
+  const bounds = topBarBounds();
+  if (topBarWin && !topBarWin.isDestroyed()) {
+    topBarWin.setBounds(bounds);
+    if (fullscreenPolicy.shouldHide && !settingsWin) topBarWin.hide?.();
+    else if (!topBarWin.isVisible()) topBarWin.showInactive?.();
+    return;
+  }
+  const bar = topBarWin = new BrowserWindow({
+    ...bounds,
+    title: 'Lume Dock Status Bar',
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  bar.setAlwaysOnTop?.(true, 'floating');
+  bar.once('ready-to-show', () => {
+    if (!bar.isDestroyed() && topBarEnabled && !(fullscreenPolicy.shouldHide && !settingsWin)) {
+      bar.showInactive?.();
+    }
+  });
+  bar.on('closed', () => { if (topBarWin === bar) topBarWin = null; });
+  void bar.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { view: 'topbar' } });
+}
+
 function updateDisplayBounds() {
   // Do not round-trip settings window bounds on Dock slider changes.
   if (win && !win.isDestroyed()) win.setBounds(dockBounds());
+  if (topBarEnabled) syncTopBarWindow();
   if (dodgeWindow) fullscreenMonitor?.probeNow?.();
 }
 
@@ -722,7 +783,9 @@ app.on('before-quit', (event) => {
   appIconReader?.dispose();
   appCatalog?.dispose?.();
   processService?.clear();
-  // Destroy both renderers before waiting; their close callbacks must not restart work.
+  // Destroy all renderers before waiting; their close callbacks must not restart work.
+  topBarWin?.destroy();
+  topBarWin = null;
   settingsWin?.destroy();
   win?.destroy();
   void helperProcesses.stop().then(remaining => {
@@ -1202,7 +1265,7 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
   const gap = hasGap ? Number(value.bottomGap) : NaN;
   const hasLauncherW = value.launcherWidth !== undefined && value.launcherWidth !== null && value.launcherWidth !== '';
   const launcherW = hasLauncherW ? Number(value.launcherWidth) : NaN;
-  const position = ['bottom', 'left', 'right'].includes(value.position) ? value.position : layout.position;
+  const position = ['bottom', 'top', 'left', 'right'].includes(value.position) ? value.position : layout.position;
   layout = {
     iconSize: Number.isFinite(size) ? Math.max(40, Math.min(72, size)) : layout.iconSize,
     dockWidth: Number.isFinite(width) ? Math.max(40, Math.min(100, width)) : layout.dockWidth,
@@ -1291,6 +1354,26 @@ ipcMain.handle('dock:set-login-item', (_event, enabled) => {
   app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
   return app.getLoginItemSettings().openAtLogin;
 });
+
+ipcMain.handle('dock:set-top-bar', (_event, enabled) => {
+  topBarEnabled = enabled === true;
+  if (!topBarEnabled) topBarHeight = 32;
+  syncTopBarWindow();
+  return topBarEnabled;
+});
+ipcMain.handle('dock:set-top-bar-height', (_event, height) => {
+  topBarHeight = Math.max(32, Math.min(360, Math.round(Number(height) || 32)));
+  if (topBarEnabled && topBarWin && !topBarWin.isDestroyed()) topBarWin.setBounds(topBarBounds());
+});
+ipcMain.handle('dock:open-launcher', () => {
+  showDock();
+  sendToRenderer('shortcut:open-launcher');
+});
+ipcMain.handle('dock:open-task-view', () => false);
+ipcMain.handle('dock:switch-virtual-desktop', () => false);
+ipcMain.handle('dock:list-tray-icons', () => ({ supported: false, items: [], hasOverflow: false }));
+ipcMain.handle('dock:activate-tray-icon', () => false);
+ipcMain.handle('dock:open-native-tray-overflow', () => false);
 
 ipcMain.handle('dock:quit', () => app.quit());
 

@@ -9,6 +9,37 @@
   <body>
     <script src="./boot-view.js"></script>
     <main class="dock-shell" aria-label="Lume Dock">
+      <header class="top-status-bar" id="topStatusBar" aria-label="顶部极简状态栏">
+        <div class="topbar-group topbar-left">
+          <button class="topbar-chip topbar-brand" id="tbWinXBtn" type="button" title="Windows 快捷菜单 (Win+X)">⊞</button>
+          <button class="topbar-chip" id="tbLauncherBtn" type="button" title="打开全部应用启动台">启动台</button>
+          <span class="topbar-active-app" id="tbActiveApp">桌面</span>
+          <div class="topbar-desktop-nav" aria-label="虚拟桌面切换">
+            <button class="topbar-mini-btn" id="tbPrevDesktopBtn" type="button" title="上一个虚拟桌面 (Ctrl+Win+←)">‹</button>
+            <button class="topbar-chip" id="tbTaskViewBtn" type="button" title="任务视图 / 虚拟桌面 (Win+Tab)">多桌面</button>
+            <button class="topbar-mini-btn" id="tbNextDesktopBtn" type="button" title="下一个虚拟桌面 (Ctrl+Win+→)">›</button>
+          </div>
+        </div>
+        <div class="topbar-group topbar-center">
+          <button class="topbar-chip topbar-clock" id="tbClockBtn" type="button" title="打开日期与时间设置">--:--</button>
+          <button class="topbar-chip topbar-lyrics" id="tbLyricsBtn" type="button" hidden></button>
+        </div>
+        <div class="topbar-group topbar-right">
+          <div class="topbar-media" id="tbMediaChip" hidden>
+            <button class="topbar-mini-btn" id="tbMediaPrev" type="button" title="上一首">‹</button>
+            <button class="topbar-mini-btn" id="tbMediaPlay" type="button" title="播放 / 暂停">▶</button>
+            <button class="topbar-mini-btn" id="tbMediaNext" type="button" title="下一首">›</button>
+            <span class="topbar-media-title" id="tbMediaTitle"></span>
+          </div>
+          <button class="topbar-chip topbar-sysmon" id="tbSysMonBtn" type="button" hidden title="打开任务管理器">CPU --%</button>
+          <button class="topbar-chip" id="tbWifiBtn" type="button" title="网络与 Wi-Fi">Wi-Fi</button>
+          <button class="topbar-chip" id="tbBluetoothBtn" type="button" title="蓝牙">蓝牙</button>
+          <button class="topbar-chip" id="tbSoundBtn" type="button" title="声音（滚轮调音量、中键静音）">⌁ 音频</button>
+          <span class="topbar-chip topbar-battery" id="tbBatteryChip" hidden></span>
+          <button class="topbar-chip topbar-tray-btn" id="tbTrayProxyBtn" type="button" title="系统托盘聚合图标（左键激活 / 右键呼出原菜单）">⌃ 托盘</button>
+          <button class="topbar-chip" id="tbSettingsBtn" type="button" title="打开 Lume Dock 设置">⚙</button>
+        </div>
+      </header>
       <section class="dock" id="dock">
         <div class="dock-status" id="dockStatus" aria-label="系统信息">
           <button class="system-chip lyrics-chip" id="lyricsStatus" type="button" hidden aria-label="打开状态栏歌词设置">
@@ -28,6 +59,8 @@
           <button class="system-chip quick-chip" id="bluetoothStatus" type="button" aria-label="打开蓝牙设置" title="蓝牙">蓝牙</button>
           <button class="system-chip quick-chip" id="displayStatus" type="button" aria-label="打开显示器设置" title="显示器与亮度">显示</button>
           <button class="system-chip sound-chip" id="soundStatus" type="button" aria-label="打开声音设置">⌁ 音频</button>
+          <button class="system-chip quick-chip" id="trayProxyBtn" type="button" aria-label="打开系统托盘聚合图标" title="系统托盘聚合图标（左键激活 / 右键菜单）">⌃ 托盘</button>
+          <button class="system-chip quick-chip" id="taskViewStatus" type="button" aria-label="打开任务视图与虚拟桌面 (Win+Tab)" title="任务视图 / 虚拟桌面 (Win+Tab)">⧉ 桌面</button>
           <button class="system-chip quick-chip" id="winxStatus" type="button" aria-label="打开 Windows 快捷菜单 (Win+X)" title="Windows 快捷菜单 (Win+X)：关机、任务管理器、终端等">⊞ 系统</button>
         </div>
         <div class="dock-topline">
@@ -49,6 +82,22 @@
         <button class="welcome-tip-btn" id="welcomeAutoHideBtn" type="button">自动隐藏</button>
         <button class="welcome-tip-close" id="welcomeDismissBtn" type="button" aria-label="暂不隐藏">暂不</button>
       </div>
+
+      <section class="tray-proxy-popover" id="trayProxyPopover" aria-labelledby="trayProxyTitle" hidden>
+        <header class="tray-proxy-header">
+          <div>
+            <h2 id="trayProxyTitle">系统托盘图标</h2>
+            <small id="trayProxyHint">左键唤起 · 右键呼出原软件菜单（零注入）</small>
+          </div>
+          <button class="icon-button" id="trayProxyClose" type="button" aria-label="关闭托盘列表">×</button>
+        </header>
+        <div class="tray-proxy-list" id="trayProxyList" role="list" aria-label="后台托盘应用"></div>
+        <p class="tray-proxy-empty" id="trayProxyEmpty" hidden>暂未检测到可见的第三方托盘图标，可点下方展开系统隐藏托盘区</p>
+        <footer class="tray-proxy-footer">
+          <button class="text-button" id="trayProxyRefresh" type="button">刷新列表</button>
+          <button class="text-button" id="trayProxyOverflow" type="button">展开系统隐藏托盘 (Win+B)</button>
+        </footer>
+      </section>
 
       <section class="window-popover" id="windowPopover" aria-labelledby="windowPopoverTitle" hidden>
         <header class="window-popover-header">
@@ -192,6 +241,18 @@
               <span><strong>放大效果</strong><small>悬停时突出当前应用</small></span>
               <input class="switch" id="magnifyToggle" type="checkbox" checked />
             </label>
+            <label class="setting-row theme-setting">
+              <span><strong>悬停特效风格</strong><small>选择波浪放大、轻柔上浮、主题微光高亮或关闭</small></span>
+              <select id="hoverEffectSelect" aria-label="悬停特效风格">
+                <option value="magnify">波浪放大（经典 macOS）</option>
+                <option value="lift">轻柔上浮（不挤压邻居）</option>
+                <option value="glow">主题微光高亮</option>
+                <option value="none">关闭悬停特效</option>
+              </select>
+            </label>
+            <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>在屏幕顶部独立显示 macOS 风格状态栏（含活跃应用、多桌面、日期时间、媒体、网速与托盘），全屏游戏自动隐藏</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
+            <label class="setting-row"><span><strong>启用动态实时图标</strong><small>日历图标实时显示当天星期与日期，时钟图标实时走针，音乐唱片播放时优雅旋转</small></span><input class="switch" id="dynamicIconsToggle" type="checkbox" checked /></label>
+            <label class="setting-row"><span><strong>Dock 空白处滚轮切换虚拟桌面</strong><small>在程序坞空白处滚动滚轮快速切换 Windows 多个虚拟桌面（Ctrl+Win+←/→）</small></span><input class="switch" id="wheelSwitchDesktopToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>运行中的应用标记</strong><small>正在运行的桌面程序下显示圆点</small></span><input class="switch" id="runningIndicatorsToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>未读消息红点与闪烁提醒</strong><small>微信、QQ、Discord 等来消息或闪烁任务栏时在图标右上角显示红点角标</small></span><input class="switch" id="notificationBadgesToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>显示未固定的运行中应用</strong><small>在程序坞右侧动态列出当前打开的未固定应用，可切窗或右键固定</small></span><input class="switch" id="showRunningAppsToggle" type="checkbox" /></label>
@@ -206,9 +267,10 @@
               </select>
             </label>
             <label class="setting-row theme-setting">
-              <span><strong>停靠位置</strong><small>底部横排，或停靠左侧/右侧避开底部任务栏</small></span>
+              <span><strong>停靠位置</strong><small>支持屏幕底部、顶部横排，或左侧 / 右侧竖排</small></span>
               <select id="dockPositionSelect" aria-label="停靠位置">
                 <option value="bottom">屏幕底部（横排）</option>
+                <option value="top">屏幕顶部（横排）</option>
                 <option value="left">屏幕左侧（竖排）</option>
                 <option value="right">屏幕右侧（竖排）</option>
               </select>
@@ -245,9 +307,10 @@
                 </div>
               </div>
               <label class="range-row"><span>图标 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="40" max="72" step="1" /></label>
+              <label class="range-row"><span>图标间距 <output id="iconGapValue">4px</output></span><input id="iconGap" type="range" min="0" max="20" step="1" /></label>
               <label class="range-row"><span>宽度 <output id="dockWidthValue">56%</output></span><input id="dockWidth" type="range" min="40" max="100" step="1" /></label>
               <label class="range-row"><span>放大倍率 <output id="magnifyScaleValue">1.62×</output></span><input id="magnifyScale" type="range" min="120" max="200" step="2" /></label>
-              <label class="range-row"><span>底部边距 <output id="dockBottomGapValue">8px</output></span><input id="dockBottomGap" type="range" min="0" max="32" step="1" /></label>
+              <label class="range-row"><span>边缘边距 <output id="dockBottomGapValue">8px</output></span><input id="dockBottomGap" type="range" min="0" max="32" step="1" /></label>
             </div>
             <div class="material-section accent-section" role="group" aria-label="强调色"><p class="section-title">强调色</p><div class="accent-colors">
               <button type="button" data-accent="#0A84FF" style="--swatch:#0A84FF" aria-label="蓝色" aria-pressed="true"></button>
@@ -290,7 +353,11 @@
               <div class="section-heading material-heading">
                 <div>
                   <p class="section-title" id="presetTitle">外观预设</p>
-                  <p class="section-description">一键切换成套磨砂与主题，仍可继续微调</p>
+                  <p class="section-description">一键切换成套风格，或用主题分享码 1 秒复刻同款桌搭（不含隐私路径）</p>
+                </div>
+                <div class="heading-actions">
+                  <button class="text-button" id="copyThemeCodeBtn" type="button" title="复制当前外观主题分享码，可直接发到社区供他人一键复刻">复制主题码</button>
+                  <button class="text-button" id="importThemeCodeBtn" type="button" title="粘贴 LUME1:... 主题分享码一键应用同款外观">导入主题码</button>
                 </div>
               </div>
               <div class="preset-grid">
@@ -317,6 +384,7 @@
                 <span><strong>应用图标镜面倒影</strong><small>在底部横排图标下方渲染柔和渐隐的实时镜面倒影，跟随放大与弹跳同步律动</small></span>
                 <input class="switch" id="iconReflectionToggle" type="checkbox" />
               </label>
+              <label class="range-row" id="reflectionOpacityRow" hidden><span>倒影浓度 <output id="reflectionOpacityValue">38%</output></span><input id="reflectionOpacity" type="range" min="10" max="80" step="2" /></label>
               <label class="setting-row">
                 <span><strong>图标点击动效</strong><small>点击图标启动应用或切换窗口时播放反馈动效</small></span>
                 <select id="clickEffectSelect" aria-label="图标点击动效">
@@ -432,7 +500,7 @@
                 <p class="section-title">固定应用</p>
                 <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
               </div>
-              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
+              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
             </div>
             <div class="manage-list" id="manageList"></div>
           </div>
@@ -576,6 +644,18 @@
           </div>
         </div>
       </dialog>
+      <dialog class="add-dialog" id="themeCodeDialog">
+        <form id="themeCodeForm" method="dialog">
+          <h2 id="themeCodeDialogTitle">导入主题分享码</h2>
+          <label>粘贴 <code>LUME1:...</code> 分享码（仅同步外观与动效，绝不修改你的固定软件）
+            <textarea id="themeCodeInput" rows="3" placeholder="LUME1:eyJ0IjoiZGFyayIsImhiIjoxLCJpciI6MSwiY2UiOiJyaXBwbGUifQ" spellcheck="false"></textarea>
+          </label>
+          <div class="dialog-actions">
+            <button value="cancel" formnovalidate>取消</button>
+            <button class="primary-button" id="applyThemeCodeBtn" value="default">应用主题</button>
+          </div>
+        </form>
+      </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>
     <script src="./tauri-bridge.js"></script>
@@ -587,6 +667,7 @@
     <script src="./app-search.js"></script>
     <script src="./quick-tools.js"></script>
     <script src="./launcher-grid.js"></script>
+    <script src="./theme-share.js"></script>
     <script src="./launcher.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>

@@ -134,6 +134,26 @@ app.whenReady().then(async () => {
     assert.equal(settingsBoundsWrites, 0, 'switching display mode never writes settings window bounds');
     await prefs('(()=>{const sel=document.querySelector("#displayModeSelect");sel.value="primary";sel.dispatchEvent(new Event("change"));})()');
     await until(() => js('settings.displayMode==="primary"'), 'displayMode primary restore');
+    // Top horizontal dock position, iconGap, hoverEffect, theme share code & standalone Top Bar toggle sync cleanly.
+    await prefs('(()=>{const sel=document.querySelector("#dockPositionSelect");sel.value="top";sel.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.dockPosition==="top"&&document.body.dataset.dockPosition==="top"'), 'top horizontal dock sync');
+    await prefs('(()=>{const sel=document.querySelector("#hoverEffectSelect");sel.value="lift";sel.dispatchEvent(new Event("change"));const gap=document.querySelector("#iconGap");gap.value=10;gap.dispatchEvent(new Event("input"));})()');
+    await until(() => js('settings.hoverEffect==="lift"&&settings.iconGap===10&&document.documentElement.dataset.hoverEffect==="lift"'), 'hoverEffect lift and iconGap sync');
+    await prefs('(()=>{const sel=document.querySelector("#hoverEffectSelect");sel.value="magnify";sel.dispatchEvent(new Event("change"));const gap=document.querySelector("#iconGap");gap.value=4;gap.dispatchEvent(new Event("input"));const pos=document.querySelector("#dockPositionSelect");pos.value="bottom";pos.dispatchEvent(new Event("change"));})()');
+    await until(() => js('settings.dockPosition==="bottom"&&settings.hoverEffect==="magnify"&&settings.iconGap===4'), 'dock position & hover effect restored');
+    // Dynamic calendar SVG icon renders today's real date automatically.
+    assert.ok(await js(`document.querySelector('.dock-item[data-id="calendar"] img')?.src?.startsWith('data:image/svg+xml')`), 'calendar renders live dynamic SVG date icon');
+    // Theme share code encode/decode roundtrip via UI dialog.
+    const exportedCode = await prefs('window.themeShare.encodeThemeCode({ ...settings, hideDockBackground: true, iconReflection: true, reflectionOpacity: 50, clickEffect: "glow" })');
+    await prefs(`(() => { document.querySelector('#importThemeCodeBtn').click(); document.querySelector('#themeCodeInput').value = ${JSON.stringify(exportedCode)}; document.querySelector('#themeCodeForm').requestSubmit(); })()`);
+    await until(() => js('settings.hideDockBackground===true&&settings.iconReflection===true&&settings.reflectionOpacity===50&&settings.clickEffect==="glow"'), 'theme share code import applies live across windows');
+    await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
+    await until(() => js('settings.hideDockBackground===false&&settings.iconReflection===false'), 'theme restored after share code test');
+    // Standalone Top Bar window spawns and destroys cleanly on toggle.
+    await prefs('document.querySelector("#topBarToggle").click()');
+    await until(() => BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar'), 'standalone Top Bar window created');
+    await prefs('document.querySelector("#topBarToggle").click()');
+    await until(() => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar'), 'standalone Top Bar window destroyed');
     // Left/right vertical dock position switches live without moving settings window.
     await prefs('(()=>{const sel=document.querySelector("#dockPositionSelect");sel.value="left";sel.dispatchEvent(new Event("change"));})()');
     await until(() => js('settings.dockPosition==="left"&&document.body.dataset.dockPosition==="left"'), 'left vertical dock sync');

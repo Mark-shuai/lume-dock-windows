@@ -721,7 +721,8 @@ mod platform {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, IsWindowEnabled, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
         KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-        VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN,
+        VK_SHIFT, VK_TAB,
     };
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
     use windows::Win32::UI::Shell::{IShellItem2, IShellLinkW, SHCreateItemFromParsingName, ShellLink};
@@ -2002,6 +2003,64 @@ mod platform {
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
     }
 
+    /// Triggers Windows Task View / Virtual Desktop overview (`Win + Tab`).
+    pub fn open_task_view() -> bool {
+        let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0)
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [
+            make_key(VK_LWIN, false),
+            make_key(VK_TAB, false),
+            make_key(VK_TAB, true),
+            make_key(VK_LWIN, true),
+        ];
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
+    }
+
+    /// Switches to the previous (`direction < 0`) or next (`direction > 0`) Windows Virtual Desktop
+    /// via standard `Ctrl + Win + Left/Right`.
+    pub fn switch_virtual_desktop(direction: i32) -> bool {
+        let arrow = if direction < 0 { VK_LEFT } else { VK_RIGHT };
+        let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0)
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [
+            make_key(VK_CONTROL, false),
+            make_key(VK_LWIN, false),
+            make_key(arrow, false),
+            make_key(arrow, true),
+            make_key(VK_LWIN, true),
+            make_key(VK_CONTROL, true),
+        ];
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
+    }
+
     pub fn prewarm_window_thumbnail(hwnd_raw: usize) {
         if hwnd_raw == 0 {
             return;
@@ -2475,10 +2534,20 @@ pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Op
 }
 
 #[cfg(windows)]
-pub use platform::open_winx_menu;
+pub use platform::{open_task_view, open_winx_menu, switch_virtual_desktop};
 
 #[cfg(not(windows))]
 pub fn open_winx_menu() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn open_task_view() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn switch_virtual_desktop(_direction: i32) -> bool {
     false
 }
 

@@ -771,6 +771,125 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
     }
 }
 
+pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    let (enabled, display_mode, current_id, should_hide_fs) = {
+        let g = state.lock().unwrap();
+        (
+            g.top_bar_enabled,
+            g.display_mode.clone(),
+            g.current_display_id.clone(),
+            g.fullscreen_policy.should_hide() && !g.settings_open,
+        )
+    };
+    if !enabled {
+        if let Some(tb) = app.get_webview_window("topbar") {
+            let _ = tb.destroy();
+        }
+        return;
+    }
+    let displays = enumerate_all_displays(app);
+    let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref())
+        .or_else(|| displays.first())
+    else {
+        return;
+    };
+    let sf = disp.scale_factor.max(0.5);
+    let bar_h = 32;
+    let dip_rect = Rect {
+        x: disp.bounds.x,
+        y: disp.bounds.y,
+        width: disp.bounds.width.max(320),
+        height: bar_h,
+    };
+    let phys_rect = if let Some(bp) = disp.bounds_phys {
+        Rect {
+            x: bp.x,
+            y: bp.y,
+            width: bp.width.max(320),
+            height: ((bar_h as f64) * sf).round() as i32,
+        }
+    } else {
+        Rect {
+            x: ((dip_rect.x as f64) * sf).round() as i32,
+            y: ((dip_rect.y as f64) * sf).round() as i32,
+            width: ((dip_rect.width as f64) * sf).round() as i32,
+            height: ((dip_rect.height as f64) * sf).round() as i32,
+        }
+    };
+    if let Some(existing) = app.get_webview_window("topbar") {
+        apply_rect_to_window(&existing, dip_rect, phys_rect, true);
+        set_dock_visible(&existing, !should_hide_fs);
+        return;
+    }
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        "topbar",
+        tauri::WebviewUrl::App("index.html?view=topbar".into()),
+    )
+    .title("Lume Dock Status Bar")
+    .inner_size(dip_rect.width as f64, dip_rect.height as f64)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(false)
+    .visible(false);
+    if let Ok(win) = builder.build() {
+        apply_rect_to_window(&win, dip_rect, phys_rect, true);
+        if !should_show_hidden_guard(&state) {
+            set_dock_visible(&win, true);
+        }
+    }
+}
+
+fn should_show_hidden_guard(state: &Arc<Mutex<RuntimeState>>) -> bool {
+    state
+        .lock()
+        .map(|g| g.fullscreen_policy.should_hide() && !g.settings_open)
+        .unwrap_or(false)
+}
+
+pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw_height: i32) {
+    let Some(existing) = app.get_webview_window("topbar") else {
+        return;
+    };
+    let (display_mode, current_id) = {
+        let g = state.lock().unwrap();
+        (g.display_mode.clone(), g.current_display_id.clone())
+    };
+    let displays = enumerate_all_displays(app);
+    let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref())
+        .or_else(|| displays.first())
+    else {
+        return;
+    };
+    let sf = disp.scale_factor.max(0.5);
+    let bar_h = raw_height.clamp(32, 360);
+    let dip_rect = Rect {
+        x: disp.bounds.x,
+        y: disp.bounds.y,
+        width: disp.bounds.width.max(320),
+        height: bar_h,
+    };
+    let phys_rect = if let Some(bp) = disp.bounds_phys {
+        Rect {
+            x: bp.x,
+            y: bp.y,
+            width: bp.width.max(320),
+            height: ((bar_h as f64) * sf).round() as i32,
+        }
+    } else {
+        Rect {
+            x: ((dip_rect.x as f64) * sf).round() as i32,
+            y: ((dip_rect.y as f64) * sf).round() as i32,
+            width: ((dip_rect.width as f64) * sf).round() as i32,
+            height: ((dip_rect.height as f64) * sf).round() as i32,
+        }
+    };
+    apply_rect_to_window(&existing, dip_rect, phys_rect, true);
+}
+
 pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
     if let Some(main_win) = app.get_webview_window("main") {
         apply_dock_bounds(&main_win, state, app);
@@ -784,6 +903,7 @@ pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) 
             apply_dock_bounds(&w, state, app);
         }
     }
+    sync_top_bar_window(app, state);
 }
 
 pub fn set_all_docks_visible(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, visible: bool) {
@@ -1067,9 +1187,15 @@ pub fn spawn_background_monitor(
                         }
                         if need_hide {
                             set_dock_visible(&win, false);
+                            if let Some(tb) = app.get_webview_window("topbar") {
+                                set_dock_visible(&tb, false);
+                            }
                             last_ignore_cursor = None;
                         } else if need_show {
                             set_dock_visible(&win, true);
+                            if let Some(tb) = app.get_webview_window("topbar") {
+                                set_dock_visible(&tb, true);
+                            }
                         }
                     }
                 }

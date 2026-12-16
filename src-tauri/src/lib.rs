@@ -13,6 +13,7 @@ mod win_recent;
 mod win_shell;
 mod win_sysmon;
 mod win_taskbar;
+mod win_tray_proxy;
 mod win_updater;
 mod win_windows;
 
@@ -40,8 +41,8 @@ use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListApp
 use win_icons::{decode_custom_icon_file, get_icon_cached};
 use win_monitor::{
     apply_all_dock_bounds, apply_dock_bounds, get_displays_snapshot, set_all_docks_visible,
-    set_click_through, set_dock_visible, show_dock_and_focus, spawn_background_monitor,
-    sync_mirror_dock_windows,
+    set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
+    spawn_background_monitor, sync_mirror_dock_windows, sync_top_bar_window,
 };
 use win_shell::{
     adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
@@ -76,6 +77,7 @@ struct TrayControls {
     hide_taskbar: CheckMenuItem<tauri::Wry>,
     pos_submenu: Submenu<tauri::Wry>,
     pos_bottom: CheckMenuItem<tauri::Wry>,
+    pos_top: CheckMenuItem<tauri::Wry>,
     pos_left: CheckMenuItem<tauri::Wry>,
     pos_right: CheckMenuItem<tauri::Wry>,
     disp_submenu: Submenu<tauri::Wry>,
@@ -99,6 +101,7 @@ fn apply_tray_language(shared: &SharedApp, lang: &str) {
                 .set_text(tr("联动隐藏系统任务栏", "Auto-Hide Windows Taskbar"));
             let _ = ctrl.pos_submenu.set_text(tr("停靠位置", "Dock Position"));
             let _ = ctrl.pos_bottom.set_text(tr("屏幕底部（横排）", "Bottom (Horizontal)"));
+            let _ = ctrl.pos_top.set_text(tr("屏幕顶部（横排）", "Top (Horizontal)"));
             let _ = ctrl.pos_left.set_text(tr("屏幕左侧（竖排）", "Left (Vertical)"));
             let _ = ctrl.pos_right.set_text(tr("屏幕右侧（竖排）", "Right (Vertical)"));
             let _ = ctrl.disp_submenu.set_text(tr("停靠显示器", "Dock Monitor"));
@@ -141,6 +144,7 @@ fn sync_tray_checks(shared: &SharedApp) {
             let _ = ctrl.dodge_window.set_checked(dodge_window);
             let _ = ctrl.hide_taskbar.set_checked(hide_taskbar);
             let _ = ctrl.pos_bottom.set_checked(position == DockPosition::Bottom);
+            let _ = ctrl.pos_top.set_checked(position == DockPosition::Top);
             let _ = ctrl.pos_left.set_checked(position == DockPosition::Left);
             let _ = ctrl.pos_right.set_checked(position == DockPosition::Right);
             let _ = ctrl.disp_primary.set_checked(display_mode == "primary");
@@ -596,6 +600,69 @@ fn cmd_scan_taskbar_pinned() -> ScanDesktopResult {
 #[tauri::command]
 fn cmd_open_winx_menu() -> bool {
     win_windows::open_winx_menu()
+}
+
+#[tauri::command]
+fn cmd_open_task_view() -> bool {
+    win_windows::open_task_view()
+}
+
+#[tauri::command]
+fn cmd_switch_virtual_desktop(direction: i32) -> bool {
+    win_windows::switch_virtual_desktop(direction)
+}
+
+#[tauri::command]
+async fn cmd_list_system_tray_icons() -> win_tray_proxy::TrayProxyListResult {
+    tauri::async_runtime::spawn_blocking(win_tray_proxy::list_system_tray_icons)
+        .await
+        .unwrap_or(win_tray_proxy::TrayProxyListResult {
+            supported: false,
+            items: Vec::new(),
+            has_overflow: false,
+        })
+}
+
+#[tauri::command]
+async fn cmd_activate_system_tray_icon(name: String, right_click: Option<bool>) -> bool {
+    let rc = right_click.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        win_tray_proxy::activate_system_tray_icon(&name, rc)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn cmd_open_native_tray_overflow() -> bool {
+    tauri::async_runtime::spawn_blocking(win_tray_proxy::open_native_tray_overflow)
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn cmd_set_top_bar(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> bool {
+    {
+        let mut g = shared.state.lock().unwrap();
+        g.top_bar_enabled = enabled;
+    }
+    sync_top_bar_window(&app, &shared.state);
+    enabled
+}
+
+#[tauri::command]
+fn cmd_set_top_bar_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: i32) {
+    set_top_bar_height(&app, &shared.state, height);
+}
+
+#[tauri::command]
+fn cmd_open_launcher(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
+    show_dock_window(&app, &shared, false);
+    let _ = app.emit("shortcut:open-launcher", ());
 }
 
 #[derive(Debug, Deserialize)]
@@ -1822,8 +1889,9 @@ pub fn run() {
                     let _ = app.emit("tray:hide-taskbar", applied_mode != "off");
                     let _ = app.emit("tray:taskbar-mode", applied_mode);
                 }
-                "tray:pos-bottom" | "tray:pos-left" | "tray:pos-right" => {
+                "tray:pos-bottom" | "tray:pos-top" | "tray:pos-left" | "tray:pos-right" => {
                     let (pos, label) = match id {
+                        "tray:pos-top" => (DockPosition::Top, "top"),
                         "tray:pos-left" => (DockPosition::Left, "left"),
                         "tray:pos-right" => (DockPosition::Right, "right"),
                         _ => (DockPosition::Bottom, "bottom"),
@@ -1884,13 +1952,14 @@ pub fn run() {
             let hide_tb_item = CheckMenuItem::with_id(&handle, "tray:hide-taskbar", "联动隐藏系统任务栏", true, false, None::<&str>)?;
 
             let pos_bottom = CheckMenuItem::with_id(&handle, "tray:pos-bottom", "屏幕底部（横排）", true, true, None::<&str>)?;
+            let pos_top = CheckMenuItem::with_id(&handle, "tray:pos-top", "屏幕顶部（横排）", true, false, None::<&str>)?;
             let pos_left = CheckMenuItem::with_id(&handle, "tray:pos-left", "屏幕左侧（竖排）", true, false, None::<&str>)?;
             let pos_right = CheckMenuItem::with_id(&handle, "tray:pos-right", "屏幕右侧（竖排）", true, false, None::<&str>)?;
             let pos_submenu = Submenu::with_items(
                 &handle,
                 "停靠位置",
                 true,
-                &[&pos_bottom, &pos_left, &pos_right],
+                &[&pos_bottom, &pos_top, &pos_left, &pos_right],
             )?;
 
             let disp_primary = CheckMenuItem::with_id(&handle, "tray:display-primary", "主显示器", true, true, None::<&str>)?;
@@ -1914,6 +1983,7 @@ pub fn run() {
                     hide_taskbar: hide_tb_item.clone(),
                     pos_submenu: pos_submenu.clone(),
                     pos_bottom: pos_bottom.clone(),
+                    pos_top: pos_top.clone(),
                     pos_left: pos_left.clone(),
                     pos_right: pos_right.clone(),
                     disp_submenu: disp_submenu.clone(),
@@ -1997,6 +2067,14 @@ pub fn run() {
             cmd_scan_desktop,
             cmd_scan_taskbar_pinned,
             cmd_open_winx_menu,
+            cmd_open_task_view,
+            cmd_switch_virtual_desktop,
+            cmd_list_system_tray_icons,
+            cmd_activate_system_tray_icon,
+            cmd_open_native_tray_overflow,
+            cmd_set_top_bar,
+            cmd_set_top_bar_height,
+            cmd_open_launcher,
             cmd_list_apps,
             cmd_pick_target,
             cmd_get_icon,

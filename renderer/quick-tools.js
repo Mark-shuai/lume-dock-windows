@@ -20,7 +20,19 @@
     { id: 'sys-bluetooth', title: '蓝牙与设备', subtitle: '配对耳机与外设', target: 'ms-settings:bluetooth', badge: 'BT', keywords: ['蓝牙', 'ly', 'bluetooth'] },
     { id: 'sys-apps', title: '已安装的应用', subtitle: '管理与卸载软件', target: 'ms-settings:appsfeatures', badge: 'APP', keywords: ['卸载', '应用管理', 'xz', 'uninstall'] },
     { id: 'sys-calc', title: '系统计算器', subtitle: '打开 Windows 计算器', target: 'calc.exe', badge: 'CALC', keywords: ['计算器', 'jsq', 'calc', 'calculator'] },
+    { id: 'sys-taskview', title: '任务视图 / 虚拟桌面', subtitle: '查看与切换多个 Windows 桌面 (Win+Tab)', action: 'open-task-view', badge: 'DESK', keywords: ['任务视图', '虚拟桌面', '多桌面', 'rwst', 'xnzm', 'dzm', 'task view', 'desktop', 'desktops'] },
+    { id: 'sys-screenshot', title: '屏幕截图', subtitle: '启动 Windows 截图工具', target: 'ms-screenclip:', badge: 'SNAP', keywords: ['截图', '截屏', 'jt', 'jp', 'screenshot', 'snip', 'screenclip'] },
+    { id: 'sys-resmon', title: '资源监视器', subtitle: '查看实时磁盘/网络/内存详情', target: 'resmon.exe', badge: 'MON', keywords: ['资源监视器', 'zyjsq', 'resmon', 'resource monitor'] },
     { id: 'dock-settings', title: '程序坞设置', subtitle: '外观、多屏与固定项', action: 'open-settings', badge: 'DOCK', keywords: ['程序坞设置', 'cxwsz', 'dock settings', 'lume settings'] },
+  ];
+
+  const WEB_SEARCH_ENGINES = [
+    { prefix: 'b', title: '哔哩哔哩搜索', badge: 'B站', url: q => `https://search.bilibili.com/all?keyword=${encodeURIComponent(q)}` },
+    { prefix: 'g', title: 'Google 搜索', badge: 'G', url: q => `https://www.google.com/search?q=${encodeURIComponent(q)}` },
+    { prefix: 'bd', title: '百度搜索', badge: '百度', url: q => `https://www.baidu.com/s?wd=${encodeURIComponent(q)}` },
+    { prefix: 'gh', title: 'GitHub 搜索', badge: 'GH', url: q => `https://github.com/search?q=${encodeURIComponent(q)}` },
+    { prefix: 'zh', title: '知乎搜索', badge: '知乎', url: q => `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(q)}` },
+    { prefix: 'xhs', title: '小红书搜索', badge: '小红书', url: q => `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(q)}` },
   ];
 
   function normalizeMathText(raw) {
@@ -207,15 +219,35 @@
     return scored.slice(0, limit).map(entry => entry.cmd);
   }
 
+  function matchWebSearch(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    const m = /^([a-z]{1,4})\s+(.{1,200})$/i.exec(text);
+    if (!m) return null;
+    const prefix = m[1].toLowerCase();
+    const term = m[2].trim();
+    if (!term) return null;
+    const engine = WEB_SEARCH_ENGINES.find(item => item.prefix === prefix);
+    if (!engine) return null;
+    return {
+      id: `quick-search-${engine.prefix}`,
+      title: `${engine.title}：${term}`,
+      subtitle: `按 Enter 或点击在默认浏览器直达搜索`,
+      target: engine.url(term),
+      badge: engine.badge,
+    };
+  }
+
   function resolveQuickTools(raw) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
-    const commands = calc || url ? [] : matchSystemCommands(raw, 4);
-    const actions = url ? [url] : commands;
+    const webSearch = calc || url ? null : matchWebSearch(raw);
+    const commands = calc || url || webSearch ? [] : matchSystemCommands(raw, 4);
+    const actions = url ? [url] : (webSearch ? [webSearch] : commands);
     return { calc, actions, hasResults: Boolean(calc || actions.length) };
   }
 
-  const api = { evaluateMath, matchWebUrl, matchSystemCommands, resolveQuickTools, SYSTEM_COMMANDS };
+  const api = { evaluateMath, matchWebUrl, matchWebSearch, matchSystemCommands, resolveQuickTools, SYSTEM_COMMANDS, WEB_SEARCH_ENGINES };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.launcherQuickTools = api;
 })();

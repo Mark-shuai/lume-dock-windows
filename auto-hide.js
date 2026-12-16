@@ -18,6 +18,10 @@ function createAutoHidePolicy({ hideDelay = 700, revealHold = 1000, edgeSize = 4
       const withinY = cursor.y >= bounds.y && cursor.y < bounds.y + bounds.height;
       atEdge = onDisplay && withinY && (Math.abs(cursor.x - (workArea.x + workArea.width)) <= edgeSize || cursor.x >= display.x + display.width - edgeSize);
       retained = visible && onDisplay && cursor.y >= bounds.y - sideSlop && cursor.y < bounds.y + bounds.height + sideSlop && cursor.x >= bounds.x - sideSlop;
+    } else if (position === 'top') {
+      const withinX = cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width;
+      atEdge = onDisplay && withinX && (Math.abs(cursor.y - workArea.y) <= edgeSize || cursor.y <= display.y + edgeSize);
+      retained = visible && onDisplay && cursor.x >= bounds.x - sideSlop && cursor.x < bounds.x + bounds.width + sideSlop && cursor.y <= bounds.y + bounds.height + sideSlop;
     } else {
       const withinX = cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width;
       atEdge = onDisplay && withinX && (Math.abs(cursor.y - (workArea.y + workArea.height)) <= edgeSize || cursor.y >= display.y + display.height - edgeSize);

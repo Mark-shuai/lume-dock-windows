@@ -8,6 +8,7 @@ pub const DOCK_SIDE_GUTTER: i32 = 96;
 #[serde(rename_all = "lowercase")]
 pub enum DockPosition {
     Bottom,
+    Top,
     Left,
     Right,
 }
@@ -239,7 +240,7 @@ pub fn compute_dock_bounds(
         let pos_x = match layout.position {
             DockPosition::Left => (x + layout.bottom_gap).min(x + width - dock_thickness - 8),
             DockPosition::Right => (x + width - dock_thickness - layout.bottom_gap).max(x + 8),
-            DockPosition::Bottom => x,
+            DockPosition::Bottom | DockPosition::Top => x,
         };
         return Rect {
             x: pos_x,
@@ -274,9 +275,14 @@ pub fn compute_dock_bounds(
         layout.collapsed_height()
     };
     let dock_height = base_height.min((height - 16).max(120));
+    let pos_y = if !expanded && layout.position == DockPosition::Top {
+        (y + layout.bottom_gap).min(y + height - dock_height - 8)
+    } else {
+        (y + height - dock_height - layout.bottom_gap).max(y + 8)
+    };
     Rect {
         x: x + ((width - dock_width) / 2),
-        y: (y + height - dock_height - layout.bottom_gap).max(y + 8),
+        y: pos_y,
         width: dock_width,
         height: dock_height,
     }
@@ -288,7 +294,7 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
     let icon_size = layout.icon_size.clamp(40, 72);
     let pill_thickness = (icon_size + 36).min(
         match layout.position {
-            DockPosition::Bottom => bounds.height,
+            DockPosition::Bottom | DockPosition::Top => bounds.height,
             DockPosition::Left | DockPosition::Right => bounds.width,
         }
         .max(48),
@@ -318,6 +324,19 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
                 y: bounds.y + trim_y,
                 width: pill_thickness,
                 height: (bounds.height - trim_y * 2).max(48),
+            }
+        }
+        DockPosition::Top => {
+            let trim_x = if bounds.width > DOCK_SIDE_GUTTER * 2 + 64 {
+                DOCK_SIDE_GUTTER
+            } else {
+                0
+            };
+            Rect {
+                x: bounds.x + trim_x,
+                y: bounds.y + 4,
+                width: (bounds.width - trim_x * 2).max(64),
+                height: pill_thickness,
             }
         }
         DockPosition::Bottom => {
@@ -376,6 +395,7 @@ pub fn should_ignore_cursor_events(
     let (pad_left, pad_top, pad_right, pad_bottom) = if currently_interactive {
         match layout.position {
             DockPosition::Bottom => (sp(18), sp(52), sp(18), sp(12)),
+            DockPosition::Top => (sp(18), sp(12), sp(18), sp(52)),
             DockPosition::Left => (sp(12), sp(18), sp(52), sp(18)),
             DockPosition::Right => (sp(52), sp(18), sp(12), sp(18)),
         }
@@ -487,6 +507,19 @@ impl AutoHidePolicy {
                     && cursor.x >= bounds.x - self.side_slop;
                 (edge, ret)
             }
+            DockPosition::Top => {
+                let within_x = cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width;
+                let edge = on_display
+                    && within_x
+                    && ((cursor.y - work_area.y).abs() <= self.edge_size
+                        || cursor.y <= display.y + self.edge_size);
+                let ret = visible
+                    && on_display
+                    && cursor.x >= bounds.x - self.side_slop
+                    && cursor.x < bounds.x + bounds.width + self.side_slop
+                    && cursor.y <= bounds.y + bounds.height + self.side_slop;
+                (edge, ret)
+            }
             DockPosition::Bottom => {
                 let within_x = cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width;
                 let edge = on_display
@@ -578,6 +611,7 @@ pub struct RuntimeState {
     pub dodge_window: bool,
     pub hide_taskbar: bool,
     pub taskbar_mode: String,
+    pub top_bar_enabled: bool,
     pub dodge_occluded: bool,
     pub fullscreen_hide: bool,
     pub context_menu_open: bool,
@@ -772,6 +806,14 @@ mod tests {
         assert_eq!(compute_dock_bounds(wa, &fs_launcher, true, 900, false), wa);
         assert_eq!(compute_dock_bounds(ultrawide, &fs_launcher, true, 900, false), ultrawide);
         assert_eq!(compute_dock_bounds(wa, &fs_launcher, false, 900, false).height, 188);
+
+        // Top docking anchors at top work area edge and places visual pill at the top.
+        let top_layout = DockLayout { position: DockPosition::Top, bottom_gap: 8, ..Default::default() };
+        let tb = compute_dock_bounds(wa, &top_layout, false, 600, false);
+        assert_eq!(tb.y, 8);
+        assert_eq!(tb.height, 188);
+        let top_pill = compute_dock_visual_rect(tb, &top_layout);
+        assert_eq!(top_pill.y, tb.y + 4);
     }
 
     #[test]

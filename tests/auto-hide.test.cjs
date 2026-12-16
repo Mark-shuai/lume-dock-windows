@@ -67,4 +67,12 @@ test('left and right edge docking trigger along their vertical edges and retain 
   assert.equal(rp.update({ cursor: { x: 1730, y: 500 }, bounds: rightBounds, display, workArea, visible: true, now: 2000, position: 'right' }), true);
   assert.equal(rp.update({ cursor: { x: 1200, y: 500 }, bounds: rightBounds, display, workArea, visible: true, now: 2100, position: 'right' }), true);
   assert.equal(rp.update({ cursor: { x: 1200, y: 500 }, bounds: rightBounds, display, workArea, visible: true, now: 2900, position: 'right' }), false);
+
+  const topBounds = { x: 400, y: 8, width: 1120, height: 188 };
+  const tp = createAutoHidePolicy();
+  assert.equal(tp.update({ cursor: { x: 800, y: 400 }, bounds: topBounds, display, workArea, visible: false, now: 0, position: 'top' }), false);
+  assert.equal(tp.update({ cursor: { x: 800, y: 1 }, bounds: topBounds, display, workArea, visible: false, now: 100, position: 'top' }), true);
+  assert.equal(tp.update({ cursor: { x: 800, y: 190 }, bounds: topBounds, display, workArea, visible: true, now: 2000, position: 'top' }), true);
+  assert.equal(tp.update({ cursor: { x: 800, y: 500 }, bounds: topBounds, display, workArea, visible: true, now: 2100, position: 'top' }), true);
+  assert.equal(tp.update({ cursor: { x: 800, y: 500 }, bounds: topBounds, display, workArea, visible: true, now: 2900, position: 'top' }), false);
 });

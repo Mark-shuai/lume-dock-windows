@@ -131,6 +131,7 @@ pub fn build_context_menu(
         "settings" => {
             add("ctx:open-settings", tr("打开程序坞设置", "Open Dock Settings"))?;
             add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;
+            add("ctx:open-task-view", tr("任务视图 / 虚拟桌面 (Win+Tab)", "Task View / Virtual Desktops (Win+Tab)"))?;
             if descriptor.taskbar_hidden == Some(true) {
                 add("ctx:restore-taskbar", tr("恢复显示 Windows 任务栏", "Restore Windows Taskbar"))?;
             }

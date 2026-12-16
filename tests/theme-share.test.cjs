@@ -1,0 +1,54 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { encodeThemeCode, decodeThemeCode } = require('../renderer/theme-share.js');
+
+test('theme-share encodes and decodes visual/motion preferences while stripping all private paths and lyrics', () => {
+  const input = {
+    theme: 'dark',
+    glassStyle: 'classic',
+    hideDockBackground: true,
+    iconReflection: true,
+    reflectionOpacity: 52,
+    clickEffect: 'ripple',
+    hoverEffect: 'lift',
+    accentColor: '#64d2ff',
+    iconSize: 48,
+    iconGap: 8,
+    dockPosition: 'top',
+    topBar: true,
+    dynamicIcons: true,
+    launcherMode: 'fullscreen',
+    launcherIconScale: 62,
+    // Private fields that must NEVER enter the share code:
+    lyricsText: 'secret private note',
+    lyricsTitle: 'My Private Track',
+    pinnedPaths: ['C:\\Users\\Alice\\Secret.exe'],
+  };
+  const code = encodeThemeCode(input);
+  assert.ok(code.startsWith('LUME1:'), 'theme code starts with LUME1: prefix');
+  assert.ok(code.length < 400, `theme code stays compact for social posts (got ${code.length})`);
+  assert.ok(!code.includes('secret') && !code.includes('Alice'));
+
+  const decoded = decodeThemeCode(`  ${code.slice(0, 20)}\n${code.slice(20)}  `);
+  assert.equal(decoded.ok, true);
+  assert.equal(decoded.patch.hideDockBackground, true);
+  assert.equal(decoded.patch.iconReflection, true);
+  assert.equal(decoded.patch.reflectionOpacity, 52);
+  assert.equal(decoded.patch.clickEffect, 'ripple');
+  assert.equal(decoded.patch.hoverEffect, 'lift');
+  assert.equal(decoded.patch.accentColor, '#64D2FF');
+  assert.equal(decoded.patch.iconGap, 8);
+  assert.equal(decoded.patch.dockPosition, 'top');
+  assert.equal(decoded.patch.topBar, true);
+  assert.equal(decoded.patch.launcherMode, 'fullscreen');
+  assert.equal(decoded.patch.launcherIconScale, 62);
+  assert.equal(decoded.patch.lyricsText, undefined);
+  assert.equal(decoded.patch.pinnedPaths, undefined);
+});
+
+test('theme-share rejects malformed, truncated, or foreign codes safely', () => {
+  assert.equal(decodeThemeCode('').ok, false);
+  assert.equal(decodeThemeCode('OTHER:abc12345').ok, false);
+  assert.equal(decodeThemeCode('LUME1:not!!valid!!base64').ok, false);
+  assert.equal(decodeThemeCode('LUME1:e30').ok, false);
+});

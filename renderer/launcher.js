@@ -483,6 +483,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       openSettings?.();
       return;
     }
+    if (action.action === 'open-task-view') {
+      close();
+      void window.dockAPI?.openTaskView?.();
+      return;
+    }
     if (!action.target) return;
     if (!window.dockAPI?.openTarget) { notify('请在程序坞中运行快捷指令'); return; }
     try {

@@ -103,5 +103,13 @@ contextBridge.exposeInMainWorld('dockAPI', {
     ipcRenderer.on('desktop-imports-changed', listener);
     return () => ipcRenderer.removeListener('desktop-imports-changed', listener);
   },
+  setTopBar: (enabled) => ipcRenderer.invoke('dock:set-top-bar', enabled === true),
+  setTopBarHeight: (height) => ipcRenderer.invoke('dock:set-top-bar-height', Number(height) || 32),
+  openLauncherFromBar: () => ipcRenderer.invoke('dock:open-launcher'),
+  openTaskView: () => ipcRenderer.invoke('dock:open-task-view'),
+  switchVirtualDesktop: (direction) => ipcRenderer.invoke('dock:switch-virtual-desktop', Number(direction) || 1),
+  listSystemTrayIcons: () => ipcRenderer.invoke('dock:list-tray-icons'),
+  activateSystemTrayIcon: (name, rightClick = false) => ipcRenderer.invoke('dock:activate-tray-icon', { name: String(name || ''), rightClick: rightClick === true }),
+  openNativeTrayOverflow: () => ipcRenderer.invoke('dock:open-native-tray-overflow'),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });
