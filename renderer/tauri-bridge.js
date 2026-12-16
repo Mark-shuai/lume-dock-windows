@@ -31,6 +31,19 @@
   window.dockAPI = {
     openSettings: () => invoke('cmd_open_settings'),
     closeSettings: () => invoke('cmd_close_settings').catch(() => {}),
+    notifySharedState: (settingsJson) => {
+      void invoke('cmd_notify_shared_state', {
+        settingsJson: typeof settingsJson === 'string' && settingsJson ? settingsJson : null,
+      }).catch(() => {});
+    },
+    onSharedStateSync: (cb) => subscribe('dock:state-sync', (payload) => cb(payload)),
+    getWindowLabel: () => {
+      try {
+        return webviewApi?.getCurrentWebview?.()?.label || '';
+      } catch {
+        return '';
+      }
+    },
     setWindowBackdrop: (backdrop, dark) => invoke('cmd_set_window_backdrop', { backdrop: String(backdrop || 'mica'), dark: dark === true }),
     setLanguage: (lang) => {
       void invoke('cmd_set_language', { lang: String(lang || 'zh-CN') }).catch(() => {});

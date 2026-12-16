@@ -114,6 +114,14 @@ app.whenReady().then(async () => {
     assert.equal(await prefs('[...document.querySelectorAll("[data-preset]")].every(b => b.getAttribute("aria-pressed") === "false")'), true, 'manual tweak deselects active preset');
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
     await until(() => js('document.documentElement.dataset.theme==="light"&&settings.glassOpacity===46&&settings.accentColor==="#0A84FF"'), 'macos-light preset live sync');
+    // Auto-hide visibility cycle: style changes written while Dock is hidden must apply cleanly when revealed.
+    dock.webContents.send('dock:visibility', false);
+    await until(() => js('nativeVisible === false'), 'dock nativeVisible false');
+    await prefs('document.querySelector(\'[data-preset="aurora-glass"]\').click()');
+    dock.webContents.send('dock:visibility', true);
+    await until(() => js('nativeVisible === true && settings.glassStyle === "liquid" && settings.glassRadius === 28 && settings.glassOpacity === 24 && settings.glassBlur === 40 && settings.accentColor === "#BF5AF2" && document.documentElement.dataset.glassStyle === "liquid" && dockShell.style.getPropertyValue("--dock-radius") === "28px"'), 'auto-hide reveal reapplies updated liquid glass styles');
+    await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
+    await until(() => js('document.documentElement.dataset.theme==="light"&&settings.glassStyle==="classic"&&settings.glassOpacity===46&&settings.accentColor==="#0A84FF"'), 'macos-light restored after auto-hide test');
     // Multi-monitor display target selection populates displays and syncs live without moving settings window.
     await until(() => prefs('document.querySelector("#displayModeSelect").options.length >= 3'), 'display list populated');
     await prefs('(()=>{const sel=document.querySelector("#displayModeSelect");sel.value="cursor";sel.dispatchEvent(new Event("change"));})()');

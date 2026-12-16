@@ -441,6 +441,7 @@ mod platform {
                     }
                 }
             }
+            let _ = win_clone.emit("dock:visibility", true);
         });
     }
 }
@@ -817,7 +818,10 @@ pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
         if visible {
             #[cfg(windows)]
             {
+                // `show_sync_no_activate` emits `dock:visibility = true` on the main UI thread
+                // right after `win.show()` finishes so the renderer never syncs while hidden.
                 platform::show_sync_no_activate(win);
+                return;
             }
             #[cfg(not(windows))]
             {

@@ -460,7 +460,8 @@ function collapsedHeight() { return Math.round(188 + (settings.iconSize - 64) * 
 function persistPreferences() {
   return writeSharedState([[SETTINGS_KEY, JSON.stringify(settings)]]);
 }
-function applyDockPreferences() {
+let lastAppliedLayoutKey = '';
+function applyDockPreferences({ forceLayout = false } = {}) {
   const root = document.documentElement.style;
   root.setProperty('--icon-size', `${settings.iconSize}px`);
   root.setProperty('--row-height', `${collapsedHeight() - 24}px`);
@@ -471,7 +472,11 @@ function applyDockPreferences() {
   root.setProperty('--on-primary', rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > .179 ? '#111111' : '#ffffff');
   if (!isSettingsWindow) document.body.dataset.dockPosition = settings.dockPosition;
   if (typeof dockMotion !== 'undefined') dockMotion.setMaxScale?.(settings.magnifyScale / 100);
-  if (!isSettingsWindow) void window.dockAPI?.setLayout?.({ iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition });
+  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}`;
+  if ((!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
+    lastAppliedLayoutKey = layoutKey;
+    void window.dockAPI?.setLayout?.({ iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition });
+  }
   scheduleReportHitRects();
 }
 const APPEARANCE_PRESETS = {
@@ -1470,6 +1475,10 @@ function writeSharedState(updates, { replaceItems = false } = {}) {
     }
     for (const [key, , value] of written) savedState.set(key, value);
     savedSettings = { ...settings };
+    if (written.length && window.dockAPI?.notifySharedState) {
+      const settingsEntry = written.find(([key]) => key === SETTINGS_KEY);
+      window.dockAPI.notifySharedState(settingsEntry ? settingsEntry[2] : null);
+    }
     return true;
   } catch {
     for (const [key, previous] of written.reverse()) {
@@ -3064,12 +3073,19 @@ dockRow.addEventListener('contextmenu', async event => {
     if (!res?.ok && res?.message) showToast(res.message);
     else setTimeout(() => void refreshOpenWindows(), 180);
   } else if (action === 'close-all-windows') {
-    const targetGroup = runningGroup || itemWinGroup;
-    const hwnds = (targetGroup?.windows || []).map(w => w.hwnd).filter(Boolean);
+    const liveGroup = runningGroup
+      ? (openWindowsByExe.get(runningGroup.exe) || runningGroup)
+      : (item ? (matchItemWindows(item) || itemWinGroup) : itemWinGroup);
+    const hwnds = [...new Set([
+      ...(liveGroup?.windows || []).map(w => w.hwnd),
+      ...((runningGroup || itemWinGroup)?.windows || []).map(w => w.hwnd),
+    ].filter(Boolean))];
     if (hwnds.length) {
       const res = await window.dockAPI?.windowAction?.({ action: 'close-all', hwnds }).catch(() => null);
-      if (!res?.ok && res?.message) showToast(res.message);
-      else setTimeout(() => void refreshOpenWindows(), 260);
+      if (res?.message) showToast(res.message);
+      if (res?.ok) setTimeout(() => void refreshOpenWindows(), 260);
+    } else {
+      showToast('未找到可关闭的窗口');
     }
   } else if (action === 'pin-running' && runningGroup) {
     pinRunningApp(runningGroup);
@@ -3901,8 +3917,11 @@ if (!isMirrorDock) {
     settings.autoHide = enabled;
     const toggle = document.querySelector('#autoHideToggle');
     if (toggle) toggle.checked = enabled;
-    void window.dockAPI?.setAutoHide?.(enabled);
-    persistPreferences();
+    if (isSettingsWindow) {
+      savedSettings.autoHide = enabled;
+    } else {
+      persistPreferences();
+    }
   });
   window.dockAPI?.onTrayDodgeWindow?.((enabled) => {
     settings.dodgeWindow = enabled;
@@ -4055,9 +4074,9 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
   toggle.checked = Boolean(settings[key]);
   toggle.addEventListener('change', async () => {
     settings[key] = toggle.checked;
+    persistPreferences();
     if (key === 'launch') await window.dockAPI?.setLoginItem?.(toggle.checked);
     if (key === 'autoHide') await window.dockAPI?.setAutoHide?.(toggle.checked);
-    persistPreferences();
     if (key === 'magnify') {
       document.body.classList.toggle('no-magnify', !toggle.checked);
       dockMotion.reset();
@@ -4339,8 +4358,21 @@ for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'sh
     syncRunningTimer();
   });
 }
+function refreshVisibleDockStyles() {
+  if (isSettingsWindow || !nativeVisible || powerPaused || document.hidden) return;
+  syncSharedState();
+  requestAnimationFrame(() => {
+    if (!nativeVisible || powerPaused || document.hidden) return;
+    applyTheme();
+    applyGlassSettings();
+    applyDockPreferences();
+    dockMotion.setVisible(true);
+    scheduleReportHitRects();
+  });
+}
 function syncActivityState() {
   const active = isForegroundActive();
+  if (active && !isSettingsWindow) refreshVisibleDockStyles();
   dockMotion.setVisible(nativeVisible && !powerPaused);
   launcher.setPaused?.(powerPaused);
   syncRunningTimer();
@@ -4356,12 +4388,15 @@ window.dockAPI?.onPowerStateChanged?.(paused => {
   if (powerPaused) iconRequestGeneration++;
   syncActivityState();
 });
-document.addEventListener('visibilitychange', syncRunningTimer);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !isSettingsWindow) refreshVisibleDockStyles();
+  syncRunningTimer();
+});
 new MutationObserver(syncRunningTimer).observe(document.querySelector('#launcherPanel'), {attributes: true, attributeFilter: ['hidden']});
 window.addEventListener('resize', () => scheduleReportHitRects());
 dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
 window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
-applyDockPreferences(); syncPreferenceControls(); syncRunningTimer();
+applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow && !isMirrorDock) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
@@ -4384,17 +4419,38 @@ if (!isSettingsWindow && !isMirrorDock) {
 }
 
 // Both windows load the same local document and share its Storage partition.
-// Storage events arrive only in the other renderer, so applying them never echoes writes.
+// On Windows WebView2, hidden (auto-hidden) windows may defer DOM storage events,
+// so Tauri also broadcasts explicit `dock:state-sync` IPC events as a guaranteed path.
 let sharedStateTimer;
+let pendingSyncHint = null;
+function scheduleSharedStateSync(hint = null) {
+  if (hint && typeof hint.settingsJson === 'string' && hint.settingsJson) {
+    pendingSyncHint = hint;
+  }
+  clearTimeout(sharedStateTimer);
+  sharedStateTimer = setTimeout(() => {
+    const nextHint = pendingSyncHint;
+    pendingSyncHint = null;
+    syncSharedState(nextHint);
+  }, 0);
+}
 window.addEventListener('storage', event => {
   if (event.key !== null && !savedState.has(event.key) && event.key !== window.customIcons.STORAGE_KEY) return;
-  clearTimeout(sharedStateTimer);
-  sharedStateTimer = setTimeout(syncSharedState, 0);
+  scheduleSharedStateSync();
 });
-function syncSharedState() {
+const myWindowLabel = window.dockAPI?.getWindowLabel?.() || '';
+window.dockAPI?.onSharedStateSync?.((payload) => {
+  if (payload?.source && myWindowLabel && payload.source === myWindowLabel) return;
+  scheduleSharedStateSync(payload || null);
+});
+function syncSharedState(hint = null) {
   const iconsChanged = customIconStore.sync();
   const previous = settings;
-  const incoming = normalizeSettings(readJSON(SETTINGS_KEY, defaultSettings));
+  let hintedSettings = null;
+  if (hint && typeof hint.settingsJson === 'string' && hint.settingsJson) {
+    try { hintedSettings = JSON.parse(hint.settingsJson); } catch { hintedSettings = null; }
+  }
+  const incoming = normalizeSettings(hintedSettings || readJSON(SETTINGS_KEY, defaultSettings));
   const dirty = Object.fromEntries(Object.keys(settings).filter(key => settings[key] !== savedSettings[key]).map(key => [key, settings[key]]));
   savedSettings = { ...incoming };
   savedState.set(SETTINGS_KEY, JSON.stringify(incoming));

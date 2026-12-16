@@ -233,6 +233,15 @@ impl Drop for AtomicResetGuard<'_> {
 /// Win32 main UI thread) so WebView2 COM initialization never deadlocks (P0-2).
 fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("settings") {
+        {
+            let mut g = shared.state.lock().unwrap();
+            g.settings_open = true;
+            g.auto_hide_policy.reset();
+            for m in g.mirrors.values_mut() {
+                m.auto_hide_policy.reset();
+            }
+        }
+        set_all_docks_visible(app, &shared.state, true);
         let _ = existing.show();
         let _ = existing.unminimize();
         let _ = existing.set_focus();
@@ -249,6 +258,15 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
 
     // Re-check after acquiring the creation guard in case another thread finished first
     if let Some(existing) = app.get_webview_window("settings") {
+        {
+            let mut g = shared.state.lock().unwrap();
+            g.settings_open = true;
+            g.auto_hide_policy.reset();
+            for m in g.mirrors.values_mut() {
+                m.auto_hide_policy.reset();
+            }
+        }
+        set_all_docks_visible(app, &shared.state, true);
         let _ = existing.show();
         let _ = existing.unminimize();
         let _ = existing.set_focus();
@@ -258,11 +276,13 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     let (saved_bounds, backdrop, dark) = {
         let mut g = shared.state.lock().unwrap();
         g.settings_open = true;
+        g.auto_hide_policy.reset();
+        for m in g.mirrors.values_mut() {
+            m.auto_hide_policy.reset();
+        }
         (g.settings_phys_bounds, g.settings_backdrop.clone(), g.settings_dark)
     };
-    if let Some(main_win) = app.get_webview_window("main") {
-        set_dock_visible(&main_win, true);
-    }
+    set_all_docks_visible(app, &shared.state, true);
     let mut builder = WebviewWindowBuilder::new(
         app,
         "settings",
@@ -313,6 +333,9 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
             if let Ok(mut g) = state_arc.lock() {
                 g.settings_open = false;
                 g.auto_hide_policy.reset();
+                for m in g.mirrors.values_mut() {
+                    m.auto_hide_policy.reset();
+                }
             }
         }
         _ => {}
@@ -343,6 +366,33 @@ async fn cmd_close_settings(app: AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.close();
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedStateSyncPayload {
+    source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings_json: Option<String>,
+}
+
+/// Explicitly broadcasts preference/item changes across all WebView2 windows via Tauri IPC
+/// so hidden/auto-hidden Dock windows never miss updates even when WebView2 suspends DOM
+/// `storage` events on hidden controllers.
+#[tauri::command]
+fn cmd_notify_shared_state(
+    app: AppHandle,
+    window: WebviewWindow,
+    settings_json: Option<String>,
+) {
+    let safe_json = settings_json.filter(|s| !s.is_empty() && s.len() <= 64 * 1024);
+    let _ = app.emit(
+        "dock:state-sync",
+        SharedStateSyncPayload {
+            source: window.label().to_string(),
+            settings_json: safe_json,
+        },
+    );
 }
 
 #[tauri::command]
@@ -440,7 +490,7 @@ async fn cmd_show_dock_context_menu(
         });
         let _ = done_rx.recv_timeout(std::time::Duration::from_secs(120));
         action_rx
-            .recv_timeout(std::time::Duration::from_millis(160))
+            .recv_timeout(std::time::Duration::from_millis(600))
             .ok()
     })
     .await
@@ -1114,7 +1164,7 @@ fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled:
         for m in g.mirrors.values_mut() {
             m.auto_hide_policy.reset();
         }
-        !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide()
+        (g.settings_open || !g.is_effective_auto_hide()) && !g.fullscreen_policy.should_hide()
     };
     sync_tray_checks(&shared);
     if reveal {
@@ -1203,23 +1253,10 @@ async fn cmd_window_action(
         }
         "close-all" => {
             let hwnds = payload.hwnds.unwrap_or_default();
-            let mut closed = 0usize;
-            for h in hwnds.iter().take(32) {
-                if close_window(h).ok {
-                    closed += 1;
-                }
-            }
-            WindowActionResult {
-                ok: closed > 0,
-                action: Some("close-all".into()),
-                closed: Some(closed),
-                total: Some(hwnds.len()),
-                message: if closed > 0 {
-                    None
-                } else {
-                    Some("没有可关闭的窗口".into())
-                },
-            }
+            let capped: Vec<&String> = hwnds.iter().take(32).collect();
+            let results: Vec<WindowActionResult> =
+                capped.iter().map(|h| close_window(h)).collect();
+            win_windows::summarize_close_all_results(capped.len(), &results)
         }
         _ => WindowActionResult {
             ok: false,
@@ -1873,6 +1910,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             cmd_open_settings,
             cmd_close_settings,
+            cmd_notify_shared_state,
             cmd_set_window_backdrop,
             cmd_set_language,
             cmd_open_target,

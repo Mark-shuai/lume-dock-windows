@@ -551,5 +551,5 @@ body[data-dock-position="right"] .folder-stack, body[data-dock-position="right"]
 :root[data-glass-style="liquid"][data-theme="light"] .window-popover,
 :root[data-glass-style="liquid"][data-theme="light"] .folder-stack,
 :root[data-glass-style="liquid"][data-theme="light"] .group-popover { border-color: rgb(255 255 255 / .82); background: linear-gradient(165deg, rgb(252 254 255 / .82), rgb(230 238 248 / .78)); }
-body[data-dock-position="left"]:root[data-glass-style="liquid"] .dock::after,
-body[data-dock-position="right"]:root[data-glass-style="liquid"] .dock::after { display: none; }
+:root[data-glass-style="liquid"] body[data-dock-position="left"] .dock::after,
+:root[data-glass-style="liquid"] body[data-dock-position="right"] .dock::after { display: none; }

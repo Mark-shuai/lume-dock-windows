@@ -54,6 +54,31 @@ pub struct WindowActionResult {
     pub message: Option<String>,
 }
 
+pub fn summarize_close_all_results(
+    total: usize,
+    results: &[WindowActionResult],
+) -> WindowActionResult {
+    let closed = results.iter().filter(|r| r.ok).count();
+    let first_error = results
+        .iter()
+        .filter(|r| !r.ok)
+        .find_map(|r| r.message.as_ref().filter(|m| !m.trim().is_empty()).cloned());
+    let message = if closed == 0 {
+        first_error.or_else(|| Some("没有可关闭的窗口".into()))
+    } else if closed < total {
+        first_error
+    } else {
+        None
+    };
+    WindowActionResult {
+        ok: closed > 0,
+        action: Some("close-all".into()),
+        closed: Some(closed),
+        total: Some(total),
+        message,
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningTargetsResult {
@@ -669,7 +694,9 @@ mod platform {
     use std::os::windows::ffi::OsStrExt;
     use std::sync::Mutex;
     use windows::core::{Interface, GUID, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{
+        BOOL, CloseHandle, E_ACCESSDENIED, HWND, LPARAM, POINT, RECT, WPARAM,
+    };
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::InvalidateRect;
     use windows::Win32::Storage::FileSystem::{
@@ -700,14 +727,14 @@ mod platform {
     use windows::Win32::UI::Shell::{IShellItem2, IShellLinkW, SHCreateItemFromParsingName, ShellLink};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, FindWindowW,
-        GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongW,
-        GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetClassNameW, GetCursorPos, GetForegroundWindow, GetLastActivePopup, GetWindow,
+        GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetCursorPos,
         SetForegroundWindow, SetWindowPos, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE,
-        GW_OWNER, SC_RESTORE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT, WM_ACTIVATEAPP,
-        WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        GW_OWNER, SC_CLOSE, SC_RESTORE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        WM_ACTIVATEAPP, WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
@@ -1868,9 +1895,77 @@ mod platform {
                 message: Some("窗口已关闭".into()),
             };
         };
-        unsafe {
-            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        // Match Windows Taskbar's native Close behavior first (`WM_SYSCOMMAND` + `SC_CLOSE`),
+        // which UWP (`ApplicationFrameHost`), WinUI 3, Qt, and Electron windows handle reliably.
+        let sys_res = unsafe {
+            PostMessageW(hwnd, WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0))
+        };
+        if let Err(err) = sys_res {
+            if err.code() == E_ACCESSDENIED {
+                return WindowActionResult {
+                    ok: false,
+                    action: Some("access_denied".into()),
+                    closed: None,
+                    total: None,
+                    message: Some(
+                        "该程序以管理员权限运行，受 Windows 安全限制无法直接关闭，请在系统任务栏关闭"
+                            .into(),
+                    ),
+                };
+            }
+            if let Err(close_err) = unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) } {
+                let msg = if close_err.code() == E_ACCESSDENIED {
+                    "该程序以管理员权限运行，受 Windows 安全限制无法直接关闭，请在系统任务栏关闭"
+                } else {
+                    "发送关闭请求失败，请重试"
+                };
+                return WindowActionResult {
+                    ok: false,
+                    action: None,
+                    closed: None,
+                    total: None,
+                    message: Some(msg.into()),
+                };
+            }
         }
+
+        // Poll briefly (up to 120ms in 30ms steps) to see whether the window closed, hid to tray,
+        // popped up a modal "Save changes?" dialog, or ignored SC_CLOSE (needs WM_CLOSE fallback).
+        for _ in 0..4 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let alive = unsafe { IsWindow(hwnd).as_bool() };
+            if !alive || !unsafe { IsWindowVisible(hwnd).as_bool() } {
+                return WindowActionResult {
+                    ok: true,
+                    action: Some("closed".into()),
+                    closed: None,
+                    total: None,
+                    message: None,
+                };
+            }
+            let popup = unsafe { GetLastActivePopup(hwnd) };
+            let enabled = unsafe { IsWindowEnabled(hwnd).as_bool() };
+            if (!popup.0.is_null() && popup != hwnd) || !enabled {
+                unsafe {
+                    focus_hwnd(if !popup.0.is_null() && popup != hwnd {
+                        popup
+                    } else {
+                        hwnd
+                    });
+                }
+                return WindowActionResult {
+                    ok: true,
+                    action: Some("closed".into()),
+                    closed: None,
+                    total: None,
+                    message: None,
+                };
+            }
+        }
+
+        // Window is still alive, visible, and enabled without a modal popup — send WM_CLOSE fallback
+        // for borderless/custom-chrome apps that do not handle WM_SYSCOMMAND(SC_CLOSE).
+        let _ = unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) };
         WindowActionResult {
             ok: true,
             action: Some("closed".into()),
@@ -2485,5 +2580,43 @@ mod tests {
         assert_eq!(extract_unread_count_from_title("Report (2026)"), 0);
         assert_eq!(extract_unread_count_from_title("App (x64)"), 0);
         assert_eq!(extract_unread_count_from_title("WeChat (0)"), 0);
+    }
+
+    #[test]
+    fn close_all_summary_propagates_uipi_denial_and_partial_failures() {
+        let denied = WindowActionResult {
+            ok: false,
+            action: Some("access_denied".into()),
+            closed: None,
+            total: None,
+            message: Some("该程序以管理员权限运行，受 Windows 安全限制无法直接关闭，请在系统任务栏关闭".into()),
+        };
+        let ok_res = WindowActionResult {
+            ok: true,
+            action: Some("closed".into()),
+            closed: None,
+            total: None,
+            message: None,
+        };
+
+        let all_denied = summarize_close_all_results(1, &[denied.clone()]);
+        assert!(!all_denied.ok);
+        assert_eq!(all_denied.closed, Some(0));
+        assert!(all_denied.message.as_deref().unwrap_or("").contains("管理员权限"));
+
+        let partial = summarize_close_all_results(2, &[ok_res.clone(), denied]);
+        assert!(partial.ok);
+        assert_eq!(partial.closed, Some(1));
+        assert_eq!(partial.total, Some(2));
+        assert!(partial.message.as_deref().unwrap_or("").contains("管理员权限"));
+
+        let all_ok = summarize_close_all_results(2, &[ok_res.clone(), ok_res]);
+        assert!(all_ok.ok);
+        assert_eq!(all_ok.closed, Some(2));
+        assert!(all_ok.message.is_none());
+
+        let empty = summarize_close_all_results(0, &[]);
+        assert!(!empty.ok);
+        assert_eq!(empty.message.as_deref(), Some("没有可关闭的窗口"));
     }
 }

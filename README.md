@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.15.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.15.1`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.15.0-x64.exe`（`~4.3 MiB`，含开始菜单快捷方式、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.15.0-x64.zip`（`~2.8 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.15.1-x64.exe`（`~4.3 MiB`，含开始菜单快捷方式、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.15.1-x64.zip`（`~2.8 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 
 > **关于 Windows SmartScreen 提示**：由于开源个人项目尚未购买商业代码签名证书，首次运行 `.exe` 时 Windows 可能提示「已保护你的电脑」，核对 SHA-256 一致后点击 **「更多信息 → 仍要运行」** 即可。
@@ -150,8 +150,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.15.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.15.1）</strong></summary>
 
+- **`v0.15.1`（正式版）**：快速修复小黑盒社区实机反馈的两处高频问题：① **修复开启「自动隐藏 Dock」后样式设置失效/不同步**：新增跨窗口 Tauri IPC `dock:state-sync` 直推通道（摆脱隐藏态 WebView2 吞并或延迟 DOM `storage` 事件的问题），在 `show_sync_no_activate` 真正显示窗口后再派发 `dock:visibility`，每次呼出与恢复可见自动重刷主题/毛玻璃/液态玻璃与布局，并在重复打开设置窗或切换自动隐藏时确保主屏与副屏 Dock 保持预览可见，同时修复竖排液态玻璃高光层 CSS 选择器；② **修复右键关闭程序偶发无响应**：底层关闭逻辑升级为与 Windows 任务栏一致的 `WM_SYSCOMMAND(SC_CLOSE)` 优先 + `WM_CLOSE` 回退双保险，自动检测并置顶「是否保存」模态确认框，遇管理员权限程序被 UIPI 拦截时明确 Toast 提示原因，并将原生右键菜单事件接收窗口从 `160ms` 放宽至 `600ms` 防止高负载丢点击。
 - **`v0.15.0`（正式版）**：一次性落地 4 项重磅零注入体验升级：① **未读消息红点与 Shell Flash 实时提醒**（通过 `RegisterShellHookWindow` + `HSHELL_FLASH` 与标题未读数解析在 Dock 图标右上角显示红点/数字角标与单次轻弹跳，切入应用自动消除）；② **真·液态玻璃（Liquid Glass）与极光液态预设**（高透光学双层镜面折射边缘、悬停水滴微光与浮层材质联动，并支持单独开关）；③ **实时网速 + CPU/内存迷你胶囊 & 滚轮微交互**（纯 Win32 `GetSystemTimes`/`GlobalMemoryStatusEx`/`GetIfTable` 默认关闭按需采集，点击开任务管理器；图标上滚轮丝滑轮切多窗口，音频/媒体区滚轮调音量、中键静音）；④ **多屏「全部显示器每屏独立显示 Dock」+ 原生右键最近文档（Jump List）**（为副屏动态生成同步镜像 Dock，各屏独立穿透/避让/自动隐藏；右键应用自动通过 `Recent` 与 `AssocQueryStringW` 呈现最近打开的项目/文档子菜单）。
 - **`v0.14.5`（正式版）**：彻底根治微信 4.x（Qt）/ 3.x 隐藏到托盘后通过 Dock 唤起卡死在旧画面的架构难题：全面废弃对 Qt / 微信隐藏句柄的强制 `ShowWindow`，改用验证式 3 级原生唤醒链（Windows 11/10 UI Automation 静默点击系统托盘图标 → 微信官方默认全局热键 `Ctrl+Alt+W` → 自动展开隐藏溢出托盘图标点击后还原鼠标），并补全本地 `.exe` 启动工作目录；同时进一步消除「全部应用」软件库残余重复条目（剥离桌面/开始菜单快捷方式无害来源埋点参数如 `--from=desktop`、支持全量 KnownFolder GUID 动态展开、修复 MSI/Store 快捷方式缺失 `AppUserModelID` 与 `TargetParsingPath` 链路、收敛微信/QQ/WPS 版本号子目录并合并双开始菜单与用户收录入口）。
 - **`v0.14.4`（正式版）**：彻底优化 3 项 Windows 11 实机深度体验：将 `cmd_window_action` 改为异步非阻塞并用完整恢复消息链（`SW_SHOWNORMAL` + `SW_RESTORE` + `WM_SYSCOMMAND(SC_RESTORE)` + `WM_ACTIVATEAPP` + `SWP_FRAMECHANGED` + `InvalidateRect`，移除易死锁的跨进程 `AttachThreadInput`）解决微信从托盘唤起卡住不重绘问题；新增前台切换与最小化前自动快照预热（64 窗持久缩略图缓存 + 右下角「已最小化」徽章），最小化后悬停 Dock 依然直接展示窗口画面预览；升级「全部应用」软件库 3 层跨来源身份去重（展开 `AppsFolder` 的 `TargetParsingPath` 与 KnownFolder GUID、读取 `.lnk` 的 `AppUserModelID`、自动桥接不透明 AppID 与同目录启动器），彻底消除开始菜单 / 已安装应用 / 已收录入口重复显示。
