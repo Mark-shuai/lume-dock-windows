@@ -112,10 +112,15 @@ app.whenReady().then(async () => {
     powerMonitor.emit('unlock-screen');
     await pause(60);
 
-    await js('document.body.classList.add("no-magnify")');
+    await js('settings.clickEffect = "off"; applyGlassSettings();');
     await js(`document.querySelector('.dock-item[data-id="editor"] .dock-icon').click()`);
     await pause(40);
-    assert.equal(await js('document.querySelectorAll(".dock-item.is-launching").length'), 0, 'bounce respects disabled animation preference');
+    assert.equal(await js('document.querySelectorAll(".dock-item.is-launching").length'), 0, 'click effect respects clickEffect=off preference');
+    await js('settings.clickEffect = "ripple"; applyGlassSettings(); document.body.classList.add("no-magnify");');
+    await js(`document.querySelector('.dock-item[data-id="editor"] .dock-icon').click()`);
+    await pause(40);
+    assert.equal(await js('document.querySelector(\'.dock-item[data-id="editor"]\').classList.contains("is-launching")'), true, 'independent click effect still plays when hover magnification is off');
+    await js('settings.clickEffect = "bounce"; applyGlassSettings(); clearLaunchAnimations();');
     win.webContents.debugger.detach();
 
     // 5. Direct drag-to-reorder on the Dock shelf reorders pinned items without showing external file dropHint.
