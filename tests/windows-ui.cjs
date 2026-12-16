@@ -285,7 +285,25 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelector('#windowPopoverList .window-row') === window.__firstPopoverRow`), true, 'in-place popover refresh preserves existing DOM nodes without flicker');
     await js(`closeWindowPopover()`);
 
-    // 16. Vertical side Dock with overflowing items really scrolls via mouse wheel
+    // 16. Vertical side Dock (left & right, scrollable & non-scrollable) keeps icons centered inside glass pill and scrolls smoothly
+    const measureSideAlignment = async () => js(`(() => {
+      const dock = document.querySelector('#dock');
+      const dockRect = dock.getBoundingClientRect();
+      const before = getComputedStyle(dock, '::before');
+      const glassW = parseFloat(before.width);
+      const leftPx = parseFloat(before.left);
+      const rightPx = parseFloat(before.right);
+      const pos = document.body.dataset.dockPosition;
+      const glassLeft = pos === 'right' ? (dockRect.right - rightPx - glassW) : (dockRect.left + leftPx);
+      const glassRight = glassLeft + glassW;
+      const iconRect = document.querySelector('#dockRow .dock-item').getBoundingClientRect();
+      return {
+        pos,
+        scrollable: document.querySelector('#dockRow').classList.contains('is-scrollable'),
+        glassLeft, glassRight, glassCenter: (glassLeft + glassRight) / 2,
+        iconLeft: iconRect.left, iconRight: iconRect.right, iconCenter: (iconRect.left + iconRect.right) / 2,
+      };
+    })()`);
     await js(`(() => {
       const many = Array.from({ length: 18 }, (_, i) => ({
         id: 'side-app-' + i, name: 'App ' + i, target: 'C:\\\\Apps\\\\App' + i + '.exe', color: 'blue', glyph: 'A', pinned: true,
@@ -295,13 +313,44 @@ app.whenReady().then(async () => {
       applyDockPreferences({ forceLayout: true });
       renderDock();
     })()`);
-    await until(`document.querySelector('#dockRow').classList.contains('is-scrollable') && document.querySelector('#dockRow').scrollHeight > document.querySelector('#dockRow').clientHeight`, 'vertical side dock computes real scrollable overflow');
+    await until(`window.innerWidth <= 220 && document.querySelector('#dockRow').classList.contains('is-scrollable') && document.querySelector('#dockRow').scrollHeight > document.querySelector('#dockRow').clientHeight`, 'vertical side dock computes real scrollable overflow');
+    await pause(120);
+    const leftAlign = await measureSideAlignment();
+    assert.ok(
+      Math.abs(leftAlign.glassCenter - leftAlign.iconCenter) <= 1.5 && leftAlign.glassLeft < leftAlign.iconLeft && leftAlign.glassRight > leftAlign.iconRight,
+      `left scrollable dock glass pill misaligned with icons: ${JSON.stringify(leftAlign)}`
+    );
     await js(`(() => {
       const row = document.querySelector('#dockRow');
       row.dispatchEvent(new WheelEvent('wheel', { deltaY: 160, bubbles: true, cancelable: true }));
     })()`);
     assert.ok(await js(`document.querySelector('#dockRow').scrollTop > 0`), 'mouse wheel scrolls vertical side dock smoothly');
-    await js(`settings.dockPosition = 'bottom'; applyDockPreferences({ forceLayout: true }); renderDock();`);
+    await js(`settings.dockPosition = 'right'; applyDockPreferences({ forceLayout: true }); renderDock();`);
+    await until(`window.innerWidth <= 220 && document.body.dataset.dockPosition === 'right' && document.querySelector('#dockRow').classList.contains('is-scrollable')`, 'right vertical side dock switches cleanly');
+    await pause(120);
+    const rightAlign = await measureSideAlignment();
+    assert.ok(
+      Math.abs(rightAlign.glassCenter - rightAlign.iconCenter) <= 1.5 && rightAlign.glassLeft < rightAlign.iconLeft && rightAlign.glassRight > rightAlign.iconRight,
+      `right scrollable dock glass pill misaligned with icons: ${JSON.stringify(rightAlign)}`
+    );
+    // Also verify compact iconSize (44px) non-scrollable left/right alignment
+    await js(`(() => {
+      commitItems([
+        { id: 'c1', name: 'A', target: 'C:\\\\Apps\\\\A.exe', color: 'blue', glyph: 'A', pinned: true },
+        { id: 'c2', name: 'B', target: 'C:\\\\Apps\\\\B.exe', color: 'mint', glyph: 'B', pinned: true },
+      ]);
+      settings.iconSize = 44;
+      settings.dockPosition = 'left';
+      applyDockPreferences({ forceLayout: true });
+      renderDock();
+    })()`);
+    await pause(120);
+    const compactLeft = await measureSideAlignment();
+    assert.ok(
+      Math.abs(compactLeft.glassCenter - compactLeft.iconCenter) <= 1.5 && compactLeft.glassLeft < compactLeft.iconLeft && compactLeft.glassRight > compactLeft.iconRight,
+      `compact left dock misaligned: ${JSON.stringify(compactLeft)}`
+    );
+    await js(`settings.iconSize = 64; settings.dockPosition = 'bottom'; applyDockPreferences({ forceLayout: true }); renderDock();`);
 
     console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll & zero-flicker popover.');
     app.exit(0);
