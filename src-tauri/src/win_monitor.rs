@@ -862,6 +862,8 @@ pub fn spawn_background_monitor(
         let mut last_thumb_prewarm = past;
         #[cfg(windows)]
         let mut prev_fg_hwnd: usize = 0;
+        #[cfg(windows)]
+        let mut last_taskbar_guard = past;
         let mut cached_displays: Vec<DisplayInfo> = Vec::new();
         let mut last_fg_seq: u64 = 0;
         let mut last_list_seq: u64 = 0;
@@ -890,6 +892,7 @@ pub fn spawn_background_monitor(
                 display_mode,
                 media_enabled,
                 hit_version,
+                _taskbar_mode,
             ) = {
                 let g = state.lock().unwrap();
                 (
@@ -904,6 +907,7 @@ pub fn spawn_background_monitor(
                     g.display_mode.clone(),
                     g.media_enabled,
                     g.hit_rects_version,
+                    g.taskbar_mode.clone(),
                 )
             };
             if paused {
@@ -912,6 +916,12 @@ pub fn spawn_background_monitor(
 
             #[cfg(windows)]
             {
+                if _taskbar_mode == "full-hide"
+                    && last_taskbar_guard.elapsed() >= Duration::from_millis(900)
+                {
+                    last_taskbar_guard = Instant::now();
+                    crate::win_taskbar::enforce_full_hide_if_needed();
+                }
                 let fg_seq = events.fg_seq();
                 let list_seq = events.list_seq();
                 let fg_changed = fg_seq != last_fg_seq;

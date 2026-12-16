@@ -22,12 +22,13 @@
             <span class="media-track" id="mediaTrack"></span>
           </div>
           <button class="system-chip sysmon-chip" id="sysMonitorStatus" type="button" hidden aria-label="实时资源监控（点击打开任务管理器）" title="点击打开任务管理器">CPU --% · MEM --%</button>
-          <time class="system-chip" id="systemTime" datetime="">--:--</time>
+          <button class="system-chip quick-chip" id="systemTime" type="button" aria-label="打开日期与时间设置" title="点击打开日期与时间设置">--:--</button>
           <span class="system-chip battery-chip" id="batteryStatus" hidden></span>
           <button class="system-chip quick-chip" id="wifiStatus" type="button" aria-label="打开网络与 Wi-Fi 设置" title="网络与 Wi-Fi">Wi-Fi</button>
           <button class="system-chip quick-chip" id="bluetoothStatus" type="button" aria-label="打开蓝牙设置" title="蓝牙">蓝牙</button>
           <button class="system-chip quick-chip" id="displayStatus" type="button" aria-label="打开显示器设置" title="显示器与亮度">显示</button>
           <button class="system-chip sound-chip" id="soundStatus" type="button" aria-label="打开声音设置">⌁ 音频</button>
+          <button class="system-chip quick-chip" id="winxStatus" type="button" aria-label="打开 Windows 快捷菜单 (Win+X)" title="Windows 快捷菜单 (Win+X)：关机、任务管理器、终端等">⊞ 系统</button>
         </div>
         <div class="dock-topline">
           <div class="brand-lockup">
@@ -41,6 +42,13 @@
         <button class="dock-scroll dock-scroll-next" id="dockScrollNext" type="button" aria-label="向右查看程序坞应用" title="向右滚动" hidden>›</button>
         <div class="drop-hint" id="dropHint" role="status" aria-live="polite" hidden>释放以添加到程序坞</div>
       </section>
+
+      <div class="welcome-taskbar-tip" id="welcomeTaskbarTip" role="region" aria-label="任务栏联动引导" hidden>
+        <span id="welcomeTaskbarText">已同步原生任务栏图标，是否隐藏系统任务栏防重复？</span>
+        <button class="welcome-tip-btn is-primary" id="welcomeFullHideBtn" type="button">彻底隐藏（防贴边冲突）</button>
+        <button class="welcome-tip-btn" id="welcomeAutoHideBtn" type="button">自动隐藏</button>
+        <button class="welcome-tip-close" id="welcomeDismissBtn" type="button" aria-label="暂不隐藏">暂不</button>
+      </div>
 
       <section class="window-popover" id="windowPopover" aria-labelledby="windowPopoverTitle" hidden>
         <header class="window-popover-header">
@@ -159,9 +167,13 @@
               <span><strong>智能避让窗口</strong><small>有普通或最大化窗口遮挡程序坞时自动隐藏，空桌面常驻，贴边可唤出</small></span>
               <input class="switch" id="dodgeWindowToggle" type="checkbox" />
             </label>
-            <label class="setting-row" id="hideTaskbarRow">
-              <span><strong>联动隐藏 Windows 任务栏</strong><small id="hideTaskbarHint">开启后自动隐藏原生任务栏（解决底部重复占用，退出 Lume Dock 自动无损恢复）</small></span>
-              <input class="switch" id="hideTaskbarToggle" type="checkbox" />
+            <label class="setting-row theme-setting" id="hideTaskbarRow">
+              <span><strong>联动隐藏 Windows 任务栏</strong><small id="hideTaskbarHint">可选系统自动隐藏，或彻底隐藏防止贴边同时弹出原任务栏（退出软件自动无损恢复）</small></span>
+              <select id="taskbarModeSelect" aria-label="联动隐藏 Windows 任务栏">
+                <option value="off">不隐藏（保留原任务栏）</option>
+                <option value="auto-hide">系统自动隐藏（贴边可唤出）</option>
+                <option value="full-hide">彻底隐藏（防贴边冲突）</option>
+              </select>
             </label>
             <label class="setting-row">
               <span><strong>启动时运行</strong><small>登录 Windows 后自动打开</small></span>
@@ -369,7 +381,7 @@
                 <p class="section-title">固定应用</p>
                 <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
               </div>
-              <div class="heading-actions"><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
+              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
             </div>
             <div class="manage-list" id="manageList"></div>
           </div>

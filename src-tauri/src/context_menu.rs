@@ -34,6 +34,7 @@ pub struct ContextMenuDescriptor {
     pub windows: Option<Vec<ContextWindowEntry>>,
     pub profiles: Option<Vec<ContextProfileEntry>>,
     pub groups: Option<Vec<ContextGroupEntry>>,
+    pub taskbar_hidden: Option<bool>,
     pub lang: Option<String>,
     pub x: Option<f64>,
     pub y: Option<f64>,
@@ -123,11 +124,16 @@ pub fn build_context_menu(
         }
         "apps" => {
             add("ctx:open-apps", tr("打开全部应用", "Open All Apps"))?;
+            add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;
             sep()?;
             add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
         }
         "settings" => {
             add("ctx:open-settings", tr("打开程序坞设置", "Open Dock Settings"))?;
+            add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;
+            if descriptor.taskbar_hidden == Some(true) {
+                add("ctx:restore-taskbar", tr("恢复显示 Windows 任务栏", "Restore Windows Taskbar"))?;
+            }
             let profiles = descriptor.profiles.as_deref().unwrap_or(&[]);
             if profiles.len() > 1 {
                 sep()?;

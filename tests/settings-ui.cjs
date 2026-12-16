@@ -239,9 +239,12 @@ app.whenReady().then(async () => {
     await until(() => js('timeTimer!==null&&batteryTimer!==null'), 'Dock polling remains active');
     assert.equal(await prefs('timeTimer===null&&batteryTimer===null&&runningTimer===null'), true);
     assert.ok(batteries > 0);
-    await js('document.querySelector("#wifiStatus").click();document.querySelector("#bluetoothStatus").click();document.querySelector("#displayStatus").click()');
+    await js('document.querySelector("#systemTime").click();document.querySelector("#wifiStatus").click();document.querySelector("#bluetoothStatus").click();document.querySelector("#displayStatus").click()');
     await until(() => openedTargets.includes('ms-settings:display'), 'system info quick chips');
-    assert.ok(openedTargets.includes('ms-settings:network-wifi') && openedTargets.includes('ms-settings:bluetooth'));
+    assert.ok(openedTargets.includes('ms-settings:dateandtime') && openedTargets.includes('ms-settings:network-wifi') && openedTargets.includes('ms-settings:bluetooth'));
+    assert.ok(await js('/\\d+\\/\\d+/.test(document.querySelector("#systemTime").textContent)'), 'systemTime renders date + weekday + time');
+    assert.equal(panel.isAlwaysOnTop(), false, 'settings window must not stay forced always-on-top');
+    assert.deepEqual(await prefs('[...document.querySelectorAll("#taskbarModeSelect option")].map(o => o.value)'), ['off', 'auto-hide', 'full-hide'], '3-mode taskbar select present');
     // System status bar must fit completely inside the Dock viewport without top/left/right clipping (even at small iconSize=48).
     const statusRect = await js('(() => { const r = document.querySelector("#dockStatus").getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, vw: window.innerWidth, vh: window.innerHeight }; })()');
     assert.ok(statusRect.top >= 0 && statusRect.left >= 0 && statusRect.right <= statusRect.vw && statusRect.bottom <= statusRect.vh, `system status bar clipped: ${JSON.stringify(statusRect)}`);

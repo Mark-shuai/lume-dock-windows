@@ -176,6 +176,92 @@ pub fn scan_desktop() -> ScanDesktopResult {
     }
 }
 
+pub fn scan_taskbar_pinned_in_dir(dir: &Path) -> ScanDesktopResult {
+    let mut entries: Vec<(String, PathBuf)> = Vec::new();
+    let mut warnings = Vec::new();
+    match fs::read_dir(dir) {
+        Ok(rd) => {
+            for entry in rd.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if !ft.is_file() && !ft.is_symlink() {
+                    continue;
+                }
+                let fname = entry.file_name().to_string_lossy().to_string();
+                let lower = fname.to_ascii_lowercase();
+                if !(lower.ends_with(".lnk") || lower.ends_with(".url")) {
+                    continue;
+                }
+                if lower.contains("lume dock") || lower.contains("uninstall") || lower.contains("卸载") {
+                    continue;
+                }
+                entries.push((strip_known_ext(&fname), entry.path()));
+            }
+        }
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+            warnings.push(format!("无法读取任务栏固定目录：{err}"));
+        }
+        Err(_) => {}
+    }
+    entries.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for (name, path) in entries.into_iter().take(24) {
+        let key = path.to_string_lossy().to_ascii_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        let glyph = name
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "A".into());
+        items.push(DesktopItem {
+            name,
+            target: path.to_string_lossy().to_string(),
+            glyph,
+            color: "blue".into(),
+        });
+    }
+    ScanDesktopResult {
+        items,
+        warnings,
+        error: None,
+    }
+}
+
+/// Scans shortcuts pinned by the user to the native Windows Taskbar
+/// (`%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar`).
+pub fn scan_taskbar_pinned() -> ScanDesktopResult {
+    let appdata = {
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::Shell::FOLDERID_RoamingAppData;
+            known_folder(&FOLDERID_RoamingAppData)
+                .or_else(|| std::env::var("APPDATA").ok().map(PathBuf::from))
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::var("APPDATA").ok().map(PathBuf::from)
+        }
+    };
+    let Some(base) = appdata else {
+        return ScanDesktopResult {
+            items: Vec::new(),
+            warnings: Vec::new(),
+            error: None,
+        };
+    };
+    let dir = base
+        .join("Microsoft")
+        .join("Internet Explorer")
+        .join("Quick Launch")
+        .join("User Pinned")
+        .join("TaskBar");
+    scan_taskbar_pinned_in_dir(&dir)
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 fn collect_start_menu_dir(dir: &Path, depth: usize, out: &mut Vec<CatalogAppItem>) {
     if depth > 4 || out.len() >= 1600 {
@@ -1145,6 +1231,26 @@ mod tests {
         assert!(identities[1]
             .identity
             .contains(&"exe:d:\\program files\\tencent\\weixin\\4.0.3.22\\weixin.exe|".to_string()));
+    }
+
+    #[test]
+    fn taskbar_pinned_scanner_reads_shortcuts_and_skips_self_and_uninstallers() {
+        let dir = std::env::temp_dir().join(format!(
+            "lume-dock-taskbar-pin-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Google Chrome.lnk"), b"stub").unwrap();
+        fs::write(dir.join("WeChat.lnk"), b"stub").unwrap();
+        fs::write(dir.join("Lume Dock.lnk"), b"stub").unwrap();
+        fs::write(dir.join("Uninstall App.lnk"), b"stub").unwrap();
+        fs::write(dir.join("desktop.ini"), b"ignore").unwrap();
+
+        let res = scan_taskbar_pinned_in_dir(&dir);
+        let names: Vec<String> = res.items.iter().map(|i| i.name.clone()).collect();
+        assert_eq!(names, vec!["Google Chrome", "WeChat"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

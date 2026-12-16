@@ -15,6 +15,8 @@ use std::sync::Mutex;
 pub struct TaskbarRestoreState {
     pub taken_over: bool,
     pub original_auto_hide: bool,
+    #[serde(default)]
+    pub full_hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -23,9 +25,18 @@ pub struct TaskbarStatus {
     pub supported: bool,
     pub managed: bool,
     pub system_auto_hide: bool,
+    pub mode: String,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+pub fn normalize_taskbar_mode(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto-hide" | "autohide" | "auto" => "auto-hide",
+        "full-hide" | "fullhide" | "full" | "hide" => "full-hide",
+        _ => "off",
+    }
 }
 
 static RESTORE_LOCK: Mutex<Option<TaskbarRestoreState>> = Mutex::new(None);
@@ -68,14 +79,31 @@ pub fn plan_transition(
     desired_hide: bool,
     system_currently_auto_hide: bool,
 ) -> (Option<TaskbarRestoreState>, TaskbarAction) {
+    plan_mode_transition(
+        current_record,
+        if desired_hide { "auto-hide" } else { "off" },
+        system_currently_auto_hide,
+    )
+}
+
+pub fn plan_mode_transition(
+    current_record: Option<TaskbarRestoreState>,
+    raw_mode: &str,
+    system_currently_auto_hide: bool,
+) -> (Option<TaskbarRestoreState>, TaskbarAction) {
+    let mode = normalize_taskbar_mode(raw_mode);
+    let desired_hide = mode != "off";
+    let full_hidden = mode == "full-hide";
     if desired_hide {
         let record = current_record.unwrap_or(TaskbarRestoreState {
             taken_over: true,
             original_auto_hide: system_currently_auto_hide,
+            full_hidden,
         });
         let updated = TaskbarRestoreState {
             taken_over: true,
             original_auto_hide: record.original_auto_hide,
+            full_hidden,
         };
         let action = if system_currently_auto_hide {
             TaskbarAction::NoOp
@@ -101,12 +129,19 @@ pub fn plan_transition(
 
 #[cfg(windows)]
 mod platform {
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::UI::Shell::{
         SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
     };
-    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowThreadProcessId,
+        IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE,
+    };
 
     fn shell_tray_hwnd() -> Option<HWND> {
         let wide: Vec<u16> = "Shell_TrayWnd".encode_utf16().chain(Some(0)).collect();
@@ -116,6 +151,106 @@ mod platform {
                 None
             } else {
                 Some(hwnd)
+            }
+        }
+    }
+
+    fn all_taskbar_hwnds() -> Vec<HWND> {
+        let mut out = Vec::new();
+        if let Some(primary) = shell_tray_hwnd() {
+            out.push(primary);
+        }
+        let sec_wide: Vec<u16> = "Shell_SecondaryTrayWnd"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        unsafe {
+            let mut prev = HWND::default();
+            for _ in 0..16 {
+                let Ok(next) = FindWindowExW(
+                    HWND::default(),
+                    prev,
+                    PCWSTR(sec_wide.as_ptr()),
+                    PCWSTR::null(),
+                ) else {
+                    break;
+                };
+                if next.0.is_null() || next == prev {
+                    break;
+                }
+                out.push(next);
+                prev = next;
+            }
+        }
+        out
+    }
+
+    pub fn set_taskbars_visible(visible: bool) -> bool {
+        let hwnds = all_taskbar_hwnds();
+        if hwnds.is_empty() {
+            return false;
+        }
+        let cmd = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+        unsafe {
+            for hwnd in hwnds {
+                let _ = ShowWindow(hwnd, cmd);
+            }
+        }
+        true
+    }
+
+    fn is_windows_shell_flyout_foreground() -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let mut pid = 0u32;
+            let _ = GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid == 0 {
+                return false;
+            }
+            let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut buf = [0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                proc,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(proc);
+            if !ok || len == 0 {
+                return false;
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+            let base = path.rsplit(['\\', '/']).next().unwrap_or("");
+            matches!(
+                base,
+                "startmenuexperiencehost.exe"
+                    | "searchhost.exe"
+                    | "searchapp.exe"
+                    | "shellexperiencehost.exe"
+                    | "shellhost.exe"
+            )
+        }
+    }
+
+    /// Gently re-hides `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` if Explorer revealed them
+    /// (for example after pressing the Win key or hot-plugging a monitor), while yielding
+    /// whenever the user currently has Start Menu / Search / Quick Settings open.
+    pub fn enforce_full_hide() {
+        if is_windows_shell_flyout_foreground() {
+            return;
+        }
+        unsafe {
+            for hwnd in all_taskbar_hwnds() {
+                if IsWindowVisible(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
         }
     }
@@ -171,6 +306,11 @@ mod platform {
     pub fn apply_auto_hide(_auto_hide: bool) -> Result<(), String> {
         Ok(())
     }
+    pub fn set_taskbars_visible(_visible: bool) -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn enforce_full_hide() {}
 }
 
 pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
@@ -179,22 +319,29 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             supported: false,
             managed: false,
             system_auto_hide: false,
+            mode: "off".into(),
             ok: true,
             message: Some("仅在 Windows 环境下支持任务栏联动".into()),
         };
     }
-    let managed = RESTORE_LOCK
+    let rec = RESTORE_LOCK
         .lock()
         .ok()
         .and_then(|g| g.clone())
-        .or_else(|| load_persisted_state(app_data_dir))
-        .map(|s| s.taken_over)
-        .unwrap_or(false);
+        .or_else(|| load_persisted_state(app_data_dir));
+    let managed = rec.as_ref().map(|s| s.taken_over).unwrap_or(false);
+    let mode = match rec {
+        Some(ref s) if s.taken_over && s.full_hidden => "full-hide",
+        Some(ref s) if s.taken_over => "auto-hide",
+        _ => "off",
+    }
+    .to_string();
     match platform::query_auto_hide() {
         Ok(system_auto_hide) => TaskbarStatus {
             supported: true,
             managed,
             system_auto_hide,
+            mode,
             ok: true,
             message: None,
         },
@@ -202,16 +349,24 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             supported: true,
             managed,
             system_auto_hide: false,
+            mode,
             ok: false,
             message: Some(msg),
         },
     }
 }
 
+#[allow(dead_code)]
 pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> TaskbarStatus {
+    set_taskbar_mode(app_data_dir, if desired_hide { "auto-hide" } else { "off" })
+}
+
+pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
     if !cfg!(windows) {
         return get_status(app_data_dir);
     }
+    let mode = normalize_taskbar_mode(raw_mode);
+    let desired_hide = mode != "off";
     let system_now = match platform::query_auto_hide() {
         Ok(v) => v,
         Err(msg) => {
@@ -219,6 +374,7 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
                 supported: true,
                 managed: false,
                 system_auto_hide: false,
+                mode: "off".into(),
                 ok: false,
                 message: Some(msg),
             };
@@ -230,7 +386,12 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
         *guard = load_persisted_state(app_data_dir);
     }
     let current = guard.clone();
-    let (next_state, action) = plan_transition(current, desired_hide, system_now);
+    let (next_state, action) = plan_mode_transition(current, mode, system_now);
+
+    // Always make the native taskbar visible first when leaving full-hide mode.
+    if mode != "full-hide" {
+        let _ = platform::set_taskbars_visible(true);
+    }
 
     if let TaskbarAction::SetSystemAutoHide(target_hide) = action {
         if let Err(msg) = platform::apply_auto_hide(target_hide) {
@@ -238,6 +399,13 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
                 supported: true,
                 managed: guard.as_ref().map(|s| s.taken_over).unwrap_or(false),
                 system_auto_hide: system_now,
+                mode: if guard.as_ref().map(|s| s.full_hidden).unwrap_or(false) {
+                    "full-hide".into()
+                } else if guard.as_ref().map(|s| s.taken_over).unwrap_or(false) {
+                    "auto-hide".into()
+                } else {
+                    "off".into()
+                },
                 ok: false,
                 message: Some(msg),
             };
@@ -245,9 +413,7 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
         // Give Explorer a brief moment to apply the state, then verify via ABM_GETSTATE.
         std::thread::sleep(std::time::Duration::from_millis(160));
         let verified = platform::query_auto_hide().unwrap_or(system_now);
-        if verified != target_hide {
-            // Shell refused ABM_SETSTATE (e.g. modded top taskbar or Windows 11 policy):
-            // do NOT lie and report ok:true / managed:true.
+        if verified != target_hide && mode == "auto-hide" {
             if desired_hide {
                 *guard = None;
                 save_persisted_state(app_data_dir, None);
@@ -256,6 +422,7 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
                 supported: true,
                 managed: guard.as_ref().map(|s| s.taken_over).unwrap_or(false),
                 system_auto_hide: verified,
+                mode: "off".into(),
                 ok: false,
                 message: Some(
                     "Windows 任务栏未响应自动隐藏指令（可能受第三方任务栏工具或系统策略限制）"
@@ -263,6 +430,10 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
                 ),
             };
         }
+    }
+
+    if mode == "full-hide" {
+        let _ = platform::set_taskbars_visible(false);
     }
 
     *guard = next_state.clone();
@@ -273,13 +444,22 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
         supported: true,
         managed: next_state.as_ref().map(|s| s.taken_over).unwrap_or(false),
         system_auto_hide: after,
+        mode: mode.to_string(),
         ok: true,
         message: None,
     }
 }
 
-/// Restores the user's original Windows taskbar auto-hide setting if Lume Dock had taken it over.
-/// Called during clean app shutdown and on startup crash-recovery when the setting is disabled.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn enforce_full_hide_if_needed() {
+    #[cfg(windows)]
+    {
+        platform::enforce_full_hide();
+    }
+}
+
+/// Restores the user's original Windows taskbar visibility & auto-hide setting if Lume Dock
+/// had taken it over. Called during clean app shutdown and when turning taskbar sync off.
 pub fn restore_if_taken_over(app_data_dir: &Path) {
     if !cfg!(windows) {
         return;
@@ -293,6 +473,9 @@ pub fn restore_if_taken_over(app_data_dir: &Path) {
         return;
     };
     if rec.taken_over {
+        if rec.full_hidden {
+            let _ = platform::set_taskbars_visible(true);
+        }
         let current = platform::query_auto_hide().unwrap_or(!rec.original_auto_hide);
         if current != rec.original_auto_hide {
             let _ = platform::apply_auto_hide(rec.original_auto_hide);
@@ -315,7 +498,20 @@ mod tests {
             st1,
             Some(TaskbarRestoreState {
                 taken_over: true,
-                original_auto_hide: false
+                original_auto_hide: false,
+                full_hidden: false,
+            })
+        );
+
+        // Upgrading from auto-hide to full-hide keeps original_auto_hide=false and sets full_hidden=true.
+        let (st_full, act_full) = plan_mode_transition(st1.clone(), "full-hide", true);
+        assert_eq!(act_full, TaskbarAction::NoOp);
+        assert_eq!(
+            st_full,
+            Some(TaskbarRestoreState {
+                taken_over: true,
+                original_auto_hide: false,
+                full_hidden: true,
             })
         );
 
@@ -325,7 +521,7 @@ mod tests {
         assert_eq!(st2, st1);
 
         // Disabling restores original=false.
-        let (st3, act3) = plan_transition(st2, false, true);
+        let (st3, act3) = plan_transition(st_full, false, true);
         assert_eq!(act3, TaskbarAction::SetSystemAutoHide(false));
         assert_eq!(st3, None);
     }
@@ -339,7 +535,8 @@ mod tests {
             st1,
             Some(TaskbarRestoreState {
                 taken_over: true,
-                original_auto_hide: true
+                original_auto_hide: true,
+                full_hidden: false,
             })
         );
 
@@ -359,9 +556,13 @@ mod tests {
         let sample = TaskbarRestoreState {
             taken_over: true,
             original_auto_hide: false,
+            full_hidden: true,
         };
         save_persisted_state(&dir, Some(&sample));
         assert_eq!(load_persisted_state(&dir), Some(sample));
+        assert_eq!(normalize_taskbar_mode("full-hide"), "full-hide");
+        assert_eq!(normalize_taskbar_mode("auto-hide"), "auto-hide");
+        assert_eq!(normalize_taskbar_mode("weird"), "off");
         save_persisted_state(&dir, None);
         assert_eq!(load_persisted_state(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);

@@ -5,6 +5,8 @@ const RECENT_KEY = 'lume-dock-recent-v1';
 const LIBRARY_KEY = 'lume-dock-library-v1';
 const PROFILES_KEY = 'lume-dock-profiles-v1';
 const MIGRATION_DISMISSED_KEY = 'lume-dock-migration-dismissed-v1';
+const TASKBAR_IMPORTED_KEY = 'lume-dock-taskbar-imported-v1';
+const WELCOME_TASKBAR_DISMISSED_KEY = 'lume-dock-welcome-taskbar-v1';
 
 const defaults = [
   { id: 'browser', name: '浏览器', target: 'https://www.bing.com', glyph: '⌁', color: 'blue', pinned: true },
@@ -26,7 +28,7 @@ const colorMap = {
 const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
-  autoHide: false, dodgeWindow: false, hideTaskbar: false, launch: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
+  autoHide: false, dodgeWindow: false, hideTaskbar: false, taskbarMode: 'off', launch: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
   language: 'zh-CN',
   nativeBackdrop: 'mica', folderStackView: 'grid',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space', slotShortcutMode: 'off',
@@ -139,6 +141,10 @@ function normalizeSettings(value) {
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   result.glassStyle = source.glassStyle === 'liquid' ? 'liquid' : 'classic';
   result.language = ['zh-CN', 'en-US', 'system'].includes(source.language) ? source.language : defaultSettings.language;
+  result.taskbarMode = ['off', 'auto-hide', 'full-hide'].includes(source.taskbarMode)
+    ? source.taskbarMode
+    : (result.hideTaskbar ? 'auto-hide' : 'off');
+  result.hideTaskbar = result.taskbarMode !== 'off';
   result.nativeBackdrop = ['mica', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
   result.folderStackView = source.folderStackView === 'list' ? 'list' : 'grid';
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
@@ -302,8 +308,10 @@ let addDialogGroupId = null;
 const legacyMigrationBanner = document.querySelector('#legacyMigrationBanner');
 const legacyMigrationMeta = document.querySelector('#legacyMigrationMeta');
 const migrateLegacyButton = document.querySelector('#migrateLegacyButton');
-const hideTaskbarToggle = document.querySelector('#hideTaskbarToggle');
+const taskbarModeSelect = document.querySelector('#taskbarModeSelect');
 const hideTaskbarHint = document.querySelector('#hideTaskbarHint');
+const welcomeTaskbarTip = document.querySelector('#welcomeTaskbarTip');
+const welcomeTaskbarText = document.querySelector('#welcomeTaskbarText');
 const dockIconCache = new Map();
 function rememberDockIcon(target, icon) {
   if (!target || !icon) return;
@@ -435,6 +443,12 @@ function reportHitRectsNow() {
       pushRect(sr.left - 4, sr.top - 4, sr.right + 4, sr.bottom + 4);
     }
   }
+  if (welcomeTaskbarTip && !welcomeTaskbarTip.hidden) {
+    const wr = welcomeTaskbarTip.getBoundingClientRect();
+    if (wr.width > 4 && wr.height > 4) {
+      pushRect(wr.left - 4, wr.top - 4, wr.right + 4, wr.bottom + 4);
+    }
+  }
   for (const scrollId of ['#dockScrollPrev', '#dockScrollNext']) {
     const btn = document.querySelector(scrollId);
     if (btn && !btn.hidden) {
@@ -560,10 +574,11 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'hideTaskbar', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'trashCollectedShortcuts']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'trashCollectedShortcuts']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
+  if (taskbarModeSelect) taskbarModeSelect.value = settings.taskbarMode || 'off';
   const liquidToggle = document.querySelector('#liquidGlassToggle');
   if (liquidToggle) liquidToggle.checked = settings.glassStyle === 'liquid';
   if (dockPositionSelect) dockPositionSelect.value = settings.dockPosition;
@@ -1053,6 +1068,7 @@ function applyLanguage({ rerender = true } = {}) {
   if (!isSettingsWindow && !isMirrorDock) window.dockAPI?.setLanguage?.(resolved);
   statusCopy.textContent = tr('dock.statusPinned', { count: items.filter(item => item.type !== 'separator').length });
   if (rerender) {
+    if (settings.systemInfo) updateSystemTime();
     renderDock();
     if (settingsPanel.classList.contains('is-open')) renderManageList();
     if (groupPopoverState) renderGroupPopover();
@@ -1193,9 +1209,18 @@ systemTheme?.addEventListener?.('change', () => {
 
 function updateSystemTime() {
   const now = new Date();
-  systemTime.dateTime = now.toISOString();
-  systemTime.textContent = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
+  const locale = activeLocale();
+  const isEn = locale === 'en-US';
+  const timePart = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
+  const datePart = isEn
+    ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', weekday: 'short' }).format(now)
+    : `${now.getMonth() + 1}/${now.getDate()} ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]}`;
+  systemTime.textContent = `${datePart} ${timePart}`;
+  const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now);
+  systemTime.title = isEn ? `${fullDate} (Click to open Date & Time settings)` : `${fullDate}（点击打开日期与时间设置）`;
 }
+systemTime?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:dateandtime'));
+document.querySelector('#winxStatus')?.addEventListener('click', () => void window.dockAPI?.openWinXMenu?.());
 
 function lyricsLines() {
   return String(settings.lyricsText || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -1884,7 +1909,8 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
   void window.dockAPI?.setAutoHide?.(Boolean(settings.autoHide));
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
-  void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
+  if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
+  else void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
   void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
@@ -3125,6 +3151,7 @@ dockRow.addEventListener('contextmenu', async event => {
     descriptor = {
       kind: 'settings',
       profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
+      taskbarHidden: settings.taskbarMode !== 'off',
       x,
       y,
     };
@@ -3200,6 +3227,8 @@ dockRow.addEventListener('contextmenu', async event => {
   else if (action === 'open-recycle-bin') void window.dockAPI?.openRecycleBin?.();
   else if (action === 'empty-recycle-bin') void emptyRecycleBin();
   else if (action === 'open-apps') void launcher.open();
+  else if (action === 'open-winx-menu') void window.dockAPI?.openWinXMenu?.();
+  else if (action === 'restore-taskbar') void applyTaskbarModePreference('off');
   else if (action.startsWith('switch-profile:')) {
     switchProfile(action.slice('switch-profile:'.length));
   } else if (action === 'opened-recent') {
@@ -4024,9 +4053,19 @@ if (!isMirrorDock) {
     else persistPreferences();
   });
   window.dockAPI?.onTrayHideTaskbar?.((enabled) => {
-    settings.hideTaskbar = enabled;
+    const nextMode = enabled ? (settings.taskbarMode === 'full-hide' ? 'full-hide' : 'auto-hide') : 'off';
+    settings.taskbarMode = nextMode;
+    settings.hideTaskbar = nextMode !== 'off';
     syncPreferenceControls();
-    if (isSettingsWindow) savedSettings.hideTaskbar = enabled;
+    if (isSettingsWindow) { savedSettings.taskbarMode = nextMode; savedSettings.hideTaskbar = settings.hideTaskbar; }
+    else persistPreferences();
+  });
+  window.dockAPI?.onTrayTaskbarMode?.((mode) => {
+    const nextMode = ['off', 'auto-hide', 'full-hide'].includes(mode) ? mode : 'off';
+    settings.taskbarMode = nextMode;
+    settings.hideTaskbar = nextMode !== 'off';
+    syncPreferenceControls();
+    if (isSettingsWindow) { savedSettings.taskbarMode = nextMode; savedSettings.hideTaskbar = settings.hideTaskbar; }
     else persistPreferences();
   });
   window.dockAPI?.onTrayDockPosition?.((position) => {
@@ -4357,6 +4396,91 @@ settingsPanel.inert = true;
 const dockMotion = window.createDockMotion(dockRow);
 if (!window.dockAPI) document.body.classList.add('browser-preview');
 renderDock();
+async function importTaskbarPinned({ automatic = false } = {}) {
+  if (!window.dockAPI?.scanTaskbarPinned) {
+    if (!automatic) showToast('请在 Windows 应用中导入任务栏图标');
+    return 0;
+  }
+  const btn = document.querySelector('#importTaskbarButton');
+  if (btn && !automatic) { btn.disabled = true; btn.textContent = '导入中…'; }
+  try {
+    const res = await window.dockAPI.scanTaskbarPinned();
+    const list = Array.isArray(res?.items) ? res.items : [];
+    if (!list.length) {
+      if (!automatic) showToast('未在系统任务栏中检测到已固定的快捷方式');
+      return 0;
+    }
+    const existingTargets = new Set(flattenPinnedApps(items).map(entry => targetKey(entry.target)).filter(Boolean));
+    const existingNames = new Set(flattenPinnedApps(items).map(entry => String(entry.name || '').trim().toLowerCase()).filter(Boolean));
+    const fresh = [];
+    for (const entry of list) {
+      const tk = targetKey(entry.target);
+      const nk = String(entry.name || '').trim().toLowerCase();
+      if (!tk || existingTargets.has(tk)) continue;
+      if (automatic && existingNames.has(nk)) continue;
+      existingTargets.add(tk);
+      existingNames.add(nk);
+      fresh.push({
+        id: `taskbar-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+        name: entry.name,
+        target: entry.target,
+        glyph: entry.glyph || entry.name.slice(0, 1).toUpperCase(),
+        color: entry.color || 'blue',
+        pinned: true,
+      });
+    }
+    if (!fresh.length) {
+      if (!automatic) showToast('任务栏中的常用图标已在程序坞里');
+      return 0;
+    }
+    const room = Math.max(0, 500 - items.length);
+    const toAdd = fresh.slice(0, Math.min(automatic ? 14 : 24, room));
+    if (!toAdd.length) return 0;
+    if (commitItems([...items, ...toAdd])) {
+      renderDock();
+      if (settingsPanel.classList.contains('is-open')) renderManageList();
+      if (!automatic) showToast(`已导入 ${toAdd.length} 个任务栏固定应用`);
+      return toAdd.length;
+    }
+    return 0;
+  } catch {
+    if (!automatic) showToast('读取任务栏固定应用失败，请重试');
+    return 0;
+  } finally {
+    if (btn && !automatic) { btn.disabled = false; btn.textContent = activeLocale() === 'en-US' ? 'Import Taskbar' : '导入任务栏'; }
+  }
+}
+document.querySelector('#importTaskbarButton')?.addEventListener('click', () => void importTaskbarPinned({ automatic: false }));
+
+function maybeShowWelcomeTaskbarTip(importedCount = 0) {
+  if (!welcomeTaskbarTip || isSettingsWindow || isMirrorDock || !window.__TAURI__) return;
+  if (settings.taskbarMode !== 'off') return;
+  try {
+    if (localStorage.getItem(WELCOME_TASKBAR_DISMISSED_KEY)) return;
+  } catch { return; }
+  if (welcomeTaskbarText) {
+    welcomeTaskbarText.textContent = importedCount > 0
+      ? `已自动同步任务栏 ${importedCount} 个常用应用 · 是否隐藏原生 Windows 任务栏防重复？`
+      : '是否隐藏原生 Windows 任务栏防底部重复？退出软件会自动无损恢复';
+  }
+  welcomeTaskbarTip.hidden = false;
+  scheduleReportHitRects();
+}
+function dismissWelcomeTaskbarTip() {
+  try { localStorage.setItem(WELCOME_TASKBAR_DISMISSED_KEY, '1'); } catch {}
+  if (welcomeTaskbarTip) welcomeTaskbarTip.hidden = true;
+  scheduleReportHitRects();
+}
+document.querySelector('#welcomeFullHideBtn')?.addEventListener('click', () => {
+  dismissWelcomeTaskbarTip();
+  void applyTaskbarModePreference('full-hide');
+});
+document.querySelector('#welcomeAutoHideBtn')?.addEventListener('click', () => {
+  dismissWelcomeTaskbarTip();
+  void applyTaskbarModePreference('auto-hide');
+});
+document.querySelector('#welcomeDismissBtn')?.addEventListener('click', dismissWelcomeTaskbarTip);
+
 window.dockReady = (async () => {
   if (isSettingsWindow) { openSettings(); return; }
   // Earlier releases marked automatic scans with desktop-* IDs. Move only
@@ -4369,7 +4493,15 @@ window.dockReady = (async () => {
   try { await hydrateDefaultTargets(); }
   catch { showToast('默认位置读取失败，可手动添加'); }
   if (!isMirrorDock) {
+    let importedTaskbar = 0;
     if (window.__TAURI__?.core?.invoke) {
+      let alreadyImported = false;
+      try { alreadyImported = Boolean(localStorage.getItem(TASKBAR_IMPORTED_KEY)); } catch {}
+      if (!alreadyImported) {
+        try { localStorage.setItem(TASKBAR_IMPORTED_KEY, '1'); } catch {}
+        importedTaskbar = await importTaskbarPinned({ automatic: true });
+      }
+      maybeShowWelcomeTaskbarTip(importedTaskbar);
       setTimeout(() => { if (!isSettingsWindow && !isMirrorDock) void scanDesktop({ automatic: true }); }, 1800);
     } else {
       await scanDesktop({ automatic: true });
@@ -4436,48 +4568,61 @@ document.querySelector('#addSeparator').addEventListener('click', () => {
   renderDock(); renderManageList();
 });
 async function loadTaskbarStatus() {
-  if (!hideTaskbarToggle) return;
+  if (!taskbarModeSelect) return;
   if (!window.dockAPI?.taskbarStatus) {
-    hideTaskbarToggle.disabled = true;
-    if (hideTaskbarHint) hideTaskbarHint.textContent = '仅在 Windows Tauri 精简版中支持系统任务栏自动隐藏联动';
+    taskbarModeSelect.disabled = true;
+    if (hideTaskbarHint) hideTaskbarHint.textContent = '仅在 Windows Tauri 精简版中支持系统任务栏联动';
     return;
   }
   try {
     const st = await window.dockAPI.taskbarStatus();
-    hideTaskbarToggle.disabled = !st?.supported;
-    hideTaskbarToggle.checked = Boolean(settings.hideTaskbar);
+    taskbarModeSelect.disabled = !st?.supported;
+    taskbarModeSelect.value = settings.taskbarMode || 'off';
     if (hideTaskbarHint && !st?.supported) {
       hideTaskbarHint.textContent = st?.message || '仅在 Windows 环境下支持系统任务栏联动';
     }
   } catch {
-    hideTaskbarToggle.disabled = false;
+    taskbarModeSelect.disabled = false;
   }
 }
-hideTaskbarToggle?.addEventListener('change', async () => {
-  const desired = hideTaskbarToggle.checked;
-  settings.hideTaskbar = desired;
+async function applyTaskbarModePreference(desiredMode) {
+  const prevMode = settings.taskbarMode || 'off';
+  const nextMode = ['off', 'auto-hide', 'full-hide'].includes(desiredMode) ? desiredMode : 'off';
+  settings.taskbarMode = nextMode;
+  settings.hideTaskbar = nextMode !== 'off';
+  if (taskbarModeSelect) taskbarModeSelect.value = nextMode;
   persistPreferences();
-  if (!window.dockAPI?.setTaskbarAutoHide) return;
-  hideTaskbarToggle.disabled = true;
+  if (nextMode !== 'off') dismissWelcomeTaskbarTip();
+  const applyFn = window.dockAPI?.setTaskbarMode
+    ? () => window.dockAPI.setTaskbarMode(nextMode)
+    : (window.dockAPI?.setTaskbarAutoHide ? () => window.dockAPI.setTaskbarAutoHide(nextMode !== 'off') : null);
+  if (!applyFn) return;
+  if (taskbarModeSelect) taskbarModeSelect.disabled = true;
   try {
-    const res = await window.dockAPI.setTaskbarAutoHide(desired);
+    const res = await applyFn();
     if (!res?.ok) {
-      settings.hideTaskbar = !desired;
-      hideTaskbarToggle.checked = settings.hideTaskbar;
+      settings.taskbarMode = prevMode;
+      settings.hideTaskbar = prevMode !== 'off';
+      if (taskbarModeSelect) taskbarModeSelect.value = prevMode;
       persistPreferences();
-      showToast(res?.message || '切换系统任务栏自动隐藏失败');
+      showToast(res?.message || '切换系统任务栏模式失败');
     } else if (res.supported) {
-      showToast(desired ? '已自动隐藏 Windows 任务栏（退出后将自动恢复）' : '已恢复 Windows 任务栏原状态');
+      const msg = nextMode === 'full-hide'
+        ? '已彻底隐藏 Windows 任务栏（贴边不冲突，右键设置图标或退出软件可随时恢复）'
+        : (nextMode === 'auto-hide' ? '已自动隐藏 Windows 任务栏（退出后将自动恢复）' : '已恢复显示 Windows 原生任务栏');
+      showToast(msg);
     }
   } catch {
-    settings.hideTaskbar = !desired;
-    hideTaskbarToggle.checked = settings.hideTaskbar;
+    settings.taskbarMode = prevMode;
+    settings.hideTaskbar = prevMode !== 'off';
+    if (taskbarModeSelect) taskbarModeSelect.value = prevMode;
     persistPreferences();
-    showToast('切换系统任务栏自动隐藏失败');
+    showToast('切换系统任务栏模式失败');
   } finally {
-    hideTaskbarToggle.disabled = false;
+    if (taskbarModeSelect) taskbarModeSelect.disabled = false;
   }
-});
+}
+taskbarModeSelect?.addEventListener('change', () => void applyTaskbarModePreference(taskbarModeSelect.value));
 
 for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
@@ -4531,7 +4676,8 @@ applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunni
 if (!isSettingsWindow && !isMirrorDock) {
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
-  void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
+  if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
+  else void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   if (typeof window.dockAPI?.queryRecycleBin === 'function') {
     void refreshRecycleBinState(true);
@@ -4647,7 +4793,10 @@ function syncSharedState(hint = null) {
   if (!isSettingsWindow && !isMirrorDock) {
     if (previous.hideOnFullscreen !== settings.hideOnFullscreen) void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
     if (previous.dodgeWindow !== settings.dodgeWindow) void window.dockAPI?.setDodgeWindow?.(settings.dodgeWindow);
-    if (previous.hideTaskbar !== settings.hideTaskbar) void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
+    if (previous.taskbarMode !== settings.taskbarMode) {
+      if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
+      else void window.dockAPI?.setTaskbarAutoHide?.(settings.taskbarMode !== 'off');
+    }
     if (previous.autoHide !== settings.autoHide) void window.dockAPI?.setAutoHide?.(settings.autoHide);
     if (previous.displayMode !== settings.displayMode) void window.dockAPI?.setDisplayMode?.(settings.displayMode);
     if (previous.mediaBar !== settings.mediaBar) { renderMediaBar(); void window.dockAPI?.setMediaEnabled?.(settings.mediaBar); }

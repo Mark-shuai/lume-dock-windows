@@ -549,7 +549,6 @@ function openSettingsWindow() {
   if (settingsWin && !settingsWin.isDestroyed()) {
     if (settingsWin.isMinimized?.()) settingsWin.restore?.();
     settingsWin.show?.();
-    settingsWin.setAlwaysOnTop?.(true, 'floating');
     settingsWin.focus?.();
     settingsWin.webContents?.invalidate?.();
     return;
@@ -571,7 +570,7 @@ function openSettingsWindow() {
     minWidth: Math.min(600, bounds.width), minHeight: Math.min(320, bounds.height),
     frame: false, transparent: false, backgroundColor: '#242428',
     resizable: true, movable: true, maximizable: false, minimizable: false,
-    show: false, alwaysOnTop: true,
+    show: false, alwaysOnTop: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -590,7 +589,6 @@ function openSettingsWindow() {
     clearTimeout(revealTimer);
     revealTimer = null;
     panel.show?.();
-    panel.setAlwaysOnTop?.(true, 'floating');
     panel.focus?.();
     panel.webContents?.invalidate?.();
     clearTimeout(repaintTimer);

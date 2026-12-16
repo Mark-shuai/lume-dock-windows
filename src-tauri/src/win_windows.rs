@@ -1975,6 +1975,33 @@ mod platform {
         }
     }
 
+    /// Triggers the native Windows Start button right-click menu (`Win + X`) via standard `SendInput`.
+    pub fn open_winx_menu() -> bool {
+        let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0)
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [
+            make_key(VK_LWIN, false),
+            make_key(VIRTUAL_KEY(0x58), false), // 'X'
+            make_key(VIRTUAL_KEY(0x58), true),
+            make_key(VK_LWIN, true),
+        ];
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
+    }
+
     pub fn prewarm_window_thumbnail(hwnd_raw: usize) {
         if hwnd_raw == 0 {
             return;
@@ -2445,6 +2472,14 @@ pub fn prewarm_window_thumbnail(_hwnd_raw: usize) {}
 #[cfg(not(windows))]
 pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Option<String> {
     None
+}
+
+#[cfg(windows)]
+pub use platform::open_winx_menu;
+
+#[cfg(not(windows))]
+pub fn open_winx_menu() -> bool {
+    false
 }
 
 #[cfg(not(windows))]

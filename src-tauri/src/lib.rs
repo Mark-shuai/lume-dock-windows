@@ -301,7 +301,7 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     .transparent(backdrop != "none")
     .visible(false)
     .resizable(true)
-    .always_on_top(true)
+    .always_on_top(false)
     .disable_drag_drop_handler();
     if saved_bounds.is_none() {
         builder = builder.center();
@@ -586,6 +586,16 @@ async fn cmd_empty_recycle_bin(app: AppHandle) -> BasicResult {
 #[tauri::command]
 fn cmd_scan_desktop() -> ScanDesktopResult {
     scan_desktop()
+}
+
+#[tauri::command]
+fn cmd_scan_taskbar_pinned() -> ScanDesktopResult {
+    win_apps::scan_taskbar_pinned()
+}
+
+#[tauri::command]
+fn cmd_open_winx_menu() -> bool {
+    win_windows::open_winx_menu()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1636,10 +1646,25 @@ fn cmd_set_taskbar_auto_hide(
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
 ) -> win_taskbar::TaskbarStatus {
-    let res = win_taskbar::set_taskbar_auto_hide(&app_data_dir(&app), enabled);
+    cmd_set_taskbar_mode(
+        app,
+        shared,
+        if enabled { "auto-hide".into() } else { "off".into() },
+    )
+}
+
+#[tauri::command]
+fn cmd_set_taskbar_mode(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    mode: String,
+) -> win_taskbar::TaskbarStatus {
+    let norm = win_taskbar::normalize_taskbar_mode(&mode);
+    let res = win_taskbar::set_taskbar_mode(&app_data_dir(&app), norm);
     if res.ok && res.supported {
         if let Ok(mut g) = shared.state.lock() {
-            g.hide_taskbar = enabled;
+            g.taskbar_mode = norm.to_string();
+            g.hide_taskbar = norm != "off";
         }
         sync_tray_checks(&shared);
         let app_clone = app.clone();
@@ -1762,14 +1787,19 @@ pub fn run() {
                     let _ = app.emit("tray:dodge-window", next);
                 }
                 "tray:hide-taskbar" => {
-                    let desired = {
+                    let next_mode = {
                         let g = shared_menu.state.lock().unwrap();
-                        !g.hide_taskbar
+                        if g.taskbar_mode == "off" {
+                            "auto-hide"
+                        } else {
+                            "off"
+                        }
                     };
-                    let res = win_taskbar::set_taskbar_auto_hide(&app_data_dir(app), desired);
-                    let applied = if res.ok && res.supported {
+                    let res = win_taskbar::set_taskbar_mode(&app_data_dir(app), next_mode);
+                    let applied_mode = if res.ok && res.supported {
                         if let Ok(mut g) = shared_menu.state.lock() {
-                            g.hide_taskbar = desired;
+                            g.taskbar_mode = next_mode.to_string();
+                            g.hide_taskbar = next_mode != "off";
                         }
                         let app_clone = app.clone();
                         let state_clone = shared_menu.state.clone();
@@ -1777,12 +1807,17 @@ pub fn run() {
                             std::thread::sleep(std::time::Duration::from_millis(240));
                             apply_all_dock_bounds(&app_clone, &state_clone);
                         });
-                        desired
+                        next_mode.to_string()
                     } else {
-                        shared_menu.state.lock().map(|g| g.hide_taskbar).unwrap_or(false)
+                        shared_menu
+                            .state
+                            .lock()
+                            .map(|g| g.taskbar_mode.clone())
+                            .unwrap_or_else(|_| "off".into())
                     };
                     sync_tray_checks(&shared_menu);
-                    let _ = app.emit("tray:hide-taskbar", applied);
+                    let _ = app.emit("tray:hide-taskbar", applied_mode != "off");
+                    let _ = app.emit("tray:taskbar-mode", applied_mode);
                 }
                 "tray:pos-bottom" | "tray:pos-left" | "tray:pos-right" => {
                     let (pos, label) = match id {
@@ -1957,6 +1992,8 @@ pub fn run() {
             cmd_trash_files,
             cmd_empty_recycle_bin,
             cmd_scan_desktop,
+            cmd_scan_taskbar_pinned,
+            cmd_open_winx_menu,
             cmd_list_apps,
             cmd_pick_target,
             cmd_get_icon,
@@ -1997,6 +2034,7 @@ pub fn run() {
             cmd_acknowledge_desktop_import,
             cmd_taskbar_status,
             cmd_set_taskbar_auto_hide,
+            cmd_set_taskbar_mode,
             cmd_detect_legacy_config,
             cmd_migrate_legacy_config,
             cmd_quit,
