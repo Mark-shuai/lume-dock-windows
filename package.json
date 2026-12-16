@@ -1,6 +1,6 @@
 {
   "name": "lume-dock",
-  "version": "0.15.6",
+  "version": "0.15.7",
   "description": "A calm, compact dock for Windows shortcuts.",
   "main": "main.js",
   "scripts": {

@@ -299,24 +299,45 @@
                 <button class="preset-card" type="button" data-preset="liquid-glass" aria-pressed="false"><span class="preset-swatch swatch-liquid" aria-hidden="true"></span><span>液态玻璃</span></button>
                 <button class="preset-card" type="button" data-preset="aurora-glass" aria-pressed="false"><span class="preset-swatch swatch-aurora" aria-hidden="true"></span><span>极光液态</span></button>
                 <button class="preset-card" type="button" data-preset="crisp-contrast" aria-pressed="false"><span class="preset-swatch swatch-contrast" aria-hidden="true"></span><span>沉稳高对比</span></button>
+                <button class="preset-card" type="button" data-preset="floating-reflection" aria-pressed="false"><span class="preset-swatch swatch-floating" aria-hidden="true"></span><span>浮空倒影</span></button>
               </div>
             </div>
             <div class="material-section" aria-labelledby="materialTitle">
               <div class="section-heading material-heading">
                 <div>
-                  <p class="section-title" id="materialTitle">玻璃底座</p>
-                  <p class="section-description">调节圆角、透明度、模糊和光影质感</p>
+                  <p class="section-title" id="materialTitle">玻璃底座与动效</p>
+                  <p class="section-description">调节透明浮空、应用倒影、点击动效与磨砂光影质感</p>
                 </div>
               </div>
+              <label class="setting-row">
+                <span><strong>隐藏底座背景（无背景浮空）</strong><small>彻底隐藏毛玻璃底座与边框，仅保留图标直接悬浮在桌面上</small></span>
+                <input class="switch" id="hideDockBackgroundToggle" type="checkbox" />
+              </label>
+              <label class="setting-row">
+                <span><strong>应用图标镜面倒影</strong><small>在底部横排图标下方渲染柔和渐隐的实时镜面倒影，跟随放大与弹跳同步律动</small></span>
+                <input class="switch" id="iconReflectionToggle" type="checkbox" />
+              </label>
+              <label class="setting-row">
+                <span><strong>图标点击动效</strong><small>点击图标启动应用或切换窗口时播放反馈动效</small></span>
+                <select id="clickEffectSelect" aria-label="图标点击动效">
+                  <option value="bounce">经典弹跳</option>
+                  <option value="ripple">水波涟漪</option>
+                  <option value="jelly">果冻 Q 弹</option>
+                  <option value="glow">高光脉冲</option>
+                  <option value="off">关闭动效</option>
+                </select>
+              </label>
               <label class="setting-row">
                 <span><strong>液态折射高光质感</strong><small>开启高透双层镜面折光边缘与悬停水滴微光，适配浅色/深色壁纸</small></span>
                 <input class="switch" id="liquidGlassToggle" type="checkbox" />
               </label>
-              <label class="range-row"><span>圆角 <output id="glassRadiusValue">22px</output></span><input id="glassRadius" type="range" min="8" max="40" step="1" /></label>
-              <label class="range-row"><span>透明度 <output id="glassOpacityValue">35%</output></span><input id="glassOpacity" type="range" min="10" max="75" step="1" /></label>
-              <label class="range-row"><span>模糊 <output id="glassBlurValue">28px</output></span><input id="glassBlur" type="range" min="0" max="48" step="1" /></label>
-              <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
-              <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
+              <div class="glass-slider-group" id="glassSliderGroup">
+                <label class="range-row"><span>圆角 <output id="glassRadiusValue">22px</output></span><input id="glassRadius" type="range" min="8" max="40" step="1" /></label>
+                <label class="range-row"><span>透明度 <output id="glassOpacityValue">35%</output></span><input id="glassOpacity" type="range" min="0" max="75" step="1" /></label>
+                <label class="range-row"><span>模糊 <output id="glassBlurValue">28px</output></span><input id="glassBlur" type="range" min="0" max="48" step="1" /></label>
+                <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
+                <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
+              </div>
             </div>
             <div class="material-section" aria-labelledby="launcherStyleTitle">
               <div class="section-heading material-heading">

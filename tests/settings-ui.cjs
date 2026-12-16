@@ -120,8 +120,13 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector(\'[data-preset="aurora-glass"]\').click()');
     dock.webContents.send('dock:visibility', true);
     await until(() => js('nativeVisible === true && settings.glassStyle === "liquid" && settings.glassRadius === 28 && settings.glassOpacity === 24 && settings.glassBlur === 40 && settings.accentColor === "#BF5AF2" && document.documentElement.dataset.glassStyle === "liquid" && dockShell.style.getPropertyValue("--dock-radius") === "28px"'), 'auto-hide reveal reapplies updated liquid glass styles');
+    // Frameless floating preset, live mirror reflection & click effect selector sync cleanly across windows.
+    await prefs('document.querySelector(\'[data-preset="floating-reflection"]\').click()');
+    await until(() => js('settings.hideDockBackground === true && settings.iconReflection === true && settings.glassOpacity === 0 && document.documentElement.dataset.dockBg === "none" && document.documentElement.dataset.iconReflection === "on" && dockShell.style.getPropertyValue("--dock-opacity") === "0"'), 'floating-reflection preset syncs frameless & reflection');
+    await prefs('(() => { const sel = document.querySelector("#clickEffectSelect"); sel.value = "jelly"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.clickEffect === "jelly" && document.documentElement.dataset.clickEffect === "jelly"'), 'clickEffect jelly syncs live');
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
-    await until(() => js('document.documentElement.dataset.theme==="light"&&settings.glassStyle==="classic"&&settings.glassOpacity===46&&settings.accentColor==="#0A84FF"'), 'macos-light restored after auto-hide test');
+    await until(() => js('document.documentElement.dataset.theme==="light"&&settings.glassStyle==="classic"&&settings.hideDockBackground===false&&settings.iconReflection===false&&settings.glassOpacity===46&&settings.accentColor==="#0A84FF"'), 'macos-light restored after auto-hide & floating tests');
     // Multi-monitor display target selection populates displays and syncs live without moving settings window.
     await until(() => prefs('document.querySelector("#displayModeSelect").options.length >= 3'), 'display list populated');
     await prefs('(()=>{const sel=document.querySelector("#displayModeSelect");sel.value="cursor";sel.dispatchEvent(new Event("change"));})()');

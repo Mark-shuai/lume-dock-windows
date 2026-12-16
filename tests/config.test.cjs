@@ -24,13 +24,18 @@ test('corrupt stored types recover; defaults and intentionally empty docks survi
 
 test('settings preserve multiline lyrics and zero effects while rejecting malformed fields', () => {
   const read = config();
-  const result = read(`normalizeSettings({ lyricsText: '第一行\\n第二行', lyricsTitle: {}, glassBlur: 0, glassHighlight: 0, glassShadow: 0, glassRadius: 999, theme: 'broken', magnify: 'false', lyricsInterval: -2 })`);
+  const result = read(`normalizeSettings({ lyricsText: '第一行\\n第二行', lyricsTitle: {}, glassOpacity: 0, glassBlur: 0, glassHighlight: 0, glassShadow: 0, glassRadius: 999, hideDockBackground: true, iconReflection: true, clickEffect: 'ripple', theme: 'broken', magnify: 'false', lyricsInterval: -2 })`);
   assert.equal(result.lyricsText, '第一行\n第二行');
   assert.equal(result.lyricsTitle, '');
+  assert.equal(result.glassOpacity, 0);
   assert.equal(result.glassBlur, 0);
   assert.equal(result.glassHighlight, 0);
   assert.equal(result.glassShadow, 0);
   assert.equal(result.glassRadius, 40);
+  assert.equal(result.hideDockBackground, true);
+  assert.equal(result.iconReflection, true);
+  assert.equal(result.clickEffect, 'ripple');
+  assert.equal(read(`normalizeSettings({ clickEffect: 'invalid' }).clickEffect`), 'bounce');
   assert.equal(result.theme, 'dark');
   assert.equal(result.magnify, false);
   assert.equal(result.lyricsInterval, 1);

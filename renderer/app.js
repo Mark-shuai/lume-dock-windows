@@ -38,6 +38,7 @@ const defaultSettings = {
   showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, windowFocusOnClick: true, hideOnFullscreen: true,
   accentColor: '#0A84FF', iconSize: 64, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
+  hideDockBackground: false, iconReflection: false, clickEffect: 'bounce',
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
   launcherMode: 'panel', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
 };
@@ -161,9 +162,12 @@ function normalizeSettings(value) {
   for (const key of ['lyricsTitle', 'lyricsArtist']) result[key] = boundedString(source[key], 80);
   result.lyricsText = typeof source.lyricsText === 'string' ? source.lyricsText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000) : '';
   result.lyricsInterval = Math.max(1, Math.min(12, Number(source.lyricsInterval) || defaultSettings.lyricsInterval));
+  result.hideDockBackground = source.hideDockBackground === true;
+  result.iconReflection = source.iconReflection === true;
+  result.clickEffect = ['bounce', 'ripple', 'jelly', 'glow', 'off'].includes(source.clickEffect) ? source.clickEffect : defaultSettings.clickEffect;
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
-  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 10, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['dockBottomGap', 0, 32], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
+  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 0, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['dockBottomGap', 0, 32], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
     const number = Number(source[key]);
     result[key] = Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : defaultSettings[key];
   }
@@ -502,13 +506,14 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   scheduleReportHitRects();
 }
 const APPEARANCE_PRESETS = {
-  'macos-dark': { label: '默认深灰', theme: 'dark', glassStyle: 'classic', accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
-  'macos-light': { label: '银灰浅色', theme: 'light', glassStyle: 'classic', accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 46, glassBlur: 32, glassHighlight: 82, glassShadow: 18 },
-  'liquid-glass': { label: '液态玻璃', theme: 'system', glassStyle: 'liquid', accentColor: '#64D2FF', glassRadius: 28, glassOpacity: 20, glassBlur: 38, glassHighlight: 90, glassShadow: 16 },
-  'aurora-glass': { label: '极光液态', theme: 'dark', glassStyle: 'liquid', accentColor: '#BF5AF2', glassRadius: 28, glassOpacity: 24, glassBlur: 40, glassHighlight: 88, glassShadow: 22 },
-  'crisp-contrast': { label: '沉稳高对比', theme: 'dark', glassStyle: 'classic', accentColor: '#0A84FF', glassRadius: 16, glassOpacity: 62, glassBlur: 14, glassHighlight: 42, glassShadow: 36 },
+  'macos-dark': { label: '默认深灰', theme: 'dark', glassStyle: 'classic', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
+  'macos-light': { label: '银灰浅色', theme: 'light', glassStyle: 'classic', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 46, glassBlur: 32, glassHighlight: 82, glassShadow: 18 },
+  'liquid-glass': { label: '液态玻璃', theme: 'system', glassStyle: 'liquid', hideDockBackground: false, iconReflection: false, accentColor: '#64D2FF', glassRadius: 28, glassOpacity: 20, glassBlur: 38, glassHighlight: 90, glassShadow: 16 },
+  'aurora-glass': { label: '极光液态', theme: 'dark', glassStyle: 'liquid', hideDockBackground: false, iconReflection: false, accentColor: '#BF5AF2', glassRadius: 28, glassOpacity: 24, glassBlur: 40, glassHighlight: 88, glassShadow: 22 },
+  'crisp-contrast': { label: '沉稳高对比', theme: 'dark', glassStyle: 'classic', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 16, glassOpacity: 62, glassBlur: 14, glassHighlight: 42, glassShadow: 36 },
+  'floating-reflection': { label: '浮空倒影', theme: 'dark', glassStyle: 'classic', hideDockBackground: true, iconReflection: true, accentColor: '#64D2FF', glassRadius: 22, glassOpacity: 0, glassBlur: 0, glassHighlight: 0, glassShadow: 0 },
 };
-const PRESET_KEYS = ['theme', 'glassStyle', 'accentColor', 'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow'];
+const PRESET_KEYS = ['theme', 'glassStyle', 'hideDockBackground', 'iconReflection', 'accentColor', 'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow'];
 function syncPresetButtons() {
   document.querySelectorAll('[data-preset]').forEach(button => {
     const preset = APPEARANCE_PRESETS[button.dataset.preset];
@@ -520,6 +525,7 @@ function applyAppearancePreset(id) {
   const preset = APPEARANCE_PRESETS[id];
   if (!preset) return;
   for (const key of PRESET_KEYS) settings[key] = preset[key];
+  if (id === 'floating-reflection' && settings.clickEffect === 'off') settings.clickEffect = 'ripple';
   themeSelect.value = settings.theme;
   for (const [controlId, outputId, unit] of glassControls) {
     document.querySelector(`#${controlId}`).value = settings[controlId];
@@ -610,10 +616,14 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'trashCollectedShortcuts']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
+  const clickEffectSelect = document.querySelector('#clickEffectSelect');
+  if (clickEffectSelect) clickEffectSelect.value = settings.clickEffect || 'bounce';
+  const glassSliderGroup = document.querySelector('#glassSliderGroup');
+  if (glassSliderGroup) glassSliderGroup.classList.toggle('is-dimmed', settings.hideDockBackground === true);
   if (taskbarModeSelect) taskbarModeSelect.value = settings.taskbarMode || 'off';
   const liquidToggle = document.querySelector('#liquidGlassToggle');
   if (liquidToggle) liquidToggle.checked = settings.glassStyle === 'liquid';
@@ -1035,10 +1045,15 @@ const glassControls = [
 function applyGlassSettings() {
   const shell = document.querySelector('.dock-shell');
   document.documentElement.dataset.glassStyle = settings.glassStyle === 'liquid' ? 'liquid' : 'classic';
+  document.documentElement.dataset.dockBg = settings.hideDockBackground ? 'none' : 'glass';
+  document.documentElement.dataset.iconReflection = settings.iconReflection ? 'on' : 'off';
+  document.documentElement.dataset.clickEffect = settings.clickEffect || 'bounce';
   const highlight = settings.glassHighlight / 100;
+  const rawOpacity = Number(settings.glassOpacity);
+  const safeOpacity = Number.isFinite(rawOpacity) ? Math.max(0, Math.min(75, rawOpacity)) : 35;
   const values = {
     '--dock-radius': `${Math.max(8, Math.min(40, Number(settings.glassRadius) || 22))}px`,
-    '--dock-opacity': `${Math.max(10, Math.min(75, Number(settings.glassOpacity) || 35)) / 100}`,
+    '--dock-opacity': `${safeOpacity / 100}`,
     '--dock-blur': `${settings.glassBlur}px`,
     '--dock-highlight': `${highlight}`,
     '--dock-highlight-low': `${highlight * 0.3}`,
@@ -1068,6 +1083,28 @@ document.querySelector('#liquidGlassToggle')?.addEventListener('change', (event)
   applyGlassSettings();
   syncPresetButtons();
   persistPreferences();
+});
+document.querySelector('#hideDockBackgroundToggle')?.addEventListener('change', (event) => {
+  settings.hideDockBackground = event.currentTarget.checked;
+  applyGlassSettings();
+  syncPreferenceControls();
+  persistPreferences();
+});
+document.querySelector('#iconReflectionToggle')?.addEventListener('change', (event) => {
+  settings.iconReflection = event.currentTarget.checked;
+  applyGlassSettings();
+  syncPreferenceControls();
+  persistPreferences();
+});
+document.querySelector('#clickEffectSelect')?.addEventListener('change', (event) => {
+  const next = ['bounce', 'ripple', 'jelly', 'glow', 'off'].includes(event.currentTarget.value) ? event.currentTarget.value : 'bounce';
+  settings.clickEffect = next;
+  applyGlassSettings();
+  persistPreferences();
+  if (!isSettingsWindow && next !== 'off') {
+    const sample = dockRow?.querySelector('.dock-item');
+    if (sample) pulseDockArticle(sample);
+  }
 });
 applyGlassSettings();
 
@@ -2300,7 +2337,8 @@ function clearLaunchAnimations() {
 }
 
 function pulseDockArticle(article) {
-  if (!article || isSettingsWindow || !isForegroundActive() || document.body.classList.contains('no-magnify')) return;
+  if (!article || isSettingsWindow || !isForegroundActive()) return;
+  if (settings.clickEffect === 'off') return;
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
   clearTimeout(article._launchBounceTimer);
   article.classList.remove('is-launching');
@@ -2311,7 +2349,7 @@ function pulseDockArticle(article) {
     article.classList.remove('is-launching');
   };
   article.addEventListener('animationend', finish, { once: true });
-  article._launchBounceTimer = setTimeout(finish, 650);
+  article._launchBounceTimer = setTimeout(finish, 680);
 }
 
 function pulseDockItem(id) {
@@ -4840,6 +4878,10 @@ function syncSharedState(hint = null) {
   if (profilesChanged) profileState = incomingProfiles;
   savedState.set(PROFILES_KEY, profilesJSON);
   syncPreferenceControls(); applyDockPreferences(); applyGlassSettings(); applyTheme();
+  if (!isSettingsWindow && previous.clickEffect !== settings.clickEffect && settings.clickEffect !== 'off') {
+    const sample = dockRow?.querySelector('.dock-item');
+    if (sample) pulseDockArticle(sample);
+  }
   if (previous.language !== settings.language) applyLanguage();
   if (profilesChanged || itemsChanged) renderProfileBar();
   themeSelect.value = settings.theme;
