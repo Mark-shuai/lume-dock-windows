@@ -393,7 +393,7 @@ function updateRecycleBinNode() {
   if (labelEl) labelEl.textContent = label;
 }
 async function refreshRecycleBinState(force = false) {
-  if (isSettingsWindow || powerPaused || !settings.showRecycleBin || typeof window.dockAPI?.queryRecycleBin !== 'function') return;
+  if (isSettingsWindow || isTopBarWindow || powerPaused || !settings.showRecycleBin || typeof window.dockAPI?.queryRecycleBin !== 'function') return;
   if (!force && Date.now() - recycleBinLastAt < 8000) return;
   recycleBinLastAt = Date.now();
   try {
@@ -2264,7 +2264,13 @@ async function checkForUpdates() {
   updateCheckPending = true;
   if (button) { button.disabled = true; button.textContent = '检查中…'; }
   try {
-    const result = await window.dockAPI.checkForUpdates();
+    let timeoutId = null;
+    const result = await Promise.race([
+      window.dockAPI.checkForUpdates(),
+      new Promise(resolve => {
+        timeoutId = setTimeout(() => resolve({ ok: false, message: '检查更新超时，请检查网络或代理后重试' }), 18000);
+      }),
+    ]).finally(() => { if (timeoutId !== null) clearTimeout(timeoutId); });
     const hasNew = Boolean(result?.hasUpdate || result?.updateAvailable);
     if (!result?.ok) {
       showToast(result?.message || '检查更新失败，请稍后重试');
@@ -2283,7 +2289,15 @@ async function checkForUpdates() {
     } else {
       pendingUpdateInfo = null;
       pendingUpdateUrl = '';
-      if (button) button.textContent = '已是最新';
+      if (button) {
+        button.textContent = '已是最新';
+        clearTimeout(checkForUpdates._resetTimer);
+        checkForUpdates._resetTimer = setTimeout(() => {
+          if (!updateCheckPending && !pendingUpdateInfo && !pendingUpdateUrl && button.textContent === '已是最新') {
+            button.textContent = '检查更新';
+          }
+        }, 4000);
+      }
       showToast(`当前已是最新版本（v${result.currentVersion}）`);
     }
   } catch {
@@ -4901,7 +4915,7 @@ for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'sh
   });
 }
 function refreshVisibleDockStyles() {
-  if (isSettingsWindow || !nativeVisible || powerPaused || document.hidden) return;
+  if (isSettingsWindow || isTopBarWindow || !nativeVisible || powerPaused || document.hidden) return;
   syncSharedState();
   requestAnimationFrame(() => {
     if (!nativeVisible || powerPaused || document.hidden) return;

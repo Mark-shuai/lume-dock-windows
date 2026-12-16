@@ -937,6 +937,8 @@ mod platform {
         let (host, port, path) = parse_https_url(url).ok_or_else(|| "下载地址格式无效".to_string())?;
         unsafe {
             let session = open_winhttp_session(current_version)?;
+            // Metadata / checksum GET requests should fail fast on unreachable networks.
+            let _ = WinHttpSetTimeouts(session, 8_000, 8_000, 10_000, 12_000);
             let host_w = HSTRING::from(host);
             let conn = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), port, 0);
             if conn.is_null() {

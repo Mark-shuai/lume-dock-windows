@@ -406,18 +406,39 @@ fn cmd_notify_shared_state(
 }
 
 #[tauri::command]
-fn cmd_open_target(target: String) -> BasicResult {
-    open_target(&target)
+async fn cmd_open_target(target: String) -> BasicResult {
+    tauri::async_runtime::spawn_blocking(move || open_target(&target))
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("打开目标失败".into()),
+            count: None,
+            canceled: None,
+        })
 }
 
 #[tauri::command]
-fn cmd_open_target_with(target: String, paths: Vec<String>) -> BasicResult {
-    open_target_with(&target, &paths)
+async fn cmd_open_target_with(target: String, paths: Vec<String>) -> BasicResult {
+    tauri::async_runtime::spawn_blocking(move || open_target_with(&target, &paths))
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("使用目标程序打开文件失败".into()),
+            count: None,
+            canceled: None,
+        })
 }
 
 #[tauri::command]
-fn cmd_reveal_target(target: String) -> BasicResult {
-    reveal_target(&target)
+async fn cmd_reveal_target(target: String) -> BasicResult {
+    tauri::async_runtime::spawn_blocking(move || reveal_target(&target))
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("定位文件位置失败".into()),
+            count: None,
+            canceled: None,
+        })
 }
 
 #[tauri::command]
@@ -641,17 +662,22 @@ async fn cmd_open_native_tray_overflow() -> bool {
 }
 
 #[tauri::command]
-fn cmd_set_top_bar(
+async fn cmd_set_top_bar(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
-) -> bool {
+) -> Result<bool, String> {
     {
         let mut g = shared.state.lock().unwrap();
         g.top_bar_enabled = enabled;
     }
-    sync_top_bar_window(&app, &shared.state);
-    enabled
+    let app_c = app.clone();
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        sync_top_bar_window(&app_c, &state_c);
+    })
+    .await;
+    Ok(enabled)
 }
 
 #[tauri::command]
@@ -1761,6 +1787,9 @@ fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResu
 #[tauri::command]
 fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
     clear_slot_shortcuts(&app, &shared);
+    if let Some(tb) = app.get_webview_window("topbar") {
+        let _ = tb.destroy();
+    }
     win_taskbar::restore_if_taken_over(&app_data_dir(&app));
     win_icons::clear_negative_cache();
     app.exit(0);
@@ -1929,6 +1958,9 @@ pub fn run() {
                 }
                 "tray:quit" => {
                     clear_slot_shortcuts(app, &shared_menu);
+                    if let Some(tb) = app.get_webview_window("topbar") {
+                        let _ = tb.destroy();
+                    }
                     win_taskbar::restore_if_taken_over(&app_data_dir(app));
                     app.exit(0);
                 }

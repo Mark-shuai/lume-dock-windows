@@ -149,9 +149,15 @@ app.whenReady().then(async () => {
     await until(() => js('settings.hideDockBackground===true&&settings.iconReflection===true&&settings.reflectionOpacity===50&&settings.clickEffect==="glow"'), 'theme share code import applies live across windows');
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
     await until(() => js('settings.hideDockBackground===false&&settings.iconReflection===false'), 'theme restored after share code test');
-    // Standalone Top Bar window spawns and destroys cleanly on toggle.
+    // Standalone Top Bar window spawns, renders status bar cleanly without errors, and destroys on toggle.
     await prefs('document.querySelector("#topBarToggle").click()');
     await until(() => BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar'), 'standalone Top Bar window created');
+    const tbWin = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar');
+    await until(async () => {
+      if (tbWin.isDestroyed() || tbWin.webContents.isLoading()) return false;
+      return tbWin.webContents.executeJavaScript(`document.body.classList.contains('topbar-window') && getComputedStyle(document.querySelector('#topStatusBar')).display !== 'none' && /\\d{1,2}:\\d{2}/.test(document.querySelector('#tbClockBtn')?.textContent || '')`);
+    }, 'standalone Top Bar renders live clock and hides dock');
+    assert.equal(await tbWin.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.dock')).display`), 'none', 'Top Bar window hides Dock DOM');
     await prefs('document.querySelector("#topBarToggle").click()');
     await until(() => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar'), 'standalone Top Bar window destroyed');
     // Left/right vertical dock position switches live without moving settings window or breaking proportions.

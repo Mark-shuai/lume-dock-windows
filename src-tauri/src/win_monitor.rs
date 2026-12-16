@@ -805,74 +805,105 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
     }
 }
 
+/// Synchronizes the standalone macOS-style Top Status Bar window (`topbar`).
+/// MUST be invoked from a background/worker thread (never synchronously from the
+/// Win32 main UI thread) so WebView2 COM initialization never deadlocks (P0-2).
 pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
-    let (enabled, display_mode, current_id, should_hide_fs) = {
-        let g = state.lock().unwrap();
-        (
-            g.top_bar_enabled,
-            g.display_mode.clone(),
-            g.current_display_id.clone(),
-            g.fullscreen_policy.should_hide() && !g.settings_open,
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static TOPBAR_SYNCING: AtomicBool = AtomicBool::new(false);
+    static TOPBAR_PENDING: AtomicBool = AtomicBool::new(false);
+
+    TOPBAR_PENDING.store(true, Ordering::SeqCst);
+    if TOPBAR_SYNCING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            TOPBAR_SYNCING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard;
+
+    while TOPBAR_PENDING.swap(false, Ordering::SeqCst) {
+        let (enabled, display_mode, current_id, should_hide_fs) = {
+            let g = state.lock().unwrap();
+            (
+                g.top_bar_enabled,
+                g.display_mode.clone(),
+                g.current_display_id.clone(),
+                g.fullscreen_policy.should_hide() && !g.settings_open,
+            )
+        };
+        if !enabled {
+            if let Some(tb) = app.get_webview_window("topbar") {
+                let _ = tb.destroy();
+            }
+            continue;
+        }
+        let displays = enumerate_all_displays(app);
+        let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref())
+            .or_else(|| displays.first())
+        else {
+            continue;
+        };
+        let sf = disp.scale_factor.max(0.5);
+        let bar_h = 32;
+        let dip_rect = Rect {
+            x: disp.bounds.x,
+            y: disp.bounds.y,
+            width: disp.bounds.width.max(320),
+            height: bar_h,
+        };
+        let phys_rect = if let Some(bp) = disp.bounds_phys {
+            Rect {
+                x: bp.x,
+                y: bp.y,
+                width: bp.width.max(320),
+                height: ((bar_h as f64) * sf).round() as i32,
+            }
+        } else {
+            Rect {
+                x: ((dip_rect.x as f64) * sf).round() as i32,
+                y: ((dip_rect.y as f64) * sf).round() as i32,
+                width: ((dip_rect.width as f64) * sf).round() as i32,
+                height: ((dip_rect.height as f64) * sf).round() as i32,
+            }
+        };
+        if let Some(existing) = app.get_webview_window("topbar") {
+            apply_rect_to_window(&existing, dip_rect, phys_rect, true);
+            set_dock_visible(&existing, !should_hide_fs);
+            continue;
+        }
+        let builder = tauri::WebviewWindowBuilder::new(
+            app,
+            "topbar",
+            tauri::WebviewUrl::App("index.html?view=topbar".into()),
         )
-    };
-    if !enabled {
-        if let Some(tb) = app.get_webview_window("topbar") {
-            let _ = tb.destroy();
-        }
-        return;
-    }
-    let displays = enumerate_all_displays(app);
-    let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref())
-        .or_else(|| displays.first())
-    else {
-        return;
-    };
-    let sf = disp.scale_factor.max(0.5);
-    let bar_h = 32;
-    let dip_rect = Rect {
-        x: disp.bounds.x,
-        y: disp.bounds.y,
-        width: disp.bounds.width.max(320),
-        height: bar_h,
-    };
-    let phys_rect = if let Some(bp) = disp.bounds_phys {
-        Rect {
-            x: bp.x,
-            y: bp.y,
-            width: bp.width.max(320),
-            height: ((bar_h as f64) * sf).round() as i32,
-        }
-    } else {
-        Rect {
-            x: ((dip_rect.x as f64) * sf).round() as i32,
-            y: ((dip_rect.y as f64) * sf).round() as i32,
-            width: ((dip_rect.width as f64) * sf).round() as i32,
-            height: ((dip_rect.height as f64) * sf).round() as i32,
-        }
-    };
-    if let Some(existing) = app.get_webview_window("topbar") {
-        apply_rect_to_window(&existing, dip_rect, phys_rect, true);
-        set_dock_visible(&existing, !should_hide_fs);
-        return;
-    }
-    let builder = tauri::WebviewWindowBuilder::new(
-        app,
-        "topbar",
-        tauri::WebviewUrl::App("index.html?view=topbar".into()),
-    )
-    .title("Lume Dock Status Bar")
-    .inner_size(dip_rect.width as f64, dip_rect.height as f64)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .shadow(false)
-    .resizable(false)
-    .visible(false);
-    if let Ok(win) = builder.build() {
-        apply_rect_to_window(&win, dip_rect, phys_rect, true);
-        if !should_show_hidden_guard(&state) {
-            set_dock_visible(&win, true);
+        .title("Lume Dock Status Bar")
+        .inner_size(dip_rect.width as f64, dip_rect.height as f64)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .resizable(false)
+        .visible(false);
+        if let Ok(win) = builder.build() {
+            // Re-check enabled flag in case user turned it off while WebView2 was initializing.
+            let still_enabled = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false);
+            if !still_enabled {
+                let _ = win.destroy();
+                continue;
+            }
+            apply_rect_to_window(&win, dip_rect, phys_rect, true);
+            if !should_show_hidden_guard(state) {
+                set_dock_visible(&win, true);
+            }
         }
     }
 }
@@ -937,7 +968,15 @@ pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) 
             apply_dock_bounds(&w, state, app);
         }
     }
-    sync_top_bar_window(app, state);
+    let needs_top_bar_sync = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false)
+        || app.get_webview_window("topbar").is_some();
+    if needs_top_bar_sync {
+        let app_tb = app.clone();
+        let state_tb = state.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            sync_top_bar_window(&app_tb, &state_tb);
+        });
+    }
 }
 
 pub fn set_all_docks_visible(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, visible: bool) {
