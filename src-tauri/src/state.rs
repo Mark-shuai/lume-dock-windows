@@ -27,6 +27,8 @@ pub struct DockLayout {
     pub position: DockPosition,
     #[serde(default)]
     pub launcher_width: Option<i32>,
+    #[serde(default)]
+    pub launcher_fullscreen: Option<bool>,
 }
 
 impl Default for DockLayout {
@@ -37,6 +39,7 @@ impl Default for DockLayout {
             bottom_gap: 8,
             position: DockPosition::Bottom,
             launcher_width: None,
+            launcher_fullscreen: None,
         }
     }
 }
@@ -49,6 +52,7 @@ impl DockLayout {
             bottom_gap: self.bottom_gap.clamp(0, 32),
             position: self.position,
             launcher_width: self.launcher_width.map(|w| w.clamp(45, 96)),
+            launcher_fullscreen: self.launcher_fullscreen,
         }
     }
 
@@ -215,6 +219,9 @@ pub fn compute_dock_bounds(
         width,
         height,
     } = work_area;
+    if expanded && layout.launcher_fullscreen.unwrap_or(false) {
+        return work_area;
+    }
     let is_popover = !expanded && popover_open;
     if !expanded && matches!(layout.position, DockPosition::Left | DockPosition::Right) {
         let base_thickness = layout.collapsed_height();
@@ -758,6 +765,13 @@ mod tests {
         let tl = compute_dock_bounds(wa, &tall_launcher, true, 900, false);
         assert_eq!(tl.width, 1728);
         assert_eq!(tl.height, 900);
+
+        // Fullscreen Launchpad fills the entire display work area when expanded,
+        // while leaving the collapsed Dock untouched.
+        let fs_launcher = DockLayout { launcher_fullscreen: Some(true), ..Default::default() };
+        assert_eq!(compute_dock_bounds(wa, &fs_launcher, true, 900, false), wa);
+        assert_eq!(compute_dock_bounds(ultrawide, &fs_launcher, true, 900, false), ultrawide);
+        assert_eq!(compute_dock_bounds(wa, &fs_launcher, false, 900, false).height, 188);
     }
 
     #[test]

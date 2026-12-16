@@ -203,8 +203,12 @@
     ['[data-preset="aurora-glass"] span:last-child', 'Aurora Liquid'],
     ['[data-preset="crisp-contrast"] span:last-child', 'Crisp Contrast'],
     ['#materialTitle', 'Glass Material'],
-    ['#launcherStyleTitle', 'All Apps Panel'],
+    ['#launcherStyleTitle', 'All Apps & Launchpad'],
     ['#resetLauncherStyle', 'Reset'],
+    ['#launcherModeSelect option[value="panel"]', 'Floating Panel'],
+    ['#launcherModeSelect option[value="fullscreen"]', 'Fullscreen Launchpad (macOS Style)'],
+    ['#launcherGridModeSelect option[value="auto"]', 'Auto-Fit Display Aspect Ratio'],
+    ['#launcherGridModeSelect option[value="custom"]', 'Custom Columns & Rows'],
     ['#editLyricsButton', 'Edit Lyrics'],
     ['#legacyMigrationBanner strong', 'Legacy Electron Config Detected'],
     ['#runLegacyMigrationBtn', 'Migrate Now'],
@@ -293,6 +297,8 @@
     ['mediaBarToggle', 'Show Now Playing (SMTC)', 'Display live Windows media track and playback controls'],
     ['desktopIntegrationToggle', 'Desktop Context Menu', 'Right-click desktop shortcuts to collect into Lume Dock'],
     ['trashCollectedShortcutsToggle', 'Clean Desktop Shortcut After Collecting', 'Move original desktop shortcut to Recycle Bin after collecting (off by default)'],
+    ['launcherModeSelect', 'Launcher Presentation', 'Fullscreen Launchpad fills the screen with aspect-ratio grid & pagination'],
+    ['launcherGridModeSelect', 'Fullscreen Grid Layout', 'Automatically divide the screen by its display aspect ratio or set custom rows/columns'],
   ];
 
   const EN_SECTION_HEADINGS = [
@@ -300,7 +306,7 @@
     ['调整程序坞在桌面上的存在方式', 'Control how Lume Dock behaves on your desktop'],
     ['一键切换成套磨砂与主题，仍可继续微调', 'One-click theme & glass presets, still fully customizable'],
     ['调节圆角、透明度、模糊和光影质感', 'Fine-tune corner radius, opacity, blur, highlight, and shadow'],
-    ['调节「全部应用」启动台面板的尺寸、背景透明度与模糊', 'Adjust All Apps launcher panel width, height, background opacity, and blur'],
+    ['支持悬浮面板与 macOS 风格全屏启动台（按屏幕比例自动分格 + 20%–80% 格内图标缩放）', 'Switch between Floating Panel and macOS-style Fullscreen Launchpad (aspect-ratio grid + 20%–80% icon scale)'],
     ['强调色', 'Accent Color'],
     ['场景模式', 'Dock Profiles'],
     ['按工作 / 游戏 / 日常一键切换整套固定应用（右键设置图标也可快速切换）', 'Switch pinned app sets for Work / Gaming / Daily (also via right-click Settings)'],

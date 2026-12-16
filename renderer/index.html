@@ -115,7 +115,10 @@
               <button class="launcher-kind" data-kind="shortcuts" type="button" aria-pressed="false" aria-controls="appGrid">快捷方式 <span data-kind-count="shortcuts">0</span></button>
             </div>
           </div>
-          <button class="icon-button" id="closeLauncher" type="button" aria-label="返回程序坞">×</button>
+          <div class="launcher-header-actions">
+            <button class="text-button launcher-mode-toggle" id="toggleLauncherMode" type="button" title="切换全屏启动台与悬浮面板">⤢ 全屏启动台</button>
+            <button class="icon-button" id="closeLauncher" type="button" aria-label="返回程序坞">×</button>
+          </div>
         </header>
         <div class="launcher-search">
           <span aria-hidden="true">⌕</span>
@@ -139,7 +142,13 @@
         <div class="launcher-empty" id="launcherEmpty" hidden>
           <p id="launcherEmptyTitle"></p><small id="launcherEmptyCopy"></small>
         </div>
-        <footer class="launcher-bottom"><span>点击打开 · ☆ 固定 · 右键更换图标</span><span>Esc 返回</span></footer>
+        <nav class="launcher-pager" id="launcherPager" aria-label="启动台分页" hidden>
+          <button class="launcher-page-btn" id="launcherPrevPage" type="button" aria-label="上一页">‹</button>
+          <div class="launcher-pager-dots" id="launcherPagerDots" role="tablist" aria-label="页码"></div>
+          <button class="launcher-page-btn" id="launcherNextPage" type="button" aria-label="下一页">›</button>
+          <span class="launcher-page-label" id="launcherPageLabel">1 / 1</span>
+        </nav>
+        <footer class="launcher-bottom"><span id="launcherBottomHint">点击打开 · ☆ 固定 · 右键更换图标</span><span id="launcherBottomMeta">Esc 返回</span></footer>
       </section>
 
       <section class="settings-panel" id="settingsPanel" aria-hidden="true">
@@ -313,12 +322,33 @@
               <div class="section-heading material-heading">
                 <div>
                   <p class="section-title" id="launcherStyleTitle">全部应用界面</p>
-                  <p class="section-description">调节「全部应用」启动台面板的尺寸、背景透明度与模糊</p>
+                  <p class="section-description">支持悬浮面板与 macOS 风格全屏启动台（按屏幕比例自动分格 + 20%–80% 格内图标缩放）</p>
                 </div>
                 <button class="text-button" id="resetLauncherStyle" type="button">恢复默认</button>
               </div>
-              <label class="range-row"><span>面板宽度 <output id="launcherWidthValue">68%</output></span><input id="launcherWidth" type="range" min="45" max="96" step="1" /></label>
-              <label class="range-row"><span>面板高度 <output id="launcherHeightValue">740px</output></span><input id="launcherHeight" type="range" min="440" max="900" step="20" /></label>
+              <label class="setting-row">
+                <span><strong>启动台展示模式</strong><small>全屏启动台会铺满屏幕并按显示器比例规整分格翻页</small></span>
+                <select id="launcherModeSelect" aria-label="启动台展示模式">
+                  <option value="panel">悬浮面板</option>
+                  <option value="fullscreen">全屏启动台（macOS 风格）</option>
+                </select>
+              </label>
+              <label class="setting-row" id="launcherGridModeRow">
+                <span><strong>全屏网格排布</strong><small id="launcherGridSummary">按当前屏幕比例自动分格把屏幕占满</small></span>
+                <select id="launcherGridModeSelect" aria-label="全屏网格排布">
+                  <option value="auto">按屏幕比例自动分格</option>
+                  <option value="custom">自定义行列数</option>
+                </select>
+              </label>
+              <label class="range-row" id="launcherIconScaleRow"><span>格内图标缩放 <output id="launcherIconScaleValue">48%</output></span><input id="launcherIconScale" type="range" min="20" max="80" step="1" /></label>
+              <div class="launcher-custom-grid-rows" id="launcherCustomGridRows" hidden>
+                <label class="range-row"><span>每页列数 <output id="launcherGridColsValue">8列</output></span><input id="launcherGridCols" type="range" min="4" max="16" step="1" /></label>
+                <label class="range-row"><span>每页行数 <output id="launcherGridRowsValue">5行</output></span><input id="launcherGridRows" type="range" min="3" max="9" step="1" /></label>
+              </div>
+              <div class="launcher-panel-size-rows" id="launcherPanelSizeRows">
+                <label class="range-row"><span>面板宽度 <output id="launcherWidthValue">68%</output></span><input id="launcherWidth" type="range" min="45" max="96" step="1" /></label>
+                <label class="range-row"><span>面板高度 <output id="launcherHeightValue">740px</output></span><input id="launcherHeight" type="range" min="440" max="900" step="20" /></label>
+              </div>
               <label class="range-row"><span>背景透明度 <output id="launcherOpacityValue">94%</output></span><input id="launcherOpacity" type="range" min="25" max="98" step="1" /></label>
               <label class="range-row"><span>背景模糊 <output id="launcherBlurValue">36px</output></span><input id="launcherBlur" type="range" min="0" max="48" step="1" /></label>
             </div>
@@ -535,6 +565,7 @@
     <script src="./app-identity.js"></script>
     <script src="./app-search.js"></script>
     <script src="./quick-tools.js"></script>
+    <script src="./launcher-grid.js"></script>
     <script src="./launcher.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>

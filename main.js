@@ -440,6 +440,9 @@ function dockMonitorDodgePhysicalRect() {
 function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !contextMenuOpen && !popoverOpen }), { forceCollapsed = false } = {}) {
   const { x, y, width, height } = display.workArea;
   const isExpanded = !forceCollapsed && expanded;
+  if (isExpanded && layout.launcherFullscreen) {
+    return { x, y, width, height };
+  }
   const isPopover = !forceCollapsed && !isExpanded && popoverOpen;
   if (!isExpanded && (layout.position === 'left' || layout.position === 'right')) {
     const baseThickness = collapsedHeight();
@@ -1208,6 +1211,9 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
     ...(Number.isFinite(launcherW)
       ? { launcherWidth: Math.max(45, Math.min(96, Math.round(launcherW))) }
       : (Number.isFinite(layout.launcherWidth) ? { launcherWidth: layout.launcherWidth } : {})),
+    launcherFullscreen: typeof value.launcherFullscreen === 'boolean'
+      ? value.launcherFullscreen
+      : Boolean(layout.launcherFullscreen),
   };
   updateDisplayBounds();
   return layout;

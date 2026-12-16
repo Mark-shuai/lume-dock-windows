@@ -1,5 +1,7 @@
 window.createLauncher = function createLauncher({ getPinned, getLibrary = () => [], getRecent = () => [], recordRecent = () => {}, keyForTarget, addPinned, removePinned, escape,
-  notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740 }) {
+  notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740,
+  getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
+  onToggleMode = null, onFullscreenChange = null }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
   const grid = document.querySelector('#appGrid');
@@ -7,6 +9,13 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   const status = document.querySelector('#launcherStatus');
   const quickBar = document.querySelector('#launcherQuick');
   const refresh = document.querySelector('#refreshApps');
+  const modeToggleBtn = document.querySelector('#toggleLauncherMode');
+  const pager = document.querySelector('#launcherPager');
+  const pagerDots = document.querySelector('#launcherPagerDots');
+  const prevPageBtn = document.querySelector('#launcherPrevPage');
+  const nextPageBtn = document.querySelector('#launcherNextPage');
+  const pageLabel = document.querySelector('#launcherPageLabel');
+  const bottomMeta = document.querySelector('#launcherBottomMeta');
   let catalog = [];
   let identities = new Map();
   let filter = 'all';
@@ -23,6 +32,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let entryIndex = null;
   let iconGeneration = 0;
   let powerPaused = false;
+  let currentPage = 0;
+  let totalPages = 1;
+  let activeAspectGrid = null;
+  let lastWheelTurnAt = 0;
   const nameOrder = new Intl.Collator('zh-CN', { numeric: true });
   const iconCache = new Map();
   const iconPending = new Map();
@@ -159,7 +172,121 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
 
   const matches = (item, targets) => item.aliases.some(target => targets.has(target));
 
+  function readConfig() {
+    const raw = getLauncherConfig?.() || {};
+    return {
+      mode: raw.mode === 'fullscreen' ? 'fullscreen' : 'panel',
+      gridMode: raw.gridMode === 'custom' ? 'custom' : 'auto',
+      gridCols: Number(raw.gridCols) || 8,
+      gridRows: Number(raw.gridRows) || 5,
+      iconScale: Number(raw.iconScale) || 48,
+    };
+  }
+
+  function isFullscreenMode() {
+    return readConfig().mode === 'fullscreen';
+  }
+
+  function syncModeHeaderButton() {
+    if (!modeToggleBtn) return;
+    const fs = isFullscreenMode();
+    const isEn = window.lumeI18n?.getCurrentLang?.() === 'en-US';
+    modeToggleBtn.textContent = fs
+      ? (isEn ? '⤡ Panel Mode' : '⤡ 悬浮面板')
+      : (isEn ? '⤢ Launchpad' : '⤢ 全屏启动台');
+    modeToggleBtn.setAttribute('aria-pressed', String(fs));
+  }
+
+  function applyAspectGridMetrics() {
+    const cfg = readConfig();
+    const fs = cfg.mode === 'fullscreen';
+    panel.classList.toggle('is-fullscreen', fs);
+    syncModeHeaderButton();
+    if (!fs || !window.launcherGrid?.computeAspectGrid) {
+      activeAspectGrid = null;
+      grid.style.removeProperty('--lg-cols');
+      grid.style.removeProperty('--lg-rows');
+      grid.style.removeProperty('--lg-icon-size');
+      grid.style.removeProperty('--lg-font-size');
+      grid.style.removeProperty('--lg-label-lines');
+      if (pager) pager.hidden = true;
+      if (bottomMeta) bottomMeta.textContent = window.lumeI18n?.getCurrentLang?.() === 'en-US' ? 'Esc to close' : 'Esc 返回';
+      return null;
+    }
+    const rect = grid.getBoundingClientRect();
+    const gridW = rect.width > 120 ? rect.width : Math.max(320, window.innerWidth - 96);
+    const gridH = rect.height > 120 ? rect.height : Math.max(260, window.innerHeight - 230);
+    const screenW = window.screen?.width || window.innerWidth;
+    const screenH = window.screen?.height || window.innerHeight;
+    const metrics = window.launcherGrid.computeAspectGrid({
+      gridWidth: gridW,
+      gridHeight: gridH,
+      screenWidth: screenW,
+      screenHeight: screenH,
+      gridMode: cfg.gridMode,
+      cols: cfg.gridCols,
+      rows: cfg.gridRows,
+      iconScale: cfg.iconScale,
+    });
+    activeAspectGrid = metrics;
+    grid.style.setProperty('--lg-cols', String(metrics.cols));
+    grid.style.setProperty('--lg-rows', String(metrics.rows));
+    grid.style.setProperty('--lg-icon-size', `${metrics.iconPx}px`);
+    grid.style.setProperty('--lg-font-size', `${metrics.fontPx}px`);
+    grid.style.setProperty('--lg-label-lines', String(metrics.labelLines));
+    return metrics;
+  }
+
+  function renderPager() {
+    if (!pager) return;
+    if (!activeAspectGrid || filtered.length === 0) {
+      pager.hidden = true;
+      if (bottomMeta && activeAspectGrid) {
+        bottomMeta.textContent = `${activeAspectGrid.aspectLabel} · ${activeAspectGrid.cols}×${activeAspectGrid.rows} · ${activeAspectGrid.scalePct}% · Esc`;
+      }
+      return;
+    }
+    const isEn = window.lumeI18n?.getCurrentLang?.() === 'en-US';
+    if (bottomMeta) {
+      bottomMeta.textContent = isEn
+        ? `${activeAspectGrid.aspectLabel} · ${activeAspectGrid.cols}×${activeAspectGrid.rows} · ${activeAspectGrid.scalePct}% · Esc`
+        : `${activeAspectGrid.aspectLabel} · ${activeAspectGrid.cols}×${activeAspectGrid.rows} 网格 · 缩放 ${activeAspectGrid.scalePct}% · Esc 返回`;
+    }
+    pager.hidden = totalPages <= 1;
+    if (pager.hidden) return;
+    if (prevPageBtn) prevPageBtn.disabled = currentPage <= 0;
+    if (nextPageBtn) nextPageBtn.disabled = currentPage >= totalPages - 1;
+    if (pageLabel) pageLabel.textContent = `${currentPage + 1} / ${totalPages}`;
+    if (pagerDots) {
+      const maxDots = 12;
+      const dotCount = Math.min(totalPages, maxDots);
+      const startPage = totalPages <= maxDots ? 0 : Math.max(0, Math.min(totalPages - maxDots, currentPage - Math.floor(maxDots / 2)));
+      pagerDots.innerHTML = Array.from({ length: dotCount }, (_, i) => {
+        const pageIdx = startPage + i;
+        const active = pageIdx === currentPage;
+        return `<button class="launcher-dot" type="button" data-page="${pageIdx}" aria-label="第 ${pageIdx + 1} 页" ${active ? 'aria-current="page"' : ''}></button>`;
+      }).join('');
+    }
+  }
+
+  function goToPage(nextPage, { focusEdge = null } = {}) {
+    if (!activeAspectGrid) return;
+    const clamped = Math.max(0, Math.min(totalPages - 1, nextPage));
+    if (clamped === currentPage && !focusEdge) return;
+    currentPage = clamped;
+    renderGrid(true);
+    if (focusEdge === 'first') {
+      grid.querySelector('.app-cell .app-open')?.focus();
+    } else if (focusEdge === 'last') {
+      const cells = grid.querySelectorAll('.app-cell .app-open');
+      cells[cells.length - 1]?.focus();
+    }
+  }
+
   function gridLayout() {
+    if (activeAspectGrid) {
+      return { columns: activeAspectGrid.cols, rows: activeAspectGrid.rows, pitch: activeAspectGrid.cellHeight };
+    }
     const style = getComputedStyle(grid);
     const columns = Math.max(1, style.gridTemplateColumns.split(' ').length);
     const pitch = (parseFloat(style.gridAutoRows) || 126) + (parseFloat(style.rowGap) || 0);
@@ -167,14 +294,34 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }
 
   function renderGrid(force = false) {
-    const { columns, pitch } = gridLayout();
-    const rows = Math.ceil(filtered.length / columns);
-    const virtual = filtered.length > 120;
-    const firstRow = virtual ? Math.min(Math.max(0, rows - 1), Math.max(0, Math.floor(grid.scrollTop / pitch) - 2)) : 0;
-    const lastRow = virtual ? Math.min(rows, firstRow + Math.ceil(grid.clientHeight / pitch) + 5) : rows;
-    const start = firstRow * columns;
-    const end = Math.min(filtered.length, lastRow * columns);
-    const range = `${start}:${end}:${columns}`;
+    const metrics = applyAspectGridMetrics();
+    let columns;
+    let rows;
+    let firstRow = 0;
+    let lastRow = 0;
+    let start = 0;
+    let end = filtered.length;
+    let range = '';
+    if (metrics) {
+      columns = metrics.cols;
+      rows = metrics.rows;
+      totalPages = Math.max(1, Math.ceil(filtered.length / metrics.pageSize));
+      currentPage = Math.max(0, Math.min(currentPage, totalPages - 1));
+      start = currentPage * metrics.pageSize;
+      end = Math.min(filtered.length, start + metrics.pageSize);
+      range = `fs:${currentPage}:${start}:${end}:${metrics.cols}x${metrics.rows}:${metrics.iconPx}`;
+    } else {
+      const layout = gridLayout();
+      columns = layout.columns;
+      const pitch = layout.pitch;
+      rows = Math.ceil(filtered.length / columns);
+      const virtual = filtered.length > 120;
+      firstRow = virtual ? Math.min(Math.max(0, rows - 1), Math.max(0, Math.floor(grid.scrollTop / pitch) - 2)) : 0;
+      lastRow = virtual ? Math.min(rows, firstRow + Math.ceil(grid.clientHeight / pitch) + 5) : rows;
+      start = firstRow * columns;
+      end = Math.min(filtered.length, lastRow * columns);
+      range = `${start}:${end}:${columns}`;
+    }
     if (!force && visibleRange === range) return;
     visibleRange = range;
     const focused = document.activeElement?.closest('.app-cell')?.dataset.index;
@@ -183,7 +330,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconQueue.length = 0;
     queuedIconKeys.clear();
     const pinned = getEntryIndex().pinnedTargets;
-    const spacer = count => count > 0 ? `<div aria-hidden="true" style="grid-column:1/-1;grid-row:span ${count};pointer-events:none"></div>` : '';
+    const spacer = count => (!metrics && count > 0) ? `<div aria-hidden="true" style="grid-column:1/-1;grid-row:span ${count};pointer-events:none"></div>` : '';
     grid.innerHTML = spacer(firstRow) + filtered.slice(start, end).map((item, offset) => {
       const index = start + offset;
       const isPinned = matches(item, pinned);
@@ -196,6 +343,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         <button class="app-edit-icon" type="button" title="更换图标" aria-label="更换 ${escape(item.name)} 的图标">⋯</button>
       </div>`;
     }).join('') + spacer(rows - lastRow);
+    renderPager();
     if (!powerPaused) {
       grid.querySelectorAll('.app-cell').forEach(node => {
         const item = filtered[Number(node.dataset.index)];
@@ -210,7 +358,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconQueue.length = 0;
     queuedIconKeys.clear();
     if (panel.hidden) return;
-    if (!preserveScroll) grid.scrollTop = 0;
+    if (!preserveScroll) {
+      grid.scrollTop = 0;
+      currentPage = 0;
+    }
     const query = window.launcherSearch.prepareQuery(search.value);
     const { entries, counts, pinnedTargets: pinned, recentTargets, recentOrder, recentBoost } = getEntryIndex();
     const label = kind === 'apps' ? '应用' : '快捷方式';
@@ -384,9 +535,14 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   async function open() {
     beforeOpen();
     panel.hidden = false;
+    currentPage = 0;
+    const fs = isFullscreenMode();
+    panel.classList.toggle('is-fullscreen', fs);
+    syncModeHeaderButton();
     document.querySelector('#dock').inert = true;
     document.querySelector('#settingsPanel').inert = true;
-    const targetHeight = Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
+    try { await onFullscreenChange?.(fs); } catch {}
+    const targetHeight = fs ? 900 : Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
     try { await window.dockAPI?.setHeight?.(targetHeight); }
     catch { notify('启动台窗口调整失败，请重试'); }
     if (panel.hidden) return;
@@ -395,6 +551,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     kind = 'apps';
     syncFilters();
     render();
+    requestAnimationFrame(() => { if (!panel.hidden) renderGrid(true); });
     search.focus();
     // Read through the main-process cache on every open; refresh bypasses it.
     await load();
@@ -402,6 +559,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
 
   function close(restore = true) {
     panel.hidden = true;
+    panel.classList.remove('is-fullscreen');
+    currentPage = 0;
+    totalPages = 1;
+    activeAspectGrid = null;
+    if (pager) pager.hidden = true;
     if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
     scrollFrame = null;
     visibleRange = '';
@@ -421,6 +583,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconCache.clear();
     iconCacheBytes = 0;
     document.querySelector('#dock').inert = false;
+    try { void onFullscreenChange?.(false); } catch {}
     if (restore) {
       restoreDock();
       document.querySelector('#appsButton')?.focus();
@@ -514,11 +677,28 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     event.preventDefault(); editIcon?.(filtered[Number(cell.dataset.index)]);
   });
   grid.addEventListener('keydown', (event) => {
-    if (!event.target.matches('.app-open') || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (!event.target.matches('.app-open') || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp'].includes(event.key)) return;
     event.preventDefault();
+    if (activeAspectGrid && (event.key === 'PageDown' || event.key === 'PageUp')) {
+      goToPage(currentPage + (event.key === 'PageDown' ? 1 : -1), { focusEdge: 'first' });
+      return;
+    }
     const index = Number(event.target.closest('.app-cell').dataset.index);
     const { columns, pitch } = gridLayout();
     const offset = { ArrowDown: columns, ArrowUp: -columns, ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (activeAspectGrid) {
+      const pageStart = currentPage * activeAspectGrid.pageSize;
+      const rel = index - pageStart;
+      if (event.key === 'ArrowUp' && rel < columns) { search.focus(); return; }
+      const next = Math.min(Math.max(0, index + offset), filtered.length - 1);
+      const nextPage = Math.floor(next / activeAspectGrid.pageSize);
+      if (nextPage !== currentPage) {
+        currentPage = nextPage;
+        renderGrid(true);
+      }
+      grid.querySelector(`[data-index="${next}"] .app-open`)?.focus();
+      return;
+    }
     if (event.key === 'ArrowUp' && index < columns) search.focus();
     else {
       const next = Math.min(Math.max(0, index + offset), filtered.length - 1);
@@ -530,12 +710,37 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     }
   });
   grid.addEventListener('scroll', () => {
-    if (panel.hidden || powerPaused || filtered.length <= 120 || scrollFrame !== null) return;
+    if (panel.hidden || powerPaused || activeAspectGrid || filtered.length <= 120 || scrollFrame !== null) return;
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = null;
       if (!panel.hidden && !powerPaused) renderGrid();
     });
   }, { passive: true });
+  panel.addEventListener('wheel', (event) => {
+    if (panel.hidden || !activeAspectGrid || totalPages <= 1) return;
+    const dominant = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (Math.abs(dominant) < 12) return;
+    event.preventDefault();
+    const now = performance.now();
+    if (now - lastWheelTurnAt < 240) return;
+    lastWheelTurnAt = now;
+    goToPage(currentPage + (dominant > 0 ? 1 : -1));
+  }, { passive: false });
+  panel.addEventListener('click', (event) => {
+    if (panel.hidden || !isFullscreenMode()) return;
+    if (event.target.closest('.app-cell, .launcher-search, .launcher-header, .launcher-toolbar, .launcher-quick, .launcher-pager, .launcher-bottom, .launcher-empty, button, input')) return;
+    close();
+  });
+  prevPageBtn?.addEventListener('click', () => goToPage(currentPage - 1));
+  nextPageBtn?.addEventListener('click', () => goToPage(currentPage + 1));
+  pagerDots?.addEventListener('click', (event) => {
+    const dot = event.target.closest('[data-page]');
+    if (!dot) return;
+    goToPage(Number(dot.dataset.page));
+  });
+  modeToggleBtn?.addEventListener('click', () => {
+    onToggleMode?.();
+  });
   window.addEventListener('resize', () => { if (!panel.hidden) renderGrid(true); });
   document.addEventListener('keydown', (event) => {
     if (panel.hidden || document.querySelector('#addDialog').open || document.querySelector('#iconDialog').open || event.isComposing || composing) return;
@@ -543,6 +748,9 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       event.preventDefault();
       if (search.value) { search.value = ''; render(); search.focus(); }
       else close();
+    } else if (activeAspectGrid && totalPages > 1 && (event.key === 'PageDown' || event.key === 'PageUp') && document.activeElement !== search) {
+      event.preventDefault();
+      goToPage(currentPage + (event.key === 'PageDown' ? 1 : -1));
     }
   });
   panel.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => {
@@ -554,10 +762,29 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   refresh.addEventListener('click', () => void load(true));
   document.querySelector('#closeLauncher').addEventListener('click', () => close());
   document.querySelector('#launcherAdd').addEventListener('click', openAdd);
-  function syncSize() {
+  async function syncSize() {
     if (panel.hidden) return;
-    const targetHeight = Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
-    void window.dockAPI?.setHeight?.(targetHeight);
+    const fs = isFullscreenMode();
+    panel.classList.toggle('is-fullscreen', fs);
+    syncModeHeaderButton();
+    try { await onFullscreenChange?.(fs); } catch {}
+    const targetHeight = fs ? 900 : Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
+    try { await window.dockAPI?.setHeight?.(targetHeight); } catch {}
+    if (!panel.hidden) {
+      renderGrid(true);
+      requestAnimationFrame(() => { if (!panel.hidden) renderGrid(true); });
+    }
   }
-  return { open, close, render, syncSize, refresh: () => load(true), isOpen: () => !panel.hidden, setPaused };
+  return {
+    open,
+    close,
+    render,
+    syncSize,
+    goToPage,
+    getGridMetrics: () => activeAspectGrid,
+    getPageState: () => ({ currentPage, totalPages }),
+    refresh: () => load(true),
+    isOpen: () => !panel.hidden,
+    setPaused,
+  };
 };

@@ -1120,9 +1120,12 @@ fn cmd_set_layout(
     shared: State<'_, Arc<SharedApp>>,
     layout: DockLayout,
 ) -> DockLayout {
-    let clean = layout.sanitize();
+    let mut clean = layout.sanitize();
     {
         let mut g = shared.state.lock().unwrap();
+        if clean.launcher_fullscreen.is_none() {
+            clean.launcher_fullscreen = g.layout.launcher_fullscreen;
+        }
         g.layout = clean.clone();
     }
     sync_tray_checks(&shared);

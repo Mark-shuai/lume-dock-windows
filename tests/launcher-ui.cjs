@@ -197,8 +197,37 @@ app.whenReady().then(async () => {
     await pause();
     assert.equal(launched.at(-1), 'taskmgr.exe');
     assert.equal(await js('document.querySelector("#launcherPanel").hidden'), true);
+    // Fullscreen Launchpad mode: fills display workArea, divides by display aspect ratio,
+    // supports 20%–80% icon scaling and multi-page pagination, then restores cleanly.
+    await js('document.querySelector("#appsButton").click()');
+    await pause();
+    await js('document.querySelector("#toggleLauncherMode").click()');
+    await pause();
+    const wa = require('electron').screen.getPrimaryDisplay().workArea;
+    const fsBounds = win.getBounds();
+    near(fsBounds.width, wa.width, 4, 'fullscreen launchpad width');
+    near(fsBounds.height, wa.height, 4, 'fullscreen launchpad height');
+    assert.equal(await js('document.querySelector("#launcherPanel").classList.contains("is-fullscreen")'), true);
+    const fsMetrics = await js('launcher.getGridMetrics()');
+    assert.ok(fsMetrics && fsMetrics.cols >= 4 && fsMetrics.rows >= 3 && fsMetrics.iconPx >= 24, `invalid fullscreen grid metrics: ${JSON.stringify(fsMetrics)}`);
+    await js('settings.launcherIconScale = 20; launcher.render({ preserveScroll: true });');
+    const px20 = await js('launcher.getGridMetrics().iconPx');
+    await js('settings.launcherIconScale = 80; launcher.render({ preserveScroll: true });');
+    const px80 = await js('launcher.getGridMetrics().iconPx');
+    assert.ok(px80 > px20, `fullscreen icon scale 80% (${px80}px) must exceed 20% (${px20}px)`);
+    await js('settings.launcherGridMode = "custom"; settings.launcherGridCols = 4; settings.launcherGridRows = 3; launcher.render();');
+    assert.equal(await js('document.querySelector("#launcherPager").hidden'), false, 'pagination appears when items exceed 4x3 page');
+    assert.equal(await js('document.querySelectorAll(".app-cell").length'), 12);
+    await js('document.querySelector("#launcherNextPage").click()');
+    assert.equal(await js('launcher.getPageState().currentPage'), 1);
+    assert.match(await js('document.querySelector("#launcherPageLabel").textContent'), /^2 \/ \d+$/);
+    await js('document.querySelector("#toggleLauncherMode").click()');
+    await pause();
+    assert.equal(await js('document.querySelector("#launcherPanel").classList.contains("is-fullscreen")'), false);
+    await js('document.querySelector("#closeLauncher").click()');
+    await pause();
     assert.deepEqual(errors, []);
-    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, quick calc & commands, empty, IME, pin, filters, keyboard, refresh recovery, failed/successful launch, persistence and 720px layout');
+    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, quick calc & commands, empty, IME, pin, filters, keyboard, refresh recovery, failed/successful launch, persistence, 720px layout, and fullscreen aspect-ratio Launchpad + pagination + 20%-80% icon scale');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });
