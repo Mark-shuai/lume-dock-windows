@@ -190,7 +190,7 @@ app.whenReady().then(async () => {
       const imported = validImportedItems([{ name: 'Imported', target: 'D:\\\\Apps\\\\Imported.exe', color: 'blue' }, { name: 'bad' }]);
       return { format: payload.format, version: payload.version, hasSettings: Boolean(payload.settings), imported: imported.length, importedTarget: imported[0]?.target };
     })()`);
-    assert.deepEqual(configShape, { format: 'lume-dock-config', version: 1, hasSettings: true, imported: 1, importedTarget: 'D:\\Apps\\Imported.exe' });
+    assert.deepEqual(configShape, { format: 'lume-dock-config', version: 2, hasSettings: true, imported: 1, importedTarget: 'D:\\Apps\\Imported.exe' });
     assert.deepEqual(errors, []);
     console.log('Electron UI smoke passed: automatic scan, deduplication, removal, manual rescan, picker, cancel, manual add, persistence, scan failure, dock layout');
     app.exit(0);
