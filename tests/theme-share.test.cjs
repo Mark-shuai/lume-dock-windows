@@ -10,6 +10,8 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     iconReflection: true,
     reflectionOpacity: 52,
     clickEffect: 'ripple',
+    clickSound: 'bubble',
+    iconShape: 'squircle',
     hoverEffect: 'lift',
     accentColor: '#64d2ff',
     iconSize: 48,
@@ -35,6 +37,8 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.iconReflection, true);
   assert.equal(decoded.patch.reflectionOpacity, 52);
   assert.equal(decoded.patch.clickEffect, 'ripple');
+  assert.equal(decoded.patch.clickSound, 'bubble');
+  assert.equal(decoded.patch.iconShape, 'squircle');
   assert.equal(decoded.patch.hoverEffect, 'lift');
   assert.equal(decoded.patch.accentColor, '#64D2FF');
   assert.equal(decoded.patch.iconGap, 8);

@@ -56,6 +56,9 @@ ipcMain.handle('dock:window-action', (_event, payload) => {
     const matched = /traywechat/i.test(String(payload?.target || ''));
     return matched ? { ok: true, action: 'revealed' } : { ok: false };
   }
+  if (payload?.action === 'toggle-topmost') {
+    return { ok: true, action: payload?.pinned ? 'unpinned' : 'pinned' };
+  }
   return { ok: true, action: payload?.action };
 });
 ipcMain.handle('dock:set-dodge-window', (_event, enabled) => { dodgeChanges.push(Boolean(enabled)); });
@@ -352,7 +355,43 @@ app.whenReady().then(async () => {
     );
     await js(`settings.iconSize = 64; settings.dockPosition = 'bottom'; applyDockPreferences({ forceLayout: true }); renderDock();`);
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & close, pin-from-running, smart dodge toggle, Dock Profiles, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll & zero-flicker popover.');
+    // 16. v0.18.0: Hover window card quick snap & pin-on-top toolbar + Auto-Profile switch
+    mockWindows = [
+      {
+        hwnd: '5001', pid: 701, title: 'index.ts - Visual Studio Code',
+        exe: 'C:\\Apps\\VSCode\\Code.exe', exeKey: 'c:\\apps\\vscode\\code.exe',
+        appName: 'Visual Studio Code', minimized: false, active: true, topmostExternal: true, topmost: false,
+      },
+    ];
+    await js(`commitItems([
+      { id: 'vscode', name: 'VS Code', target: 'C:\\\\Desktop\\\\Code.lnk', color: 'blue', glyph: 'V', pinned: true },
+    ]); renderDock(); void refreshOpenWindows(true);`);
+    await until(`document.querySelector('.dock-item[data-id="vscode"].is-running') !== null`, 'vscode running ready for snap toolbar test');
+    await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
+    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-tool-btn').length === 4`, 'window popover renders 4 snap/pin tool buttons');
+    await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').click()`);
+    await until(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').classList.contains('is-pinned')`, 'toggle-topmost pins window card live');
+    assert.equal(windowActions.at(-1).action, 'toggle-topmost');
+    await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="snap-left"]').click()`);
+    await until(`document.querySelector('#windowPopover').hidden`, 'snap-left closes popover after snapping');
+    assert.deepEqual(windowActions.at(-1), { action: 'snap-left', hwnd: '5001' });
+
+    // Auto-Profile switches automatically when foreground window matches profile matchApps rule
+    await js(`(() => {
+      profileState = {
+        activeId: 'default',
+        list: [
+          { id: 'default', name: '默认', items },
+          { id: 'dev-auto', name: '开发', matchApps: 'code, cursor', items: [{ id: 'dev-term', name: '终端', target: 'C:\\\\Windows\\\\wt.exe', color: 'slate', glyph: 'T', pinned: true }] },
+        ],
+      };
+      settings.autoProfileSwitch = true;
+      lastManualProfileSwitchAt = 0;
+    })()`);
+    await js(`void refreshOpenWindows(true)`);
+    await until(`profileState.activeId === 'dev-auto' && items.some(i => i.id === 'dev-term')`, 'auto-profile switches Dock when foreground app matches rule');
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & snap/pin toolbar, pin-from-running, smart dodge toggle, Dock Profiles & Auto-Profile, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll & zero-flicker popover.');
     app.exit(0);
   } catch (error) {
     console.error(error);

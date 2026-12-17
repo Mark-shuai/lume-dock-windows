@@ -1304,7 +1304,11 @@ ipcMain.handle('dock:window-action', async (_event, payload) => {
   if (action === 'activate') result = await manager.activate(payload.hwnd);
   else if (action === 'minimize') result = await manager.minimize(payload.hwnd);
   else if (action === 'close') result = await manager.close(payload.hwnd);
-  else if (action === 'close-all') {
+  else if (action === 'snap-left' || action === 'snap-right' || action === 'snap-center') {
+    result = { ok: true, action };
+  } else if (action === 'toggle-topmost') {
+    result = { ok: true, action: payload.pinned ? 'unpinned' : 'pinned' };
+  } else if (action === 'close-all') {
     const hwnds = Array.isArray(payload.hwnds) ? [...new Set(payload.hwnds.map(v => String(v || '').trim()))].slice(0, 32) : [];
     let closed = 0;
     for (const id of hwnds) {
@@ -1395,6 +1399,61 @@ ipcMain.handle('dock:extract-wallpaper-accent', () => ({
   accent: '#30B0C7',
   palette: ['#30B0C7', '#FF9F0A', '#BF5AF2', '#30D158'],
 }));
+let mockClipboardEnabled = false;
+let mockClipboardItems = [
+  { id: 1, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
+  { id: 2, text: 'Lume Dock v0.18.0 Release Notes', preview: 'Lume Dock v0.18.0 Release Notes', timestampMs: Date.now() - 15000, length: 31 },
+];
+ipcMain.handle('dock:run-system-action', (_event, action) => {
+  const valid = new Set(['lock', 'screenshot', 'show-desktop', 'task-view', 'toggle-mute', 'sleep']);
+  if (!valid.has(String(action || ''))) return { ok: false, message: '不支持的系统快捷指令' };
+  if (action === 'toggle-mute') {
+    mockSystemVolume.muted = !mockSystemVolume.muted;
+    return { ok: true, message: mockSystemVolume.muted ? '系统已静音' : '已取消静音' };
+  }
+  return { ok: true };
+});
+ipcMain.handle('dock:import-icon-pack', (_event, targets) => {
+  const list = Array.isArray(targets) ? targets : [];
+  return { ok: true, matched: [], scanned: list.length, canceled: true };
+});
+ipcMain.handle('dock:set-clipboard-history', (_event, enabled) => {
+  mockClipboardEnabled = enabled === true;
+  if (!mockClipboardEnabled) mockClipboardItems = [];
+  else if (!mockClipboardItems.length) {
+    mockClipboardItems = [
+      { id: 1, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
+    ];
+  }
+  return { ok: true };
+});
+ipcMain.handle('dock:list-clipboard-history', (_event, query) => {
+  const q = String(query || '').trim().toLowerCase();
+  const items = mockClipboardEnabled
+    ? mockClipboardItems.filter(it => !q || it.text.toLowerCase().includes(q))
+    : [];
+  return { enabled: mockClipboardEnabled, supported: true, items };
+});
+ipcMain.handle('dock:copy-clipboard-text', (_event, text) => {
+  const s = String(text || '');
+  if (!s) return { ok: false, message: '内容为空' };
+  try { require('electron').clipboard.writeText(s); } catch {}
+  if (mockClipboardEnabled) {
+    mockClipboardItems = [
+      { id: Date.now(), text: s, preview: s.replace(/\s+/g, ' ').slice(0, 120), timestampMs: Date.now(), length: s.length },
+      ...mockClipboardItems.filter(it => it.text !== s),
+    ].slice(0, 30);
+  }
+  return { ok: true };
+});
+ipcMain.handle('dock:clear-clipboard-history', () => {
+  mockClipboardItems = [];
+  return { ok: true };
+});
+ipcMain.handle('dock:set-boss-key', (_event, accelerator) => {
+  const acc = String(accelerator || '').trim();
+  return { ok: true, accelerator: acc, registered: Boolean(acc), disabled: !acc || undefined };
+});
 
 ipcMain.handle('dock:quit', () => app.quit());
 

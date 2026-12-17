@@ -368,6 +368,16 @@
                 <option value="win">Win + 1~9（实验性接管任务栏）</option>
               </select>
             </label>
+            <label class="setting-row theme-setting">
+              <span><strong>全局老板键（一键隐身）</strong><small>任意界面一键临时隐藏 / 恢复程序坞与顶部状态栏（演示录屏或专注时超顺手）</small></span>
+              <select id="bossKeySelect" aria-label="全局老板键">
+                <option value="">关闭</option>
+                <option value="CommandOrControl+Alt+H">Ctrl + Alt + H</option>
+                <option value="Alt+H">Alt + H</option>
+                <option value="CommandOrControl+Shift+H">Ctrl + Shift + H</option>
+                <option value="Alt+B">Alt + B</option>
+              </select>
+            </label>
             <div class="material-section" aria-labelledby="dockSizeTitle">
               <div class="section-heading">
                 <p class="section-title" id="dockSizeTitle">程序坞尺寸</p>
@@ -471,6 +481,23 @@
                 </select>
               </label>
               <label class="setting-row">
+                <span><strong>统一图标外框形状</strong><small>强制统一图标视觉外框为果味超椭圆或极简圆形（原样不裁切默认关闭）</small></span>
+                <select id="iconShapeSelect" aria-label="统一图标外框形状">
+                  <option value="original">保持原始形状</option>
+                  <option value="squircle">统一圆角方形</option>
+                  <option value="circle">统一极简圆形</option>
+                </select>
+              </label>
+              <label class="setting-row">
+                <span><strong>点击微音效（0KB 合成）</strong><small>点击图标时播放克制的合成触感微音，不占安装包体积，默认关闭</small></span>
+                <select id="clickSoundSelect" aria-label="点击微音效">
+                  <option value="off">静音</option>
+                  <option value="bubble">轻盈气泡</option>
+                  <option value="wood">温润轻敲</option>
+                  <option value="click">干脆微嗒</option>
+                </select>
+              </label>
+              <label class="setting-row">
                 <span><strong>液态折射高光质感</strong><small>开启高透双层镜面折光边缘与悬停水滴微光，适配浅色/深色壁纸</small></span>
                 <input class="switch" id="liquidGlassToggle" type="checkbox" />
               </label>
@@ -515,6 +542,18 @@
               </div>
               <label class="range-row"><span>背景透明度 <output id="launcherOpacityValue">94%</output></span><input id="launcherOpacity" type="range" min="25" max="98" step="1" /></label>
               <label class="range-row"><span>背景模糊 <output id="launcherBlurValue">36px</output></span><input id="launcherBlur" type="range" min="0" max="48" step="1" /></label>
+              <label class="setting-row">
+                <span><strong>剪贴板历史（纯内存不落盘）</strong><small>默认关闭；开启后仅在内存中保留最近 30 条纯文本并自动跳过密码管理器，启动台输入 cb 或 剪贴板 检索</small></span>
+                <span class="clipboard-control-group">
+                  <button class="text-button" id="clearClipboardBtn" type="button" hidden>清空</button>
+                  <input class="switch" id="clipboardHistoryToggle" type="checkbox" />
+                </span>
+              </label>
+              <div class="custom-search-box">
+                <label for="customSearchEnginesInput">启动台自定义网页直搜前缀</label>
+                <small>每行一条：<code>前缀=名称=https://...%s</code>（已内置 b / g / bd / gh / zh / xhs）</small>
+                <textarea id="customSearchEnginesInput" rows="2" spellcheck="false" placeholder="tb=淘宝=https://s.taobao.com/search?q=%s&#10;wiki=维基=https://zh.wikipedia.org/w/index.php?search=%s"></textarea>
+              </div>
             </div>
             <label class="setting-row">
               <span><strong>显示系统信息栏</strong><small>在程序坞上方显示时间、电池、网络/蓝牙/显示和音频快捷入口（音频区支持滚轮调音量、中键静音）</small></span>
@@ -569,13 +608,21 @@
                 </div>
               </div>
               <div class="profile-bar" id="profileBar" role="tablist" aria-label="场景列表"></div>
+              <label class="setting-row profile-auto-row">
+                <span><strong>按前景软件自动切换场景</strong><small>检测到当前活动窗口匹配下方场景规则时自动切换（手动切换后 30 秒内不会打扰）</small></span>
+                <input class="switch" id="autoProfileSwitchToggle" type="checkbox" />
+              </label>
+              <label class="profile-rule-field" id="profileRuleRow">
+                <span id="profileRuleLabel">当前场景触发软件（进程名或标题关键词，逗号分隔）</span>
+                <input id="profileMatchAppsInput" type="text" maxlength="200" placeholder="例如：code, cursor, wt（留空表示不自动触发）" />
+              </label>
             </div>
             <div class="section-heading">
               <div>
                 <p class="section-title">固定应用</p>
                 <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
               </div>
-              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
+              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button><select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标"><option value="">+ 系统指令</option><option value="lock">一键锁屏</option><option value="screenshot">屏幕截图</option><option value="show-desktop">显示桌面</option><option value="task-view">多桌面视图</option><option value="toggle-mute">静音切换</option><option value="toggle-theme">切换深浅色</option><option value="sleep">快速睡眠</option></select><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
             </div>
             <div class="manage-list" id="manageList"></div>
           </div>
@@ -743,6 +790,7 @@
     <script src="./quick-tools.js"></script>
     <script src="./launcher-grid.js"></script>
     <script src="./theme-share.js"></script>
+    <script src="./sound-fx.js"></script>
     <script src="./lunar-calendar.js"></script>
     <script src="./launcher.js"></script>
     <script src="./i18n.js"></script>

@@ -15,9 +15,41 @@ pub struct WindowRecord {
     pub active: bool,
     pub topmost_external: bool,
     #[serde(default)]
+    pub topmost: bool,
+    #[serde(default)]
     pub attention: bool,
     #[serde(default)]
     pub unread_count: u32,
+}
+
+/// Computes target `(x, y, width, height)` inside a monitor work area for quick snap modes.
+pub fn compute_snap_rect(
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    mode: &str,
+) -> Option<(i32, i32, i32, i32)> {
+    let w = right - left;
+    let h = bottom - top;
+    if w < 120 || h < 120 {
+        return None;
+    }
+    match mode {
+        "snap-left" => Some((left, top, w / 2, h)),
+        "snap-right" => {
+            let half = w / 2;
+            Some((left + half, top, w - half, h))
+        }
+        "snap-center" => {
+            let cw = ((w as f64) * 0.72).round() as i32;
+            let ch = ((h as f64) * 0.82).round() as i32;
+            let cw = cw.clamp(720.min(w), w);
+            let ch = ch.clamp(500.min(h), h);
+            Some((left + (w - cw) / 2, top + (h - ch) / 2, cw, ch))
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -698,7 +730,9 @@ mod platform {
         BOOL, CloseHandle, E_ACCESSDENIED, HWND, LPARAM, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-    use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, InvalidateRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };
@@ -732,10 +766,11 @@ mod platform {
         GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetCursorPos,
         SetForegroundWindow, SetWindowPos, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE,
-        GW_OWNER, SC_CLOSE, SC_RESTORE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT,
-        WM_ACTIVATEAPP, WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, SC_CLOSE, SC_RESTORE, SWP_ASYNCWINDOWPOS,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE,
+        WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
@@ -1039,6 +1074,7 @@ mod platform {
                 minimized,
                 active,
                 topmost_external,
+                topmost: (ex & WS_EX_TOPMOST.0) != 0,
                 attention,
                 unread_count,
             });
@@ -1976,6 +2012,129 @@ mod platform {
         }
     }
 
+    pub fn snap_window(raw: &str, mode: &str) -> WindowActionResult {
+        let Some(hwnd) = parse_hwnd(raw) else {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("窗口已关闭".into()),
+            };
+        };
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        if !unsafe { GetMonitorInfoW(hmon, &mut mi).as_bool() } {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("无法读取当前屏幕工作区".into()),
+            };
+        }
+        let rc = mi.rcWork;
+        let Some((x, y, w, h)) = compute_snap_rect(rc.left, rc.top, rc.right, rc.bottom, mode) else {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("不支持的分屏模式".into()),
+            };
+        };
+        let mut wp = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        let is_max = unsafe { GetWindowPlacement(hwnd, &mut wp).is_ok() } && wp.showCmd == 3;
+        if unsafe { IsIconic(hwnd).as_bool() } || is_max {
+            unsafe {
+                let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(28));
+        }
+        let res = unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND::default(),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS,
+            )
+        };
+        if res.is_err() {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("该窗口以管理员权限运行或不支持调整位置".into()),
+            };
+        }
+        unsafe {
+            focus_hwnd(hwnd);
+        }
+        WindowActionResult {
+            ok: true,
+            action: Some(mode.to_string()),
+            closed: None,
+            total: None,
+            message: None,
+        }
+    }
+
+    pub fn toggle_window_topmost(raw: &str) -> WindowActionResult {
+        let Some(hwnd) = parse_hwnd(raw) else {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("窗口已关闭".into()),
+            };
+        };
+        let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 };
+        let currently_topmost = (ex & WS_EX_TOPMOST.0) != 0;
+        let insert_after = if currently_topmost {
+            HWND_NOTOPMOST
+        } else {
+            HWND_TOPMOST
+        };
+        let res = unsafe {
+            SetWindowPos(
+                hwnd,
+                insert_after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if res.is_err() {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("该窗口以管理员权限运行，无法切换置顶".into()),
+            };
+        }
+        WindowActionResult {
+            ok: true,
+            action: Some(if currently_topmost { "unpinned" } else { "pinned" }.into()),
+            closed: None,
+            total: None,
+            message: None,
+        }
+    }
+
     /// Triggers the native Windows Start button right-click menu (`Win + X`) via standard `SendInput`.
     pub fn open_winx_menu() -> bool {
         let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
@@ -2436,7 +2595,7 @@ pub use platform::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
     list_windows_with_attention, minimize_window, prewarm_window_thumbnail,
     query_process_exe_key_for_hwnd, resolve_lnk_app_id, resolve_lnk_details,
-    reveal_hidden_app_window,
+    reveal_hidden_app_window, snap_window, toggle_window_topmost,
 };
 
 #[cfg(not(windows))]
@@ -2501,6 +2660,28 @@ pub fn close_window(_raw: &str) -> WindowActionResult {
         closed: None,
         total: None,
         message: Some("窗口控制仅支持 Windows".into()),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn snap_window(_raw: &str, _mode: &str) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("窗口分屏仅支持 Windows".into()),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn toggle_window_topmost(_raw: &str) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("窗口置顶仅支持 Windows".into()),
     }
 }
 
@@ -2722,5 +2903,18 @@ mod tests {
         let empty = summarize_close_all_results(0, &[]);
         assert!(!empty.ok);
         assert_eq!(empty.message.as_deref(), Some("没有可关闭的窗口"));
+    }
+
+    #[test]
+    fn compute_snap_rect_splits_and_centers_work_area() {
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-left"), Some((0, 0, 960, 1040)));
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-right"), Some((960, 0, 960, 1040)));
+        let center = compute_snap_rect(100, 40, 2020, 1080, "snap-center").unwrap();
+        assert_eq!(center.2, 1382);
+        assert_eq!(center.3, 853);
+        assert_eq!(center.0, 100 + (1920 - 1382) / 2);
+        assert_eq!(center.1, 40 + (1040 - 853) / 2);
+        assert_eq!(compute_snap_rect(0, 0, 100, 100, "snap-left"), None);
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1080, "unknown"), None);
     }
 }

@@ -357,6 +357,21 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector("#deleteProfileButton").click()');
     await until(() => js(`profileState.activeId === "default" && items.length === ${defaultCountBefore}`), 'deleting QA profile restores default items');
 
+    // v0.18.0: uniform icon shape, system action icon pin, boss key, custom search & in-memory clipboard history sync.
+    await prefs('(() => { const s=document.querySelector("#iconShapeSelect"); s.value="squircle"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await until(() => js('settings.iconShape === "squircle" && document.documentElement.dataset.iconShape === "squircle"'), 'uniform icon shape syncs live to Dock');
+    await prefs('(() => { const s=document.querySelector("#iconShapeSelect"); s.value="original"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await until(() => js('settings.iconShape === "original"'), 'icon shape restores');
+    await prefs('(() => { const s=document.querySelector("#addSystemActionSelect"); s.value="lock"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await until(() => js('items.some(i => i.target === "lume-action:lock")'), 'system action icon pins live to Dock');
+    assert.ok(await js('Boolean(document.querySelector(\'.dock-item[data-id^="action-lock-"] img[src^="data:image/svg+xml"]\'))'), 'system action renders vector SVG icon');
+    await prefs('(() => { const idx=items.findIndex(i=>i.target==="lume-action:lock"); if(idx>=0){ const btns=document.querySelectorAll("#manageList .remove-item"); btns[idx]?.click(); } })()');
+    await until(() => js('!items.some(i => i.target === "lume-action:lock")'), 'system action cleanup syncs');
+    await prefs('(() => { const b=document.querySelector("#bossKeySelect"); b.value="Alt+H"; b.dispatchEvent(new Event("change",{bubbles:true})); const c=document.querySelector("#clipboardHistoryToggle"); c.click(); const cs=document.querySelector("#customSearchEnginesInput"); cs.value="tb=淘宝=https://s.taobao.com/search?q=%s"; cs.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('settings.bossKey === "Alt+H" && settings.clipboardHistory === true && settings.customSearchEngines.includes("tb=淘宝")'), 'boss key, clipboard history & custom search sync live');
+    await prefs('(() => { const b=document.querySelector("#bossKeySelect"); b.value=""; b.dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#clipboardHistoryToggle").click(); })()');
+    await until(() => js('settings.bossKey === "" && settings.clipboardHistory === false'), 'boss key & clipboard toggle restore cleanly');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

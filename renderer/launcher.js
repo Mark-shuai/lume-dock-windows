@@ -1,6 +1,7 @@
 window.createLauncher = function createLauncher({ getPinned, getLibrary = () => [], getRecent = () => [], recordRecent = () => {}, keyForTarget, addPinned, removePinned, escape,
   notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740,
   getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
+  getCustomSearchEngines = () => '', isClipboardHistoryEnabled = () => false,
   onToggleMode = null, onFullscreenChange = null }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
@@ -394,8 +395,18 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     grid.setAttribute('aria-busy', String(Boolean(loading)));
     empty.hidden = true;
     grid.hidden = false;
-    activeQuick = window.launcherQuickTools?.resolveQuickTools?.(search.value) || { calc: null, actions: [], hasResults: false };
-    renderQuickTools();
+    const cbMatch = window.launcherQuickTools?.matchClipboardQuery?.(search.value) || null;
+    if (cbMatch) {
+      activeQuick = { calc: null, actions: [], clipboardMode: true, clipboardQuery: cbMatch.query, clipboardItems: [], hasResults: true };
+      renderQuickTools();
+      void loadClipboardQuickItems(cbMatch.query);
+    } else {
+      clipboardQuerySeq++;
+      activeQuick = window.launcherQuickTools?.resolveQuickTools?.(search.value, {
+        customSearchEngines: getCustomSearchEngines?.() || '',
+      }) || { calc: null, actions: [], hasResults: false };
+      renderQuickTools();
+    }
     if (loading && !loaded && !filtered.length) {
       grid.innerHTML = Array.from({ length: 18 }, () => '<div class="app-skeleton" aria-hidden="true"></div>').join('');
     } else {
@@ -411,9 +422,51 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         }
       }
     }
-    status.textContent = loading ? '正在读取应用与快捷方式…' : issue || (activeQuick.calc ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}` : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
+    status.textContent = loading ? '正在读取应用与快捷方式…' : issue || (activeQuick.clipboardMode ? '纯内存剪贴板历史（按 Enter 或点击复制）' : activeQuick.calc ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}` : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
     refresh.disabled = Boolean(loading);
     refresh.textContent = loading ? '正在读取…' : '刷新列表';
+  }
+
+  let clipboardQuerySeq = 0;
+  async function loadClipboardQuickItems(q) {
+    const seq = ++clipboardQuerySeq;
+    const enabled = isClipboardHistoryEnabled ? Boolean(isClipboardHistoryEnabled()) : false;
+    if (!enabled) {
+      if (seq !== clipboardQuerySeq || !activeQuick.clipboardMode) return;
+      activeQuick.actions = [{
+        id: 'clip-enable-hint',
+        title: '剪贴板历史默认关闭（隐私优先）',
+        subtitle: '点击前往设置开启纯内存记录（不落盘、自动跳过密码管理器）',
+        action: 'open-settings',
+        badge: 'CLIP',
+      }];
+      renderQuickTools();
+      return;
+    }
+    try {
+      const res = await window.dockAPI?.listClipboardHistory?.(q || '');
+      if (seq !== clipboardQuerySeq || !activeQuick.clipboardMode) return;
+      const list = Array.isArray(res?.items) ? res.items.slice(0, 8) : [];
+      activeQuick.clipboardItems = list;
+      activeQuick.actions = list.length
+        ? list.map((entry, i) => ({
+            id: `clip-${entry.id || i}`,
+            title: entry.preview || entry.text.slice(0, 80),
+            subtitle: `${entry.length || entry.text.length} 字符 · 点击复制回系统剪贴板`,
+            action: 'copy-clipboard',
+            clipText: entry.text,
+            badge: 'CLIP',
+            isClip: true,
+          }))
+        : [{
+            id: 'clip-empty',
+            title: q ? `未找到包含“${q}”的剪贴板记录` : '内存剪贴板历史暂无记录',
+            subtitle: '开启后新复制的纯文本会自动出现在这里（退出自动清空）',
+            action: 'noop',
+            badge: 'CLIP',
+          }];
+      renderQuickTools();
+    } catch {}
   }
 
   function renderQuickTools() {
@@ -450,7 +503,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     activeQuick.actions.forEach((action, index) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'quick-card';
+      btn.className = `quick-card${action.isClip ? ' quick-card-clip' : ''}`;
       btn.dataset.quickKind = 'action';
       btn.dataset.quickIndex = String(index);
       const badge = document.createElement('span');
@@ -477,7 +530,20 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }
 
   async function runQuickAction(action) {
-    if (!action) return;
+    if (!action || action.action === 'noop') return;
+    if (action.action === 'copy-clipboard' && typeof action.clipText === 'string') {
+      try {
+        if (window.dockAPI?.copyClipboardText) {
+          const res = await window.dockAPI.copyClipboardText(action.clipText);
+          if (res?.ok === false) { notify(res.message || '复制失败'); return; }
+        } else if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(action.clipText);
+        }
+        notify('已复制回系统剪贴板');
+        close();
+      } catch { notify('复制失败，请重试'); }
+      return;
+    }
     if (action.action === 'open-settings') {
       close(false);
       openSettings?.();
@@ -489,6 +555,17 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       return;
     }
     if (!action.target) return;
+    if (action.target.startsWith('lume-action:')) {
+      const act = action.target.slice('lume-action:'.length);
+      if (window.dockAPI?.runSystemAction) {
+        const res = await window.dockAPI.runSystemAction(act).catch(() => null);
+        if (res?.ok) close();
+        else notify(res?.message || `无法执行 ${action.title}`);
+      } else {
+        notify('请在 Windows 客户端中运行系统快捷指令');
+      }
+      return;
+    }
     if (!window.dockAPI?.openTarget) { notify('请在程序坞中运行快捷指令'); return; }
     try {
       const result = await window.dockAPI.openTarget(action.target);

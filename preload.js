@@ -116,5 +116,12 @@ contextBridge.exposeInMainWorld('dockAPI', {
   getSystemTheme: () => ipcRenderer.invoke('dock:get-system-theme'),
   setSystemTheme: (dark) => ipcRenderer.invoke('dock:set-system-theme', Boolean(dark)),
   extractWallpaperAccent: () => ipcRenderer.invoke('dock:extract-wallpaper-accent'),
+  runSystemAction: (action) => ipcRenderer.invoke('dock:run-system-action', String(action || '')),
+  importIconPack: (targets) => ipcRenderer.invoke('dock:import-icon-pack', Array.isArray(targets) ? targets : []),
+  setClipboardHistory: (enabled) => ipcRenderer.invoke('dock:set-clipboard-history', enabled === true),
+  listClipboardHistory: (query = '') => ipcRenderer.invoke('dock:list-clipboard-history', String(query || '')),
+  copyClipboardText: (text) => ipcRenderer.invoke('dock:copy-clipboard-text', String(text || '')),
+  clearClipboardHistory: () => ipcRenderer.invoke('dock:clear-clipboard-history'),
+  setBossKey: (accelerator) => ipcRenderer.invoke('dock:set-boss-key', String(accelerator || '')),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });

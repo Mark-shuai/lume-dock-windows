@@ -78,6 +78,56 @@
     return svgDataUrl(svg);
   }
 
+  const SYSTEM_ACTION_CATALOG = [
+    { id: 'lock', name: '一键锁屏', nameEn: 'Lock Screen', target: 'lume-action:lock' },
+    { id: 'screenshot', name: '屏幕截图', nameEn: 'Screenshot', target: 'lume-action:screenshot' },
+    { id: 'show-desktop', name: '显示桌面', nameEn: 'Show Desktop', target: 'lume-action:show-desktop' },
+    { id: 'task-view', name: '多桌面视图', nameEn: 'Task View', target: 'lume-action:task-view' },
+    { id: 'toggle-mute', name: '静音切换', nameEn: 'Toggle Mute', target: 'lume-action:toggle-mute' },
+    { id: 'toggle-theme', name: '切换深浅色', nameEn: 'Light / Dark', target: 'lume-action:toggle-theme' },
+    { id: 'sleep', name: '快速睡眠', nameEn: 'Sleep PC', target: 'lume-action:sleep' },
+  ];
+
+  function actionIconDataUrl(actionId) {
+    const specs = {
+      lock: {
+        c1: '#4d5b74', c2: '#232a38',
+        glyph: '<rect x="38" y="56" width="52" height="40" rx="11" fill="#ffffff"/><path d="M48 56 V44 A16 16 0 0 1 80 44 V56" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/><circle cx="64" cy="74" r="5" fill="#2b3344"/><rect x="61.5" y="75" width="5" height="10" rx="2.5" fill="#2b3344"/>',
+      },
+      screenshot: {
+        c1: '#38bdf8', c2: '#0284c7',
+        glyph: '<rect x="30" y="38" width="68" height="52" rx="12" fill="none" stroke="#ffffff" stroke-width="7" stroke-dasharray="14 8"/><circle cx="64" cy="64" r="13" fill="#ffffff"/><circle cx="64" cy="64" r="6" fill="#0284c7"/>',
+      },
+      'show-desktop': {
+        c1: '#34d399', c2: '#059669',
+        glyph: '<rect x="28" y="32" width="72" height="50" rx="10" fill="none" stroke="#ffffff" stroke-width="6.5"/><rect x="40" y="92" width="48" height="8" rx="4" fill="#ffffff"/><path d="M44 64 L57 51 L68 62 L76 54 L86 66 H44 Z" fill="#ffffff" opacity="0.9"/>',
+      },
+      'task-view': {
+        c1: '#818cf8', c2: '#4f46e5',
+        glyph: '<rect x="28" y="34" width="32" height="26" rx="7" fill="#ffffff"/><rect x="68" y="34" width="32" height="26" rx="7" fill="#ffffff" opacity="0.82"/><rect x="28" y="68" width="44" height="26" rx="7" fill="#ffffff" opacity="0.88"/><rect x="80" y="68" width="20" height="26" rx="7" fill="#ffffff" opacity="0.65"/>',
+      },
+      'toggle-mute': {
+        c1: '#fb7185', c2: '#e11d48',
+        glyph: '<path d="M32 54 H48 L68 38 V90 L48 74 H32 Z" fill="#ffffff"/><line x1="78" y1="52" x2="98" y2="72" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round"/><line x1="98" y1="52" x2="78" y2="72" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round"/>',
+      },
+      'toggle-theme': {
+        c1: '#fbbf24', c2: '#ea580c',
+        glyph: '<circle cx="64" cy="64" r="30" fill="none" stroke="#ffffff" stroke-width="7"/><path d="M64 34 A30 30 0 0 1 64 94 Z" fill="#ffffff"/>',
+      },
+      sleep: {
+        c1: '#a78bfa', c2: '#5b21b6',
+        glyph: '<path d="M78 36 A30 30 0 1 0 92 80 A23 23 0 1 1 78 36 Z" fill="#ffffff"/><text x="77" y="47" font-family="Segoe UI,system-ui,sans-serif" font-size="18" font-weight="800" fill="#ffffff">Z</text>',
+      },
+    };
+    const spec = specs[actionId] || specs.lock;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs><linearGradient id="abg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${spec.c1}"/><stop offset="100%" stop-color="${spec.c2}"/></linearGradient></defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#abg)" stroke="#ffffff2e" stroke-width="2"/>
+      ${spec.glyph}
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
   function dynamicKindFor(item) {
     if (!item || typeof item !== 'object') return null;
     if (item.dynamicKind === 'clock' || item.dynamicKind === 'calendar' || item.dynamicKind === 'media-disc') return item.dynamicKind;
@@ -90,6 +140,9 @@
   function preferred(item) {
     const custom = window.customIconStore?.get(item);
     if (custom) return custom;
+    if (item.target?.startsWith('lume-action:')) {
+      return actionIconDataUrl(item.target.slice('lume-action:'.length));
+    }
     if (item.target?.startsWith('preview:')) return `${base}${item.id}.png`;
     if (item.id === 'recycle-bin') return `${base}${item.full ? 'recycle-bin-full.svg' : 'recycle-bin.svg'}`;
     if (window.lumeDynamicIconsEnabled !== false) {
@@ -108,6 +161,7 @@
   }
   window.dockIcons = {
     preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl,
+    actionIconDataUrl, SYSTEM_ACTION_CATALOG,
     asset: (name) => `${base}${name}.png`,
     previewApps: ['apps', 'browser', 'files', 'terminal', 'music', 'notes', 'calendar', 'downloads', 'calculator', 'photos', 'mail', 'maps', 'clock', 'reminders', 'settings']
       .map((id, index) => ({ id, name: ['全部应用', '浏览器', '文件', '终端', '音乐', '便签', '日历', '下载', '计算器', '照片', '邮件', '地图', '时钟', '提醒事项', '设置'][index], target: `preview:${id}`, icon: null, source: '外观预览' })),

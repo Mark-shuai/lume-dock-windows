@@ -994,6 +994,32 @@ pub fn set_all_docks_visible(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, 
     }
 }
 
+pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden: bool) {
+    let (top_bar_enabled, should_show_main) = {
+        let mut g = state.lock().unwrap();
+        g.boss_hidden = hidden;
+        if !hidden {
+            g.auto_hide_policy.reset();
+        }
+        let show = !hidden && !g.fullscreen_policy.should_hide() && !g.is_effective_auto_hide();
+        (g.top_bar_enabled, show)
+    };
+    if hidden {
+        set_all_docks_visible(app, state, false);
+        if let Some(tb) = app.get_webview_window("topbar") {
+            set_dock_visible(&tb, false);
+        }
+    } else {
+        set_all_docks_visible(app, state, should_show_main);
+        if top_bar_enabled {
+            if let Some(tb) = app.get_webview_window("topbar") {
+                set_dock_visible(&tb, true);
+            }
+        }
+    }
+    let _ = app.emit("dock:boss-hidden", hidden);
+}
+
 pub fn set_click_through(win: &WebviewWindow, ignore: bool) -> bool {
     #[cfg(windows)]
     {
@@ -1049,6 +1075,7 @@ pub fn spawn_background_monitor(
             .unwrap_or_else(Instant::now);
         let mut last_probe = past;
         let mut last_media = past;
+        let mut last_clipboard = past;
         let mut last_displays_at = past;
         let mut last_dirty_emit = past;
         #[cfg(windows)]
@@ -1075,6 +1102,8 @@ pub fn spawn_background_monitor(
             let win = _win;
             let (
                 paused,
+                boss_hidden,
+                clipboard_enabled,
                 expanded,
                 ctx_open,
                 pop_open,
@@ -1090,6 +1119,8 @@ pub fn spawn_background_monitor(
                 let g = state.lock().unwrap();
                 (
                     g.power_paused,
+                    g.boss_hidden,
+                    g.clipboard_history_enabled,
                     g.expanded,
                     g.context_menu_open,
                     g.popover_open,
@@ -1104,6 +1135,13 @@ pub fn spawn_background_monitor(
                 )
             };
             if paused {
+                continue;
+            }
+            if clipboard_enabled && last_clipboard.elapsed() >= Duration::from_millis(700) {
+                last_clipboard = Instant::now();
+                crate::win_clipboard::poll_if_enabled();
+            }
+            if boss_hidden {
                 continue;
             }
 

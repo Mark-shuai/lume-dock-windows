@@ -3,6 +3,7 @@ mod folder_stack;
 mod state;
 mod win_apps;
 mod win_backdrop;
+mod win_clipboard;
 mod win_desktop;
 mod win_events;
 mod win_hotkeys;
@@ -42,7 +43,7 @@ use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListApp
 use win_icons::{decode_custom_icon_file, get_icon_cached};
 use win_monitor::{
     apply_all_dock_bounds, apply_dock_bounds, get_displays_snapshot, set_all_docks_visible,
-    set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
+    set_boss_hidden, set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
     spawn_background_monitor, sync_mirror_dock_windows, sync_top_bar_window,
 };
 use win_shell::{
@@ -58,8 +59,9 @@ use win_updater::{
 };
 use win_windows::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets,
-    list_windows_with_attention, minimize_window, reveal_hidden_app_window, RunningTargetsResult,
-    WindowActionPayload, WindowActionResult, WindowListResult,
+    list_windows_with_attention, minimize_window, reveal_hidden_app_window, snap_window,
+    toggle_window_topmost, RunningTargetsResult, WindowActionPayload, WindowActionResult,
+    WindowListResult,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,6 +126,7 @@ struct SharedApp {
     tray_controls: Mutex<Option<TrayControls>>,
     settings_creating: AtomicBool,
     registered_launcher_shortcut: Mutex<Option<String>>,
+    registered_boss_shortcut: Mutex<Option<String>>,
     registered_slot_shortcuts: Mutex<Vec<String>>,
     win_slot_hook: Mutex<win_hotkeys::WinSlotHookManager>,
 }
@@ -218,6 +221,10 @@ fn queue_desktop_import(app: &AppHandle, shared: &SharedApp, raw_source: &str) {
 }
 
 fn show_dock_window(app: &AppHandle, shared: &SharedApp, focus: bool) {
+    let was_boss_hidden = shared.state.lock().map(|g| g.boss_hidden).unwrap_or(false);
+    if was_boss_hidden {
+        set_boss_hidden(app, &shared.state, false);
+    }
     if let Ok(mut g) = shared.state.lock() {
         g.fullscreen_policy.reveal();
         g.auto_hide_policy.reset();
@@ -717,6 +724,101 @@ async fn cmd_extract_wallpaper_accent() -> win_desktop::WallpaperAccentResult {
             palette: Vec::new(),
             message: Some("壁纸取色任务失败".into()),
         })
+}
+
+#[tauri::command]
+async fn cmd_run_system_action(action: String) -> win_desktop::SystemActionResult {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::run_system_action(&action))
+        .await
+        .unwrap_or(win_desktop::SystemActionResult {
+            ok: false,
+            message: Some("系统快捷指令执行异常".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_import_icon_pack(
+    app: AppHandle,
+    targets: Vec<win_desktop::IconPackTarget>,
+) -> win_desktop::IconPackImportResult {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择图标包文件夹（支持 PNG/ICO/JPG）")
+        .blocking_pick_folder();
+    let Some(folder) = picked else {
+        return win_desktop::IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: Some(true),
+            message: None,
+        };
+    };
+    let dir = PathBuf::from(folder.to_string());
+    tauri::async_runtime::spawn_blocking(move || win_desktop::scan_icon_pack_folder(&dir, &targets))
+        .await
+        .unwrap_or(win_desktop::IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("扫描图标包文件夹失败".into()),
+        })
+}
+
+#[tauri::command]
+fn cmd_set_clipboard_history(shared: State<'_, Arc<SharedApp>>, enabled: bool) -> BasicResult {
+    if let Ok(mut g) = shared.state.lock() {
+        g.clipboard_history_enabled = enabled;
+    }
+    win_clipboard::set_enabled(enabled);
+    BasicResult {
+        ok: true,
+        message: None,
+        count: None,
+        canceled: None,
+    }
+}
+
+#[tauri::command]
+fn cmd_list_clipboard_history(query: Option<String>) -> win_clipboard::ClipboardHistoryResult {
+    win_clipboard::list_history(query.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+async fn cmd_copy_clipboard_text(text: String) -> BasicResult {
+    match tauri::async_runtime::spawn_blocking(move || win_clipboard::copy_text(&text)).await {
+        Ok(Ok(())) => BasicResult {
+            ok: true,
+            message: None,
+            count: None,
+            canceled: None,
+        },
+        Ok(Err(msg)) => BasicResult {
+            ok: false,
+            message: Some(msg),
+            count: None,
+            canceled: None,
+        },
+        Err(_) => BasicResult {
+            ok: false,
+            message: Some("复制剪贴板内容失败".into()),
+            count: None,
+            canceled: None,
+        },
+    }
+}
+
+#[tauri::command]
+fn cmd_clear_clipboard_history() -> BasicResult {
+    win_clipboard::clear_history();
+    BasicResult {
+        ok: true,
+        message: None,
+        count: None,
+        canceled: None,
+    }
 }
 
 #[tauri::command]
@@ -1410,6 +1512,10 @@ async fn cmd_window_action(
         }
         "minimize" => minimize_window(payload.hwnd.as_deref().unwrap_or("")),
         "close" => close_window(payload.hwnd.as_deref().unwrap_or("")),
+        "snap-left" | "snap-right" | "snap-center" => {
+            snap_window(payload.hwnd.as_deref().unwrap_or(""), payload.action.as_str())
+        }
+        "toggle-topmost" => toggle_window_topmost(payload.hwnd.as_deref().unwrap_or("")),
         "reveal-app" => {
             let own_exe = std::env::current_exe()
                 .map(|p| p.to_string_lossy().to_string())
@@ -1523,6 +1629,103 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
             )),
         },
     }
+}
+
+fn clear_boss_shortcut(app: &AppHandle, shared: &SharedApp) {
+    if let Ok(mut prev) = shared.registered_boss_shortcut.lock() {
+        if let Some(old_combo) = prev.take() {
+            let _ = app.global_shortcut().unregister(old_combo.as_str());
+        }
+    }
+}
+
+fn register_boss_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -> ShortcutResult {
+    let current = shared.state.lock().unwrap().boss_key.clone();
+    let Some(norm) = normalize_accelerator(raw) else {
+        return ShortcutResult {
+            ok: false,
+            accelerator: current,
+            registered: false,
+            disabled: None,
+            message: Some("老板键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）".into()),
+        };
+    };
+    if !norm.is_empty() {
+        let launcher = shared.state.lock().unwrap().launcher_shortcut.clone();
+        if !launcher.is_empty() && launcher.eq_ignore_ascii_case(&norm) {
+            return ShortcutResult {
+                ok: false,
+                accelerator: current,
+                registered: false,
+                disabled: None,
+                message: Some("老板键不能与启动台快捷键相同".into()),
+            };
+        }
+    }
+    clear_boss_shortcut(app, shared);
+    if norm.is_empty() {
+        let was_hidden = {
+            let mut g = shared.state.lock().unwrap();
+            g.boss_key = String::new();
+            g.boss_hidden
+        };
+        if was_hidden {
+            set_boss_hidden(app, &shared.state, false);
+        }
+        return ShortcutResult {
+            ok: true,
+            accelerator: String::new(),
+            registered: false,
+            disabled: Some(true),
+            message: None,
+        };
+    }
+    let tauri_combo = norm.replace("CommandOrControl", "CmdOrCtrl");
+    let shared_clone = shared.clone();
+    match app
+        .global_shortcut()
+        .on_shortcut(tauri_combo.as_str(), move |app_handle, _sc, event| {
+            if event.state == ShortcutState::Pressed {
+                let next_hidden = {
+                    let g = shared_clone.state.lock().unwrap();
+                    !g.boss_hidden
+                };
+                set_boss_hidden(app_handle, &shared_clone.state, next_hidden);
+            }
+        }) {
+        Ok(_) => {
+            if let Ok(mut prev) = shared.registered_boss_shortcut.lock() {
+                *prev = Some(tauri_combo);
+            }
+            shared.state.lock().unwrap().boss_key = norm.clone();
+            ShortcutResult {
+                ok: true,
+                accelerator: norm,
+                registered: true,
+                disabled: None,
+                message: None,
+            }
+        }
+        Err(_) => ShortcutResult {
+            ok: false,
+            accelerator: norm.clone(),
+            registered: false,
+            disabled: None,
+            message: Some(format!(
+                "快捷键 {} 已被其他软件占用",
+                norm.replace("CommandOrControl", "Ctrl")
+            )),
+        },
+    }
+}
+
+#[tauri::command]
+fn cmd_set_boss_key(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    accelerator: String,
+) -> ShortcutResult {
+    register_boss_shortcut(&app, &shared, &accelerator)
 }
 
 #[derive(Debug, Serialize)]
@@ -1851,7 +2054,9 @@ fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResu
 
 #[tauri::command]
 fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
+    clear_boss_shortcut(&app, &shared);
     clear_slot_shortcuts(&app, &shared);
+    win_clipboard::clear_history();
     if let Some(tb) = app.get_webview_window("topbar") {
         let _ = tb.destroy();
     }
@@ -1871,6 +2076,7 @@ pub fn run() {
         tray_controls: Mutex::new(None),
         settings_creating: AtomicBool::new(false),
         registered_launcher_shortcut: Mutex::new(None),
+        registered_boss_shortcut: Mutex::new(None),
         registered_slot_shortcuts: Mutex::new(Vec::new()),
         win_slot_hook: Mutex::new(win_hotkeys::WinSlotHookManager::new()),
     });
@@ -1885,7 +2091,9 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
             if argv.iter().any(|a| a == "--quit") {
+                clear_boss_shortcut(app, &shared_single);
                 clear_slot_shortcuts(app, &shared_single);
+                win_clipboard::clear_history();
                 win_taskbar::restore_if_taken_over(&app_data_dir(app));
                 app.exit(0);
                 return;
@@ -2175,6 +2383,12 @@ pub fn run() {
             cmd_get_system_theme,
             cmd_set_system_theme,
             cmd_extract_wallpaper_accent,
+            cmd_run_system_action,
+            cmd_import_icon_pack,
+            cmd_set_clipboard_history,
+            cmd_list_clipboard_history,
+            cmd_copy_clipboard_text,
+            cmd_clear_clipboard_history,
             cmd_set_top_bar,
             cmd_set_top_bar_height,
             cmd_open_launcher,
@@ -2206,6 +2420,7 @@ pub fn run() {
             cmd_window_action,
             cmd_set_login_item,
             cmd_set_launcher_shortcut,
+            cmd_set_boss_key,
             cmd_set_slot_shortcut_mode,
             cmd_check_for_updates,
             cmd_install_update,
@@ -2229,8 +2444,10 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             if let Some(shared) = app_handle.try_state::<Arc<SharedApp>>() {
+                clear_boss_shortcut(app_handle, &shared);
                 clear_slot_shortcuts(app_handle, &shared);
             }
+            win_clipboard::clear_history();
             win_taskbar::restore_if_taken_over(&app_data_dir(app_handle));
         }
     });

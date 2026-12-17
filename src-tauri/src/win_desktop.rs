@@ -3,7 +3,9 @@
 //! 2. One-click Windows Light/Dark theme toggle via HKCU Personalize registry + `WM_SETTINGCHANGE`.
 //! 3. Offline desktop wallpaper accent color extraction via `SPI_GETDESKWALLPAPER` + HSL scoring.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +31,243 @@ pub struct WallpaperAccentResult {
     pub palette: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemActionResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IconPackTarget {
+    pub id: String,
+    pub name: String,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IconPackMatch {
+    pub id: String,
+    pub icon_data_url: String,
+    pub file_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IconPackImportResult {
+    pub ok: bool,
+    pub matched: Vec<IconPackMatch>,
+    pub scanned: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+fn normalize_icon_token(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let base = trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(trimmed);
+    let stem = base
+        .strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".EXE"))
+        .or_else(|| base.strip_suffix(".lnk"))
+        .or_else(|| base.strip_suffix(".LNK"))
+        .or_else(|| base.strip_suffix(".png"))
+        .or_else(|| base.strip_suffix(".PNG"))
+        .or_else(|| base.strip_suffix(".ico"))
+        .or_else(|| base.strip_suffix(".ICO"))
+        .or_else(|| base.strip_suffix(".jpg"))
+        .or_else(|| base.strip_suffix(".JPG"))
+        .or_else(|| base.strip_suffix(".jpeg"))
+        .or_else(|| base.strip_suffix(".JPEG"))
+        .or_else(|| base.strip_suffix(".bmp"))
+        .or_else(|| base.strip_suffix(".BMP"))
+        .unwrap_or(base);
+    stem.chars()
+        .filter(|c| c.is_alphanumeric() || !c.is_ascii())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn app_icon_aliases(token: &str) -> &'static [&'static str] {
+    match token {
+        "wechat" | "weixin" | "微信" => &["wechat", "weixin", "微信"],
+        "qq" | "tim" => &["qq", "tim"],
+        "chrome" | "googlechrome" | "谷歌浏览器" | "谷歌" => &["chrome", "googlechrome", "谷歌浏览器"],
+        "msedge" | "edge" | "microsoftedge" => &["msedge", "edge", "microsoftedge"],
+        "code" | "vscode" | "visualstudiocode" => &["code", "vscode", "visualstudiocode"],
+        "explorer" | "文件资源管理器" | "资源管理器" | "finder" => &["explorer", "finder", "文件资源管理器", "files"],
+        "steam" => &["steam"],
+        "cloudmusic" | "netease" | "网易云音乐" | "网易云" => &["cloudmusic", "netease", "网易云音乐", "music"],
+        "qqmusic" | "qq音乐" => &["qqmusic", "qq音乐"],
+        "feishu" | "lark" | "飞书" => &["feishu", "lark", "飞书"],
+        "dingtalk" | "钉钉" => &["dingtalk", "钉钉"],
+        "bilibili" | "b站" | "哔哩哔哩" => &["bilibili", "b站", "哔哩哔哩"],
+        "firefox" | "火狐" | "火狐浏览器" => &["firefox", "火狐"],
+        "spotify" => &["spotify"],
+        "discord" => &["discord"],
+        "telegram" => &["telegram"],
+        "notion" => &["notion"],
+        "obsidian" => &["obsidian"],
+        "wt" | "windowsterminal" | "terminal" | "终端" => &["wt", "windowsterminal", "terminal", "终端"],
+        "notepad" | "记事本" => &["notepad", "记事本"],
+        "calc" | "calculator" | "计算器" => &["calc", "calculator", "计算器"],
+        "photoshop" | "ps" => &["photoshop", "ps"],
+        "premiere" | "pr" => &["premiere", "pr"],
+        "blender" => &["blender"],
+        _ => &[],
+    }
+}
+
+fn build_target_tokens(name: &str, target: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push = |tok: String| {
+        if !tok.is_empty() && !out.contains(&tok) {
+            out.push(tok);
+        }
+    };
+    let n = normalize_icon_token(name);
+    let t = normalize_icon_token(target);
+    push(n.clone());
+    push(t.clone());
+    for seed in [n, t] {
+        for &alias in app_icon_aliases(&seed) {
+            push(alias.to_string());
+        }
+    }
+    out
+}
+
+fn score_icon_match(file_stem: &str, target_tokens: &[String]) -> u32 {
+    if file_stem.is_empty() {
+        return 0;
+    }
+    let mut stem_variants = vec![file_stem.to_string()];
+    for &alias in app_icon_aliases(file_stem) {
+        if !stem_variants.iter().any(|v| v == alias) {
+            stem_variants.push(alias.to_string());
+        }
+    }
+    let mut best = 0u32;
+    for sv in &stem_variants {
+        for tk in target_tokens {
+            if sv == tk {
+                return 100;
+            }
+            let min_len = sv.chars().count().min(tk.chars().count());
+            let has_non_ascii = sv.chars().any(|c| !c.is_ascii()) || tk.chars().any(|c| !c.is_ascii());
+            if (min_len >= 3 || (has_non_ascii && min_len >= 2)) && (sv.contains(tk) || tk.contains(sv)) {
+                best = best.max(70 + (min_len.min(20) as u32));
+            }
+        }
+    }
+    best
+}
+
+pub fn scan_icon_pack_folder(dir: &Path, targets: &[IconPackTarget]) -> IconPackImportResult {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("无法读取所选图标包文件夹".into()),
+        };
+    };
+    let mut files: Vec<(String, String, String)> = Vec::new();
+    for entry in entries.flatten() {
+        if files.len() >= 200 {
+            break;
+        }
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "png" | "ico" | "jpg" | "jpeg" | "bmp") {
+            continue;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let stem = normalize_icon_token(&file_name);
+        if stem.is_empty() {
+            continue;
+        }
+        files.push((stem, file_name, path.to_string_lossy().to_string()));
+    }
+
+    let scanned = files.len();
+    if scanned == 0 {
+        return IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("文件夹中未找到 PNG/ICO/JPG 图标图片".into()),
+        };
+    }
+
+    let mut matched = Vec::new();
+    let mut decoded_cache: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut used_ids: HashSet<String> = HashSet::new();
+
+    for item in targets {
+        if item.id.trim().is_empty() || !used_ids.insert(item.id.clone()) {
+            continue;
+        }
+        let tokens = build_target_tokens(&item.name, &item.target);
+        if tokens.is_empty() {
+            continue;
+        }
+        let mut best: Option<(u32, usize)> = None;
+        for (idx, (stem, _, _)) in files.iter().enumerate() {
+            let sc = score_icon_match(stem, &tokens);
+            if sc > 0 && best.map(|(b, _)| sc > b).unwrap_or(true) {
+                best = Some((sc, idx));
+            }
+        }
+        if let Some((_, idx)) = best {
+            let (_, ref fname, ref fpath) = files[idx];
+            let data_url = if let Some(cached) = decoded_cache.get(fpath) {
+                Some(cached.clone())
+            } else if let Ok(encoded) = crate::win_icons::decode_custom_icon_file(fpath) {
+                decoded_cache.insert(fpath.clone(), encoded.clone());
+                Some(encoded)
+            } else {
+                None
+            };
+            if let Some(icon_data_url) = data_url {
+                matched.push(IconPackMatch {
+                    id: item.id.clone(),
+                    icon_data_url,
+                    file_name: fname.clone(),
+                });
+            }
+        }
+    }
+
+    IconPackImportResult {
+        ok: true,
+        matched,
+        scanned,
+        canceled: None,
+        message: None,
+    }
 }
 
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
@@ -172,9 +411,10 @@ pub fn extract_wallpaper_palette_from_rgb(pixels: &[[u8; 3]]) -> Vec<String> {
 #[cfg(windows)]
 mod platform {
     use super::{
-        extract_wallpaper_palette_from_rgb, AudioVolumeState, SystemThemeState,
-        WallpaperAccentResult,
+        extract_wallpaper_palette_from_rgb, AudioVolumeState, SystemActionResult,
+        SystemThemeState, WallpaperAccentResult,
     };
+    use std::os::windows::process::CommandExt;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
@@ -187,6 +427,11 @@ mod platform {
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
         HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
+    };
+    use windows::Win32::System::Shutdown::LockWorkStation;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY, VK_LWIN, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         SendMessageTimeoutW, SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG,
@@ -407,12 +652,101 @@ mod platform {
             message: None,
         }
     }
+
+    fn send_key_chord(keys: &[VIRTUAL_KEY]) -> bool {
+        let make = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        KEYBD_EVENT_FLAGS(0)
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let mut inputs = Vec::with_capacity(keys.len() * 2);
+        for &k in keys {
+            inputs.push(make(k, false));
+        }
+        for &k in keys.iter().rev() {
+            inputs.push(make(k, true));
+        }
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
+    }
+
+    pub fn run_system_action(action_id: &str) -> SystemActionResult {
+        match action_id {
+            "lock" => {
+                let ok = unsafe { LockWorkStation().is_ok() };
+                SystemActionResult {
+                    ok,
+                    message: if ok { None } else { Some("触发系统锁屏失败".into()) },
+                }
+            }
+            "screenshot" => {
+                let ok = send_key_chord(&[VK_LWIN, VK_SHIFT, VIRTUAL_KEY(0x53)]);
+                SystemActionResult {
+                    ok,
+                    message: if ok { None } else { Some("无法唤起系统截图工具".into()) },
+                }
+            }
+            "show-desktop" => {
+                let ok = send_key_chord(&[VK_LWIN, VIRTUAL_KEY(0x44)]);
+                SystemActionResult {
+                    ok,
+                    message: if ok { None } else { Some("无法切换显示桌面".into()) },
+                }
+            }
+            "task-view" => {
+                let ok = crate::win_windows::open_task_view();
+                SystemActionResult {
+                    ok,
+                    message: if ok { None } else { Some("无法打开多桌面视图".into()) },
+                }
+            }
+            "toggle-mute" => {
+                let cur = get_system_volume();
+                let next = set_system_volume(None, Some(!cur.muted));
+                SystemActionResult {
+                    ok: next.supported,
+                    message: if next.supported {
+                        Some(if next.muted { "系统已静音".into() } else { "已取消静音".into() })
+                    } else {
+                        Some("未检测到系统音频设备".into())
+                    },
+                }
+            }
+            "sleep" => {
+                let res = std::process::Command::new("rundll32.exe")
+                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                    .creation_flags(0x08000000)
+                    .spawn();
+                match res {
+                    Ok(_) => SystemActionResult { ok: true, message: None },
+                    Err(_) => SystemActionResult {
+                        ok: false,
+                        message: Some("触发系统睡眠失败".into()),
+                    },
+                }
+            }
+            _ => SystemActionResult {
+                ok: false,
+                message: Some("不支持的系统快捷指令".into()),
+            },
+        }
+    }
 }
 
 #[cfg(windows)]
 pub use platform::{
-    extract_wallpaper_accent, get_system_theme, get_system_volume, set_system_theme,
-    set_system_volume,
+    extract_wallpaper_accent, get_system_theme, get_system_volume, run_system_action,
+    set_system_theme, set_system_volume,
 };
 
 #[cfg(not(windows))]
@@ -459,6 +793,22 @@ pub fn extract_wallpaper_accent() -> WallpaperAccentResult {
     }
 }
 
+#[cfg(not(windows))]
+pub fn run_system_action(action_id: &str) -> SystemActionResult {
+    let valid = matches!(
+        action_id,
+        "lock" | "screenshot" | "show-desktop" | "task-view" | "toggle-mute" | "sleep"
+    );
+    SystemActionResult {
+        ok: false,
+        message: Some(if valid {
+            "该系统快捷指令仅支持 Windows".into()
+        } else {
+            "不支持的系统快捷指令".into()
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +835,43 @@ mod tests {
         // Pure monochrome fallback must still return a valid default accent.
         let mono = extract_wallpaper_palette_from_rgb(&[[12, 12, 12], [200, 200, 200]]);
         assert_eq!(mono, vec!["#0A84FF".to_string()]);
+    }
+
+    #[test]
+    fn icon_pack_scanner_matches_exact_and_bilingual_aliases_and_normalizes_png() {
+        let dir = std::env::temp_dir().join(format!("lume-icon-pack-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let img = image::RgbaImage::from_pixel(32, 32, image::Rgba([45, 160, 255, 255]));
+        img.save(dir.join("wechat.png")).unwrap();
+        img.save(dir.join("vscode.png")).unwrap();
+        std::fs::write(dir.join("readme.txt"), b"ignore me").unwrap();
+
+        let targets = vec![
+            IconPackTarget {
+                id: "item-wechat".into(),
+                name: "微信".into(),
+                target: "C:\\Program Files\\Tencent\\WeChat\\WeChat.exe".into(),
+            },
+            IconPackTarget {
+                id: "item-code".into(),
+                name: "Visual Studio Code".into(),
+                target: "C:\\Apps\\Code.exe".into(),
+            },
+            IconPackTarget {
+                id: "item-unknown".into(),
+                name: "MyUnmatchedApp".into(),
+                target: "C:\\Apps\\Unmatched.exe".into(),
+            },
+        ];
+
+        let res = scan_icon_pack_folder(&dir, &targets);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(res.ok);
+        assert_eq!(res.scanned, 2);
+        assert_eq!(res.matched.len(), 2);
+        assert!(res.matched.iter().any(|m| m.id == "item-wechat" && m.icon_data_url.starts_with("data:image/png;base64,")));
+        assert!(res.matched.iter().any(|m| m.id == "item-code" && m.file_name == "vscode.png"));
     }
 }

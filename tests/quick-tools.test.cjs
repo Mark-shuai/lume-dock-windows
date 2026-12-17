@@ -56,3 +56,24 @@ test('matchWebSearch resolves Bilibili, Google, Baidu, GitHub, Zhihu and Xiaohon
   assert.equal(matchWebSearch('unknown foo'), null);
   assert.equal(resolveQuickTools('b 桌面美化').actions[0].badge, 'B站');
 });
+
+test('parseCustomSearchEngines and matchWebSearch support user-defined prefixes safely', () => {
+  const { parseCustomSearchEngines, matchWebSearch, matchClipboardQuery, resolveQuickTools } = require('../renderer/quick-tools.js');
+  const raw = [
+    '# comment line',
+    'tb=淘宝=https://s.taobao.com/search?q=%s',
+    'bad=XSS=javascript:alert(%s)',
+    'noplace=无效=https://example.com/search',
+    'g=自定义G=https://custom.example/search?q=%s',
+  ].join('\n');
+  const engines = parseCustomSearchEngines(raw);
+  assert.equal(engines.length, 2);
+  assert.equal(matchWebSearch('tb 机械键盘', raw).target, 'https://s.taobao.com/search?q=%E6%9C%BA%E6%A2%B0%E9%94%AE%E7%9B%98');
+  assert.equal(matchWebSearch('g hello', raw).target, 'https://custom.example/search?q=hello');
+  assert.equal(matchWebSearch('bad test', raw), null);
+  assert.equal(resolveQuickTools('tb 键帽', { customSearchEngines: raw }).actions[0].badge, '淘宝');
+  assert.deepEqual(matchClipboardQuery('cb'), { query: '' });
+  assert.deepEqual(matchClipboardQuery('cb github'), { query: 'github' });
+  assert.deepEqual(matchClipboardQuery('剪贴板 密码'), { query: '密码' });
+  assert.equal(matchClipboardQuery('chrome'), null);
+});

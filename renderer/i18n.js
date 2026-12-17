@@ -306,6 +306,25 @@
     ['#slotShortcutModeSelect option[value="alt"]', 'Alt + 1~9'],
     ['#slotShortcutModeSelect option[value="ctrl-alt"]', 'Ctrl + Alt + 1~9'],
     ['#slotShortcutModeSelect option[value="win"]', 'Win + 1~9 (Experimental Taskbar Override)'],
+    ['#bossKeySelect option[value=""]', 'Off'],
+    ['#iconShapeSelect option[value="original"]', 'Original Shape'],
+    ['#iconShapeSelect option[value="squircle"]', 'Uniform Squircle'],
+    ['#iconShapeSelect option[value="circle"]', 'Uniform Circle'],
+    ['#clickSoundSelect option[value="off"]', 'Muted'],
+    ['#clickSoundSelect option[value="bubble"]', 'Soft Bubble'],
+    ['#clickSoundSelect option[value="wood"]', 'Warm Wood Tap'],
+    ['#clickSoundSelect option[value="click"]', 'Crisp Click'],
+    ['#clearClipboardBtn', 'Clear'],
+    ['#importIconPackBtn', 'Import Icon Pack'],
+    ['#addSystemActionSelect option[value=""]', '+ System Action'],
+    ['#addSystemActionSelect option[value="lock"]', 'Lock Screen'],
+    ['#addSystemActionSelect option[value="screenshot"]', 'Screenshot'],
+    ['#addSystemActionSelect option[value="show-desktop"]', 'Show Desktop'],
+    ['#addSystemActionSelect option[value="task-view"]', 'Task View'],
+    ['#addSystemActionSelect option[value="toggle-mute"]', 'Toggle Mute'],
+    ['#addSystemActionSelect option[value="toggle-theme"]', 'Light / Dark Theme'],
+    ['#addSystemActionSelect option[value="sleep"]', 'Sleep PC'],
+    ['#profileRuleLabel', 'Auto-switch triggers for current profile (comma-separated process or title keywords)'],
   ];
 
   // Setting row labels mapped by control ID for crisp two-line (strong + small) translation
@@ -328,6 +347,7 @@
     ['dockPositionSelect', 'Dock Position', 'Horizontal at bottom, or vertical on left/right edge'],
     ['launcherShortcutSelect', 'Launcher Shortcut', 'Open All Apps from anywhere using a preset or custom key combo'],
     ['slotShortcutModeSelect', 'Number Key App Switcher', 'Launch or focus the first 9 pinned Dock apps (Win + 1~9 overrides Windows taskbar experimentally)'],
+    ['bossKeySelect', 'Global Boss Key (Instant Hide)', 'Instantly hide or restore Dock & Top Bar from anywhere'],
     ['themeSelect', 'Theme', 'Light, dark, or match Windows appearance'],
     ['languageSelect', 'Language', 'Switch between Simplified Chinese, English, or follow system'],
     ['nativeBackdropSelect', 'Settings Window Backdrop', 'Enable native Windows 11 Mica or Acrylic backdrop'],
@@ -335,6 +355,8 @@
     ['hideDockBackgroundToggle', 'Hide Dock Background (Floating)', 'Remove the glass pill background and borders so icons float cleanly over wallpaper'],
     ['iconReflectionToggle', 'App Icon Reflection', 'Render a soft live mirror reflection beneath horizontal Dock icons'],
     ['clickEffectSelect', 'Icon Click Animation', 'Choose click feedback animation when launching or switching apps'],
+    ['iconShapeSelect', 'Uniform Icon Shape', 'Unify icon masks into macOS squircle or clean circle (off by default)'],
+    ['clickSoundSelect', 'Click Sound FX (0KB Synth)', 'Subtle synthesized Web Audio click feedback with zero audio files (off by default)'],
     ['liquidGlassToggle', 'Liquid Glass Specular Refraction', 'Enable translucent double-rim optical highlight & hover droplet glow'],
     ['systemInfoToggle', 'Show System Status Bar', 'Display clock, battery, Wi-Fi, Bluetooth, display, and audio chips (scroll audio to adjust volume, middle-click to mute)'],
     ['showSystemMonitorToggle', 'Show Live Network & CPU/RAM', 'Display live download/upload speed and CPU/RAM usage above Dock (click for Task Manager)'],
@@ -344,6 +366,8 @@
     ['trashCollectedShortcutsToggle', 'Clean Desktop Shortcut After Collecting', 'Move original desktop shortcut to Recycle Bin after collecting (off by default)'],
     ['launcherModeSelect', 'Launcher Presentation', 'Fullscreen Launchpad fills the screen with aspect-ratio grid & pagination'],
     ['launcherGridModeSelect', 'Fullscreen Grid Layout', 'Automatically divide the screen by its display aspect ratio or set custom rows/columns'],
+    ['clipboardHistoryToggle', 'In-Memory Clipboard History', 'Off by default; keeps last 30 plain-text items in RAM only, skips password managers (type cb in Launcher)'],
+    ['autoProfileSwitchToggle', 'Auto-Switch Profile by Active App', 'Automatically switch profile when foreground app matches rules below (30s cooldown after manual switch)'],
   ];
 
   const EN_SECTION_HEADINGS = [

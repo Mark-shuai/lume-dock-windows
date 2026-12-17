@@ -23,6 +23,7 @@
     { id: 'sys-taskview', title: '任务视图 / 虚拟桌面', subtitle: '查看与切换多个 Windows 桌面 (Win+Tab)', action: 'open-task-view', badge: 'DESK', keywords: ['任务视图', '虚拟桌面', '多桌面', 'rwst', 'xnzm', 'dzm', 'task view', 'desktop', 'desktops'] },
     { id: 'sys-screenshot', title: '屏幕截图', subtitle: '启动 Windows 截图工具', target: 'ms-screenclip:', badge: 'SNAP', keywords: ['截图', '截屏', 'jt', 'jp', 'screenshot', 'snip', 'screenclip'] },
     { id: 'sys-resmon', title: '资源监视器', subtitle: '查看实时磁盘/网络/内存详情', target: 'resmon.exe', badge: 'MON', keywords: ['资源监视器', 'zyjsq', 'resmon', 'resource monitor'] },
+    { id: 'sys-lock', title: '一键锁屏', subtitle: '立即锁定当前 Windows 账户', target: 'lume-action:lock', badge: 'LOCK', keywords: ['锁屏', '锁定', 'sp', 'lock', 'lock screen'] },
     { id: 'dock-settings', title: '程序坞设置', subtitle: '外观、多屏与固定项', action: 'open-settings', badge: 'DOCK', keywords: ['程序坞设置', 'cxwsz', 'dock settings', 'lume settings'] },
   ];
 
@@ -34,6 +35,33 @@
     { prefix: 'zh', title: '知乎搜索', badge: '知乎', url: q => `https://www.zhihu.com/search?type=content&q=${encodeURIComponent(q)}` },
     { prefix: 'xhs', title: '小红书搜索', badge: '小红书', url: q => `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(q)}` },
   ];
+
+  function parseCustomSearchEngines(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    const lines = raw.split(/\r?\n/);
+    const out = [];
+    const seen = new Set();
+    for (const line of lines) {
+      if (out.length >= 20) break;
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const parts = trimmed.split('=');
+      if (parts.length < 3) continue;
+      const prefix = parts[0].trim().toLowerCase();
+      const name = parts[1].trim().slice(0, 24);
+      const template = parts.slice(2).join('=').trim();
+      if (!/^[a-z0-9]{1,8}$/.test(prefix) || seen.has(prefix) || !name) continue;
+      if (!/^https?:\/\/[^\s]{4,512}$/i.test(template) || !template.includes('%s')) continue;
+      seen.add(prefix);
+      out.push({
+        prefix,
+        title: `${name}搜索`,
+        badge: name.slice(0, 4).toUpperCase(),
+        url: q => template.replace(/%s/g, encodeURIComponent(q)),
+      });
+    }
+    return out;
+  }
 
   function normalizeMathText(raw) {
     if (typeof raw !== 'string') return '';
@@ -219,15 +247,19 @@
     return scored.slice(0, limit).map(entry => entry.cmd);
   }
 
-  function matchWebSearch(raw) {
+  function matchWebSearch(raw, customEnginesRaw = '') {
     if (typeof raw !== 'string') return null;
     const text = raw.trim();
-    const m = /^([a-z]{1,4})\s+(.{1,200})$/i.exec(text);
+    const m = /^([a-z0-9]{1,8})\s+(.{1,200})$/i.exec(text);
     if (!m) return null;
     const prefix = m[1].toLowerCase();
     const term = m[2].trim();
     if (!term) return null;
-    const engine = WEB_SEARCH_ENGINES.find(item => item.prefix === prefix);
+    const customList = Array.isArray(customEnginesRaw)
+      ? customEnginesRaw
+      : parseCustomSearchEngines(customEnginesRaw);
+    const engine = customList.find(item => item.prefix === prefix)
+      || WEB_SEARCH_ENGINES.find(item => item.prefix === prefix);
     if (!engine) return null;
     return {
       id: `quick-search-${engine.prefix}`,
@@ -238,16 +270,28 @@
     };
   }
 
-  function resolveQuickTools(raw) {
+  function matchClipboardQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (/^(?:cb|clip|剪贴板)$/i.test(text)) return { query: '' };
+    const m = /^(?:cb|clip|剪贴板)\s+(.{1,120})$/i.exec(text);
+    if (m) return { query: m[1].trim() };
+    return null;
+  }
+
+  function resolveQuickTools(raw, options = {}) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
-    const webSearch = calc || url ? null : matchWebSearch(raw);
+    const webSearch = calc || url ? null : matchWebSearch(raw, options?.customSearchEngines || '');
     const commands = calc || url || webSearch ? [] : matchSystemCommands(raw, 4);
     const actions = url ? [url] : (webSearch ? [webSearch] : commands);
     return { calc, actions, hasResults: Boolean(calc || actions.length) };
   }
 
-  const api = { evaluateMath, matchWebUrl, matchWebSearch, matchSystemCommands, resolveQuickTools, SYSTEM_COMMANDS, WEB_SEARCH_ENGINES };
+  const api = {
+    evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, parseCustomSearchEngines,
+    matchSystemCommands, resolveQuickTools, SYSTEM_COMMANDS, WEB_SEARCH_ENGINES,
+  };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.launcherQuickTools = api;
 })();

@@ -142,6 +142,13 @@
     getSystemTheme: () => invoke('cmd_get_system_theme'),
     setSystemTheme: (dark) => invoke('cmd_set_system_theme', { dark: Boolean(dark) }),
     extractWallpaperAccent: () => invoke('cmd_extract_wallpaper_accent'),
+    runSystemAction: (action) => invoke('cmd_run_system_action', { action: String(action || '') }),
+    importIconPack: (targets) => invoke('cmd_import_icon_pack', { targets: Array.isArray(targets) ? targets : [] }),
+    setClipboardHistory: (enabled) => invoke('cmd_set_clipboard_history', { enabled: enabled === true }),
+    listClipboardHistory: (query = '') => invoke('cmd_list_clipboard_history', { query: String(query || '') }),
+    copyClipboardText: (text) => invoke('cmd_copy_clipboard_text', { text: String(text || '') }),
+    clearClipboardHistory: () => invoke('cmd_clear_clipboard_history'),
+    setBossKey: (accelerator) => invoke('cmd_set_boss_key', { accelerator: String(accelerator || '') }),
     quit: () => invoke('cmd_quit'),
   };
 
