@@ -433,7 +433,7 @@
                 <option value="none">关闭悬停特效</option>
               </select>
             </label>
-            <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>在屏幕顶部独立显示 macOS 风格状态栏（含活跃应用、多桌面、日期时间、媒体、网速与托盘），全屏游戏自动隐藏</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
+            <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>在屏幕顶部独立显示 macOS 风格状态栏并自动预留顶部 32px 工作区（绝不遮挡最大化窗口标签页与关闭按钮），全屏自动隐藏、退出无损恢复</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>启用动态实时图标</strong><small>日历图标实时显示当天星期与日期，时钟图标实时走针，音乐唱片播放时优雅旋转</small></span><input class="switch" id="dynamicIconsToggle" type="checkbox" checked /></label>
             <label class="setting-row"><span><strong>Dock 空白处滚轮切换虚拟桌面</strong><small>在程序坞空白处滚动滚轮快速切换 Windows 多个虚拟桌面（Ctrl+Win+←/→）</small></span><input class="switch" id="wheelSwitchDesktopToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>运行中的应用标记</strong><small>正在运行的桌面程序下显示圆点</small></span><input class="switch" id="runningIndicatorsToggle" type="checkbox" /></label>
@@ -731,7 +731,7 @@
               <button class="text-button" id="editLyricsButton" type="button">编辑歌词</button>
             </div>
             <label class="setting-row">
-              <span><strong>显示正在播放媒体</strong><small>读取 Windows 实时播放曲目（SMTC）并提供切歌控制，默认关闭</small></span>
+              <span><strong>显示正在播放媒体</strong><small>读取 Windows 实时播放曲目（SMTC + 网易云/QQ音乐/酷狗等桌面端兜底）并提供切歌控制</small></span>
               <input class="switch" id="mediaBarToggle" type="checkbox" />
             </label>
             <label class="setting-row">

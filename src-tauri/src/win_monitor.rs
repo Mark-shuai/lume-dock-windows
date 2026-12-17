@@ -903,10 +903,15 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 g.top_bar_height.clamp(32, 520),
             )
         };
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| std::env::temp_dir().join("lume-dock"));
         if !enabled {
             if let Some(tb) = app.get_webview_window("topbar") {
                 let _ = tb.destroy();
             }
+            crate::win_taskbar::release_top_bar_work_area(&data_dir);
             continue;
         }
         let displays = enumerate_all_displays(app);
@@ -915,7 +920,15 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
         else {
             continue;
         };
-        let (dip_rect, phys_rect) = crate::state::compute_top_bar_rects(disp, bar_h);
+        let mon_rect = display_phys_work_rect(disp);
+        let base_top_phys = if should_hide_fs {
+            crate::win_taskbar::top_bar_reserved_base_top_phys(mon_rect)
+        } else {
+            let bar_base_phys = (32.0 * disp.scale_factor.max(0.5)).round() as i32;
+            crate::win_taskbar::reserve_top_bar_work_area(&data_dir, mon_rect, bar_base_phys)
+        };
+        let (dip_rect, phys_rect) =
+            crate::state::compute_top_bar_rects_with_base(disp, bar_h, base_top_phys);
         if let Some(existing) = app.get_webview_window("topbar") {
             apply_rect_to_window(&existing, dip_rect, phys_rect, true);
             set_dock_visible(&existing, !should_hide_fs);
@@ -940,13 +953,40 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             let still_enabled = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false);
             if !still_enabled {
                 let _ = win.destroy();
+                crate::win_taskbar::release_top_bar_work_area(&data_dir);
                 continue;
             }
             apply_rect_to_window(&win, dip_rect, phys_rect, true);
             if !should_show_hidden_guard(state) {
                 set_dock_visible(&win, true);
             }
+            // Push initial live media state shortly after the topbar webview boots so
+            // currently playing tracks (e.g. NetEase Cloud Music) show up immediately.
+            let app_media = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(650));
+                let cur = crate::win_shell::query_media_state();
+                if cur.active {
+                    let _ = app_media.emit("dock:media-state", cur);
+                }
+            });
         }
+    }
+}
+
+fn display_phys_work_rect(disp: &DisplayInfo) -> crate::win_taskbar::WorkAreaRect {
+    let sf = disp.scale_factor.max(0.5);
+    let bp = disp.bounds_phys.unwrap_or(Rect {
+        x: ((disp.bounds.x as f64) * sf).round() as i32,
+        y: ((disp.bounds.y as f64) * sf).round() as i32,
+        width: ((disp.bounds.width as f64) * sf).round() as i32,
+        height: ((disp.bounds.height as f64) * sf).round() as i32,
+    });
+    crate::win_taskbar::WorkAreaRect {
+        left: bp.x,
+        top: bp.y,
+        right: bp.x + bp.width,
+        bottom: bp.y + bp.height,
     }
 }
 
@@ -973,7 +1013,9 @@ pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw
     else {
         return;
     };
-    let (dip_rect, phys_rect) = crate::state::compute_top_bar_rects(disp, bar_h);
+    let base_top_phys = crate::win_taskbar::top_bar_reserved_base_top_phys(display_phys_work_rect(disp));
+    let (dip_rect, phys_rect) =
+        crate::state::compute_top_bar_rects_with_base(disp, bar_h, base_top_phys);
     apply_rect_to_window(&existing, dip_rect, phys_rect, true);
 }
 
@@ -1166,6 +1208,7 @@ pub fn spawn_background_monitor(
                 fs_hide,
                 display_mode,
                 media_enabled,
+                top_bar_enabled,
                 hit_version,
                 _taskbar_mode,
             ) = {
@@ -1183,6 +1226,7 @@ pub fn spawn_background_monitor(
                     g.fullscreen_hide,
                     g.display_mode.clone(),
                     g.media_enabled,
+                    g.top_bar_enabled,
                     g.hit_rects_version,
                     g.taskbar_mode.clone(),
                 )
@@ -1721,10 +1765,11 @@ pub fn spawn_background_monitor(
                     }
                 }
 
-                // Live SMTC media bar polling (only when enabled, visible and collapsed)
-                if media_enabled
+                // Live SMTC + desktop player media bar polling: runs whenever mediaBar or the
+                // standalone top status bar is active (even while main Dock is auto-hidden).
+                if (media_enabled || top_bar_enabled)
                     && !expanded
-                    && win.is_visible().unwrap_or(false)
+                    && (win.is_visible().unwrap_or(false) || top_bar_enabled)
                     && last_media.elapsed() >= Duration::from_secs(2)
                 {
                     last_media = Instant::now();
@@ -1757,6 +1802,7 @@ pub fn spawn_background_monitor(
                     fs_hide,
                     display_mode,
                     media_enabled,
+                    top_bar_enabled,
                     expanded,
                     ctx_open,
                     pop_open,

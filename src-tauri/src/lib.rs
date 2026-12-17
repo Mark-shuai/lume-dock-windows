@@ -2071,18 +2071,33 @@ fn cmd_cancel_update() {
 }
 
 #[tauri::command]
-fn cmd_set_media_enabled(shared: State<'_, Arc<SharedApp>>, enabled: bool) -> MediaState {
+fn cmd_set_media_enabled(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> MediaState {
     shared.state.lock().unwrap().media_enabled = enabled;
-    if enabled {
+    let state = if enabled {
         query_media_state()
     } else {
         MediaState::default()
-    }
+    };
+    let _ = app.emit("dock:media-state", state.clone());
+    state
 }
 
 #[tauri::command]
-fn cmd_control_media(action: String) -> BasicResult {
-    control_media(&action)
+fn cmd_control_media(app: AppHandle, action: String) -> BasicResult {
+    let res = control_media(&action);
+    if res.ok {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(280));
+            let next = query_media_state();
+            let _ = app_clone.emit("dock:media-state", next);
+        });
+    }
+    res
 }
 
 #[derive(Debug, Serialize)]

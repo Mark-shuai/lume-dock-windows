@@ -96,7 +96,8 @@ mod platform {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-        VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+        VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_VOLUME_DOWN,
+        VK_VOLUME_MUTE, VK_VOLUME_UP,
     };
     use windows::Win32::UI::Shell::{
         SHEmptyRecycleBinW, SHFileOperationW, SHQueryRecycleBinW, ShellExecuteW, FOF_ALLOWUNDO,
@@ -566,20 +567,10 @@ mod platform {
         BasicResult { ok: true, message: None, count: None, canceled: None }
     }
 
-    pub fn query_media_state() -> MediaState {
-        use windows::Media::Control::{
-            GlobalSystemMediaTransportControlsSessionManager,
-            GlobalSystemMediaTransportControlsSessionPlaybackStatus,
-        };
-        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-            return MediaState::default();
-        };
-        let Ok(mgr) = op.get() else {
-            return MediaState::default();
-        };
-        let Ok(session) = mgr.GetCurrentSession() else {
-            return MediaState { available: true, ..Default::default() };
-        };
+    fn read_smtc_session_state(
+        session: &windows::Media::Control::GlobalSystemMediaTransportControlsSession,
+    ) -> MediaState {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
         let status = session
             .GetPlaybackInfo()
             .ok()
@@ -614,29 +605,164 @@ mod platform {
         }
     }
 
+    fn pick_best_smtc_session(
+        mgr: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager,
+    ) -> Option<(
+        windows::Media::Control::GlobalSystemMediaTransportControlsSession,
+        MediaState,
+    )> {
+        let mut best_paused: Option<(
+            windows::Media::Control::GlobalSystemMediaTransportControlsSession,
+            MediaState,
+        )> = None;
+        if let Ok(sessions) = mgr.GetSessions() {
+            let count = sessions.Size().unwrap_or(0).min(16);
+            for i in 0..count {
+                let Ok(session) = sessions.GetAt(i) else { continue };
+                let st = read_smtc_session_state(&session);
+                if st.active && st.status == "Playing" {
+                    return Some((session, st));
+                }
+                if st.active && best_paused.is_none() {
+                    best_paused = Some((session, st));
+                }
+            }
+        }
+        if let Ok(cur) = mgr.GetCurrentSession() {
+            let st = read_smtc_session_state(&cur);
+            if st.active {
+                return Some((cur, st));
+            }
+        }
+        best_paused
+    }
+
+    fn send_media_vk(vk: VIRTUAL_KEY) -> bool {
+        let inputs = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: vk,
+                        wScan: 0,
+                        dwFlags: Default::default(),
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: vk,
+                        wScan: 0,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+        ];
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
+    }
+
+    pub fn query_media_state() -> MediaState {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+        let smtc_available = if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
+            if let Ok(mgr) = op.get() {
+                if let Some((_session, st)) = pick_best_smtc_session(&mgr) {
+                    return st;
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        // Zero-injection desktop music player fallback (NetEase Cloud Music, QQ Music, Kugou,
+        // Soda Music, LX Music, Spotify, etc.) when SMTC is disabled or idle in the player.
+        if let Some((exe_base, title, artist)) =
+            crate::win_windows::find_music_player_window_track(std::process::id())
+        {
+            let audio = crate::win_desktop::list_audio_sessions();
+            let is_playing = audio.sessions.iter().any(|s| {
+                s.exe_name.eq_ignore_ascii_case(&exe_base)
+                    && s.active
+                    && !s.muted
+                    && s.percent > 0
+            });
+            return MediaState {
+                available: true,
+                active: true,
+                title,
+                artist,
+                status: if is_playing { "Playing" } else { "Paused" }.into(),
+            };
+        }
+
+        MediaState {
+            available: smtc_available || true,
+            ..Default::default()
+        }
+    }
+
     pub fn control_media(action: &str) -> BasicResult {
         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-            return BasicResult { ok: false, message: Some("系统媒体控制不可用".into()), count: None, canceled: None };
+        let fallback_vk = match action {
+            "play-pause" => Some(VK_MEDIA_PLAY_PAUSE),
+            "next" => Some(VK_MEDIA_NEXT_TRACK),
+            "previous" => Some(VK_MEDIA_PREV_TRACK),
+            _ => None,
         };
-        let Ok(mgr) = op.get() else {
-            return BasicResult { ok: false, message: Some("系统媒体控制不可用".into()), count: None, canceled: None };
+        let Some(vk) = fallback_vk else {
+            return BasicResult {
+                ok: false,
+                message: Some("不支持的媒体操作".into()),
+                count: None,
+                canceled: None,
+            };
         };
-        let Ok(session) = mgr.GetCurrentSession() else {
-            return BasicResult { ok: false, message: Some("当前没有正在播放的媒体".into()), count: None, canceled: None };
-        };
-        let res = match action {
-            "play-pause" => session.TryTogglePlayPauseAsync().and_then(|o| o.get()),
-            "next" => session.TrySkipNextAsync().and_then(|o| o.get()),
-            "previous" => session.TrySkipPreviousAsync().and_then(|o| o.get()),
-            _ => {
-                return BasicResult { ok: false, message: Some("不支持的媒体操作".into()), count: None, canceled: None };
+
+        if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
+            if let Ok(mgr) = op.get() {
+                if let Some((session, _)) = pick_best_smtc_session(&mgr) {
+                    let res = match action {
+                        "play-pause" => session.TryTogglePlayPauseAsync().and_then(|o| o.get()),
+                        "next" => session.TrySkipNextAsync().and_then(|o| o.get()),
+                        "previous" => session.TrySkipPreviousAsync().and_then(|o| o.get()),
+                        _ => Ok(false),
+                    };
+                    if res.unwrap_or(false) {
+                        return BasicResult {
+                            ok: true,
+                            message: None,
+                            count: None,
+                            canceled: None,
+                        };
+                    }
+                }
             }
-        };
-        if res.unwrap_or(false) {
-            BasicResult { ok: true, message: None, count: None, canceled: None }
+        }
+
+        // Seamless fallback to standard Windows hardware media keys so NetEase Cloud Music,
+        // QQ Music, Kugou, etc. respond reliably even without SMTC enabled.
+        if send_media_vk(vk) {
+            BasicResult {
+                ok: true,
+                message: None,
+                count: None,
+                canceled: None,
+            }
         } else {
-            BasicResult { ok: false, message: Some("媒体播放器未响应控制命令".into()), count: None, canceled: None }
+            BasicResult {
+                ok: false,
+                message: Some("媒体播放器未响应控制命令".into()),
+                count: None,
+                canceled: None,
+            }
         }
     }
     pub fn adjust_system_volume(delta: i32, mute: bool) -> BasicResult {

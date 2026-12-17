@@ -923,6 +923,101 @@ pub fn is_valid_hidden_tray_candidate(
         .is_some()
 }
 
+/// Identifies popular desktop music player executables (including Chinese players whose desktop
+/// builds often disable Windows SMTC by default, such as NetEase Cloud Music, QQ Music, Kugou).
+pub fn is_known_music_player_exe(exe_key: &str) -> bool {
+    let norm = executable_key(exe_key);
+    matches!(
+        exe_basename(&norm),
+        "cloudmusic.exe"
+            | "qqmusic.exe"
+            | "kugou.exe"
+            | "kuwo.exe"
+            | "qishui.exe"
+            | "sodamusic.exe"
+            | "lx-music-desktop.exe"
+            | "yesplaymusic.exe"
+            | "spotify.exe"
+            | "musicbee.exe"
+            | "foobar2000.exe"
+            | "applemusic.exe"
+            | "aimp.exe"
+    )
+}
+
+/// Parses a desktop music player's main window title (e.g. NetEase Cloud Music `"夜曲 - 周杰伦"`,
+/// QQ Music `"晴天 - 周杰伦 - QQ音乐"`) into `(title, artist)`, rejecting idle/shell/lyrics titles.
+pub fn parse_music_window_title(exe_key: &str, raw_title: &str) -> Option<(String, String)> {
+    if !is_known_music_player_exe(exe_key) {
+        return None;
+    }
+    let mut t = clean_title(raw_title, 128);
+    if t.is_empty() {
+        return None;
+    }
+    for suffix in [
+        " - 网易云音乐",
+        " — 网易云音乐",
+        " - NetEase Cloud Music",
+        " - QQ音乐",
+        " - 酷狗音乐",
+        " - 酷我音乐",
+        " - 汽水音乐",
+        " - LX Music",
+        " - YesPlayMusic",
+        " - MusicBee",
+        " - foobar2000",
+        " - Spotify",
+    ] {
+        if let Some(head) = t.strip_suffix(suffix) {
+            t = head.trim().to_string();
+        }
+    }
+    let low = t.to_ascii_lowercase();
+    if t.is_empty()
+        || matches!(
+            low.as_str(),
+            "网易云音乐"
+                | "netease cloud music"
+                | "cloudmusic"
+                | "qq音乐"
+                | "qqmusic"
+                | "酷狗音乐"
+                | "酷我音乐"
+                | "汽水音乐"
+                | "桌面歌词"
+                | "歌词"
+                | "迷你模式"
+                | "mini"
+                | "spotify"
+                | "spotify free"
+                | "spotify premium"
+                | "lx music"
+                | "落雪音乐"
+                | "yesplaymusic"
+                | "musicbee"
+                | "foobar2000"
+                | "apple music"
+                | "aimp"
+        )
+        || low.contains("桌面歌词")
+        || low.contains("登录")
+        || low.contains("login")
+    {
+        return None;
+    }
+    for sep in [" - ", " — ", " – "] {
+        if let Some((left, right)) = t.split_once(sep) {
+            let title = clean_title(left, 96);
+            let artist = clean_title(right, 64);
+            if !title.is_empty() {
+                return Some((title, artist));
+            }
+        }
+    }
+    Some((clean_title(&t, 96), String::new()))
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn compute_thumbnail_size(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> Option<(u32, u32)> {
     if src_w < 16 || src_h < 16 || max_w < 16 || max_h < 16 {
@@ -3204,12 +3299,74 @@ mod platform {
         items.truncate(20);
         items
     }
+
+    /// Scans desktop music players (both visible and minimized-to-tray main windows such as
+    /// NetEase Cloud Music `OrpheusBrowserHost`) for a live `"Track - Artist"` window title
+    /// fallback when Windows SMTC has no active session.
+    pub fn find_music_player_window_track(own_pid: u32) -> Option<(String, String, String)> {
+        struct MusicCtx {
+            own_pid: u32,
+            best: Option<(i32, String, String, String)>,
+        }
+
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam.0 as *mut MusicCtx);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == ctx.own_pid {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 && (ex & WS_EX_APPWINDOW.0) == 0 {
+                return BOOL(1);
+            }
+            let raw_exe = query_process_path(pid);
+            if raw_exe.is_empty() || !is_known_music_player_exe(&raw_exe) {
+                return BOOL(1);
+            }
+            let title_len = GetWindowTextLengthW(hwnd);
+            if title_len <= 0 {
+                return BOOL(1);
+            }
+            let mut title_buf = vec![0u16; (title_len as usize).min(256) + 2];
+            let got = GetWindowTextW(hwnd, &mut title_buf);
+            let raw_title = String::from_utf16_lossy(&title_buf[..got.max(0) as usize]);
+            let Some((title, artist)) = parse_music_window_title(&raw_exe, &raw_title) else {
+                return BOOL(1);
+            };
+            let mut cls_buf = [0u16; 128];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf);
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len.max(0) as usize])
+                .to_ascii_lowercase();
+            let mut score = 10;
+            if !artist.is_empty() {
+                score += 40;
+            }
+            if IsWindowVisible(hwnd).as_bool() {
+                score += 20;
+            }
+            if cls.contains("orpheusbrowserhost") || cls.contains("chrome_widgetwin") || cls.contains("main") {
+                score += 30;
+            }
+            let base = exe_basename(&executable_key(&raw_exe)).to_string();
+            if ctx.best.as_ref().map(|(s, _, _, _)| score > *s).unwrap_or(true) {
+                ctx.best = Some((score, base, title, artist));
+            }
+            BOOL(1)
+        }
+
+        let mut ctx = MusicCtx { own_pid, best: None };
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut MusicCtx as isize));
+        }
+        ctx.best.map(|(_, exe_base, title, artist)| (exe_base, title, artist))
+    }
 }
 
 #[cfg(windows)]
 pub use platform::{
-    activate_window, capture_window_thumbnail, close_window, get_running_targets,
-    list_hidden_tray_resident_apps, list_running_process_paths, list_windows,
+    activate_window, capture_window_thumbnail, close_window, find_music_player_window_track,
+    get_running_targets, list_hidden_tray_resident_apps, list_running_process_paths, list_windows,
     list_windows_with_attention, minimize_other_windows, minimize_window,
     prewarm_window_thumbnail, query_process_exe_key_for_hwnd, resolve_lnk_app_id,
     resolve_lnk_details, reveal_hidden_app_window, snap_window, tile_windows,
@@ -3398,6 +3555,12 @@ pub fn list_hidden_tray_resident_apps(_own_pid: u32, _own_exe: &str) -> Vec<Hidd
 #[allow(dead_code)]
 pub fn list_running_process_paths() -> Vec<String> {
     Vec::new()
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn find_music_player_window_track(_own_pid: u32) -> Option<(String, String, String)> {
+    None
 }
 
 #[cfg(test)]
@@ -3643,5 +3806,44 @@ mod tests {
         assert!(!supports_single_instance_tray_reopen(
             "C:\\Users\\demo\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
         ));
+    }
+
+    #[test]
+    fn music_window_title_parser_extracts_netease_qq_and_ignores_idle_shells() {
+        assert_eq!(
+            parse_music_window_title(
+                "C:\\Program Files (x86)\\Netease\\CloudMusic\\cloudmusic.exe",
+                "夜曲 - 周杰伦"
+            ),
+            Some(("夜曲".into(), "周杰伦".into()))
+        );
+        assert_eq!(
+            parse_music_window_title(
+                "C:\\Program Files\\Tencent\\QQMusic\\QQMusic.exe",
+                "晴天 - 周杰伦 - QQ音乐"
+            ),
+            Some(("晴天".into(), "周杰伦".into()))
+        );
+        assert_eq!(
+            parse_music_window_title(
+                "C:\\Program Files (x86)\\Netease\\CloudMusic\\cloudmusic.exe",
+                "网易云音乐"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_music_window_title(
+                "C:\\Program Files (x86)\\Netease\\CloudMusic\\cloudmusic.exe",
+                "桌面歌词"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_music_window_title(
+                "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+                "夜曲 - 周杰伦"
+            ),
+            None
+        );
     }
 }

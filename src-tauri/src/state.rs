@@ -676,15 +676,31 @@ impl RuntimeState {
 /// Computes logical DIP & physical pixel rects for the standalone Top Status Bar (`topbar`).
 /// Preserves expanded flyout height (`32..=520`) and automatically sits right below a top-docked
 /// native Windows taskbar when `work_area.y > bounds.y` (avoiding overlap on non-default setups).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn compute_top_bar_rects(disp: &DisplayInfo, raw_height: i32) -> (Rect, Rect) {
+    compute_top_bar_rects_with_base(disp, raw_height, None)
+}
+
+/// Variant of `compute_top_bar_rects` that anchors the top bar at `base_top_phys` whenever Lume Dock
+/// itself has reserved the monitor's top work area, preventing downward drift on repeated syncs.
+pub fn compute_top_bar_rects_with_base(
+    disp: &DisplayInfo,
+    raw_height: i32,
+    base_top_phys: Option<i32>,
+) -> (Rect, Rect) {
     let sf = disp.scale_factor.max(0.5);
     let bar_h = raw_height.clamp(32, 520);
-    let top_y_dip = if disp.work_area.y > disp.bounds.y
-        && disp.work_area.y - disp.bounds.y <= 140
-    {
-        disp.work_area.y
+    let (top_y_dip, top_y_phys_override) = if let Some(base_y_phys) = base_top_phys {
+        let bp_y = disp
+            .bounds_phys
+            .map(|bp| bp.y)
+            .unwrap_or_else(|| ((disp.bounds.y as f64) * sf).round() as i32);
+        let offset_dip = (((base_y_phys - bp_y) as f64) / sf).round() as i32;
+        (disp.bounds.y + offset_dip.max(0), Some(base_y_phys))
+    } else if disp.work_area.y > disp.bounds.y && disp.work_area.y - disp.bounds.y <= 140 {
+        (disp.work_area.y, None)
     } else {
-        disp.bounds.y
+        (disp.bounds.y, None)
     };
     let max_h_dip = (disp.bounds.y + disp.bounds.height - top_y_dip).max(32);
     let clamped_h = bar_h.min(max_h_dip);
@@ -695,7 +711,9 @@ pub fn compute_top_bar_rects(disp: &DisplayInfo, raw_height: i32) -> (Rect, Rect
         height: clamped_h,
     };
     let phys_rect = if let Some(bp) = disp.bounds_phys {
-        let top_y_phys = if let Some(wp) = disp.work_phys {
+        let top_y_phys = if let Some(ov) = top_y_phys_override {
+            ov
+        } else if let Some(wp) = disp.work_phys {
             if wp.y > bp.y && wp.y - bp.y <= (140.0 * sf).round() as i32 {
                 wp.y
             } else {
@@ -713,7 +731,7 @@ pub fn compute_top_bar_rects(disp: &DisplayInfo, raw_height: i32) -> (Rect, Rect
     } else {
         Rect {
             x: ((dip_rect.x as f64) * sf).round() as i32,
-            y: ((dip_rect.y as f64) * sf).round() as i32,
+            y: top_y_phys_override.unwrap_or_else(|| ((dip_rect.y as f64) * sf).round() as i32),
             width: ((dip_rect.width as f64) * sf).round() as i32,
             height: ((dip_rect.height as f64) * sf).round() as i32,
         }
@@ -1023,5 +1041,24 @@ mod tests {
         assert_eq!(dip2.y, 0);
         assert_eq!(dip2.height, 32);
         assert_eq!(phys2.y, 0);
+
+        // When Lume Dock itself has reserved the top 40px (32px @ 125% DPI), anchoring with base_top_phys=Some(0)
+        // keeps the top bar pinned at y=0 instead of sliding down to y=32.
+        let self_reserved_disp = DisplayInfo {
+            id: "3".into(),
+            key: "id:3".into(),
+            label: "Reserved".into(),
+            primary: true,
+            scale_factor: 1.25,
+            bounds: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+            work_area: Rect { x: 0, y: 32, width: 1920, height: 1000 },
+            bounds_phys: Some(Rect { x: 0, y: 0, width: 2400, height: 1350 }),
+            work_phys: Some(Rect { x: 0, y: 40, width: 2400, height: 1250 }),
+        };
+        let (dip3, phys3) = compute_top_bar_rects_with_base(&self_reserved_disp, 460, Some(0));
+        assert_eq!(dip3.y, 0);
+        assert_eq!(dip3.height, 460);
+        assert_eq!(phys3.y, 0);
+        assert_eq!(phys3.height, 575);
     }
 }
