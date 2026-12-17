@@ -154,7 +154,7 @@ function harness({ spawnError = false, readDesktop, selection, pickerError, conf
         existsSync: (file) => !String(file).includes('Missing'),
         promises: {
           readdir: readDesktop || (async (directory) => directory.includes('Public') ? [] : [entry('Editor.lnk'), entry('readme.txt')]),
-          readFile: async (file) => file.endsWith('shutdown-last.json') ? JSON.stringify({ at: '2026-12-12T10:00:00.000Z', helperPids: [777] }) : '{}',
+          readFile: async (file) => file.endsWith('shutdown-last.json') ? JSON.stringify({ at: '2026-12-12T10:00:00.000Z', helperPids: [987654321] }) : '{}',
           writeFile: async (file, content) => { calls.push(['writeFile', file, content]); },
         },
       };
@@ -621,7 +621,7 @@ test('diagnostics:export writes a sanitized local report and honors save cancell
   const written = h.calls.find(c => c[0] === 'writeFile');
   assert.equal(written[1], 'D:\\Temp\\diag.json');
   assert.equal(written[2].includes('SHOULD_NOT_LEAK'), false);
-  assert.equal(written[2].includes('777'), false, 'raw helper PIDs are not exported');
+  assert.equal(written[2].includes('987654321'), false, 'raw helper PIDs are not exported');
   const parsed = JSON.parse(written[2]);
   assert.equal(parsed.format, 'lume-dock-diagnostics');
   assert.equal(parsed.displays[0].scaleFactor, 1.25);

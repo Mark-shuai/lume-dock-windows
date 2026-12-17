@@ -418,7 +418,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       renderQuickTools();
       const rawTrim = search.value.trim();
       const isDirectWeb = activeQuick.actions.some(a => a.id?.startsWith('quick-url') || a.id?.startsWith('quick-search-'));
-      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
+      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
         void loadLocalFileQuickItems(rawTrim, 4, true);
       }
     }
@@ -573,8 +573,13 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       btn.dataset.quickKind = 'action';
       btn.dataset.quickIndex = String(index);
       const badge = document.createElement('span');
-      badge.className = 'quick-badge';
-      badge.textContent = action.badge || 'SYS';
+      if (action.colorSwatch) {
+        badge.className = 'quick-color-swatch';
+        badge.style.background = action.colorSwatch;
+      } else {
+        badge.className = 'quick-badge';
+        badge.textContent = action.badge || 'SYS';
+      }
       const copy = document.createElement('span');
       copy.className = 'quick-copy';
       const title = document.createElement('strong');
@@ -605,6 +610,22 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
 
   async function runQuickAction(action) {
     if (!action || action.action === 'noop') return;
+    if (action.action === 'copy-text' && typeof action.copyText === 'string') {
+      try {
+        if (window.dockAPI?.copyClipboardText) await window.dockAPI.copyClipboardText(action.copyText);
+        else if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(action.copyText);
+        notify(`已复制：${action.copyText}`);
+        close();
+      } catch { notify('复制失败，请重试'); }
+      return;
+    }
+    if (action.action === 'schedule-shutdown') {
+      if (!window.dockAPI?.scheduleShutdown) { notify('定时关机仅在 Windows 桌面客户端可用'); return; }
+      const res = await window.dockAPI.scheduleShutdown(Number(action.minutes) || 0).catch(() => null);
+      if (res?.message) notify(res.message);
+      if (res?.ok) close();
+      return;
+    }
     if (action.action === 'copy-clipboard' && typeof action.clipText === 'string') {
       try {
         if (window.dockAPI?.copyClipboardText) {

@@ -104,3 +104,38 @@ test('matchFileQuery, parseQuickBookmarks, and matchQuickBookmarks handle files 
   assert.equal(matchQuickBookmarks('github', rawBm)[0].target, 'https://github.com/Mark-shuai');
   assert.equal(resolveQuickTools('bm 蓝牙', { quickBookmarks: rawBm }).actions[0].badge, '★');
 });
+
+test('offline unit, base, color, timestamp converters and shutdown commands work accurately', () => {
+  const {
+    matchUnitConversion, matchBaseConversion, matchColorConversion,
+    matchTimestampConversion, matchShutdownCommand, resolveQuickTools,
+  } = require('../renderer/quick-tools.js');
+
+  assert.equal(matchUnitConversion('100cm to inch').copyText, '39.3701 in');
+  assert.equal(matchUnitConversion('37c to f').copyText, '98.6 °F');
+  assert.equal(matchUnitConversion('256gb mb').copyText, '262144 MB');
+  assert.equal(matchUnitConversion('5kg 斤').copyText, '10 斤');
+  assert.equal(matchUnitConversion('10cm to kg'), null);
+
+  assert.equal(matchBaseConversion('0xff').copyText, '255');
+  assert.equal(matchBaseConversion('0b101010').copyText, '42');
+  assert.equal(matchBaseConversion('255 to hex').copyText, '0xFF');
+  assert.equal(matchBaseConversion('16 转 2').copyText, '0b10000');
+
+  const cHex = matchColorConversion('#0a84ff');
+  assert.equal(cHex.colorSwatch, '#0A84FF');
+  assert.equal(cHex.copyText, 'rgb(10, 132, 255)');
+  const cRgb = matchColorConversion('rgb(255, 159, 10)');
+  assert.equal(cRgb.copyText, '#FF9F0A');
+  assert.equal(matchColorConversion('rgb(300, 0, 0)'), null);
+
+  const tsNow = matchTimestampConversion('ts', 1734420000123);
+  assert.equal(tsNow.copyText, '1734420000');
+  const tsParsed = matchTimestampConversion('1734420000');
+  assert.match(tsParsed.copyText, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+  assert.equal(matchShutdownCommand('关机 45').minutes, 45);
+  assert.equal(matchShutdownCommand('shutdown 30').minutes, 30);
+  assert.equal(matchShutdownCommand('取消关机').minutes, 0);
+  assert.equal(resolveQuickTools('#0A84FF').actions[0].colorSwatch, '#0A84FF');
+});

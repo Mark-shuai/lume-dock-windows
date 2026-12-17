@@ -350,6 +350,14 @@
     ['[data-preset="cyber-neon"] span:last-child', 'Cyber Neon'],
     ['[data-preset="warm-paper"] span:last-child', 'Warm Paper'],
     ['[data-preset="deep-ocean"] span:last-child', 'Deep Ocean'],
+    ['#volFlyoutTitle', 'Control Center'],
+    ['#ccBrightnessLabel', '☀ Brightness'],
+    ['#ccTileAwake small', 'Awake'],
+    ['#ccTileTheme small', 'Theme'],
+    ['#ccTileBluetooth small', 'Bluetooth'],
+    ['#ccShutdownLabel', 'Auto Shutdown'],
+    ['#ccShutdownCancelBtn', 'Cancel'],
+    ['#resetAllCustomIconsBtn', 'Reset Icons'],
     ['#profileRuleLabel', 'Auto-switch triggers for current profile (comma-separated process or title keywords)'],
   ];
 

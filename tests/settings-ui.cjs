@@ -401,13 +401,27 @@ app.whenReady().then(async () => {
     await until(() => js('settings.glassTexture === "none" && settings.accentColor === "#0A84FF"'), 'macos-dark preset restores clean default');
     await prefs('(() => { const bm=document.querySelector("#quickBookmarksInput"); bm.value="报销系统=https://example.com/expense"; bm.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('settings.quickBookmarks.includes("报销系统")'), 'quick bookmarks sync live to Dock');
-    await js('launcher.open(); const s=document.querySelector("#appSearch"); s.value="bm"; s.dispatchEvent(new Event("input",{bubbles:true}));');
+    await js('(() => { launcher.open(); const s=document.querySelector("#appSearch"); s.value="bm"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-bookmark").length === 1'), 'launcher bm query lists saved bookmark');
     await js('(() => { const s=document.querySelector("#appSearch"); s.value="f 报销"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-file").length === 1 && Boolean(document.querySelector("#launcherQuick .quick-card-reveal"))'), 'launcher f query finds local file with reveal button');
     await js('launcher.close();');
     await prefs('(() => { const bm=document.querySelector("#quickBookmarksInput"); bm.value=""; bm.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('settings.quickBookmarks === ""'), 'quick bookmarks cleared cleanly');
+
+    // v0.21.0: Control Center flyout (DDC/CI brightness slider, quick tiles, scheduled shutdown) + Launcher offline converters.
+    await js('document.querySelector("#soundStatus").click()');
+    await until(() => js('!document.querySelector("#volumePopover").hidden && !document.querySelector("#ccBrightnessWrap").hidden && document.querySelector("#ccBrightnessVal").textContent === "76%"'), 'control center opens with DDC/CI brightness');
+    await js('(() => { const sl=document.querySelector("#ccBrightnessSlider"); sl.value="55"; sl.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('document.querySelector("#ccBrightnessVal").textContent === "55%"'), 'control center brightness slider updates live');
+    await js('document.querySelector("#ccTileAwake").click()');
+    await until(() => js('document.querySelector("#ccTileAwake").classList.contains("is-lit") && document.querySelector("#keepAwakeStatusBtn").classList.contains("is-lit")'), 'control center awake tile syncs with status chip');
+    await js('document.querySelector("#ccTileAwake").click(); document.querySelector("[data-shutdown-min=\'30\']").click(); document.querySelector("#ccShutdownCancelBtn").click(); closeAllStatusFlyouts();');
+    await js('(() => { launcher.open(); const s=document.querySelector("#appSearch"); s.value="#0A84FF"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('Boolean(document.querySelector("#launcherQuick .quick-color-swatch"))'), 'launcher renders live color swatch preview');
+    await js('(() => { const s=document.querySelector("#appSearch"); s.value="100cm to inch"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('document.querySelector("#launcherQuick .quick-card")?.textContent.includes("39.3701")'), 'launcher converts units offline');
+    await js('launcher.close();');
 
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);

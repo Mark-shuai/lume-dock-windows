@@ -73,6 +73,7 @@
         return null;
       },
       set,
+      clear() { persist([]); },
       link(item) { sync(); const found = matching(item)[0]; if (found && keysFor(item).some(key => !found.keys.includes(key))) set(item, found.icon); },
       sync,
       export: () => records.map(record => ({ keys: [...record.keys], icon: record.icon })),

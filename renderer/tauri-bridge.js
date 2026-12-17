@@ -153,6 +153,9 @@
     setKeepAwake: (enabled, minutes = 0) => invoke('cmd_set_keep_awake', { enabled: enabled === true, minutes: Number(minutes) || 0 }),
     sampleCursorPixel: () => invoke('cmd_sample_cursor_pixel'),
     searchLocalFiles: (query = '', limit = 8, refresh = false) => invoke('cmd_search_local_files', { query: String(query || ''), limit: Number(limit) || 8, refresh: refresh === true }),
+    getDisplayBrightness: () => invoke('cmd_get_display_brightness'),
+    setDisplayBrightness: (percent) => invoke('cmd_set_display_brightness', { percent: Math.max(0, Math.min(100, Math.round(Number(percent) || 0))) }),
+    scheduleShutdown: (minutes = 0) => invoke('cmd_schedule_shutdown', { minutes: Number(minutes) > 0 ? Math.round(Number(minutes)) : null }),
     quit: () => invoke('cmd_quit'),
   };
 

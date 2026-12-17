@@ -359,24 +359,308 @@
     return scored.slice(0, limit).map(s => s.item);
   }
 
+  const UNIT_DEFS = {
+    // Length (base: meter)
+    mm: { cat: 'len', factor: 0.001, label: 'mm' },
+    cm: { cat: 'len', factor: 0.01, label: 'cm' },
+    m: { cat: 'len', factor: 1, label: 'm' },
+    km: { cat: 'len', factor: 1000, label: 'km' },
+    in: { cat: 'len', factor: 0.0254, label: 'in' },
+    inch: { cat: 'len', factor: 0.0254, label: 'in' },
+    inches: { cat: 'len', factor: 0.0254, label: 'in' },
+    ft: { cat: 'len', factor: 0.3048, label: 'ft' },
+    foot: { cat: 'len', factor: 0.3048, label: 'ft' },
+    feet: { cat: 'len', factor: 0.3048, label: 'ft' },
+    yd: { cat: 'len', factor: 0.9144, label: 'yd' },
+    mi: { cat: 'len', factor: 1609.344, label: 'mi' },
+    mile: { cat: 'len', factor: 1609.344, label: 'mi' },
+    miles: { cat: 'len', factor: 1609.344, label: 'mi' },
+    '毫米': { cat: 'len', factor: 0.001, label: 'mm' },
+    '厘米': { cat: 'len', factor: 0.01, label: 'cm' },
+    '米': { cat: 'len', factor: 1, label: 'm' },
+    '公里': { cat: 'len', factor: 1000, label: 'km' },
+    '千米': { cat: 'len', factor: 1000, label: 'km' },
+    '英寸': { cat: 'len', factor: 0.0254, label: 'in' },
+    '英尺': { cat: 'len', factor: 0.3048, label: 'ft' },
+    '英里': { cat: 'len', factor: 1609.344, label: 'mi' },
+    // Mass (base: gram)
+    mg: { cat: 'mass', factor: 0.001, label: 'mg' },
+    g: { cat: 'mass', factor: 1, label: 'g' },
+    kg: { cat: 'mass', factor: 1000, label: 'kg' },
+    t: { cat: 'mass', factor: 1e6, label: 't' },
+    oz: { cat: 'mass', factor: 28.349523125, label: 'oz' },
+    lb: { cat: 'mass', factor: 453.59237, label: 'lb' },
+    lbs: { cat: 'mass', factor: 453.59237, label: 'lb' },
+    '克': { cat: 'mass', factor: 1, label: 'g' },
+    '千克': { cat: 'mass', factor: 1000, label: 'kg' },
+    '公斤': { cat: 'mass', factor: 1000, label: 'kg' },
+    '斤': { cat: 'mass', factor: 500, label: '斤' },
+    '两': { cat: 'mass', factor: 50, label: '两' },
+    '磅': { cat: 'mass', factor: 453.59237, label: 'lb' },
+    // Storage (base: byte, IEC 1024)
+    b: { cat: 'data', factor: 1, label: 'B' },
+    byte: { cat: 'data', factor: 1, label: 'B' },
+    kb: { cat: 'data', factor: 1024, label: 'KB' },
+    mb: { cat: 'data', factor: 1024 ** 2, label: 'MB' },
+    gb: { cat: 'data', factor: 1024 ** 3, label: 'GB' },
+    tb: { cat: 'data', factor: 1024 ** 4, label: 'TB' },
+    // Temperature
+    c: { cat: 'temp', kind: 'c', label: '°C' },
+    '℃': { cat: 'temp', kind: 'c', label: '°C' },
+    '摄氏': { cat: 'temp', kind: 'c', label: '°C' },
+    '摄氏度': { cat: 'temp', kind: 'c', label: '°C' },
+    f: { cat: 'temp', kind: 'f', label: '°F' },
+    '℉': { cat: 'temp', kind: 'f', label: '°F' },
+    '华氏': { cat: 'temp', kind: 'f', label: '°F' },
+    '华氏度': { cat: 'temp', kind: 'f', label: '°F' },
+    k: { cat: 'temp', kind: 'k', label: 'K' },
+  };
+
+  function formatCompactFloat(v) {
+    if (!Number.isFinite(v)) return null;
+    const rounded = Math.abs(v) < 1e-10 ? 0 : Number(v.toFixed(4));
+    return String(rounded);
+  }
+
+  function matchUnitConversion(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    const m = /^(-?\d+(?:\.\d+)?)\s*([a-z℃℉\u4e00-\u9fa5]{1,8})\s*(?:to|in|->|=>|=|转|换算成|换算|成|\s)\s*([a-z℃℉\u4e00-\u9fa5]{1,8})$/i.exec(text);
+    if (!m) return null;
+    const val = Number(m[1]);
+    if (!Number.isFinite(val)) return null;
+    const fromDef = UNIT_DEFS[m[2].toLowerCase()];
+    const toDef = UNIT_DEFS[m[3].toLowerCase()];
+    if (!fromDef || !toDef || fromDef.cat !== toDef.cat) return null;
+    if (fromDef.label === toDef.label && fromDef.factor === toDef.factor && fromDef.kind === toDef.kind) return null;
+    let outVal;
+    if (fromDef.cat === 'temp') {
+      let c = val;
+      if (fromDef.kind === 'f') c = (val - 32) * (5 / 9);
+      else if (fromDef.kind === 'k') c = val - 273.15;
+      if (toDef.kind === 'c') outVal = c;
+      else if (toDef.kind === 'f') outVal = c * (9 / 5) + 32;
+      else outVal = c + 273.15;
+    } else {
+      outVal = (val * fromDef.factor) / toDef.factor;
+    }
+    const formatted = formatCompactFloat(outVal);
+    if (formatted === null) return null;
+    const copyText = `${formatted} ${toDef.label}`;
+    return {
+      id: 'quick-unit',
+      title: `${val} ${fromDef.label} = ${copyText}`,
+      subtitle: '单位换算 · 按 Enter 或点击复制结果',
+      action: 'copy-text',
+      copyText,
+      resultText: copyText,
+      badge: 'UNIT',
+    };
+  }
+
+  function matchBaseConversion(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    const hexMatch = /^0x([0-9a-f]{1,12})$/i.exec(text);
+    if (hexMatch) {
+      const n = parseInt(hexMatch[1], 16);
+      if (!Number.isSafeInteger(n)) return null;
+      return {
+        id: 'quick-base-hex',
+        title: `0x${hexMatch[1].toUpperCase()} = ${n}`,
+        subtitle: `二进制 0b${n.toString(2)} · 按 Enter 或点击复制十进制`,
+        action: 'copy-text',
+        copyText: String(n),
+        resultText: String(n),
+        badge: 'HEX',
+      };
+    }
+    const binMatch = /^0b([01]{2,48})$/i.exec(text);
+    if (binMatch) {
+      const n = parseInt(binMatch[1], 2);
+      if (!Number.isSafeInteger(n)) return null;
+      return {
+        id: 'quick-base-bin',
+        title: `0b${binMatch[1]} = ${n}`,
+        subtitle: `十六进制 0x${n.toString(16).toUpperCase()} · 按 Enter 或点击复制十进制`,
+        action: 'copy-text',
+        copyText: String(n),
+        resultText: String(n),
+        badge: 'BIN',
+      };
+    }
+    const toBase = /^(\d{1,14})\s*(?:to|转)\s*(hex|bin|oct|16|2|8)$/i.exec(text);
+    if (toBase) {
+      const n = Number(toBase[1]);
+      if (!Number.isSafeInteger(n)) return null;
+      const target = toBase[2].toLowerCase();
+      const out = (target === 'hex' || target === '16')
+        ? `0x${n.toString(16).toUpperCase()}`
+        : (target === 'bin' || target === '2')
+          ? `0b${n.toString(2)}`
+          : `0o${n.toString(8)}`;
+      return {
+        id: 'quick-base-to',
+        title: `${n} → ${out}`,
+        subtitle: '进制转换 · 按 Enter 或点击复制结果',
+        action: 'copy-text',
+        copyText: out,
+        resultText: out,
+        badge: 'BASE',
+      };
+    }
+    return null;
+  }
+
+  function rgbToHslText(r, g, b) {
+    const rf = r / 255, gf = g / 255, bf = b / 255;
+    const max = Math.max(rf, gf, bf), min = Math.min(rf, gf, bf);
+    const l = (max + min) / 2;
+    let h = 0, s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === rf) h = ((gf - bf) / d + (gf < bf ? 6 : 0)) / 6;
+      else if (max === gf) h = ((bf - rf) / d + 2) / 6;
+      else h = ((rf - gf) / d + 4) / 6;
+    }
+    return `hsl(${Math.round(h * 360)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`;
+  }
+
+  function matchColorConversion(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    const hexM = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
+    if (hexM) {
+      let body = hexM[1].toUpperCase();
+      if (body.length === 3) body = body.split('').map(c => c + c).join('');
+      const r = parseInt(body.slice(0, 2), 16);
+      const g = parseInt(body.slice(2, 4), 16);
+      const b = parseInt(body.slice(4, 6), 16);
+      const hex = `#${body}`;
+      const rgb = `rgb(${r}, ${g}, ${b})`;
+      const hsl = rgbToHslText(r, g, b);
+      return {
+        id: 'quick-color-hex',
+        title: `${hex} → ${rgb}`,
+        subtitle: `${hsl} · 按 Enter 或点击复制 RGB`,
+        action: 'copy-text',
+        copyText: rgb,
+        colorSwatch: hex,
+        badge: 'CLR',
+      };
+    }
+    const rgbM = /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*[\d.%]+)?\s*\)$/i.exec(text);
+    if (rgbM) {
+      const r = Number(rgbM[1]), g = Number(rgbM[2]), b = Number(rgbM[3]);
+      if (r > 255 || g > 255 || b > 255) return null;
+      const hex = `#${[r, g, b].map(n => n.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+      const hsl = rgbToHslText(r, g, b);
+      return {
+        id: 'quick-color-rgb',
+        title: `rgb(${r}, ${g}, ${b}) → ${hex}`,
+        subtitle: `${hsl} · 按 Enter 或点击复制 HEX`,
+        action: 'copy-text',
+        copyText: hex,
+        colorSwatch: hex,
+        badge: 'CLR',
+      };
+    }
+    return null;
+  }
+
+  function formatLocalDateTime(date) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
+  function matchTimestampConversion(raw, nowMs = Date.now()) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (/^(?:ts|now|timestamp|时间戳)$/i.test(text)) {
+      const sec = Math.floor(nowMs / 1000);
+      const dt = formatLocalDateTime(new Date(nowMs));
+      return {
+        id: 'quick-ts-now',
+        title: `当前时间戳：${sec}`,
+        subtitle: `本地时间 ${dt}（毫秒 ${nowMs}）· 点击复制秒级时间戳`,
+        action: 'copy-text',
+        copyText: String(sec),
+        resultText: String(sec),
+        badge: 'TIME',
+      };
+    }
+    if (/^\d{10}$/.test(text) || /^\d{13}$/.test(text)) {
+      const ms = text.length === 10 ? Number(text) * 1000 : Number(text);
+      if (!Number.isFinite(ms) || ms < 0 || ms > 8.64e15) return null;
+      const dt = formatLocalDateTime(new Date(ms));
+      return {
+        id: 'quick-ts-parse',
+        title: `${text} → ${dt}`,
+        subtitle: `${text.length === 10 ? '秒级' : '毫秒级'} Unix 时间戳 · 点击复制本地时间`,
+        action: 'copy-text',
+        copyText: dt,
+        resultText: dt,
+        badge: 'TIME',
+      };
+    }
+    return null;
+  }
+
+  function matchShutdownCommand(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (/^(?:cancel\s+shutdown|取消关机|取消定时关机)$/i.test(text)) {
+      return {
+        id: 'quick-shutdown-cancel',
+        title: '取消系统定时关机',
+        subtitle: '立即撤销等待中的 Windows 定时关机计划 (shutdown /a)',
+        action: 'schedule-shutdown',
+        minutes: 0,
+        badge: 'PWR',
+      };
+    }
+    const m = /^(?:shutdown|关机|定时关机)\s+(\d{1,4})(?:\s*(?:m|min|分|分钟))?$/i.exec(text);
+    if (m) {
+      const mins = Math.max(1, Math.min(1440, Number(m[1]) || 0));
+      return {
+        id: `quick-shutdown-${mins}`,
+        title: `预约 ${mins} 分钟后自动关机`,
+        subtitle: '执行系统原生定时关机（可随时输入「取消关机」撤销）',
+        action: 'schedule-shutdown',
+        minutes: mins,
+        badge: 'PWR',
+      };
+    }
+    return null;
+  }
+
   function resolveQuickTools(raw, options = {}) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
     const webSearch = calc || url ? null : matchWebSearch(raw, options?.customSearchEngines || '');
-    const bmExplicit = calc || url || webSearch ? null : matchBookmarkQuery(raw);
-    const bookmarks = calc || url || webSearch
+    const convert = calc || url || webSearch
+      ? null
+      : (matchUnitConversion(raw) || matchBaseConversion(raw) || matchColorConversion(raw) || matchTimestampConversion(raw) || matchShutdownCommand(raw));
+    const bmExplicit = calc || url || webSearch || convert ? null : matchBookmarkQuery(raw);
+    const bookmarks = calc || url || webSearch || convert
       ? []
       : matchQuickBookmarks(raw, options?.quickBookmarks || '', bmExplicit ? 10 : 4);
-    const commands = calc || url || webSearch || bmExplicit ? [] : matchSystemCommands(raw, 4);
+    const commands = calc || url || webSearch || convert || bmExplicit ? [] : matchSystemCommands(raw, 4);
     const actions = url
       ? [url]
-      : (webSearch ? [webSearch] : (bmExplicit ? bookmarks : [...bookmarks, ...commands].slice(0, 6)));
-    return { calc, actions, hasResults: Boolean(calc || actions.length), bookmarkMode: Boolean(bmExplicit) };
+      : (webSearch
+        ? [webSearch]
+        : (convert
+          ? [convert]
+          : (bmExplicit ? bookmarks : [...bookmarks, ...commands].slice(0, 6))));
+    return { calc, actions, hasResults: Boolean(calc || actions.length), bookmarkMode: Boolean(bmExplicit), isConverted: Boolean(convert) };
   }
 
   const api = {
     evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, matchFileQuery,
     matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks,
+    matchUnitConversion, matchBaseConversion, matchColorConversion, matchTimestampConversion, matchShutdownCommand,
     parseCustomSearchEngines, matchSystemCommands, resolveQuickTools,
     SYSTEM_COMMANDS, WEB_SEARCH_ENGINES,
   };

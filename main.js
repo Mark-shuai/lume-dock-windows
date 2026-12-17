@@ -1509,6 +1509,22 @@ ipcMain.handle('dock:search-local-files', (_event, payload) => {
     .slice(0, limit);
   return { items, indexed: mockLocalFiles.length };
 });
+let mockBrightness = { supported: true, percent: 76, monitorCount: 1 };
+let mockShutdownMinutes = 0;
+ipcMain.handle('dock:get-display-brightness', () => ({ ...mockBrightness }));
+ipcMain.handle('dock:set-display-brightness', (_event, percent) => {
+  mockBrightness.percent = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  return { ...mockBrightness };
+});
+ipcMain.handle('dock:schedule-shutdown', (_event, minutes) => {
+  const m = Number(minutes) || 0;
+  if (m > 0) {
+    mockShutdownMinutes = Math.min(1440, Math.round(m));
+    return { ok: true, active: true, minutes: mockShutdownMinutes, message: `已预约 ${mockShutdownMinutes} 分钟后自动关机（可随时取消）` };
+  }
+  mockShutdownMinutes = 0;
+  return { ok: true, active: false, minutes: 0, message: '已取消定时关机计划' };
+});
 
 ipcMain.handle('dock:quit', () => app.quit());
 

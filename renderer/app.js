@@ -5273,6 +5273,21 @@ document.querySelector('#importIconPackBtn')?.addEventListener('click', async ()
     }
   } catch { showToast('批量导入图标包失败，请重试'); }
 });
+document.querySelector('#resetAllCustomIconsBtn')?.addEventListener('click', () => {
+  const existing = customIconStore.export();
+  if (!existing.length) { showToast('当前没有自定义或批量替换的图标'); return; }
+  if (!window.confirm(`确认清除全部 ${existing.length} 个自定义图标并还原为系统默认图标吗？`)) return;
+  try {
+    customIconStore.clear();
+    void window.dockAPI?.notifySharedState?.({ source: window.dockAPI?.getWindowLabel?.() || 'settings' });
+    renderDock();
+    if (settingsPanel.classList.contains('is-open')) renderManageList();
+    if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+    showToast(`已清除 ${existing.length} 个自定义图标，恢复默认外观`);
+  } catch {
+    showToast('重置自定义图标失败');
+  }
+});
 async function loadTaskbarStatus() {
   if (!taskbarModeSelect) return;
   if (!window.dockAPI?.taskbarStatus) {
@@ -5888,9 +5903,33 @@ async function refreshSystemVolumeUI() {
   } catch {}
 }
 
+async function refreshControlCenterBrightness() {
+  const wrap = document.querySelector('#ccBrightnessWrap');
+  const valEl = document.querySelector('#ccBrightnessVal');
+  const slider = document.querySelector('#ccBrightnessSlider');
+  if (!wrap || !window.dockAPI?.getDisplayBrightness) return;
+  try {
+    const st = await window.dockAPI.getDisplayBrightness();
+    if (st?.supported) {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(st.percent) || 0)));
+      wrap.hidden = false;
+      if (valEl) valEl.textContent = `${pct}%`;
+      if (slider && document.activeElement !== slider) slider.value = String(pct);
+    } else {
+      wrap.hidden = true;
+    }
+  } catch {
+    wrap.hidden = true;
+  }
+}
+
 async function toggleVolumeFlyout() {
-  if (!(await openStatusFlyout(volumePopover, 206))) return;
-  await refreshSystemVolumeUI();
+  if (!(await openStatusFlyout(volumePopover, 336))) return;
+  void refreshSystemVolumeUI();
+  void refreshControlCenterBrightness();
+  void refreshKeepAwakeUI();
+  const themeTile = document.querySelector('#ccTileTheme span');
+  if (themeTile) themeTile.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
 }
 
 function buildSparkPoints(samples, maxVal, width = 240, height = 50) {
@@ -6003,6 +6042,42 @@ document.querySelector('#volOpenSettingsBtn')?.addEventListener('click', () => {
   closeAllStatusFlyouts();
   void window.dockAPI?.openTarget?.('ms-settings:sound');
 });
+let brightnessSendTimer = null;
+document.querySelector('#ccBrightnessSlider')?.addEventListener('input', (event) => {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(event.currentTarget.value) || 0)));
+  const valEl = document.querySelector('#ccBrightnessVal');
+  if (valEl) valEl.textContent = `${pct}%`;
+  clearTimeout(brightnessSendTimer);
+  brightnessSendTimer = setTimeout(() => {
+    void window.dockAPI?.setDisplayBrightness?.(pct).catch(() => null);
+  }, 80);
+});
+document.querySelector('#ccTileAwake')?.addEventListener('click', () => void toggleKeepAwakeMode());
+document.querySelector('#ccTileTheme')?.addEventListener('click', async () => {
+  await toggleSystemAndDockTheme();
+  const sp = document.querySelector('#ccTileTheme span');
+  if (sp) sp.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
+});
+document.querySelector('#ccTileWifi')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openTarget?.('ms-settings:network-wifi');
+});
+document.querySelector('#ccTileBluetooth')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openTarget?.('ms-settings:bluetooth');
+});
+document.querySelectorAll('[data-shutdown-min]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const mins = Number(btn.dataset.shutdownMin) || 30;
+    const res = await window.dockAPI?.scheduleShutdown?.(mins).catch(() => null);
+    if (res?.message) showToast(res.message);
+    else showToast(`已预约 ${mins} 分钟后关机`);
+  });
+});
+document.querySelector('#ccShutdownCancelBtn')?.addEventListener('click', async () => {
+  const res = await window.dockAPI?.scheduleShutdown?.(0).catch(() => null);
+  if (res?.message) showToast(res.message);
+});
 document.querySelector('#perfOpenTaskMgrBtn')?.addEventListener('click', () => {
   closeAllStatusFlyouts();
   void window.dockAPI?.openTarget?.('taskmgr.exe');
@@ -6043,6 +6118,11 @@ function paintKeepAwakeUI(st) {
     el.textContent = label;
     el.title = tip;
     el.setAttribute('aria-pressed', String(active));
+  }
+  const ccAwake = document.querySelector('#ccTileAwake');
+  if (ccAwake) {
+    ccAwake.classList.toggle('is-lit', active);
+    ccAwake.setAttribute('aria-pressed', String(active));
   }
 }
 

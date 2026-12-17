@@ -127,5 +127,8 @@ contextBridge.exposeInMainWorld('dockAPI', {
   setKeepAwake: (enabled, minutes = 0) => ipcRenderer.invoke('dock:set-keep-awake', { enabled: enabled === true, minutes: Number(minutes) || 0 }),
   sampleCursorPixel: () => ipcRenderer.invoke('dock:sample-cursor-pixel'),
   searchLocalFiles: (query = '', limit = 8, refresh = false) => ipcRenderer.invoke('dock:search-local-files', { query: String(query || ''), limit: Number(limit) || 8, refresh: refresh === true }),
+  getDisplayBrightness: () => ipcRenderer.invoke('dock:get-display-brightness'),
+  setDisplayBrightness: (percent) => ipcRenderer.invoke('dock:set-display-brightness', Number(percent) || 0),
+  scheduleShutdown: (minutes = 0) => ipcRenderer.invoke('dock:schedule-shutdown', Number(minutes) || 0),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });

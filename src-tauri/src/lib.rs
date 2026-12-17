@@ -838,6 +838,40 @@ fn cmd_sample_cursor_pixel() -> win_desktop::CursorPixelSample {
 }
 
 #[tauri::command]
+async fn cmd_get_display_brightness() -> win_desktop::DisplayBrightnessState {
+    tauri::async_runtime::spawn_blocking(win_desktop::get_display_brightness)
+        .await
+        .unwrap_or(win_desktop::DisplayBrightnessState {
+            supported: false,
+            percent: 70,
+            monitor_count: 0,
+        })
+}
+
+#[tauri::command]
+async fn cmd_set_display_brightness(percent: u8) -> win_desktop::DisplayBrightnessState {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::set_display_brightness(percent))
+        .await
+        .unwrap_or(win_desktop::DisplayBrightnessState {
+            supported: false,
+            percent: percent.min(100),
+            monitor_count: 0,
+        })
+}
+
+#[tauri::command]
+async fn cmd_schedule_shutdown(minutes: Option<u32>) -> win_desktop::ScheduledShutdownResult {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::schedule_system_shutdown(minutes))
+        .await
+        .unwrap_or(win_desktop::ScheduledShutdownResult {
+            ok: false,
+            active: false,
+            minutes: 0,
+            message: Some("定时关机执行异常".into()),
+        })
+}
+
+#[tauri::command]
 async fn cmd_search_local_files(
     query: String,
     limit: Option<usize>,
@@ -2440,6 +2474,9 @@ pub fn run() {
             cmd_get_keep_awake,
             cmd_set_keep_awake,
             cmd_sample_cursor_pixel,
+            cmd_get_display_brightness,
+            cmd_set_display_brightness,
+            cmd_schedule_shutdown,
             cmd_search_local_files,
             cmd_set_top_bar,
             cmd_set_top_bar_height,

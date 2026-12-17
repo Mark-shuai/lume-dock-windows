@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.20.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.21.0`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.20.0-x64.exe`（`~4.4 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.20.0-x64.zip`（`~3.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.21.0-x64.exe`（`~4.5 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.21.0-x64.zip`（`~3.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 
 ### Windows 10 适配说明
@@ -98,7 +98,7 @@
 需要 Rust stable 工具链（含 `x86_64-pc-windows-msvc`）与 Node.js 22+（仅用于调用 `@tauri-apps/cli`）：
 
 ```powershell
-# 运行 Rust 单元测试（37 项，跨平台可跑）
+# 运行 Rust 单元测试（45 项，跨平台可跑）
 cd src-tauri
 cargo test --lib
 
@@ -111,7 +111,7 @@ npx --yes @tauri-apps/cli@2 build --bundles nsis
 
 ```powershell
 npm ci
-npm test                 # 158 项 Node 单元测试
+npm test                 # 162 项 Node 单元测试
 npm run test:windows     # 智能避让、切窗、动态运行区、场景模式、虚拟分组
 npm run test:stacks      # 文件夹堆叠排序、钻取与网格/列表切换
 npm run test:context-menu
@@ -136,7 +136,8 @@ npm run test:drop
 │       ├── win_windows.rs         # 顶层窗口枚举、切窗控制与 PrintWindow 实景缩略图
 │       ├── win_taskbar.rs         # SHAppBarMessage 系统任务栏自动隐藏联动与恢复
 │       ├── win_tray_proxy.rs      # 零注入 UI Automation 第三方系统托盘图标聚合代理（含高清图标匹配）
-│       ├── win_desktop.rs         # 原生 COM 主音量控制、Windows 日夜深浅色同步与壁纸离线取色
+│       ├── win_desktop.rs         # 原生 COM 主音量、DDC/CI 硬件亮度、定时关机、防息屏、取色、日夜深浅色同步与壁纸取色
+│       ├── win_files.rs           # 按需本机高频目录快速文件瞬搜（零常驻索引服务）
 │       ├── win_migration.rs       # 零依赖 Snappy + LevelDB 旧版 Electron 配置迁移
 │       ├── win_backdrop.rs        # Win11 DWM Mica / Acrylic 原生材质与圆角
 │       ├── win_power.rs           # WTS 锁屏与 WM_POWERBROADCAST 休眠监听
@@ -159,8 +160,12 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.17.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.21.0）</strong></summary>
 
+- **`v0.21.0`（合一控制中心 & 离线万能换算版）**：继续坚持零 DLL 注入、免管理员权限与零体积膨胀，落地 3 项高频效率升级：① **macOS 风格合一「控制中心」玻璃轻浮层**：在原音量滑块基础上整合原生 Win32 `Win32_Devices_Display` DDC/CI 硬件显示器亮度滑块（自动检测支持、防抖调光，不支持时优雅隐藏）、4 宫格快捷控制砖（防息屏 / 日夜深浅色 / Wi-Fi / 蓝牙）以及系统定时关机（15 / 30 / 60 / 120 分钟与一键取消）；② **启动台 0KB 离线万能换算与定时命令**：新增长度/重量/温度/存储单位中英文互转（如 `100cm to inch`、`37c to f`、`256gb mb`、`5kg 斤`）、程序员进制互转（`0xff`、`0b101010`、`255 to hex`）、带色块实时预览的颜色互转（`#0A84FF` ↔ `rgb` ↔ `hsl`）、Unix 时间戳互转（`ts`/`now`/10或13位时间戳）以及定时关机命令（`关机 30`/`取消关机`）；③ **一键还原全部默认图标**：设置页新增「还原默认图标」按钮（带二次确认），与图标包批量导入形成完整闭环。
+- **`v0.20.0`（本机文件瞬搜 & 渐变底座桌搭版）**：① **纯 Rust 按需本机文件瞬搜（`win_files.rs`）**：启动台输入 `f 关键词` 或直接搜即可极速查找桌面/文档/下载/图片/视频等高频目录文件（回车直开、辅助操作定位目录），无后台常驻索引服务；② **启动台常用网址与命令收藏夹**：输入 `bm` / `收藏` 秒查常用网址、文件夹与系统命令，支持设置页维护与一键导入导出；③ **6 种 0KB 底座渐变纹理槽 + 自定义双色渐变 + 10 套桌搭预设**：零图片体积膨胀，支持极光/落日/深海/森林/樱雾/液态玻璃等 10 套一键桌搭方案。
+- **`v0.19.0`（防闪桌面自愈 & 专注生产力套件版）**：① **防闪桌面 / `Win+D` 置顶保活与锁屏唤醒自愈**：后台低耗守卫消除切桌面、锁屏解锁后 Dock 闪现消失或失位；② **2–4 窗并排平铺与专注最小化其他**：窗口悬停预览卡新增一键平铺全部窗口与专注单窗按钮；③ **线程安全咖啡因防息屏 + 屏幕像素取色器 + 番茄专注钟/离线随手便签双合一轻浮层**：纯 Win32 `SetThreadExecutionState` / `GetDC`+`GetPixel` 实现，退出程序 100% 释放防息屏状态。
+- **`v0.18.0`（桌面窗口整理 & 深度自定义版）**：① 悬停窗口预览卡新增卡左半屏/右半屏/居中/置顶 4 项原生分屏控制；② 新增 7 套系统快捷指令图标、图标包批量导入、统一图标外框、0KB Web Audio 微音效；③ 新增纯内存安全剪贴板历史（`cb`）、自定义启动台直搜前缀、老板键、触控板双指防抖切桌面以及按前台应用自动切换 Dock 场景（Auto-Profile）。
 - **`v0.17.0`（顶栏完全体 & 桌搭视觉升级版）**：继续坚守零 DLL 注入、免管理员与零广告底线，落地 3 大旗舰级任务栏替代与桌搭质感升级：① **顶栏 / Dock 信息栏三合一内置玻璃轻浮层**：告别点一下跳出系统设置大窗，点击日期时间弹出 **零体积离线中国农历迷你月历**（完整农历初一至三十、干支纪年、春节/除夕/端午/中秋/国庆等传统与公历节日高亮、上下月翻页与一键回今天）；点击音量弹出 **真实系统主音量滑块浮层**（纯 Rust COM `IAudioEndpointVolume` 精准读取并实时显示系统真实音量百分比与静音态，告别盲调）；点击 CPU/网速弹出 **实时性能与近 30 秒上传/下载微折线图小卡**（同步修复顶栏网速字段显示）；② **零注入托盘盒升级真实高清软件图标**：将 UIA 零注入扫描到的第三方托盘名称自动与运行进程、开始菜单应用库及本地图标缓存智能匹配，直接亮出微信 / QQ / Clash / Steam / 网易云等真实高清透明图标（未匹配项平滑回退首字母徽章），既精致又无惧 Windows 大更新；③ **一键壁纸离线取色 + 一键同步切换 Windows 深浅色**：设置页强调色区新增「壁纸取色」，纯 Rust 调用 `SPI_GETDESKWALLPAPER` 离线提取当前壁纸的 4 组和谐主题色一键套用；顶部状态栏新增「☾/☀」按钮、设置页新增「切换系统日夜」，写入 `HKCU\...\Personalize` 并广播 `WM_SETTINGCHANGE("ImmersiveColorSet")`，一键同步切换整个 Windows 10/11 与 Lume Dock 的深浅色模式。
 - **`v0.16.3`（实机反馈体验修复版）**：根治小黑盒网友实机反馈的两项隐藏任务栏与贴底布局痛点：① **彻底释放隐藏原生任务栏后的屏幕底部工作区**：在「彻底隐藏原生任务栏」模式中，等待 Explorer 响应自动隐藏的同时检测 `MONITORINFO.rcWork`，若原任务栏占用的 `~48px` 区域仍未释放，自动持久化原工作区并调用零注入原生 `SystemParametersInfoW(SPI_SETWORKAREA | SPIF_SENDCHANGE)` 将对应边精准释放到物理屏边（保留其他边第三方 AppBar 不误伤），让最大化后的浏览器/网页/软件真正铺满到底边不留壁纸缝隙；后台 900ms 温和守卫如发现工作区被系统回缩也会自动重新释放并同步 Dock 位置，切回关闭或退出程序时 100% 无损恢复原任务栏与工作区；并将任务栏切换命令全面改为异步非阻塞；② **让 Dock 更贴近屏幕最底边**：将程序坞容器内置底距从 `8px` 收紧至 `2px`（顶边停靠同步收紧），并在「无背景浮空」及「浮空倒影」模式下进一步压低底部留白（图标整体再下沉 `10–16px`），配合设置页「边缘边距」拉到 `0px` 即可紧贴屏幕最底边。
 - **`v0.16.2`（P0 紧急修复版）**：根治 Windows 实机中点击「独立顶部状态栏」无响应并连带导致整个应用主线程卡死（含点「检查更新」卡死、关不了设置、打不开软件）的严重死锁问题：① **消除 `topbar` 窗口创建的 Win32 主线程 WebView2 COM 死锁**：将 `cmd_set_top_bar` 升级为异步命令并通过 `spawn_blocking` 在工作线程创建/销毁独立顶部状态栏窗口（`apply_all_dock_bounds` 亦改为异步派发），并加入 `TOPBAR_SYNCING`/`TOPBAR_PENDING` 防重入并发协调，彻底杜绝开关顶栏锁死主线程；② **补齐 Tauri v2 窗口能力授权**：在 `capabilities/default.json` 中为 `topbar` 与多屏镜像窗 `dock-mirror-*` 开放完整原生 IPC 与事件权限，确保顶部状态栏内所有按钮与遥测正常生效；③ **全面非阻塞化启动与更新检查**：将 `cmd_open_target` / `cmd_open_target_with` / `cmd_reveal_target` 迁至 `spawn_blocking` 防止慢速快捷方式阻塞 UI 线程，收紧检查更新 WinHTTP 超时（`8s/12s`）并新增前端 18s 兜底超时与「已是最新」状态自动复位，退出程序时同步清理 `topbar` 窗口。

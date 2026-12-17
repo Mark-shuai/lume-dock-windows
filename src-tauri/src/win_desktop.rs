@@ -93,6 +93,43 @@ pub struct CursorPixelSample {
     pub esc_down: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayBrightnessState {
+    pub supported: bool,
+    pub percent: u8,
+    pub monitor_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledShutdownResult {
+    pub ok: bool,
+    pub active: bool,
+    pub minutes: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Maps hardware `[min, max]` brightness to `0..=100` percentage cleanly.
+pub fn brightness_raw_to_percent(cur: u32, min: u32, max: u32) -> u8 {
+    if max <= min {
+        return cur.min(100) as u8;
+    }
+    let clamped = cur.clamp(min, max);
+    let pct = ((clamped - min) as f64 * 100.0 / (max - min) as f64).round() as u32;
+    pct.min(100) as u8
+}
+
+/// Maps `0..=100` percentage back into hardware `[min, max]` DDC/CI range.
+pub fn brightness_percent_to_raw(percent: u8, min: u32, max: u32) -> u32 {
+    if max <= min {
+        return min;
+    }
+    let p = percent.min(100) as f64 / 100.0;
+    min + ((max - min) as f64 * p).round() as u32
+}
+
 pub fn colorref_to_rgb_hex(colorref: u32) -> (u8, u8, u8, String) {
     let r = (colorref & 0xFF) as u8;
     let g = ((colorref >> 8) & 0xFF) as u8;
@@ -553,13 +590,21 @@ pub fn extract_wallpaper_palette_from_rgb(pixels: &[[u8; 3]]) -> Vec<String> {
 #[cfg(windows)]
 mod platform {
     use super::{
-        colorref_to_rgb_hex, extract_wallpaper_palette_from_rgb, AudioVolumeState,
-        CursorPixelSample, SystemActionResult, SystemThemeState, WallpaperAccentResult,
+        brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex,
+        extract_wallpaper_palette_from_rgb, AudioVolumeState, CursorPixelSample,
+        DisplayBrightnessState, ScheduledShutdownResult, SystemActionResult, SystemThemeState,
+        WallpaperAccentResult,
     };
     use std::os::windows::process::CommandExt;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    use windows::Win32::Devices::Display::{
+        DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
+        GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
+    };
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetDC, GetPixel, ReleaseDC, HDC, HMONITOR,
+    };
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
@@ -932,12 +977,149 @@ mod platform {
             esc_down,
         }
     }
+
+    fn collect_hmonitors() -> Vec<HMONITOR> {
+        unsafe extern "system" fn cb(
+            hmon: HMONITOR,
+            _hdc: HDC,
+            _rc: *mut RECT,
+            lparam: LPARAM,
+        ) -> BOOL {
+            let list = &mut *(lparam.0 as *mut Vec<HMONITOR>);
+            list.push(hmon);
+            BOOL(1)
+        }
+        let mut mons = Vec::new();
+        unsafe {
+            let _ = EnumDisplayMonitors(HDC::default(), None, Some(cb), LPARAM(&mut mons as *mut _ as isize));
+        }
+        mons
+    }
+
+    pub fn get_display_brightness() -> DisplayBrightnessState {
+        let mons = collect_hmonitors();
+        let mut sum_pct: u32 = 0;
+        let mut ok_count: usize = 0;
+        for hmon in mons {
+            let mut count = 0u32;
+            if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err()
+                || count == 0
+            {
+                continue;
+            }
+            let mut phys = vec![PHYSICAL_MONITOR::default(); count.min(8) as usize];
+            if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut phys) }.is_err() {
+                continue;
+            }
+            for pm in &phys {
+                let (mut min_v, mut cur_v, mut max_v) = (0u32, 0u32, 0u32);
+                if unsafe { GetMonitorBrightness(pm.hPhysicalMonitor, &mut min_v, &mut cur_v, &mut max_v) } != 0 {
+                    sum_pct += brightness_raw_to_percent(cur_v, min_v, max_v) as u32;
+                    ok_count += 1;
+                }
+            }
+            let _ = unsafe { DestroyPhysicalMonitors(&phys) };
+        }
+        if ok_count == 0 {
+            return DisplayBrightnessState {
+                supported: false,
+                percent: 70,
+                monitor_count: 0,
+            };
+        }
+        DisplayBrightnessState {
+            supported: true,
+            percent: (sum_pct / ok_count as u32).min(100) as u8,
+            monitor_count: ok_count,
+        }
+    }
+
+    pub fn set_display_brightness(percent: u8) -> DisplayBrightnessState {
+        let clamped = percent.min(100);
+        let mons = collect_hmonitors();
+        let mut ok_count: usize = 0;
+        for hmon in mons {
+            let mut count = 0u32;
+            if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err()
+                || count == 0
+            {
+                continue;
+            }
+            let mut phys = vec![PHYSICAL_MONITOR::default(); count.min(8) as usize];
+            if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut phys) }.is_err() {
+                continue;
+            }
+            for pm in &phys {
+                let (mut min_v, mut cur_v, mut max_v) = (0u32, 0u32, 100u32);
+                if unsafe { GetMonitorBrightness(pm.hPhysicalMonitor, &mut min_v, &mut cur_v, &mut max_v) } != 0 {
+                    let target = brightness_percent_to_raw(clamped, min_v, max_v);
+                    if unsafe { SetMonitorBrightness(pm.hPhysicalMonitor, target) } != 0 {
+                        ok_count += 1;
+                    }
+                }
+            }
+            let _ = unsafe { DestroyPhysicalMonitors(&phys) };
+        }
+        DisplayBrightnessState {
+            supported: ok_count > 0,
+            percent: clamped,
+            monitor_count: ok_count,
+        }
+    }
+
+    pub fn schedule_system_shutdown(minutes: Option<u32>) -> ScheduledShutdownResult {
+        match minutes {
+            Some(m) if m > 0 => {
+                let mins = m.clamp(1, 1440);
+                let secs = (mins as u64 * 60).to_string();
+                let res = std::process::Command::new("shutdown.exe")
+                    .args(["/s", "/t", &secs])
+                    .creation_flags(0x08000000)
+                    .status();
+                match res {
+                    Ok(st) if st.success() => ScheduledShutdownResult {
+                        ok: true,
+                        active: true,
+                        minutes: mins,
+                        message: Some(format!("已预约 {mins} 分钟后自动关机（可随时取消）")),
+                    },
+                    _ => ScheduledShutdownResult {
+                        ok: false,
+                        active: false,
+                        minutes: 0,
+                        message: Some("预约定时关机失败（请先取消已有定时任务后重试）".into()),
+                    },
+                }
+            }
+            _ => {
+                let res = std::process::Command::new("shutdown.exe")
+                    .args(["/a"])
+                    .creation_flags(0x08000000)
+                    .status();
+                match res {
+                    Ok(st) if st.success() => ScheduledShutdownResult {
+                        ok: true,
+                        active: false,
+                        minutes: 0,
+                        message: Some("已取消定时关机计划".into()),
+                    },
+                    _ => ScheduledShutdownResult {
+                        ok: true,
+                        active: false,
+                        minutes: 0,
+                        message: Some("当前没有正在等待执行的定时关机".into()),
+                    },
+                }
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
 pub use platform::{
-    extract_wallpaper_accent, get_system_theme, get_system_volume, run_system_action,
-    sample_cursor_pixel, set_system_theme, set_system_volume,
+    extract_wallpaper_accent, get_display_brightness, get_system_theme, get_system_volume,
+    run_system_action, sample_cursor_pixel, schedule_system_shutdown, set_display_brightness,
+    set_system_theme, set_system_volume,
 };
 
 #[cfg(not(windows))]
@@ -1013,6 +1195,35 @@ pub fn sample_cursor_pixel() -> CursorPixelSample {
         left_down: false,
         right_down: false,
         esc_down: false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn get_display_brightness() -> DisplayBrightnessState {
+    DisplayBrightnessState {
+        supported: false,
+        percent: 70,
+        monitor_count: 0,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_display_brightness(percent: u8) -> DisplayBrightnessState {
+    DisplayBrightnessState {
+        supported: false,
+        percent: percent.min(100),
+        monitor_count: 0,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn schedule_system_shutdown(minutes: Option<u32>) -> ScheduledShutdownResult {
+    let mins = minutes.unwrap_or(0);
+    ScheduledShutdownResult {
+        ok: false,
+        active: false,
+        minutes: mins,
+        message: Some("定时关机仅支持 Windows".into()),
     }
 }
 
@@ -1097,5 +1308,15 @@ mod tests {
         let off = set_keep_awake(false, 0);
         assert!(!off.active);
         assert_eq!(off.remaining_sec, 0);
+    }
+
+    #[test]
+    fn display_brightness_percent_mapping_handles_custom_hardware_ranges() {
+        assert_eq!(brightness_raw_to_percent(50, 0, 100), 50);
+        assert_eq!(brightness_raw_to_percent(60, 20, 100), 50);
+        assert_eq!(brightness_raw_to_percent(150, 0, 100), 100);
+        assert_eq!(brightness_percent_to_raw(50, 20, 100), 60);
+        assert_eq!(brightness_percent_to_raw(0, 10, 90), 10);
+        assert_eq!(brightness_percent_to_raw(100, 10, 90), 90);
     }
 }
