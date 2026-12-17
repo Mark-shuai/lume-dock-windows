@@ -790,3 +790,36 @@ body.topbar-window .volume-flyout, body.topbar-window .perf-flyout { left: auto;
 .custom-search-box textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in oklch, var(--ink) 5%, transparent); color: var(--ink); font: 11.5px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
 .clipboard-control-group { display: flex; align-items: center; gap: 8px; }
 .quick-card-clip .quick-badge { background: color-mix(in oklch, #30d158 24%, transparent); color: #30d158; }
+/* Window Popover Header Actions (Tile / Focus / New) */
+.window-popover-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.window-popover-act { font-size: 11px; opacity: .88; }
+.window-popover-act:hover { opacity: 1; }
+/* Active highlight for Keep-Awake & Running Pomodoro pills */
+.topbar-chip.is-lit, .system-chip.is-lit { background: color-mix(in oklch, var(--primary) 28%, transparent); border-color: color-mix(in oklch, var(--primary) 62%, transparent); color: #fff; font-weight: 700; }
+:root[data-theme="light"] .topbar-chip.is-lit, :root[data-theme="light"] .system-chip.is-lit { color: var(--ink); }
+/* Focus Hub (Pomodoro + Offline Quick Notes) */
+.focus-hub-flyout { width: min(312px, calc(100vw - 24px)); }
+.focus-tabs { display: flex; align-items: center; gap: 4px; }
+.focus-tab-btn[aria-selected="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #fff); }
+.focus-pane { display: flex; flex-direction: column; gap: 9px; }
+.pomo-clock { font-size: 36px; font-weight: 800; text-align: center; letter-spacing: .04em; font-variant-numeric: tabular-nums; padding: 4px 0; }
+.pomo-presets { display: flex; justify-content: center; gap: 6px; }
+.pomo-presets button { padding: 0 9px; font-size: 11px; }
+.pomo-actions { display: flex; justify-content: center; align-items: center; gap: 10px; }
+.pomo-actions .primary-button { padding: 6px 18px; font-size: 12px; }
+.notes-form { display: flex; gap: 6px; }
+.notes-form input { flex: 1 1 auto; min-width: 0; padding: 6px 9px; border: 1px solid color-mix(in oklch, var(--ink) 16%, transparent); border-radius: 8px; background: color-mix(in oklch, var(--ink) 6%, transparent); color: inherit; font-size: 12px; }
+.notes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; max-height: 158px; overflow-y: auto; }
+.notes-item { display: flex; align-items: center; gap: 7px; padding: 5px 7px; border-radius: 8px; background: color-mix(in oklch, var(--ink) 6%, transparent); font-size: 12px; }
+.notes-item.is-done .notes-text { text-decoration: line-through; opacity: .52; }
+.notes-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-act-btn { border: 0; background: transparent; color: inherit; opacity: .62; cursor: pointer; font-size: 12px; padding: 2px 4px; border-radius: 5px; }
+.notes-act-btn:hover { opacity: 1; background: color-mix(in oklch, var(--ink) 12%, transparent); }
+.notes-empty { margin: 8px 0; font-size: 11.5px; color: var(--muted); text-align: center; }
+/* Screen Pixel Eyedropper Flyout */
+.eyedropper-flyout { width: min(296px, calc(100vw - 24px)); }
+.eyedropper-body { display: flex; align-items: center; gap: 12px; }
+.eyedropper-swatch { width: 46px; height: 46px; flex: none; border-radius: 12px; background: var(--picked, #0A84FF); border: 2px solid rgb(255 255 255 / .42); box-shadow: 0 6px 18px rgb(0 0 0 / .28); }
+.eyedropper-readout { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.eyedropper-readout strong { font: 700 15px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .02em; }
+.eyedropper-readout small { font: 11.5px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--muted); }

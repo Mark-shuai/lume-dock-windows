@@ -24,6 +24,9 @@
     { id: 'sys-screenshot', title: '屏幕截图', subtitle: '启动 Windows 截图工具', target: 'ms-screenclip:', badge: 'SNAP', keywords: ['截图', '截屏', 'jt', 'jp', 'screenshot', 'snip', 'screenclip'] },
     { id: 'sys-resmon', title: '资源监视器', subtitle: '查看实时磁盘/网络/内存详情', target: 'resmon.exe', badge: 'MON', keywords: ['资源监视器', 'zyjsq', 'resmon', 'resource monitor'] },
     { id: 'sys-lock', title: '一键锁屏', subtitle: '立即锁定当前 Windows 账户', target: 'lume-action:lock', badge: 'LOCK', keywords: ['锁屏', '锁定', 'sp', 'lock', 'lock screen'] },
+    { id: 'sys-awake', title: '防息屏咖啡因模式', subtitle: '切换系统防休眠防息屏状态', action: 'toggle-keep-awake', badge: 'AWAKE', keywords: ['防息屏', '防休眠', '咖啡因', 'fxp', 'fxm', 'kfy', 'keep awake', 'caffeine', 'awake'] },
+    { id: 'sys-eyedropper', title: '屏幕像素取色器', subtitle: '实时拾取屏幕任意颜色并复制 #HEX', action: 'open-color-picker', badge: 'PICK', keywords: ['取色', '吸管', '颜色', 'qs', 'xg', 'color picker', 'eyedropper', 'hex'] },
+    { id: 'sys-pomodoro', title: '番茄专注钟 / 随手便签', subtitle: '打开内置专注倒计时与离线备忘便签', action: 'open-focus-hub', badge: 'FOCUS', keywords: ['番茄', '番茄钟', '专注', '倒计时', '便签', '待办', 'fqz', 'zz', 'bq', 'db', 'pomodoro', 'timer', 'notes', 'todo'] },
     { id: 'dock-settings', title: '程序坞设置', subtitle: '外观、多屏与固定项', action: 'open-settings', badge: 'DOCK', keywords: ['程序坞设置', 'cxwsz', 'dock settings', 'lume settings'] },
   ];
 

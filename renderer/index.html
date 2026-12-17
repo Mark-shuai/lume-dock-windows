@@ -32,6 +32,9 @@
             <span class="topbar-media-title" id="tbMediaTitle"></span>
           </div>
           <button class="topbar-chip topbar-sysmon" id="tbSysMonBtn" type="button" hidden title="点击展开实时网速与性能小卡">CPU --%</button>
+          <button class="topbar-chip" id="tbFocusBtn" type="button" title="番茄专注钟与随手便签">🍅</button>
+          <button class="topbar-chip" id="tbKeepAwakeBtn" type="button" title="防息屏咖啡因模式（左键开关 · 右键切换定时）">☕</button>
+          <button class="topbar-chip" id="tbColorPickerBtn" type="button" title="屏幕像素取色器（拾取任意颜色 #HEX）">💧</button>
           <button class="topbar-chip" id="tbWifiBtn" type="button" title="网络与 Wi-Fi">Wi-Fi</button>
           <button class="topbar-chip" id="tbBluetoothBtn" type="button" title="蓝牙">蓝牙</button>
           <button class="topbar-chip" id="tbSoundBtn" type="button" title="点击调节系统音量（滚轮微调、中键静音）">🔊 音频</button>
@@ -60,6 +63,8 @@
           <button class="system-chip quick-chip" id="bluetoothStatus" type="button" aria-label="打开蓝牙设置" title="蓝牙">蓝牙</button>
           <button class="system-chip quick-chip" id="displayStatus" type="button" aria-label="打开显示器设置" title="显示器与亮度">显示</button>
           <button class="system-chip sound-chip" id="soundStatus" type="button" aria-label="打开声音设置">⌁ 音频</button>
+          <button class="system-chip quick-chip" id="focusStatusBtn" type="button" aria-label="番茄专注钟与随手便签" title="番茄专注钟与随手便签">🍅</button>
+          <button class="system-chip quick-chip" id="keepAwakeStatusBtn" type="button" aria-label="切换防息屏咖啡因模式" title="防息屏咖啡因模式（左键开关 · 右键切换定时）">☕</button>
           <button class="system-chip quick-chip" id="trayProxyBtn" type="button" aria-label="打开系统托盘聚合图标" title="系统托盘聚合图标（左键激活 / 右键菜单）">⌃ 托盘</button>
           <button class="system-chip quick-chip" id="taskViewStatus" type="button" aria-label="打开任务视图与虚拟桌面 (Win+Tab)" title="任务视图 / 虚拟桌面 (Win+Tab)">⧉ 桌面</button>
           <button class="system-chip quick-chip" id="winxStatus" type="button" aria-label="打开 Windows 快捷菜单 (Win+X)" title="Windows 快捷菜单 (Win+X)：关机、任务管理器、终端等">⊞ 系统</button>
@@ -169,13 +174,70 @@
         </footer>
       </section>
 
+      <section class="status-flyout focus-hub-flyout" id="focusHubPopover" aria-labelledby="focusHubTitle" hidden>
+        <header class="flyout-header">
+          <strong id="focusHubTitle">专注与便签</strong>
+          <div class="focus-tabs" role="tablist" aria-label="功能切换">
+            <button class="flyout-mini-btn focus-tab-btn" id="focusTabPomo" data-focus-tab="pomo" type="button" role="tab" aria-selected="true">🍅 番茄钟</button>
+            <button class="flyout-mini-btn focus-tab-btn" id="focusTabNotes" data-focus-tab="notes" type="button" role="tab" aria-selected="false">📝 便签</button>
+          </div>
+        </header>
+        <div class="focus-pane" id="focusPanePomo">
+          <div class="pomo-clock" id="pomoDisplay">25:00</div>
+          <div class="pomo-presets" role="group" aria-label="倒计时时长">
+            <button class="flyout-mini-btn" type="button" data-pomo-min="25">25分专注</button>
+            <button class="flyout-mini-btn" type="button" data-pomo-min="45">45分深度</button>
+            <button class="flyout-mini-btn" type="button" data-pomo-min="5">5分休息</button>
+          </div>
+          <div class="pomo-actions">
+            <button class="primary-button" id="pomoToggleBtn" type="button">开始专注</button>
+            <button class="text-button" id="pomoResetBtn" type="button">重置</button>
+          </div>
+        </div>
+        <div class="focus-pane" id="focusPaneNotes" hidden>
+          <form class="notes-form" id="quickNoteForm">
+            <input id="quickNoteInput" type="text" maxlength="200" placeholder="记一条待办或灵感，回车保存…" autocomplete="off" />
+            <button class="flyout-mini-btn" type="submit" aria-label="添加便签">+</button>
+          </form>
+          <ul class="notes-list" id="quickNoteList" aria-label="随手便签列表"></ul>
+          <p class="notes-empty" id="quickNotesEmpty" hidden>暂无便签，在上方输入内容回车即可离线保存</p>
+        </div>
+        <footer class="flyout-footer">
+          <span class="flyout-meta" id="focusHubMeta">离线本地运行 · 到点和弦提醒</span>
+          <button class="text-button" id="clearDoneNotesBtn" type="button" hidden>清理已完成</button>
+        </footer>
+      </section>
+
+      <section class="status-flyout eyedropper-flyout" id="eyedropperPopover" aria-labelledby="eyedropperTitle" hidden>
+        <header class="flyout-header">
+          <strong id="eyedropperTitle">屏幕像素取色器</strong>
+          <button class="icon-button" id="eyedropperCloseBtn" type="button" aria-label="关闭取色器">×</button>
+        </header>
+        <div class="eyedropper-body">
+          <div class="eyedropper-swatch" id="eyedropperSwatch" style="--picked:#0A84FF"></div>
+          <div class="eyedropper-readout">
+            <strong id="eyedropperHex">#0A84FF</strong>
+            <small id="eyedropperRgb">RGB(10, 132, 255)</small>
+            <span class="flyout-meta" id="eyedropperHint">移动指针实时取色 · 左键锁定 · Esc 退出</span>
+          </div>
+        </div>
+        <footer class="flyout-footer">
+          <button class="text-button" id="eyedropperLockBtn" type="button">复制 #HEX</button>
+          <button class="primary-button" id="eyedropperApplyAccentBtn" type="button">设为强调色</button>
+        </footer>
+      </section>
+
       <section class="window-popover" id="windowPopover" aria-labelledby="windowPopoverTitle" hidden>
         <header class="window-popover-header">
           <div class="window-popover-heading">
             <h2 class="window-popover-title" id="windowPopoverTitle">窗口</h2>
             <span class="window-popover-count" id="windowPopoverCount">0</span>
           </div>
-          <button class="text-button window-popover-new" id="windowPopoverNew" type="button">+ 新建</button>
+          <div class="window-popover-head-actions">
+            <button class="text-button window-popover-act" id="windowPopoverTile" type="button" title="将该应用的 2–4 个窗口一键并排平铺" hidden>⊞ 平铺</button>
+            <button class="text-button window-popover-act" id="windowPopoverFocus" type="button" title="仅保留当前应用窗口，一键最小化其他所有应用">◎ 专注</button>
+            <button class="text-button window-popover-new" id="windowPopoverNew" type="button">+ 新建</button>
+          </div>
         </header>
         <div class="window-popover-list" id="windowPopoverList" role="list" aria-label="已打开窗口"></div>
       </section>
@@ -401,6 +463,7 @@
               <button type="button" data-accent="#64D2FF" style="--swatch:#64D2FF" aria-label="青色" aria-pressed="false"></button>
               <label class="custom-accent">自选<input id="accentColor" type="color" aria-label="自定义强调色" value="#0a84ff" /></label>
               <button class="text-button wallpaper-accent-btn" id="wallpaperAccentBtn" type="button" title="离线提取当前 Windows 桌面壁纸的主色调作为强调色">壁纸取色</button>
+              <button class="text-button wallpaper-accent-btn" id="screenColorPickerBtn" type="button" title="实时拾取屏幕任意像素颜色并一键应用或复制 #HEX">屏幕取色</button>
             </div>
             <div class="wallpaper-palette" id="wallpaperPaletteRow" hidden aria-label="壁纸推荐配色"></div></div>
             <div class="setting-row theme-setting">
@@ -622,7 +685,7 @@
                 <p class="section-title">固定应用</p>
                 <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
               </div>
-              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button><select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标"><option value="">+ 系统指令</option><option value="lock">一键锁屏</option><option value="screenshot">屏幕截图</option><option value="show-desktop">显示桌面</option><option value="task-view">多桌面视图</option><option value="toggle-mute">静音切换</option><option value="toggle-theme">切换深浅色</option><option value="sleep">快速睡眠</option></select><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
+              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button><select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标"><option value="">+ 系统指令</option><option value="lock">一键锁屏</option><option value="screenshot">屏幕截图</option><option value="show-desktop">显示桌面</option><option value="task-view">多桌面视图</option><option value="toggle-mute">静音切换</option><option value="toggle-theme">切换深浅色</option><option value="keep-awake">防息屏咖啡因</option><option value="color-picker">屏幕取色器</option><option value="pomodoro">番茄专注钟</option><option value="notes">随手便签</option><option value="sleep">快速睡眠</option></select><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
             </div>
             <div class="manage-list" id="manageList"></div>
           </div>

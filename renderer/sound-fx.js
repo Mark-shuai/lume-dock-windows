@@ -83,5 +83,32 @@
     }
   }
 
-  return { PRESETS: [...PRESETS], normalizePreset, play };
+  // Gentle three-note harmonic chime for Pomodoro completion (0KB Web Audio).
+  function playChime() {
+    const ctx = ensureContext();
+    if (!ctx) return false;
+    try {
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99]; // C5 - E5 - G5
+      notes.forEach((freq, idx) => {
+        const start = now + idx * 0.13;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(0.09, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.42);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.45);
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return { PRESETS: [...PRESETS], normalizePreset, play, playChime };
 });

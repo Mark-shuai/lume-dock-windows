@@ -69,9 +69,16 @@ pub fn spawn_power_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>) {
         }
         if !paused {
             crate::win_icons::clear_negative_cache();
-            if let Some(win) = hook.app.get_webview_window("main") {
-                crate::win_monitor::apply_dock_bounds(&win, &hook.state, &hook.app);
+            let full_hide = hook
+                .state
+                .lock()
+                .map(|g| g.taskbar_mode == "full-hide")
+                .unwrap_or(false);
+            if full_hide {
+                let _ = crate::win_taskbar::enforce_full_hide_if_needed();
             }
+            crate::win_monitor::apply_all_dock_bounds(&hook.app, &hook.state);
+            crate::win_monitor::reassert_all_overlays_topmost(&hook.app, &hook.state);
         }
         let _ = hook.app.emit("dock:power-state", paused);
     }

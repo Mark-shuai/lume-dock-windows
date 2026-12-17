@@ -2,6 +2,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740,
   getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
   getCustomSearchEngines = () => '', isClipboardHistoryEnabled = () => false,
+  onQuickAction = null,
   onToggleMode = null, onFullscreenChange = null }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
@@ -552,6 +553,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (action.action === 'open-task-view') {
       close();
       void window.dockAPI?.openTaskView?.();
+      return;
+    }
+    if (action.action === 'toggle-keep-awake' || action.action === 'open-color-picker' || action.action === 'open-focus-hub') {
+      close(false);
+      onQuickAction?.(action.action);
       return;
     }
     if (!action.target) return;

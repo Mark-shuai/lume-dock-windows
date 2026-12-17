@@ -149,6 +149,9 @@
     copyClipboardText: (text) => invoke('cmd_copy_clipboard_text', { text: String(text || '') }),
     clearClipboardHistory: () => invoke('cmd_clear_clipboard_history'),
     setBossKey: (accelerator) => invoke('cmd_set_boss_key', { accelerator: String(accelerator || '') }),
+    getKeepAwake: () => invoke('cmd_get_keep_awake'),
+    setKeepAwake: (enabled, minutes = 0) => invoke('cmd_set_keep_awake', { enabled: enabled === true, minutes: Number(minutes) || 0 }),
+    sampleCursorPixel: () => invoke('cmd_sample_cursor_pixel'),
     quit: () => invoke('cmd_quit'),
   };
 

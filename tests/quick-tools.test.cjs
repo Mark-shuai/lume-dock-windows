@@ -76,4 +76,7 @@ test('parseCustomSearchEngines and matchWebSearch support user-defined prefixes 
   assert.deepEqual(matchClipboardQuery('cb github'), { query: 'github' });
   assert.deepEqual(matchClipboardQuery('剪贴板 密码'), { query: '密码' });
   assert.equal(matchClipboardQuery('chrome'), null);
+  assert.equal(matchSystemCommands('咖啡因')[0].action, 'toggle-keep-awake');
+  assert.equal(matchSystemCommands('取色')[0].action, 'open-color-picker');
+  assert.equal(matchSystemCommands('番茄钟')[0].action, 'open-focus-hub');
 });

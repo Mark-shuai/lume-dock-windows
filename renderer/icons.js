@@ -85,6 +85,10 @@
     { id: 'task-view', name: '多桌面视图', nameEn: 'Task View', target: 'lume-action:task-view' },
     { id: 'toggle-mute', name: '静音切换', nameEn: 'Toggle Mute', target: 'lume-action:toggle-mute' },
     { id: 'toggle-theme', name: '切换深浅色', nameEn: 'Light / Dark', target: 'lume-action:toggle-theme' },
+    { id: 'keep-awake', name: '防息屏咖啡因', nameEn: 'Keep Awake', target: 'lume-action:keep-awake' },
+    { id: 'color-picker', name: '屏幕取色器', nameEn: 'Color Picker', target: 'lume-action:color-picker' },
+    { id: 'pomodoro', name: '番茄专注钟', nameEn: 'Focus Timer', target: 'lume-action:pomodoro' },
+    { id: 'notes', name: '随手便签', nameEn: 'Quick Notes', target: 'lume-action:notes' },
     { id: 'sleep', name: '快速睡眠', nameEn: 'Sleep PC', target: 'lume-action:sleep' },
   ];
 
@@ -113,6 +117,22 @@
       'toggle-theme': {
         c1: '#fbbf24', c2: '#ea580c',
         glyph: '<circle cx="64" cy="64" r="30" fill="none" stroke="#ffffff" stroke-width="7"/><path d="M64 34 A30 30 0 0 1 64 94 Z" fill="#ffffff"/>',
+      },
+      'keep-awake': {
+        c1: '#f59e0b', c2: '#b45309',
+        glyph: '<path d="M32 50 H80 V74 A20 20 0 0 1 60 94 H52 A20 20 0 0 1 32 74 Z" fill="#ffffff"/><path d="M80 56 H90 A10 10 0 0 1 90 76 H80" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/><path d="M46 38 Q50 30 46 24 M62 38 Q66 30 62 24" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round"/>',
+      },
+      'color-picker': {
+        c1: '#ec4899', c2: '#7c3aed',
+        glyph: '<path d="M78 32 L96 50 L54 92 L34 94 L36 74 Z" fill="#ffffff"/><line x1="68" y1="42" x2="86" y2="60" stroke="#7c3aed" stroke-width="6" stroke-linecap="round"/><circle cx="38" cy="90" r="6" fill="#38bdf8"/>',
+      },
+      pomodoro: {
+        c1: '#ef4444', c2: '#be123c',
+        glyph: '<circle cx="64" cy="70" r="30" fill="none" stroke="#ffffff" stroke-width="7.5"/><line x1="64" y1="70" x2="64" y2="52" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/><line x1="64" y1="70" x2="78" y2="76" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/><line x1="52" y1="30" x2="76" y2="30" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>',
+      },
+      notes: {
+        c1: '#facc15', c2: '#ca8a04',
+        glyph: '<rect x="30" y="28" width="68" height="72" rx="12" fill="#ffffff"/><line x1="44" y1="50" x2="84" y2="50" stroke="#ca8a04" stroke-width="6" stroke-linecap="round"/><line x1="44" y1="67" x2="84" y2="67" stroke="#ca8a04" stroke-width="6" stroke-linecap="round"/><line x1="44" y1="84" x2="68" y2="84" stroke="#ca8a04" stroke-width="6" stroke-linecap="round"/>',
       },
       sleep: {
         c1: '#a78bfa', c2: '#5b21b6',

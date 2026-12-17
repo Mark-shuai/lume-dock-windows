@@ -123,5 +123,8 @@ contextBridge.exposeInMainWorld('dockAPI', {
   copyClipboardText: (text) => ipcRenderer.invoke('dock:copy-clipboard-text', String(text || '')),
   clearClipboardHistory: () => ipcRenderer.invoke('dock:clear-clipboard-history'),
   setBossKey: (accelerator) => ipcRenderer.invoke('dock:set-boss-key', String(accelerator || '')),
+  getKeepAwake: () => ipcRenderer.invoke('dock:get-keep-awake'),
+  setKeepAwake: (enabled, minutes = 0) => ipcRenderer.invoke('dock:set-keep-awake', { enabled: enabled === true, minutes: Number(minutes) || 0 }),
+  sampleCursorPixel: () => ipcRenderer.invoke('dock:sample-cursor-pixel'),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });

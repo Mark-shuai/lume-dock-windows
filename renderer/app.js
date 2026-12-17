@@ -424,6 +424,8 @@ document.addEventListener('click', (event) => {
 });
 
 const windowPopoverNew = document.querySelector('#windowPopoverNew');
+const windowPopoverTile = document.querySelector('#windowPopoverTile');
+const windowPopoverFocus = document.querySelector('#windowPopoverFocus');
 let windowPopoverState = null;
 let windowPopoverOpenTimer = null;
 let windowPopoverCloseTimer = null;
@@ -2995,6 +2997,7 @@ function renderWindowPopover(group) {
   windowPopoverTitle.textContent = windowPopoverState.name || group.appName || '窗口';
   windowPopoverCount.textContent = String(group.windows.length);
   windowPopoverNew.hidden = !windowPopoverState.target;
+  if (windowPopoverTile) windowPopoverTile.hidden = group.windows.length < 2;
 
   // In-place update when the exact same window list is already rendered so live windows-dirty
   // refreshes never destroy loaded thumbnails or flash the preview card.
@@ -3260,6 +3263,39 @@ windowPopoverList?.addEventListener('click', async (event) => {
   const res = await window.dockAPI.windowAction({ action: 'activate', hwnd }).catch(() => null);
   if (!res?.ok && res?.message) showToast(res.message);
   else setTimeout(() => void refreshOpenWindows(), 180);
+});
+windowPopoverTile?.addEventListener('click', async () => {
+  const liveGroup = windowPopoverState?.exeKey ? openWindowsByExe.get(windowPopoverState.exeKey) : null;
+  const hwnds = (liveGroup?.windows?.length
+    ? liveGroup.windows.map(w => w.hwnd)
+    : [...windowPopoverList.querySelectorAll('.window-row[data-hwnd]')].map(r => r.dataset.hwnd)
+  ).filter(Boolean).slice(0, 4);
+  if (hwnds.length < 2 || !window.dockAPI?.windowAction) return;
+  closeWindowPopover();
+  const res = await window.dockAPI.windowAction({ action: 'tile', hwnds }).catch(() => null);
+  if (res?.ok) {
+    showToast(`已并排平铺 ${res.closed || hwnds.length} 个窗口`);
+    setTimeout(() => void refreshOpenWindows(), 220);
+  } else {
+    showToast(res?.message || '无法并排平铺这些窗口');
+  }
+});
+windowPopoverFocus?.addEventListener('click', async () => {
+  const exeKey = windowPopoverState?.exeKey || '';
+  const liveGroup = exeKey ? openWindowsByExe.get(exeKey) : null;
+  const hwnd = liveGroup?.windows?.[0]?.hwnd
+    || windowPopoverList.querySelector('.window-row[data-hwnd]')?.dataset?.hwnd
+    || '';
+  if (!window.dockAPI?.windowAction) return;
+  closeWindowPopover();
+  const res = await window.dockAPI.windowAction({ action: 'minimize-others', target: exeKey, hwnd }).catch(() => null);
+  if (res?.ok) {
+    const n = Number(res.closed) || 0;
+    showToast(n > 0 ? `专注模式：已最小化其余 ${n} 个窗口` : '当前已是唯一可见应用窗口');
+    setTimeout(() => void refreshOpenWindows(), 220);
+  } else {
+    showToast(res?.message || '无法切换到专注模式');
+  }
 });
 windowPopoverNew?.addEventListener('click', async () => {
   const target = windowPopoverState?.target;
@@ -4258,6 +4294,22 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
       void toggleSystemAndDockTheme();
       return;
     }
+    if (act === 'keep-awake') {
+      void toggleKeepAwakeMode();
+      return;
+    }
+    if (act === 'color-picker') {
+      void openScreenColorPicker();
+      return;
+    }
+    if (act === 'pomodoro') {
+      void openFocusHubFlyout('pomo');
+      return;
+    }
+    if (act === 'notes') {
+      void openFocusHubFlyout('notes');
+      return;
+    }
     if (act === 'sleep') {
       if (!window.confirm('确认让电脑立即进入睡眠状态吗？')) return;
     }
@@ -4573,6 +4625,11 @@ const launcher = window.createLauncher({
   }),
   getCustomSearchEngines: () => settings.customSearchEngines || '',
   isClipboardHistoryEnabled: () => Boolean(settings.clipboardHistory),
+  onQuickAction: (act) => {
+    if (act === 'toggle-keep-awake') void toggleKeepAwakeMode();
+    else if (act === 'open-color-picker') void openScreenColorPicker();
+    else if (act === 'open-focus-hub') void openFocusHubFlyout('pomo');
+  },
   onFullscreenChange: async (active) => {
     const next = active === true;
     launcherFullscreenActive = next;
@@ -5559,6 +5616,8 @@ const trayProxyEmpty = document.querySelector('#trayProxyEmpty');
 const calendarPopover = document.querySelector('#calendarPopover');
 const volumePopover = document.querySelector('#volumePopover');
 const perfPopover = document.querySelector('#perfPopover');
+const focusHubPopover = document.querySelector('#focusHubPopover');
+const eyedropperPopover = document.querySelector('#eyedropperPopover');
 let trayProxyLoading = false;
 let calViewYear = new Date().getFullYear();
 let calViewMonth = new Date().getMonth();
@@ -5566,12 +5625,13 @@ let currentVolumeState = { supported: false, percent: 50, muted: false };
 let perfFlyoutTimer = null;
 
 function hasOpenStatusFlyout() {
-  return [trayProxyPopover, calendarPopover, volumePopover, perfPopover].some(el => el && !el.hidden);
+  return [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover].some(el => el && !el.hidden);
 }
 
 function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
   const wasOpen = hasOpenStatusFlyout();
-  for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover]) {
+  stopEyedropperPolling();
+  for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover]) {
     if (el) el.hidden = true;
   }
   clearInterval(perfFlyoutTimer);
@@ -5894,9 +5954,344 @@ document.querySelector('#trayProxyOverflow')?.addEventListener('click', () => {
 });
 document.addEventListener('pointerdown', (event) => {
   if (!hasOpenStatusFlyout()) return;
-  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #trayProxyBtn, #tbTrayProxyBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn')) return;
+  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #trayProxyBtn, #tbTrayProxyBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #tbFocusBtn, #tbColorPickerBtn, #screenColorPickerBtn')) return;
   closeAllStatusFlyouts();
 });
+
+// === v0.19.0: Keep-Awake (Caffeine), Screen Pixel Eyedropper, and Pomodoro + Offline Quick Notes ===
+const QUICK_NOTES_KEY = 'lume-dock-quick-notes-v1';
+const AWAKE_DURATION_CYCLE = [0, 30, 60, 120];
+let keepAwakeState = { supported: false, active: false, minutes: 0, remainingSec: 0 };
+let keepAwakeDurationIdx = 0;
+
+function paintKeepAwakeUI(st) {
+  if (st) keepAwakeState = { ...keepAwakeState, ...st };
+  const active = Boolean(keepAwakeState.active);
+  const minsLeft = keepAwakeState.remainingSec > 0 ? Math.ceil(keepAwakeState.remainingSec / 60) : 0;
+  const label = active ? (minsLeft > 0 ? `☕ ${minsLeft}m` : '☕') : '☕';
+  const tip = active
+    ? (minsLeft > 0 ? `防息屏已开启（剩余约 ${minsLeft} 分钟，点击关闭，右键切换时长）` : '防息屏已开启（持续模式，点击关闭，右键切换时长）')
+    : '防息屏咖啡因模式（左键开启 · 右键切换定时）';
+  for (const id of ['#tbKeepAwakeBtn', '#keepAwakeStatusBtn']) {
+    const el = document.querySelector(id);
+    if (!el) continue;
+    el.classList.toggle('is-lit', active);
+    el.textContent = label;
+    el.title = tip;
+    el.setAttribute('aria-pressed', String(active));
+  }
+}
+
+async function refreshKeepAwakeUI() {
+  if (!window.dockAPI?.getKeepAwake) return;
+  try {
+    const st = await window.dockAPI.getKeepAwake();
+    if (st) paintKeepAwakeUI(st);
+  } catch {}
+}
+
+async function toggleKeepAwakeMode(customMinutes = null) {
+  if (!window.dockAPI?.setKeepAwake) {
+    showToast('防息屏咖啡因模式仅在桌面客户端可用');
+    return;
+  }
+  const nextActive = customMinutes !== null ? true : !keepAwakeState.active;
+  const mins = customMinutes !== null ? customMinutes : AWAKE_DURATION_CYCLE[keepAwakeDurationIdx];
+  try {
+    const st = await window.dockAPI.setKeepAwake(nextActive, mins);
+    paintKeepAwakeUI(st);
+    if (st?.active) {
+      showToast(mins > 0 ? `已开启防息屏咖啡因模式（${mins} 分钟后自动恢复）` : '已开启防息屏咖啡因模式（退出程序自动恢复）');
+    } else {
+      showToast('已关闭防息屏模式，恢复系统默认电源策略');
+    }
+  } catch {
+    showToast('切换防息屏状态失败');
+  }
+}
+
+function cycleKeepAwakeDuration(event) {
+  event.preventDefault();
+  keepAwakeDurationIdx = (keepAwakeDurationIdx + 1) % AWAKE_DURATION_CYCLE.length;
+  const mins = AWAKE_DURATION_CYCLE[keepAwakeDurationIdx];
+  void toggleKeepAwakeMode(mins);
+}
+
+for (const id of ['#tbKeepAwakeBtn', '#keepAwakeStatusBtn']) {
+  const el = document.querySelector(id);
+  el?.addEventListener('click', () => void toggleKeepAwakeMode());
+  el?.addEventListener('contextmenu', cycleKeepAwakeDuration);
+}
+if (!isSettingsWindow) {
+  void refreshKeepAwakeUI();
+  setInterval(() => { if (!document.hidden && keepAwakeState.active) void refreshKeepAwakeUI(); }, 15000);
+}
+
+// --- Screen Pixel Eyedropper ---
+let eyedropperTimer = null;
+let eyedropperOpenedAt = 0;
+let eyedropperLocked = false;
+let eyedropperCurrent = { hex: '#0A84FF', r: 10, g: 132, b: 255 };
+
+function stopEyedropperPolling() {
+  clearInterval(eyedropperTimer);
+  eyedropperTimer = null;
+}
+
+function paintEyedropperSample(sample, locked = false) {
+  const hex = typeof sample?.hex === 'string' && /^#[a-f\d]{6}$/i.test(sample.hex) ? sample.hex.toUpperCase() : '#0A84FF';
+  const r = Math.max(0, Math.min(255, Number(sample?.r) || 0));
+  const g = Math.max(0, Math.min(255, Number(sample?.g) || 0));
+  const b = Math.max(0, Math.min(255, Number(sample?.b) || 0));
+  eyedropperCurrent = { hex, r, g, b };
+  const swatch = document.querySelector('#eyedropperSwatch');
+  const hexEl = document.querySelector('#eyedropperHex');
+  const rgbEl = document.querySelector('#eyedropperRgb');
+  const hintEl = document.querySelector('#eyedropperHint');
+  if (swatch) swatch.style.setProperty('--picked', hex);
+  if (hexEl) hexEl.textContent = hex;
+  if (rgbEl) rgbEl.textContent = `RGB(${r}, ${g}, ${b})`;
+  if (hintEl) hintEl.textContent = locked ? `已锁定 ${hex}（已复制到剪贴板）` : '移动指针实时取色 · 左键锁定 · Esc 退出';
+}
+
+async function lockCurrentEyedropperColor() {
+  eyedropperLocked = true;
+  stopEyedropperPolling();
+  paintEyedropperSample(eyedropperCurrent, true);
+  try {
+    if (window.dockAPI?.copyClipboardText) await window.dockAPI.copyClipboardText(eyedropperCurrent.hex);
+    else if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(eyedropperCurrent.hex);
+  } catch {}
+  showToast(`已取色并复制：${eyedropperCurrent.hex}`);
+}
+
+async function openScreenColorPicker() {
+  if (!eyedropperPopover) return;
+  if (!window.dockAPI?.sampleCursorPixel) {
+    showToast('屏幕像素取色仅在 Windows 桌面客户端可用');
+    return;
+  }
+  eyedropperLocked = false;
+  eyedropperOpenedAt = performance.now();
+  if (isSettingsWindow) {
+    eyedropperPopover.hidden = false;
+  } else {
+    if (!(await openStatusFlyout(eyedropperPopover, 196))) return;
+  }
+  const poll = async () => {
+    if (eyedropperLocked || eyedropperPopover.hidden) return;
+    try {
+      const sample = await window.dockAPI.sampleCursorPixel();
+      if (!sample || eyedropperLocked || eyedropperPopover.hidden) return;
+      paintEyedropperSample(sample, false);
+      const elapsed = performance.now() - eyedropperOpenedAt;
+      if (elapsed > 260 && (sample.escDown || sample.rightDown)) {
+        closeAllStatusFlyouts();
+        return;
+      }
+      if (elapsed > 260 && sample.leftDown) {
+        await lockCurrentEyedropperColor();
+      }
+    } catch {}
+  };
+  await poll();
+  stopEyedropperPolling();
+  eyedropperTimer = setInterval(() => void poll(), 65);
+}
+
+document.querySelector('#tbColorPickerBtn')?.addEventListener('click', () => void openScreenColorPicker());
+document.querySelector('#screenColorPickerBtn')?.addEventListener('click', () => void openScreenColorPicker());
+document.querySelector('#eyedropperCloseBtn')?.addEventListener('click', () => closeAllStatusFlyouts());
+document.querySelector('#eyedropperLockBtn')?.addEventListener('click', () => void lockCurrentEyedropperColor());
+document.querySelector('#eyedropperApplyAccentBtn')?.addEventListener('click', () => {
+  const hex = eyedropperCurrent.hex;
+  stopEyedropperPolling();
+  if (hex && /^#[A-F\d]{6}$/i.test(hex)) {
+    settings.accentColor = hex.toUpperCase();
+    applyDockPreferences();
+    syncPreferenceControls();
+    persistPreferences();
+    showToast(`已将 ${hex} 设为程序坞强调色`);
+  }
+  closeAllStatusFlyouts();
+});
+
+// --- Focus Hub: Pomodoro Timer + Offline Quick Notes ---
+let focusActiveTab = 'pomo';
+let pomoDurationSec = 25 * 60;
+let pomoRemainingSec = 25 * 60;
+let pomoRunning = false;
+let pomoTimer = null;
+
+function formatPomo(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function paintPomoUI() {
+  const disp = document.querySelector('#pomoDisplay');
+  const toggleBtn = document.querySelector('#pomoToggleBtn');
+  if (disp) disp.textContent = formatPomo(pomoRemainingSec);
+  if (toggleBtn) toggleBtn.textContent = pomoRunning ? '暂停专注' : (pomoRemainingSec < pomoDurationSec ? '继续专注' : '开始专注');
+  for (const id of ['#tbFocusBtn', '#focusStatusBtn']) {
+    const el = document.querySelector(id);
+    if (!el) continue;
+    el.classList.toggle('is-lit', pomoRunning);
+    el.textContent = pomoRunning ? `🍅 ${formatPomo(pomoRemainingSec)}` : '🍅';
+  }
+}
+
+function setPomoMinutes(mins) {
+  clearInterval(pomoTimer);
+  pomoTimer = null;
+  pomoRunning = false;
+  pomoDurationSec = Math.max(1, Math.min(180, Number(mins) || 25)) * 60;
+  pomoRemainingSec = pomoDurationSec;
+  paintPomoUI();
+}
+
+function togglePomoRunning() {
+  if (pomoRunning) {
+    clearInterval(pomoTimer);
+    pomoTimer = null;
+    pomoRunning = false;
+    paintPomoUI();
+    return;
+  }
+  if (pomoRemainingSec <= 0) pomoRemainingSec = pomoDurationSec;
+  pomoRunning = true;
+  paintPomoUI();
+  clearInterval(pomoTimer);
+  pomoTimer = setInterval(() => {
+    pomoRemainingSec -= 1;
+    if (pomoRemainingSec <= 0) {
+      pomoRemainingSec = 0;
+      pomoRunning = false;
+      clearInterval(pomoTimer);
+      pomoTimer = null;
+      paintPomoUI();
+      window.lumeSoundFx?.playChime?.();
+      showToast('🍅 专注倒计时完成！起来活动放松一下吧');
+      return;
+    }
+    paintPomoUI();
+  }, 1000);
+}
+
+function readQuickNotes() {
+  const raw = readJSON(QUICK_NOTES_KEY, []);
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(n => n && typeof n === 'object' && typeof n.text === 'string' && n.text.trim())
+    .map(n => ({ id: String(n.id || Date.now()), text: boundedString(n.text, 200), done: Boolean(n.done) }))
+    .slice(0, 50);
+}
+
+function saveQuickNotes(list) {
+  try { localStorage.setItem(QUICK_NOTES_KEY, JSON.stringify(list.slice(0, 50))); } catch {}
+}
+
+function renderQuickNotes() {
+  const listEl = document.querySelector('#quickNoteList');
+  const emptyEl = document.querySelector('#quickNotesEmpty');
+  const clearDoneBtn = document.querySelector('#clearDoneNotesBtn');
+  if (!listEl) return;
+  const notes = readQuickNotes();
+  listEl.replaceChildren();
+  if (emptyEl) emptyEl.hidden = notes.length > 0;
+  if (clearDoneBtn) clearDoneBtn.hidden = focusActiveTab !== 'notes' || !notes.some(n => n.done);
+  for (const note of notes) {
+    const li = document.createElement('li');
+    li.className = `notes-item${note.done ? ' is-done' : ''}`;
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = note.done;
+    chk.setAttribute('aria-label', `标记完成 ${note.text}`);
+    chk.addEventListener('change', () => {
+      const next = readQuickNotes().map(n => n.id === note.id ? { ...n, done: chk.checked } : n);
+      saveQuickNotes(next);
+      renderQuickNotes();
+    });
+    const txt = document.createElement('span');
+    txt.className = 'notes-text';
+    txt.textContent = note.text;
+    txt.title = note.text;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'notes-act-btn';
+    copyBtn.textContent = '⧉';
+    copyBtn.title = '复制内容';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        if (window.dockAPI?.copyClipboardText) await window.dockAPI.copyClipboardText(note.text);
+        else if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(note.text);
+        showToast('已复制便签内容');
+      } catch {}
+    });
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'notes-act-btn';
+    delBtn.textContent = '×';
+    delBtn.title = '删除便签';
+    delBtn.addEventListener('click', () => {
+      saveQuickNotes(readQuickNotes().filter(n => n.id !== note.id));
+      renderQuickNotes();
+    });
+    li.append(chk, txt, copyBtn, delBtn);
+    listEl.appendChild(li);
+  }
+}
+
+function selectFocusTab(tab) {
+  focusActiveTab = tab === 'notes' ? 'notes' : 'pomo';
+  const pomoPane = document.querySelector('#focusPanePomo');
+  const notesPane = document.querySelector('#focusPaneNotes');
+  const pomoTab = document.querySelector('#focusTabPomo');
+  const notesTab = document.querySelector('#focusTabNotes');
+  const metaEl = document.querySelector('#focusHubMeta');
+  if (pomoPane) pomoPane.hidden = focusActiveTab !== 'pomo';
+  if (notesPane) notesPane.hidden = focusActiveTab !== 'notes';
+  if (pomoTab) pomoTab.setAttribute('aria-selected', String(focusActiveTab === 'pomo'));
+  if (notesTab) notesTab.setAttribute('aria-selected', String(focusActiveTab === 'notes'));
+  if (metaEl) metaEl.textContent = focusActiveTab === 'notes' ? '离线保存在本机，永不上传' : '离线本地运行 · 到点和弦提醒';
+  renderQuickNotes();
+  paintPomoUI();
+}
+
+async function openFocusHubFlyout(tab = null) {
+  if (!focusHubPopover) return;
+  if (tab) selectFocusTab(tab);
+  else selectFocusTab(focusActiveTab);
+  await openStatusFlyout(focusHubPopover, 326);
+  if (focusActiveTab === 'notes') document.querySelector('#quickNoteInput')?.focus();
+}
+
+document.querySelector('#tbFocusBtn')?.addEventListener('click', () => void openFocusHubFlyout());
+document.querySelector('#focusStatusBtn')?.addEventListener('click', () => void openFocusHubFlyout());
+document.querySelector('#focusTabPomo')?.addEventListener('click', () => selectFocusTab('pomo'));
+document.querySelector('#focusTabNotes')?.addEventListener('click', () => selectFocusTab('notes'));
+document.querySelectorAll('[data-pomo-min]').forEach(btn => {
+  btn.addEventListener('click', () => setPomoMinutes(Number(btn.dataset.pomoMin)));
+});
+document.querySelector('#pomoToggleBtn')?.addEventListener('click', togglePomoRunning);
+document.querySelector('#pomoResetBtn')?.addEventListener('click', () => setPomoMinutes(Math.round(pomoDurationSec / 60)));
+document.querySelector('#quickNoteForm')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const input = document.querySelector('#quickNoteInput');
+  const text = boundedString(input?.value || '', 200);
+  if (!text) return;
+  const next = [{ id: `note-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, text, done: false }, ...readQuickNotes()];
+  saveQuickNotes(next);
+  if (input) input.value = '';
+  renderQuickNotes();
+});
+document.querySelector('#clearDoneNotesBtn')?.addEventListener('click', () => {
+  saveQuickNotes(readQuickNotes().filter(n => !n.done));
+  renderQuickNotes();
+});
+paintPomoUI();
 
 // === Standalone macOS-style Top Status Bar Controller (?view=topbar) ===
 if (isTopBarWindow) {
@@ -5980,4 +6375,4 @@ if (isTopBarWindow) {
   void refreshTopBarTelemetry();
   setInterval(() => { if (!document.hidden && !powerPaused) void refreshTopBarTelemetry(); }, 2000);
 }
-window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); });
+window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); stopEyedropperPolling(); });

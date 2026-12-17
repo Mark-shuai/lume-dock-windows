@@ -10,4 +10,5 @@ test('soundFx normalizes presets strictly and degrades safely without AudioConte
   assert.equal(soundFx.normalizePreset('invalid-preset'), 'off');
   assert.equal(soundFx.play('off'), false);
   assert.equal(soundFx.play('bubble'), false);
+  assert.equal(soundFx.playChime(), false);
 });

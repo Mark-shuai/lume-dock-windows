@@ -1308,6 +1308,11 @@ ipcMain.handle('dock:window-action', async (_event, payload) => {
     result = { ok: true, action };
   } else if (action === 'toggle-topmost') {
     result = { ok: true, action: payload.pinned ? 'unpinned' : 'pinned' };
+  } else if (action === 'tile') {
+    const hwnds = Array.isArray(payload.hwnds) ? payload.hwnds.slice(0, 4) : [];
+    result = hwnds.length >= 2 ? { ok: true, action: 'tiled', closed: hwnds.length, total: hwnds.length } : { ok: false, message: '需要至少 2 个有效窗口才能并排平铺' };
+  } else if (action === 'minimize-others') {
+    result = { ok: true, action: 'minimized-others', closed: 1 };
   } else if (action === 'close-all') {
     const hwnds = Array.isArray(payload.hwnds) ? [...new Set(payload.hwnds.map(v => String(v || '').trim()))].slice(0, 32) : [];
     let closed = 0;
@@ -1454,6 +1459,43 @@ ipcMain.handle('dock:set-boss-key', (_event, accelerator) => {
   const acc = String(accelerator || '').trim();
   return { ok: true, accelerator: acc, registered: Boolean(acc), disabled: !acc || undefined };
 });
+let mockKeepAwake = { active: false, minutes: 0, expiresAt: 0 };
+ipcMain.handle('dock:get-keep-awake', () => {
+  if (mockKeepAwake.active && mockKeepAwake.expiresAt && Date.now() >= mockKeepAwake.expiresAt) {
+    mockKeepAwake = { active: false, minutes: 0, expiresAt: 0 };
+  }
+  const remainingSec = mockKeepAwake.active && mockKeepAwake.expiresAt
+    ? Math.max(0, Math.floor((mockKeepAwake.expiresAt - Date.now()) / 1000))
+    : 0;
+  return { supported: true, active: mockKeepAwake.active, minutes: mockKeepAwake.minutes, remainingSec };
+});
+ipcMain.handle('dock:set-keep-awake', (_event, payload) => {
+  const enabled = payload?.enabled === true;
+  const mins = enabled ? Math.max(0, Math.min(720, Math.round(Number(payload?.minutes) || 0))) : 0;
+  mockKeepAwake = {
+    active: enabled,
+    minutes: mins,
+    expiresAt: enabled && mins > 0 ? Date.now() + mins * 60000 : 0,
+  };
+  return {
+    supported: true,
+    active: mockKeepAwake.active,
+    minutes: mockKeepAwake.minutes,
+    remainingSec: mockKeepAwake.active && mins > 0 ? mins * 60 : 0,
+  };
+});
+ipcMain.handle('dock:sample-cursor-pixel', () => ({
+  supported: true,
+  hex: '#FF9F0A',
+  r: 255,
+  g: 159,
+  b: 10,
+  x: 640,
+  y: 360,
+  leftDown: false,
+  rightDown: false,
+  escDown: false,
+}));
 
 ipcMain.handle('dock:quit', () => app.quit());
 

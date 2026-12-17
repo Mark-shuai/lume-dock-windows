@@ -59,9 +59,9 @@ use win_updater::{
 };
 use win_windows::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets,
-    list_windows_with_attention, minimize_window, reveal_hidden_app_window, snap_window,
-    toggle_window_topmost, RunningTargetsResult, WindowActionPayload, WindowActionResult,
-    WindowListResult,
+    list_windows_with_attention, minimize_other_windows, minimize_window, reveal_hidden_app_window,
+    snap_window, tile_windows, toggle_window_topmost, RunningTargetsResult, WindowActionPayload,
+    WindowActionResult, WindowListResult,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -822,6 +822,21 @@ fn cmd_clear_clipboard_history() -> BasicResult {
 }
 
 #[tauri::command]
+fn cmd_get_keep_awake() -> win_desktop::KeepAwakeState {
+    win_desktop::get_keep_awake()
+}
+
+#[tauri::command]
+fn cmd_set_keep_awake(enabled: bool, minutes: Option<u32>) -> win_desktop::KeepAwakeState {
+    win_desktop::set_keep_awake(enabled, minutes.unwrap_or(0))
+}
+
+#[tauri::command]
+fn cmd_sample_cursor_pixel() -> win_desktop::CursorPixelSample {
+    win_desktop::sample_cursor_pixel()
+}
+
+#[tauri::command]
 async fn cmd_set_top_bar(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
@@ -1516,6 +1531,21 @@ async fn cmd_window_action(
             snap_window(payload.hwnd.as_deref().unwrap_or(""), payload.action.as_str())
         }
         "toggle-topmost" => toggle_window_topmost(payload.hwnd.as_deref().unwrap_or("")),
+        "tile" => {
+            let hwnds = payload.hwnds.unwrap_or_default();
+            tile_windows(&hwnds)
+        }
+        "minimize-others" => {
+            let own_exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            minimize_other_windows(
+                std::process::id(),
+                &own_exe,
+                payload.target.as_deref().unwrap_or(""),
+                payload.hwnd.as_deref(),
+            )
+        }
         "reveal-app" => {
             let own_exe = std::env::current_exe()
                 .map(|p| p.to_string_lossy().to_string())
@@ -2057,6 +2087,7 @@ fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
     clear_boss_shortcut(&app, &shared);
     clear_slot_shortcuts(&app, &shared);
     win_clipboard::clear_history();
+    win_desktop::stop_keep_awake_on_exit();
     if let Some(tb) = app.get_webview_window("topbar") {
         let _ = tb.destroy();
     }
@@ -2389,6 +2420,9 @@ pub fn run() {
             cmd_list_clipboard_history,
             cmd_copy_clipboard_text,
             cmd_clear_clipboard_history,
+            cmd_get_keep_awake,
+            cmd_set_keep_awake,
+            cmd_sample_cursor_pixel,
             cmd_set_top_bar,
             cmd_set_top_bar_height,
             cmd_open_launcher,
@@ -2448,6 +2482,7 @@ pub fn run() {
                 clear_slot_shortcuts(app_handle, &shared);
             }
             win_clipboard::clear_history();
+            win_desktop::stop_keep_awake_on_exit();
             win_taskbar::restore_if_taken_over(&app_data_dir(app_handle));
         }
     });

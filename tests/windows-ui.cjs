@@ -355,12 +355,17 @@ app.whenReady().then(async () => {
     );
     await js(`settings.iconSize = 64; settings.dockPosition = 'bottom'; applyDockPreferences({ forceLayout: true }); renderDock();`);
 
-    // 16. v0.18.0: Hover window card quick snap & pin-on-top toolbar + Auto-Profile switch
+    // 16. v0.18.0 + v0.19.0: Hover window card quick snap/pin, multi-window Tile & Focus mode + Auto-Profile switch
     mockWindows = [
       {
         hwnd: '5001', pid: 701, title: 'index.ts - Visual Studio Code',
         exe: 'C:\\Apps\\VSCode\\Code.exe', exeKey: 'c:\\apps\\vscode\\code.exe',
         appName: 'Visual Studio Code', minimized: false, active: true, topmostExternal: true, topmost: false,
+      },
+      {
+        hwnd: '5002', pid: 701, title: 'app.js - Visual Studio Code',
+        exe: 'C:\\Apps\\VSCode\\Code.exe', exeKey: 'c:\\apps\\vscode\\code.exe',
+        appName: 'Visual Studio Code', minimized: false, active: false, topmostExternal: false, topmost: false,
       },
     ];
     await js(`commitItems([
@@ -368,10 +373,20 @@ app.whenReady().then(async () => {
     ]); renderDock(); void refreshOpenWindows(true);`);
     await until(`document.querySelector('.dock-item[data-id="vscode"].is-running') !== null`, 'vscode running ready for snap toolbar test');
     await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
-    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-tool-btn').length === 4`, 'window popover renders 4 snap/pin tool buttons');
+    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-tool-btn').length === 8 && !document.querySelector('#windowPopoverTile').hidden`, 'window popover renders snap/pin tool buttons and multi-window tile button');
     await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').click()`);
     await until(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').classList.contains('is-pinned')`, 'toggle-topmost pins window card live');
     assert.equal(windowActions.at(-1).action, 'toggle-topmost');
+    await js(`document.querySelector('#windowPopoverTile').click()`);
+    await until(`document.querySelector('#windowPopover').hidden`, 'tile button closes popover');
+    assert.deepEqual(windowActions.at(-1), { action: 'tile', hwnds: ['5001', '5002'] });
+    await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
+    await until(`!document.querySelector('#windowPopover').hidden`, 'reopen popover for focus mode');
+    await js(`document.querySelector('#windowPopoverFocus').click()`);
+    await until(`document.querySelector('#windowPopover').hidden`, 'focus button closes popover');
+    assert.equal(windowActions.at(-1).action, 'minimize-others');
+    await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
+    await until(`!document.querySelector('#windowPopover').hidden`, 'reopen popover for snap-left');
     await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="snap-left"]').click()`);
     await until(`document.querySelector('#windowPopover').hidden`, 'snap-left closes popover after snapping');
     assert.deepEqual(windowActions.at(-1), { action: 'snap-left', hwnd: '5001' });

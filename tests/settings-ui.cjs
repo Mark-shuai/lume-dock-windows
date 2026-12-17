@@ -372,6 +372,25 @@ app.whenReady().then(async () => {
     await prefs('(() => { const b=document.querySelector("#bossKeySelect"); b.value=""; b.dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#clipboardHistoryToggle").click(); })()');
     await until(() => js('settings.bossKey === "" && settings.clipboardHistory === false'), 'boss key & clipboard toggle restore cleanly');
 
+    // v0.19.0: Focus Hub (Pomodoro + Offline Notes), Keep-Awake (Caffeine), and Screen Eyedropper -> Accent sync.
+    await js('document.querySelector("#focusStatusBtn").click()');
+    await until(() => js('!document.querySelector("#focusHubPopover").hidden'), 'focus hub flyout opens');
+    await js('(() => { document.querySelector("#focusTabNotes").click(); const inp=document.querySelector("#quickNoteInput"); inp.value="v0.19 验收便签"; document.querySelector("#quickNoteForm").requestSubmit(); })()');
+    await until(() => js('document.querySelectorAll("#quickNoteList .notes-item").length >= 1'), 'offline quick note persists and renders');
+    await js('document.querySelector("#focusTabPomo").click(); document.querySelector("#pomoToggleBtn").click();');
+    await until(() => js('document.querySelector("#focusStatusBtn").classList.contains("is-lit")'), 'pomodoro running lights up status chip');
+    await js('document.querySelector("#pomoToggleBtn").click(); closeAllStatusFlyouts();');
+    await js('document.querySelector("#keepAwakeStatusBtn").click()');
+    await until(() => js('document.querySelector("#keepAwakeStatusBtn").classList.contains("is-lit")'), 'keep-awake caffeine chip lights up');
+    await js('document.querySelector("#keepAwakeStatusBtn").click()');
+    await until(() => js('!document.querySelector("#keepAwakeStatusBtn").classList.contains("is-lit")'), 'keep-awake caffeine chip turns off cleanly');
+    await prefs('document.querySelector("#screenColorPickerBtn").click()');
+    await until(() => prefs('!document.querySelector("#eyedropperPopover").hidden && document.querySelector("#eyedropperHex").textContent === "#FF9F0A"'), 'screen eyedropper samples pixel hex');
+    await prefs('document.querySelector("#eyedropperApplyAccentBtn").click()');
+    await until(() => js('settings.accentColor === "#FF9F0A"'), 'eyedropper applies accent color live to Dock');
+    await prefs('document.querySelector(\'[data-accent="#0A84FF"]\').click()');
+    await until(() => js('settings.accentColor === "#0A84FF"'), 'accent restored after eyedropper');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

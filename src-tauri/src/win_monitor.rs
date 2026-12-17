@@ -384,15 +384,13 @@ mod platform {
         true
     }
 
-    /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`.
-    /// When size/orientation flips (e.g. bottom → left) or crossing monitors with different DPI,
-    /// runs on the main UI thread, syncs Tauri/wry WebView2 controller bounds via `set_size` +
-    /// `SWP_FRAMECHANGED`, and emits `dock:resized` so frontend layout recalculates post-resize.
+    /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`,
+    /// preserving `HWND_TOPMOST` without stealing focus so resizing/edge-switching never drops behind windows.
     pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, force_resync: bool) {
         let win_clone = win.clone();
         let _ = win.run_on_main_thread(move || {
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+                SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
             };
             if force_resync {
                 let _ = win_clone.set_size(tauri::PhysicalSize::new(
@@ -405,14 +403,14 @@ mod platform {
             };
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             let flags = if force_resync {
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+                SWP_NOACTIVATE | SWP_FRAMECHANGED
             } else {
-                SWP_NOZORDER | SWP_NOACTIVATE
+                SWP_NOACTIVATE
             };
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,
-                    HWND::default(),
+                    HWND_TOPMOST,
                     rect.x,
                     rect.y,
                     rect.width,
@@ -422,12 +420,12 @@ mod platform {
                 if force_resync {
                     let _ = SetWindowPos(
                         hwnd,
-                        HWND::default(),
+                        HWND_TOPMOST,
                         rect.x,
                         rect.y,
                         rect.width,
                         rect.height,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
+                        SWP_NOACTIVATE,
                     );
                 }
             }
@@ -437,13 +435,64 @@ mod platform {
         });
     }
 
+    /// Returns true when the Windows desktop shell (`Progman` / `WorkerW` / `SHELLDLL_DefView`)
+    /// is currently foreground (e.g. immediately after pressing `Win + D` Show Desktop).
+    pub fn is_desktop_shell_foreground() -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let mut buf = [0u16; 128];
+            let len = GetClassNameW(fg, &mut buf);
+            if len <= 0 {
+                return false;
+            }
+            let cls = String::from_utf16_lossy(&buf[..len as usize]);
+            matches!(cls.as_str(), "Progman" | "WorkerW" | "SHELLDLL_DefView")
+        }
+    }
+
+    /// Quietly restores & reasserts `HWND_TOPMOST` without stealing focus when Windows `Win+D`
+    /// minimizes or pushes overlay windows behind `WorkerW` (eliminates "desktop flash / vanish").
+    pub fn reassert_topmost_no_activate(win: &WebviewWindow) {
+        if !win.is_visible().unwrap_or(false) {
+            return;
+        }
+        let Ok(raw_hwnd) = win.hwnd() else {
+            return;
+        };
+        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, ShowWindowAsync, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+            };
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS,
+            );
+        }
+    }
+
     /// Reveals the Dock via `win.show()` on the main UI thread (so tao's internal
     /// `WindowFlags::VISIBLE` updates synchronously and stays `true`, preventing P0-1)
     /// while restoring the prior foreground window if Windows shifted activation.
     pub fn show_sync_no_activate(win: &WebviewWindow) {
         let win_clone = win.clone();
         let _ = win.run_on_main_thread(move || {
-            use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_SHOWWINDOW,
+            };
             let own_hwnd = win_clone
                 .hwnd()
                 .ok()
@@ -451,6 +500,17 @@ mod platform {
             let prev_fg = unsafe { GetForegroundWindow() };
             let _ = win_clone.show();
             if let Some(own) = own_hwnd {
+                unsafe {
+                    let _ = SetWindowPos(
+                        own,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
                 if !prev_fg.0.is_null() && prev_fg != own {
                     unsafe {
                         if GetForegroundWindow() == own {
@@ -1020,6 +1080,34 @@ pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden
     let _ = app.emit("dock:boss-hidden", hidden);
 }
 
+#[cfg_attr(not(windows), allow(dead_code, unused_variables))]
+pub fn reassert_all_overlays_topmost(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    #[cfg(windows)]
+    {
+        let (skip, mirror_labels, top_bar_enabled) = {
+            let g = state.lock().unwrap();
+            let skip = g.boss_hidden || g.fullscreen_policy.should_hide();
+            (skip, g.mirrors.keys().cloned().collect::<Vec<_>>(), g.top_bar_enabled)
+        };
+        if skip {
+            return;
+        }
+        if let Some(main_win) = app.get_webview_window("main") {
+            platform::reassert_topmost_no_activate(&main_win);
+        }
+        for label in mirror_labels {
+            if let Some(w) = app.get_webview_window(&label) {
+                platform::reassert_topmost_no_activate(&w);
+            }
+        }
+        if top_bar_enabled {
+            if let Some(tb) = app.get_webview_window("topbar") {
+                platform::reassert_topmost_no_activate(&tb);
+            }
+        }
+    }
+}
+
 pub fn set_click_through(win: &WebviewWindow, ignore: bool) -> bool {
     #[cfg(windows)]
     {
@@ -1076,6 +1164,7 @@ pub fn spawn_background_monitor(
         let mut last_probe = past;
         let mut last_media = past;
         let mut last_clipboard = past;
+        let mut last_keep_awake = past;
         let mut last_displays_at = past;
         let mut last_dirty_emit = past;
         #[cfg(windows)]
@@ -1084,6 +1173,8 @@ pub fn spawn_background_monitor(
         let mut prev_fg_hwnd: usize = 0;
         #[cfg(windows)]
         let mut last_taskbar_guard = past;
+        #[cfg(windows)]
+        let mut last_topmost_guard = past;
         let mut cached_displays: Vec<DisplayInfo> = Vec::new();
         let mut last_fg_seq: u64 = 0;
         let mut last_list_seq: u64 = 0;
@@ -1134,6 +1225,10 @@ pub fn spawn_background_monitor(
                     g.taskbar_mode.clone(),
                 )
             };
+            if last_keep_awake.elapsed() >= Duration::from_millis(900) {
+                last_keep_awake = Instant::now();
+                crate::win_desktop::tick_keep_awake_on_monitor_thread();
+            }
             if paused {
                 continue;
             }
@@ -1159,6 +1254,18 @@ pub fn spawn_background_monitor(
                 let list_seq = events.list_seq();
                 let fg_changed = fg_seq != last_fg_seq;
                 let list_changed = list_seq != last_list_seq;
+
+                // Anti-"desktop flash" Win+D guard: when Windows desktop (`WorkerW` / `Progman`)
+                // takes foreground or on a 2.5s safety cadence, quietly reassert HWND_TOPMOST
+                // without activating so Win+D never swallows or flashes the Dock / Top Bar.
+                if (fg_changed
+                    && last_topmost_guard.elapsed() >= Duration::from_millis(120)
+                    && platform::is_desktop_shell_foreground())
+                    || last_topmost_guard.elapsed() >= Duration::from_millis(2500)
+                {
+                    last_topmost_guard = Instant::now();
+                    reassert_all_overlays_topmost(&app, &state);
+                }
 
                 // Push OS-driven window list invalidations to all Dock windows (<80ms latency)
                 if list_changed && last_dirty_emit.elapsed() >= Duration::from_millis(80) {

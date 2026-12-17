@@ -52,6 +52,40 @@ pub fn compute_snap_rect(
     }
 }
 
+/// Computes non-overlapping tile rectangles `(x, y, width, height)` for 1–4 windows in a work area.
+pub fn compute_tile_rects(
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    count: usize,
+) -> Vec<(i32, i32, i32, i32)> {
+    let w = right - left;
+    let h = bottom - top;
+    if count == 0 || w < 200 || h < 160 {
+        return Vec::new();
+    }
+    let hw = w / 2;
+    let hh = h / 2;
+    match count {
+        1 => compute_snap_rect(left, top, right, bottom, "snap-center")
+            .into_iter()
+            .collect(),
+        2 => vec![(left, top, hw, h), (left + hw, top, w - hw, h)],
+        3 => vec![
+            (left, top, hw, h),
+            (left + hw, top, w - hw, hh),
+            (left + hw, top + hh, w - hw, h - hh),
+        ],
+        _ => vec![
+            (left, top, hw, hh),
+            (left + hw, top, w - hw, hh),
+            (left, top + hh, hw, h - hh),
+            (left + hw, top + hh, w - hw, h - hh),
+        ],
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowListResult {
@@ -2135,6 +2169,121 @@ mod platform {
         }
     }
 
+    pub fn tile_windows(raw_hwnds: &[String]) -> WindowActionResult {
+        let valid: Vec<HWND> = raw_hwnds
+            .iter()
+            .filter_map(|raw| parse_hwnd(raw))
+            .take(4)
+            .collect();
+        if valid.len() < 2 {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: Some(valid.len()),
+                message: Some("需要至少 2 个有效窗口才能并排平铺".into()),
+            };
+        }
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let hmon = unsafe { MonitorFromWindow(valid[0], MONITOR_DEFAULTTONEAREST) };
+        if !unsafe { GetMonitorInfoW(hmon, &mut mi).as_bool() } {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("无法读取当前屏幕工作区".into()),
+            };
+        }
+        let rc = mi.rcWork;
+        let rects = compute_tile_rects(rc.left, rc.top, rc.right, rc.bottom, valid.len());
+        let mut tiled = 0usize;
+        for (hwnd, (x, y, w, h)) in valid.iter().copied().zip(rects.into_iter()) {
+            let mut wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let is_max = unsafe { GetWindowPlacement(hwnd, &mut wp).is_ok() } && wp.showCmd == 3;
+            if unsafe { IsIconic(hwnd).as_bool() } || is_max {
+                unsafe {
+                    let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if unsafe {
+                SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS,
+                )
+            }
+            .is_ok()
+            {
+                tiled += 1;
+            }
+        }
+        if let Some(&first) = valid.first() {
+            unsafe {
+                focus_hwnd(first);
+            }
+        }
+        WindowActionResult {
+            ok: tiled > 0,
+            action: Some("tiled".into()),
+            closed: Some(tiled),
+            total: Some(valid.len()),
+            message: if tiled > 0 {
+                None
+            } else {
+                Some("窗口受权限保护，无法调整平铺位置".into())
+            },
+        }
+    }
+
+    pub fn minimize_other_windows(
+        own_pid: u32,
+        own_exe: &str,
+        keep_exe_key: &str,
+        keep_hwnd: Option<&str>,
+    ) -> WindowActionResult {
+        let keep_key = keep_exe_key.trim().to_ascii_lowercase();
+        let keep_hw = keep_hwnd.unwrap_or("").trim();
+        let listed = list_windows(own_pid, own_exe);
+        let mut count = 0usize;
+        for w in listed.windows {
+            if w.minimized {
+                continue;
+            }
+            if !keep_hw.is_empty() && w.hwnd == keep_hw {
+                continue;
+            }
+            if !keep_key.is_empty() && w.exe_key.eq_ignore_ascii_case(&keep_key) {
+                continue;
+            }
+            if let Some(hwnd) = parse_hwnd(&w.hwnd) {
+                let _ = capture_window_thumbnail(&w.hwnd, 240, 150);
+                unsafe {
+                    let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+                }
+                count += 1;
+            }
+        }
+        WindowActionResult {
+            ok: true,
+            action: Some("minimized-others".into()),
+            closed: Some(count),
+            total: None,
+            message: None,
+        }
+    }
+
     /// Triggers the native Windows Start button right-click menu (`Win + X`) via standard `SendInput`.
     pub fn open_winx_menu() -> bool {
         let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
@@ -2593,9 +2742,10 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
-    list_windows_with_attention, minimize_window, prewarm_window_thumbnail,
-    query_process_exe_key_for_hwnd, resolve_lnk_app_id, resolve_lnk_details,
-    reveal_hidden_app_window, snap_window, toggle_window_topmost,
+    list_windows_with_attention, minimize_other_windows, minimize_window,
+    prewarm_window_thumbnail, query_process_exe_key_for_hwnd, resolve_lnk_app_id,
+    resolve_lnk_details, reveal_hidden_app_window, snap_window, tile_windows,
+    toggle_window_topmost,
 };
 
 #[cfg(not(windows))]
@@ -2682,6 +2832,33 @@ pub fn toggle_window_topmost(_raw: &str) -> WindowActionResult {
         closed: None,
         total: None,
         message: Some("窗口置顶仅支持 Windows".into()),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn tile_windows(_raw_hwnds: &[String]) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("窗口并排平铺仅支持 Windows".into()),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn minimize_other_windows(
+    _own_pid: u32,
+    _own_exe: &str,
+    _keep_exe_key: &str,
+    _keep_hwnd: Option<&str>,
+) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("专注隐藏其他窗口仅支持 Windows".into()),
     }
 }
 
@@ -2916,5 +3093,17 @@ mod tests {
         assert_eq!(center.1, 40 + (1040 - 853) / 2);
         assert_eq!(compute_snap_rect(0, 0, 100, 100, "snap-left"), None);
         assert_eq!(compute_snap_rect(0, 0, 1920, 1080, "unknown"), None);
+    }
+
+    #[test]
+    fn compute_tile_rects_handles_two_three_and_four_windows() {
+        let two = compute_tile_rects(0, 0, 1920, 1040, 2);
+        assert_eq!(two, vec![(0, 0, 960, 1040), (960, 0, 960, 1040)]);
+        let three = compute_tile_rects(0, 0, 1920, 1040, 3);
+        assert_eq!(three, vec![(0, 0, 960, 1040), (960, 0, 960, 520), (960, 520, 960, 520)]);
+        let four = compute_tile_rects(0, 0, 1920, 1040, 4);
+        assert_eq!(four.len(), 4);
+        assert_eq!(four[3], (960, 520, 960, 520));
+        assert!(compute_tile_rects(0, 0, 100, 100, 2).is_empty());
     }
 }

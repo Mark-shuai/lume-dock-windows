@@ -69,6 +69,148 @@ pub struct IconPackImportResult {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepAwakeState {
+    pub supported: bool,
+    pub active: bool,
+    pub minutes: u32,
+    pub remaining_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorPixelSample {
+    pub supported: bool,
+    pub hex: String,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub x: i32,
+    pub y: i32,
+    pub left_down: bool,
+    pub right_down: bool,
+    pub esc_down: bool,
+}
+
+pub fn colorref_to_rgb_hex(colorref: u32) -> (u8, u8, u8, String) {
+    let r = (colorref & 0xFF) as u8;
+    let g = ((colorref >> 8) & 0xFF) as u8;
+    let b = ((colorref >> 16) & 0xFF) as u8;
+    (r, g, b, format!("#{:02X}{:02X}{:02X}", r, g, b))
+}
+
+#[derive(Debug, Default)]
+struct KeepAwakeInternal {
+    active: bool,
+    minutes: u32,
+    expires_at: Option<std::time::Instant>,
+    applied_on_thread: bool,
+}
+
+static KEEP_AWAKE: std::sync::OnceLock<std::sync::Mutex<KeepAwakeInternal>> =
+    std::sync::OnceLock::new();
+
+fn keep_awake_slot() -> &'static std::sync::Mutex<KeepAwakeInternal> {
+    KEEP_AWAKE.get_or_init(|| std::sync::Mutex::new(KeepAwakeInternal::default()))
+}
+
+fn snapshot_keep_awake_locked(inner: &mut KeepAwakeInternal) -> KeepAwakeState {
+    if inner.active {
+        if let Some(exp) = inner.expires_at {
+            let now = std::time::Instant::now();
+            if now >= exp {
+                inner.active = false;
+                inner.minutes = 0;
+                inner.expires_at = None;
+            }
+        }
+    }
+    let remaining_sec = if inner.active {
+        inner
+            .expires_at
+            .map(|exp| exp.saturating_duration_since(std::time::Instant::now()).as_secs())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    KeepAwakeState {
+        supported: cfg!(windows),
+        active: inner.active,
+        minutes: inner.minutes,
+        remaining_sec,
+    }
+}
+
+pub fn get_keep_awake() -> KeepAwakeState {
+    if let Ok(mut g) = keep_awake_slot().lock() {
+        snapshot_keep_awake_locked(&mut g)
+    } else {
+        KeepAwakeState {
+            supported: cfg!(windows),
+            active: false,
+            minutes: 0,
+            remaining_sec: 0,
+        }
+    }
+}
+
+pub fn set_keep_awake(enabled: bool, minutes: u32) -> KeepAwakeState {
+    if let Ok(mut g) = keep_awake_slot().lock() {
+        if enabled {
+            let mins = if minutes == 0 { 0 } else { minutes.clamp(1, 720) };
+            g.active = true;
+            g.minutes = mins;
+            g.expires_at = if mins > 0 {
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(mins as u64 * 60))
+            } else {
+                None
+            };
+        } else {
+            g.active = false;
+            g.minutes = 0;
+            g.expires_at = None;
+        }
+        snapshot_keep_awake_locked(&mut g)
+    } else {
+        get_keep_awake()
+    }
+}
+
+/// Must be called periodically from a single long-lived background thread (`win_monitor`)
+/// because Win32 `SetThreadExecutionState` is scoped to the calling thread.
+pub fn tick_keep_awake_on_monitor_thread() {
+    let desired = if let Ok(mut g) = keep_awake_slot().lock() {
+        let st = snapshot_keep_awake_locked(&mut g);
+        let prev = g.applied_on_thread;
+        g.applied_on_thread = st.active;
+        Some((st.active, prev))
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    if let Some((active, prev)) = desired {
+        if active {
+            platform::apply_thread_execution_state(true);
+        } else if prev {
+            platform::apply_thread_execution_state(false);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = desired;
+}
+
+pub fn stop_keep_awake_on_exit() {
+    if let Ok(mut g) = keep_awake_slot().lock() {
+        g.active = false;
+        g.minutes = 0;
+        g.expires_at = None;
+        g.applied_on_thread = false;
+    }
+    #[cfg(windows)]
+    platform::apply_thread_execution_state(false);
+}
+
 fn normalize_icon_token(raw: &str) -> String {
     let trimmed = raw.trim();
     let base = trimmed
@@ -411,12 +553,13 @@ pub fn extract_wallpaper_palette_from_rgb(pixels: &[[u8; 3]]) -> Vec<String> {
 #[cfg(windows)]
 mod platform {
     use super::{
-        extract_wallpaper_palette_from_rgb, AudioVolumeState, SystemActionResult,
-        SystemThemeState, WallpaperAccentResult,
+        colorref_to_rgb_hex, extract_wallpaper_palette_from_rgb, AudioVolumeState,
+        CursorPixelSample, SystemActionResult, SystemThemeState, WallpaperAccentResult,
     };
     use std::os::windows::process::CommandExt;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
@@ -424,17 +567,20 @@ mod platform {
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
     };
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
         HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
     };
     use windows::Win32::System::Shutdown::LockWorkStation;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-        VIRTUAL_KEY, VK_LWIN, VK_SHIFT,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_RBUTTON, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        SendMessageTimeoutW, SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG,
+        GetCursorPos, SendMessageTimeoutW, SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG,
         SPI_GETDESKWALLPAPER, WM_SETTINGCHANGE,
     };
 
@@ -741,12 +887,57 @@ mod platform {
             },
         }
     }
+
+    pub fn apply_thread_execution_state(active: bool) {
+        unsafe {
+            let flags = if active {
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            } else {
+                ES_CONTINUOUS
+            };
+            let _ = SetThreadExecutionState(flags);
+        }
+    }
+
+    pub fn sample_cursor_pixel() -> CursorPixelSample {
+        let mut pt = POINT::default();
+        let got_pt = unsafe { GetCursorPos(&mut pt).is_ok() };
+        let (r, g, b, hex) = if got_pt {
+            unsafe {
+                let hdc = GetDC(HWND::default());
+                let cref = GetPixel(hdc, pt.x, pt.y);
+                let _ = ReleaseDC(HWND::default(), hdc);
+                if cref.0 == 0xFFFF_FFFF {
+                    (10, 132, 255, "#0A84FF".into())
+                } else {
+                    colorref_to_rgb_hex(cref.0)
+                }
+            }
+        } else {
+            (10, 132, 255, "#0A84FF".into())
+        };
+        let left_down = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+        let right_down = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+        let esc_down = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
+        CursorPixelSample {
+            supported: true,
+            hex,
+            r,
+            g,
+            b,
+            x: pt.x,
+            y: pt.y,
+            left_down,
+            right_down,
+            esc_down,
+        }
+    }
 }
 
 #[cfg(windows)]
 pub use platform::{
     extract_wallpaper_accent, get_system_theme, get_system_volume, run_system_action,
-    set_system_theme, set_system_volume,
+    sample_cursor_pixel, set_system_theme, set_system_volume,
 };
 
 #[cfg(not(windows))]
@@ -806,6 +997,22 @@ pub fn run_system_action(action_id: &str) -> SystemActionResult {
         } else {
             "不支持的系统快捷指令".into()
         }),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn sample_cursor_pixel() -> CursorPixelSample {
+    CursorPixelSample {
+        supported: false,
+        hex: "#0A84FF".into(),
+        r: 10,
+        g: 132,
+        b: 255,
+        x: 0,
+        y: 0,
+        left_down: false,
+        right_down: false,
+        esc_down: false,
     }
 }
 
@@ -873,5 +1080,22 @@ mod tests {
         assert_eq!(res.matched.len(), 2);
         assert!(res.matched.iter().any(|m| m.id == "item-wechat" && m.icon_data_url.starts_with("data:image/png;base64,")));
         assert!(res.matched.iter().any(|m| m.id == "item-code" && m.file_name == "vscode.png"));
+    }
+
+    #[test]
+    fn colorref_decodes_bgr_order_and_keep_awake_toggles_cleanly() {
+        // Win32 COLORREF 0x00BBGGRR for R=0x30, G=0xB0, B=0xC7
+        let (r, g, b, hex) = colorref_to_rgb_hex(0x00C7_B030);
+        assert_eq!((r, g, b), (0x30, 0xB0, 0xC7));
+        assert_eq!(hex, "#30B0C7");
+
+        let on = set_keep_awake(true, 30);
+        assert!(on.active);
+        assert_eq!(on.minutes, 30);
+        assert!(on.remaining_sec > 1700 && on.remaining_sec <= 1800);
+
+        let off = set_keep_awake(false, 0);
+        assert!(!off.active);
+        assert_eq!(off.remaining_sec, 0);
     }
 }
