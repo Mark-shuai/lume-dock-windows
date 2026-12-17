@@ -6,6 +6,10 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   const input = {
     theme: 'dark',
     glassStyle: 'classic',
+    glassTexture: 'custom',
+    dockGradStart: '#38bdf8',
+    dockGradEnd: '#a855f7',
+    dockGradAngle: 120,
     hideDockBackground: true,
     iconReflection: true,
     reflectionOpacity: 52,
@@ -24,15 +28,21 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     // Private fields that must NEVER enter the share code:
     lyricsText: 'secret private note',
     lyricsTitle: 'My Private Track',
+    quickBookmarks: '公司内网=https://internal.secret.corp',
     pinnedPaths: ['C:\\Users\\Alice\\Secret.exe'],
   };
   const code = encodeThemeCode(input);
   assert.ok(code.startsWith('LUME1:'), 'theme code starts with LUME1: prefix');
   assert.ok(code.length < 400, `theme code stays compact for social posts (got ${code.length})`);
-  assert.ok(!code.includes('secret') && !code.includes('Alice'));
+  assert.ok(!code.includes('secret') && !code.includes('Alice') && !code.includes('internal'));
 
   const decoded = decodeThemeCode(`  ${code.slice(0, 20)}\n${code.slice(20)}  `);
   assert.equal(decoded.ok, true);
+  assert.equal(decoded.patch.glassTexture, 'custom');
+  assert.equal(decoded.patch.dockGradStart, '#38BDF8');
+  assert.equal(decoded.patch.dockGradEnd, '#A855F7');
+  assert.equal(decoded.patch.dockGradAngle, 120);
+  assert.equal(decoded.patch.quickBookmarks, undefined);
   assert.equal(decoded.patch.hideDockBackground, true);
   assert.equal(decoded.patch.iconReflection, true);
   assert.equal(decoded.patch.reflectionOpacity, 52);

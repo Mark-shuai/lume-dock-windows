@@ -282,18 +282,103 @@
     return null;
   }
 
+  function matchFileQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (/^(?:f|file|文件)$/i.test(text)) return { query: '', explicit: true };
+    const m = /^(?:f|file|文件)\s+(.{1,120})$/i.exec(text);
+    if (m) return { query: m[1].trim(), explicit: true };
+    return null;
+  }
+
+  function matchBookmarkQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (/^(?:bm|收藏|书签)$/i.test(text)) return { query: '', explicit: true };
+    const m = /^(?:bm|收藏|书签)\s+(.{1,120})$/i.exec(text);
+    if (m) return { query: m[1].trim(), explicit: true };
+    return null;
+  }
+
+  function parseQuickBookmarks(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    const lines = raw.split(/\r?\n/);
+    const out = [];
+    const seen = new Set();
+    for (const line of lines) {
+      if (out.length >= 30) break;
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const name = trimmed.slice(0, eq).trim().slice(0, 32);
+      const target = trimmed.slice(eq + 1).trim().slice(0, 512);
+      if (!name || !target) continue;
+      if (/^(?:javascript|vbscript|data):/i.test(target)) continue;
+      const key = `${name.toLowerCase()}|${target.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name, target });
+    }
+    return out;
+  }
+
+  function matchQuickBookmarks(raw, bookmarksRaw = '', limit = 6) {
+    const list = Array.isArray(bookmarksRaw) ? bookmarksRaw : parseQuickBookmarks(bookmarksRaw);
+    if (!list.length) return [];
+    const bmPrefix = matchBookmarkQuery(raw);
+    const q = (bmPrefix ? bmPrefix.query : String(raw || '').trim()).toLowerCase();
+    if (!bmPrefix && q.length < 1) return [];
+    const scored = [];
+    for (let i = 0; i < list.length; i++) {
+      const bm = list[i];
+      const nl = bm.name.toLowerCase();
+      const tl = bm.target.toLowerCase();
+      let score = bmPrefix && !q ? 50 : -1;
+      if (q) {
+        if (nl === q) score = 120;
+        else if (nl.startsWith(q)) score = 90;
+        else if (nl.includes(q)) score = 60;
+        else if (tl.includes(q)) score = 35;
+      }
+      if (score >= 0) {
+        scored.push({
+          score,
+          item: {
+            id: `quick-bm-${i}`,
+            title: bm.name,
+            subtitle: bm.target,
+            target: bm.target,
+            badge: '★',
+            isBookmark: true,
+          },
+        });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit).map(s => s.item);
+  }
+
   function resolveQuickTools(raw, options = {}) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
     const webSearch = calc || url ? null : matchWebSearch(raw, options?.customSearchEngines || '');
-    const commands = calc || url || webSearch ? [] : matchSystemCommands(raw, 4);
-    const actions = url ? [url] : (webSearch ? [webSearch] : commands);
-    return { calc, actions, hasResults: Boolean(calc || actions.length) };
+    const bmExplicit = calc || url || webSearch ? null : matchBookmarkQuery(raw);
+    const bookmarks = calc || url || webSearch
+      ? []
+      : matchQuickBookmarks(raw, options?.quickBookmarks || '', bmExplicit ? 10 : 4);
+    const commands = calc || url || webSearch || bmExplicit ? [] : matchSystemCommands(raw, 4);
+    const actions = url
+      ? [url]
+      : (webSearch ? [webSearch] : (bmExplicit ? bookmarks : [...bookmarks, ...commands].slice(0, 6)));
+    return { calc, actions, hasResults: Boolean(calc || actions.length), bookmarkMode: Boolean(bmExplicit) };
   }
 
   const api = {
-    evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, parseCustomSearchEngines,
-    matchSystemCommands, resolveQuickTools, SYSTEM_COMMANDS, WEB_SEARCH_ENGINES,
+    evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, matchFileQuery,
+    matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks,
+    parseCustomSearchEngines, matchSystemCommands, resolveQuickTools,
+    SYSTEM_COMMANDS, WEB_SEARCH_ENGINES,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.launcherQuickTools = api;

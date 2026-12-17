@@ -303,7 +303,7 @@
         </header>
         <div class="launcher-search">
           <span aria-hidden="true">⌕</span>
-          <input id="appSearch" type="search" placeholder="搜索应用名称…" aria-label="搜索应用名称" autocomplete="off" spellcheck="false" />
+          <input id="appSearch" type="search" placeholder="搜索应用、文件 (f 词)、收藏 (bm)、剪贴板 (cb) 或算式…" aria-label="搜索应用、文件或命令" autocomplete="off" spellcheck="false" />
           <kbd>Enter 打开</kbd>
         </div>
         <div class="launcher-toolbar">
@@ -515,6 +515,10 @@
                 <button class="preset-card" type="button" data-preset="aurora-glass" aria-pressed="false"><span class="preset-swatch swatch-aurora" aria-hidden="true"></span><span>极光液态</span></button>
                 <button class="preset-card" type="button" data-preset="crisp-contrast" aria-pressed="false"><span class="preset-swatch swatch-contrast" aria-hidden="true"></span><span>沉稳高对比</span></button>
                 <button class="preset-card" type="button" data-preset="floating-reflection" aria-pressed="false"><span class="preset-swatch swatch-floating" aria-hidden="true"></span><span>浮空倒影</span></button>
+                <button class="preset-card" type="button" data-preset="minimal-clear" aria-pressed="false"><span class="preset-swatch swatch-minimal" aria-hidden="true"></span><span>透明极简</span></button>
+                <button class="preset-card" type="button" data-preset="cyber-neon" aria-pressed="false"><span class="preset-swatch swatch-cyber" aria-hidden="true"></span><span>赛博霓虹</span></button>
+                <button class="preset-card" type="button" data-preset="warm-paper" aria-pressed="false"><span class="preset-swatch swatch-paper" aria-hidden="true"></span><span>暖白纸感</span></button>
+                <button class="preset-card" type="button" data-preset="deep-ocean" aria-pressed="false"><span class="preset-swatch swatch-ocean" aria-hidden="true"></span><span>深海磨砂</span></button>
               </div>
             </div>
             <div class="material-section" aria-labelledby="materialTitle">
@@ -564,6 +568,23 @@
                 <span><strong>液态折射高光质感</strong><small>开启高透双层镜面折光边缘与悬停水滴微光，适配浅色/深色壁纸</small></span>
                 <input class="switch" id="liquidGlassToggle" type="checkbox" />
               </label>
+              <label class="setting-row">
+                <span><strong>底座渐变与纹理槽</strong><small>0KB 纯光影纹理，为毛玻璃底座叠加极光、霓虹、纸感或自定义双色渐变</small></span>
+                <select id="glassTextureSelect" aria-label="底座渐变与纹理槽">
+                  <option value="none">原生纯色磨砂</option>
+                  <option value="aurora">极光流彩</option>
+                  <option value="sunset">落日微霞</option>
+                  <option value="ocean">深海冰蓝</option>
+                  <option value="cyber">赛博霓虹纹</option>
+                  <option value="paper">暖白纸感纹</option>
+                  <option value="custom">自定义双色渐变</option>
+                </select>
+              </label>
+              <div class="grad-picker-row" id="customGradRow" hidden>
+                <label>起色 <input id="dockGradStart" type="color" value="#38bdf8" aria-label="渐变起始颜色" /></label>
+                <label>终色 <input id="dockGradEnd" type="color" value="#a855f7" aria-label="渐变结束颜色" /></label>
+                <label>角度 <output id="dockGradAngleValue">135°</output><input id="dockGradAngle" type="range" min="0" max="360" step="5" value="135" aria-label="渐变角度" /></label>
+              </div>
               <div class="glass-slider-group" id="glassSliderGroup">
                 <label class="range-row"><span>圆角 <output id="glassRadiusValue">22px</output></span><input id="glassRadius" type="range" min="8" max="40" step="1" /></label>
                 <label class="range-row"><span>透明度 <output id="glassOpacityValue">35%</output></span><input id="glassOpacity" type="range" min="0" max="75" step="1" /></label>
@@ -616,6 +637,11 @@
                 <label for="customSearchEnginesInput">启动台自定义网页直搜前缀</label>
                 <small>每行一条：<code>前缀=名称=https://...%s</code>（已内置 b / g / bd / gh / zh / xhs）</small>
                 <textarea id="customSearchEnginesInput" rows="2" spellcheck="false" placeholder="tb=淘宝=https://s.taobao.com/search?q=%s&#10;wiki=维基=https://zh.wikipedia.org/w/index.php?search=%s"></textarea>
+              </div>
+              <div class="custom-search-box">
+                <label for="quickBookmarksInput">启动台常用网址与命令收藏夹</label>
+                <small>每行一条：<code>名称=网址或路径/指令</code>（启动台输入 <code>bm</code> / <code>收藏</code> 或直接输名称直达，输入 <code>f 关键词</code> 瞬搜本机文件）</small>
+                <textarea id="quickBookmarksInput" rows="2" spellcheck="false" placeholder="GitHub=https://github.com&#10;蓝牙设置=ms-settings:bluetooth"></textarea>
               </div>
             </div>
             <label class="setting-row">

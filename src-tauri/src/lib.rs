@@ -6,6 +6,7 @@ mod win_backdrop;
 mod win_clipboard;
 mod win_desktop;
 mod win_events;
+mod win_files;
 mod win_hotkeys;
 mod win_icons;
 mod win_migration;
@@ -834,6 +835,22 @@ fn cmd_set_keep_awake(enabled: bool, minutes: Option<u32>) -> win_desktop::KeepA
 #[tauri::command]
 fn cmd_sample_cursor_pixel() -> win_desktop::CursorPixelSample {
     win_desktop::sample_cursor_pixel()
+}
+
+#[tauri::command]
+async fn cmd_search_local_files(
+    query: String,
+    limit: Option<usize>,
+    refresh: Option<bool>,
+) -> win_files::FileSearchResult {
+    let lim = limit.unwrap_or(8).clamp(1, 20);
+    let force = refresh.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || win_files::search_local_files(&query, lim, force))
+        .await
+        .unwrap_or(win_files::FileSearchResult {
+            items: Vec::new(),
+            indexed: 0,
+        })
 }
 
 #[tauri::command]
@@ -2423,6 +2440,7 @@ pub fn run() {
             cmd_get_keep_awake,
             cmd_set_keep_awake,
             cmd_sample_cursor_pixel,
+            cmd_search_local_files,
             cmd_set_top_bar,
             cmd_set_top_bar_height,
             cmd_open_launcher,

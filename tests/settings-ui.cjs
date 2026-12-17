@@ -391,6 +391,24 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector(\'[data-accent="#0A84FF"]\').click()');
     await until(() => js('settings.accentColor === "#0A84FF"'), 'accent restored after eyedropper');
 
+    // v0.20.0: 10 desk-setup presets, Dock gradient texture slot, custom bookmarks & local file search in Launcher.
+    assert.equal(await prefs('document.querySelectorAll("[data-preset]").length'), 10, '10 appearance presets rendered');
+    await prefs('document.querySelector(\'[data-preset="cyber-neon"]\').click()');
+    await until(() => js('settings.glassTexture === "cyber" && document.documentElement.dataset.glassTexture === "cyber" && settings.accentColor === "#FF375F"'), 'cyber-neon preset syncs texture and accent live');
+    await prefs('(() => { const sel=document.querySelector("#glassTextureSelect"); sel.value="custom"; sel.dispatchEvent(new Event("change",{bubbles:true})); const s=document.querySelector("#dockGradStart"); s.value="#10b981"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => prefs('!document.querySelector("#customGradRow").hidden') && js('settings.glassTexture === "custom" && settings.dockGradStart === "#10B981"'), 'custom 2-color gradient slot syncs live');
+    await prefs('document.querySelector(\'[data-preset="macos-dark"]\').click()');
+    await until(() => js('settings.glassTexture === "none" && settings.accentColor === "#0A84FF"'), 'macos-dark preset restores clean default');
+    await prefs('(() => { const bm=document.querySelector("#quickBookmarksInput"); bm.value="报销系统=https://example.com/expense"; bm.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('settings.quickBookmarks.includes("报销系统")'), 'quick bookmarks sync live to Dock');
+    await js('launcher.open(); const s=document.querySelector("#appSearch"); s.value="bm"; s.dispatchEvent(new Event("input",{bubbles:true}));');
+    await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-bookmark").length === 1'), 'launcher bm query lists saved bookmark');
+    await js('(() => { const s=document.querySelector("#appSearch"); s.value="f 报销"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-file").length === 1 && Boolean(document.querySelector("#launcherQuick .quick-card-reveal"))'), 'launcher f query finds local file with reveal button');
+    await js('launcher.close();');
+    await prefs('(() => { const bm=document.querySelector("#quickBookmarksInput"); bm.value=""; bm.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('settings.quickBookmarks === ""'), 'quick bookmarks cleared cleanly');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

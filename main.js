@@ -1496,6 +1496,19 @@ ipcMain.handle('dock:sample-cursor-pixel', () => ({
   rightDown: false,
   escDown: false,
 }));
+const mockLocalFiles = [
+  { name: '季度报销汇总.xlsx', path: 'C:\\Users\\Demo\\Documents\\季度报销汇总.xlsx', folderLabel: '文档', ext: 'xlsx', isDir: false, modifiedMs: Date.now() - 30000 },
+  { name: 'Lume-Dock-设计稿.png', path: 'C:\\Users\\Demo\\Desktop\\Lume-Dock-设计稿.png', folderLabel: '桌面', ext: 'png', isDir: false, modifiedMs: Date.now() - 120000 },
+  { name: '项目交付清单.pdf', path: 'C:\\Users\\Demo\\Downloads\\项目交付清单.pdf', folderLabel: '下载', ext: 'pdf', isDir: false, modifiedMs: Date.now() - 600000 },
+];
+ipcMain.handle('dock:search-local-files', (_event, payload) => {
+  const q = String(payload?.query || '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(20, Number(payload?.limit) || 8));
+  const items = mockLocalFiles
+    .filter(f => !q || f.name.toLowerCase().includes(q) || f.ext.includes(q) || f.folderLabel.toLowerCase().includes(q))
+    .slice(0, limit);
+  return { items, indexed: mockLocalFiles.length };
+});
 
 ipcMain.handle('dock:quit', () => app.quit());
 

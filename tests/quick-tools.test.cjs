@@ -80,3 +80,27 @@ test('parseCustomSearchEngines and matchWebSearch support user-defined prefixes 
   assert.equal(matchSystemCommands('取色')[0].action, 'open-color-picker');
   assert.equal(matchSystemCommands('番茄钟')[0].action, 'open-focus-hub');
 });
+
+test('matchFileQuery, parseQuickBookmarks, and matchQuickBookmarks handle files and safe bookmarks cleanly', () => {
+  const { matchFileQuery, matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks, resolveQuickTools } = require('../renderer/quick-tools.js');
+  assert.deepEqual(matchFileQuery('f'), { query: '', explicit: true });
+  assert.deepEqual(matchFileQuery('f 报销单'), { query: '报销单', explicit: true });
+  assert.deepEqual(matchFileQuery('文件 pdf'), { query: 'pdf', explicit: true });
+  assert.equal(matchFileQuery('firefox'), null);
+
+  assert.deepEqual(matchBookmarkQuery('bm'), { query: '', explicit: true });
+  assert.deepEqual(matchBookmarkQuery('收藏 github'), { query: 'github', explicit: true });
+
+  const rawBm = [
+    '# comment',
+    'GitHub=https://github.com/Mark-shuai',
+    '蓝牙=ms-settings:bluetooth',
+    'XSS=javascript:alert(1)',
+    '报销目录=C:\\Users\\Demo\\Documents',
+  ].join('\n');
+  const parsed = parseQuickBookmarks(rawBm);
+  assert.equal(parsed.length, 3);
+  assert.equal(matchQuickBookmarks('bm', rawBm).length, 3);
+  assert.equal(matchQuickBookmarks('github', rawBm)[0].target, 'https://github.com/Mark-shuai');
+  assert.equal(resolveQuickTools('bm 蓝牙', { quickBookmarks: rawBm }).actions[0].badge, '★');
+});

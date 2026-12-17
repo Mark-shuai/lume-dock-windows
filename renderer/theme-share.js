@@ -31,6 +31,10 @@
     ['glassBlur', 'gb'],
     ['glassHighlight', 'gh'],
     ['glassShadow', 'gsh'],
+    ['glassTexture', 'gt'],
+    ['dockGradStart', 'dgs'],
+    ['dockGradEnd', 'dge'],
+    ['dockGradAngle', 'dga'],
     ['topBar', 'tb'],
     ['dynamicIcons', 'di'],
     ['launcherMode', 'lm'],
@@ -56,6 +60,7 @@
     glassBlur: [0, 48],
     glassHighlight: [0, 100],
     glassShadow: [0, 60],
+    dockGradAngle: [0, 360],
     launcherGridCols: [4, 16],
     launcherGridRows: [3, 9],
     launcherIconScale: [20, 80],
@@ -68,6 +73,7 @@
   const ENUMS = {
     theme: new Set(['system', 'light', 'dark']),
     glassStyle: new Set(['classic', 'liquid']),
+    glassTexture: new Set(['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom']),
     clickEffect: new Set(['bounce', 'ripple', 'jelly', 'glow', 'off']),
     clickSound: new Set(['off', 'bubble', 'wood', 'click']),
     iconShape: new Set(['original', 'squircle', 'circle']),
@@ -102,7 +108,7 @@
 
   function sanitizeField(key, raw) {
     if (raw === undefined || raw === null) return undefined;
-    if (key === 'accentColor') {
+    if (key === 'accentColor' || key === 'dockGradStart' || key === 'dockGradEnd') {
       return typeof raw === 'string' && /^#[a-f\d]{6}$/i.test(raw.trim()) ? raw.trim().toUpperCase() : undefined;
     }
     if (BOOLS.has(key)) {

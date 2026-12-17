@@ -1,7 +1,7 @@
 window.createLauncher = function createLauncher({ getPinned, getLibrary = () => [], getRecent = () => [], recordRecent = () => {}, keyForTarget, addPinned, removePinned, escape,
   notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740,
   getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
-  getCustomSearchEngines = () => '', isClipboardHistoryEnabled = () => false,
+  getCustomSearchEngines = () => '', getQuickBookmarks = () => '', isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
   onToggleMode = null, onFullscreenChange = null }) {
   const panel = document.querySelector('#launcherPanel');
@@ -397,16 +397,30 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     empty.hidden = true;
     grid.hidden = false;
     const cbMatch = window.launcherQuickTools?.matchClipboardQuery?.(search.value) || null;
+    const fileMatch = cbMatch ? null : (window.launcherQuickTools?.matchFileQuery?.(search.value) || null);
     if (cbMatch) {
+      fileQuerySeq++;
       activeQuick = { calc: null, actions: [], clipboardMode: true, clipboardQuery: cbMatch.query, clipboardItems: [], hasResults: true };
       renderQuickTools();
       void loadClipboardQuickItems(cbMatch.query);
+    } else if (fileMatch) {
+      clipboardQuerySeq++;
+      activeQuick = { calc: null, actions: [], fileMode: true, fileQuery: fileMatch.query, hasResults: true };
+      renderQuickTools();
+      void loadLocalFileQuickItems(fileMatch.query, 8, false);
     } else {
       clipboardQuerySeq++;
+      fileQuerySeq++;
       activeQuick = window.launcherQuickTools?.resolveQuickTools?.(search.value, {
         customSearchEngines: getCustomSearchEngines?.() || '',
+        quickBookmarks: getQuickBookmarks?.() || '',
       }) || { calc: null, actions: [], hasResults: false };
       renderQuickTools();
+      const rawTrim = search.value.trim();
+      const isDirectWeb = activeQuick.actions.some(a => a.id?.startsWith('quick-url') || a.id?.startsWith('quick-search-'));
+      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
+        void loadLocalFileQuickItems(rawTrim, 4, true);
+      }
     }
     if (loading && !loaded && !filtered.length) {
       grid.innerHTML = Array.from({ length: 18 }, () => '<div class="app-skeleton" aria-hidden="true"></div>').join('');
@@ -423,9 +437,60 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         }
       }
     }
-    status.textContent = loading ? '正在读取应用与快捷方式…' : issue || (activeQuick.clipboardMode ? '纯内存剪贴板历史（按 Enter 或点击复制）' : activeQuick.calc ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}` : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
+    status.textContent = loading
+      ? '正在读取应用与快捷方式…'
+      : issue || (activeQuick.clipboardMode
+        ? '纯内存剪贴板历史（按 Enter 或点击复制）'
+        : activeQuick.fileMode
+          ? '本机文件直搜（桌面 / 文档 / 下载 · 回车打开，点右侧定位目录）'
+          : activeQuick.bookmarkMode
+            ? '常用网址与命令收藏夹（按 Enter 或点击直达）'
+            : activeQuick.calc
+              ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}`
+              : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
     refresh.disabled = Boolean(loading);
     refresh.textContent = loading ? '正在读取…' : '刷新列表';
+  }
+
+  let fileQuerySeq = 0;
+  async function loadLocalFileQuickItems(q, limit = 8, appendMode = false) {
+    const seq = ++fileQuerySeq;
+    if (!window.dockAPI?.searchLocalFiles) return;
+    try {
+      const res = await window.dockAPI.searchLocalFiles(q || '', limit, false);
+      if (seq !== fileQuerySeq) return;
+      const list = Array.isArray(res?.items) ? res.items.slice(0, limit) : [];
+      const mapped = list.map((f, i) => ({
+        id: `quick-file-${i}-${f.name}`,
+        title: f.name,
+        subtitle: `${f.folderLabel || '文件'} · ${f.path}`,
+        target: f.path,
+        badge: f.isDir ? 'DIR' : (f.ext ? f.ext.slice(0, 4).toUpperCase() : 'FILE'),
+        isFile: true,
+      }));
+      if (appendMode) {
+        if (!mapped.length) return;
+        const base = (activeQuick.actions || []).filter(a => !a.isFile);
+        activeQuick.actions = [...base, ...mapped];
+        activeQuick.hasResults = true;
+        empty.hidden = true;
+        renderQuickTools();
+        return;
+      }
+      if (!activeQuick.fileMode) return;
+      activeQuick.actions = mapped.length
+        ? mapped
+        : [{
+            id: 'file-empty',
+            title: q ? `桌面/文档/下载中未找到“${q}”` : '暂未扫描到近期文件',
+            subtitle: '支持按文件名或扩展名搜索（如 f 报销 / f pdf）',
+            action: 'noop',
+            badge: 'FILE',
+          }];
+      activeQuick.hasResults = true;
+      empty.hidden = true;
+      renderQuickTools();
+    } catch {}
   }
 
   let clipboardQuerySeq = 0;
@@ -504,7 +569,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     activeQuick.actions.forEach((action, index) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `quick-card${action.isClip ? ' quick-card-clip' : ''}`;
+      btn.className = `quick-card${action.isClip ? ' quick-card-clip' : ''}${action.isFile ? ' quick-card-file' : ''}${action.isBookmark ? ' quick-card-bookmark' : ''}`;
       btn.dataset.quickKind = 'action';
       btn.dataset.quickIndex = String(index);
       const badge = document.createElement('span');
@@ -518,6 +583,14 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       sub.textContent = action.subtitle || '';
       copy.append(title, sub);
       btn.append(badge, copy);
+      if (action.isFile && action.target) {
+        const rev = document.createElement('span');
+        rev.className = 'quick-card-reveal';
+        rev.setAttribute('role', 'button');
+        rev.title = '在文件夹中定位';
+        rev.textContent = '📂';
+        btn.appendChild(rev);
+      }
       quickBar.appendChild(btn);
     });
   }
@@ -734,8 +807,17 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   quickBar?.addEventListener('click', (event) => {
     const card = event.target.closest('.quick-card');
     if (!card) return;
-    if (card.dataset.quickKind === 'calc') void copyQuickCalc(activeQuick.calc);
-    else if (card.dataset.quickKind === 'action') void runQuickAction(activeQuick.actions[Number(card.dataset.quickIndex)]);
+    if (card.dataset.quickKind === 'calc') { void copyQuickCalc(activeQuick.calc); return; }
+    if (card.dataset.quickKind === 'action') {
+      const action = activeQuick.actions[Number(card.dataset.quickIndex)];
+      if (event.target.closest('.quick-card-reveal') && action?.target) {
+        event.stopPropagation();
+        close();
+        void window.dockAPI?.revealTarget?.(action.target);
+        return;
+      }
+      void runQuickAction(action);
+    }
   });
   search.addEventListener('keydown', (event) => {
     if (event.isComposing || composing || event.keyCode === 229) return;

@@ -126,5 +126,6 @@ contextBridge.exposeInMainWorld('dockAPI', {
   getKeepAwake: () => ipcRenderer.invoke('dock:get-keep-awake'),
   setKeepAwake: (enabled, minutes = 0) => ipcRenderer.invoke('dock:set-keep-awake', { enabled: enabled === true, minutes: Number(minutes) || 0 }),
   sampleCursorPixel: () => ipcRenderer.invoke('dock:sample-cursor-pixel'),
+  searchLocalFiles: (query = '', limit = 8, refresh = false) => ipcRenderer.invoke('dock:search-local-files', { query: String(query || ''), limit: Number(limit) || 8, refresh: refresh === true }),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });

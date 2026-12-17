@@ -152,6 +152,7 @@
     getKeepAwake: () => invoke('cmd_get_keep_awake'),
     setKeepAwake: (enabled, minutes = 0) => invoke('cmd_set_keep_awake', { enabled: enabled === true, minutes: Number(minutes) || 0 }),
     sampleCursorPixel: () => invoke('cmd_sample_cursor_pixel'),
+    searchLocalFiles: (query = '', limit = 8, refresh = false) => invoke('cmd_search_local_files', { query: String(query || ''), limit: Number(limit) || 8, refresh: refresh === true }),
     quit: () => invoke('cmd_quit'),
   };
 

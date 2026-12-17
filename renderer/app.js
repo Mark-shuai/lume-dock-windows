@@ -38,9 +38,10 @@ const defaultSettings = {
   showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, windowFocusOnClick: true, hideOnFullscreen: true,
   accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
+  glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
   hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, clickEffect: 'bounce', clickSound: 'off', iconShape: 'original', hoverEffect: 'magnify',
   topBar: false, dynamicIcons: true, wheelSwitchDesktop: false,
-  clipboardHistory: false, customSearchEngines: '', autoProfileSwitch: false,
+  clipboardHistory: false, customSearchEngines: '', quickBookmarks: '', autoProfileSwitch: false,
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
   launcherMode: 'panel', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
 };
@@ -177,6 +178,14 @@ function normalizeSettings(value) {
   result.customSearchEngines = typeof source.customSearchEngines === 'string'
     ? source.customSearchEngines.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000)
     : '';
+  result.quickBookmarks = typeof source.quickBookmarks === 'string'
+    ? source.quickBookmarks.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000)
+    : '';
+  result.glassTexture = ['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom'].includes(source.glassTexture) ? source.glassTexture : 'none';
+  result.dockGradStart = typeof source.dockGradStart === 'string' && /^#[a-f\d]{6}$/i.test(source.dockGradStart) ? source.dockGradStart.toUpperCase() : defaultSettings.dockGradStart;
+  result.dockGradEnd = typeof source.dockGradEnd === 'string' && /^#[a-f\d]{6}$/i.test(source.dockGradEnd) ? source.dockGradEnd.toUpperCase() : defaultSettings.dockGradEnd;
+  const gradAng = Number(source.dockGradAngle);
+  result.dockGradAngle = Number.isFinite(gradAng) ? Math.max(0, Math.min(360, Math.round(gradAng))) : defaultSettings.dockGradAngle;
   result.clickEffect = ['bounce', 'ripple', 'jelly', 'glow', 'off'].includes(source.clickEffect) ? source.clickEffect : defaultSettings.clickEffect;
   result.clickSound = ['off', 'bubble', 'wood', 'click'].includes(source.clickSound) ? source.clickSound : defaultSettings.clickSound;
   result.iconShape = ['original', 'squircle', 'circle'].includes(source.iconShape) ? source.iconShape : defaultSettings.iconShape;
@@ -522,6 +531,10 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   window.lumeDynamicIconsEnabled = settings.dynamicIcons !== false;
   document.documentElement.dataset.hoverEffect = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
   document.documentElement.dataset.iconShape = settings.iconShape || 'original';
+  document.documentElement.dataset.glassTexture = settings.glassTexture || 'none';
+  root.setProperty('--dock-grad-start', settings.dockGradStart || '#38BDF8');
+  root.setProperty('--dock-grad-end', settings.dockGradEnd || '#A855F7');
+  root.setProperty('--dock-grad-angle', `${Number.isFinite(settings.dockGradAngle) ? settings.dockGradAngle : 135}deg`);
   document.documentElement.dataset.topBar = settings.topBar ? 'on' : 'off';
   if (!isSettingsWindow && !isTopBarWindow) document.body.dataset.dockPosition = settings.dockPosition;
   if (typeof dockMotion !== 'undefined') dockMotion.setMaxScale?.(settings.magnifyScale / 100);
@@ -536,14 +549,18 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   scheduleReportHitRects();
 }
 const APPEARANCE_PRESETS = {
-  'macos-dark': { label: '默认深灰', theme: 'dark', glassStyle: 'classic', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
-  'macos-light': { label: '银灰浅色', theme: 'light', glassStyle: 'classic', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 46, glassBlur: 32, glassHighlight: 82, glassShadow: 18 },
-  'liquid-glass': { label: '液态玻璃', theme: 'system', glassStyle: 'liquid', hideDockBackground: false, iconReflection: false, accentColor: '#64D2FF', glassRadius: 28, glassOpacity: 20, glassBlur: 38, glassHighlight: 90, glassShadow: 16 },
-  'aurora-glass': { label: '极光液态', theme: 'dark', glassStyle: 'liquid', hideDockBackground: false, iconReflection: false, accentColor: '#BF5AF2', glassRadius: 28, glassOpacity: 24, glassBlur: 40, glassHighlight: 88, glassShadow: 22 },
-  'crisp-contrast': { label: '沉稳高对比', theme: 'dark', glassStyle: 'classic', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 16, glassOpacity: 62, glassBlur: 14, glassHighlight: 42, glassShadow: 36 },
-  'floating-reflection': { label: '浮空倒影', theme: 'dark', glassStyle: 'classic', hideDockBackground: true, iconReflection: true, accentColor: '#64D2FF', glassRadius: 22, glassOpacity: 0, glassBlur: 0, glassHighlight: 0, glassShadow: 0 },
+  'macos-dark': { label: '默认深灰', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
+  'macos-light': { label: '银灰浅色', theme: 'light', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 46, glassBlur: 32, glassHighlight: 82, glassShadow: 18 },
+  'liquid-glass': { label: '液态玻璃', theme: 'system', glassStyle: 'liquid', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#64D2FF', glassRadius: 28, glassOpacity: 20, glassBlur: 38, glassHighlight: 90, glassShadow: 16 },
+  'aurora-glass': { label: '极光液态', theme: 'dark', glassStyle: 'liquid', glassTexture: 'aurora', hideDockBackground: false, iconReflection: false, accentColor: '#BF5AF2', glassRadius: 28, glassOpacity: 24, glassBlur: 40, glassHighlight: 88, glassShadow: 22 },
+  'crisp-contrast': { label: '沉稳高对比', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 16, glassOpacity: 62, glassBlur: 14, glassHighlight: 42, glassShadow: 36 },
+  'floating-reflection': { label: '浮空倒影', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: true, iconReflection: true, accentColor: '#64D2FF', glassRadius: 22, glassOpacity: 0, glassBlur: 0, glassHighlight: 0, glassShadow: 0 },
+  'minimal-clear': { label: '透明极简', theme: 'dark', glassStyle: 'liquid', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#E2E8F0', glassRadius: 26, glassOpacity: 10, glassBlur: 18, glassHighlight: 52, glassShadow: 10 },
+  'cyber-neon': { label: '赛博霓虹', theme: 'dark', glassStyle: 'liquid', glassTexture: 'cyber', hideDockBackground: false, iconReflection: false, accentColor: '#FF375F', glassRadius: 18, glassOpacity: 36, glassBlur: 24, glassHighlight: 86, glassShadow: 32 },
+  'warm-paper': { label: '暖白纸感', theme: 'light', glassStyle: 'classic', glassTexture: 'paper', hideDockBackground: false, iconReflection: false, accentColor: '#D97706', glassRadius: 20, glassOpacity: 62, glassBlur: 18, glassHighlight: 72, glassShadow: 16 },
+  'deep-ocean': { label: '深海磨砂', theme: 'dark', glassStyle: 'liquid', glassTexture: 'ocean', hideDockBackground: false, iconReflection: false, accentColor: '#38BDF8', glassRadius: 24, glassOpacity: 40, glassBlur: 34, glassHighlight: 78, glassShadow: 26 },
 };
-const PRESET_KEYS = ['theme', 'glassStyle', 'hideDockBackground', 'iconReflection', 'accentColor', 'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow'];
+const PRESET_KEYS = ['theme', 'glassStyle', 'glassTexture', 'hideDockBackground', 'iconReflection', 'accentColor', 'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow'];
 function syncPresetButtons() {
   document.querySelectorAll('[data-preset]').forEach(button => {
     const preset = APPEARANCE_PRESETS[button.dataset.preset];
@@ -656,6 +673,22 @@ function syncPreferenceControls() {
   if (customSearchInput && document.activeElement !== customSearchInput) {
     customSearchInput.value = settings.customSearchEngines || '';
   }
+  const quickBookmarksInput = document.querySelector('#quickBookmarksInput');
+  if (quickBookmarksInput && document.activeElement !== quickBookmarksInput) {
+    quickBookmarksInput.value = settings.quickBookmarks || '';
+  }
+  const glassTextureSelect = document.querySelector('#glassTextureSelect');
+  if (glassTextureSelect) glassTextureSelect.value = settings.glassTexture || 'none';
+  const customGradRow = document.querySelector('#customGradRow');
+  if (customGradRow) customGradRow.hidden = settings.glassTexture !== 'custom';
+  const gradStartInput = document.querySelector('#dockGradStart');
+  const gradEndInput = document.querySelector('#dockGradEnd');
+  const gradAngleInput = document.querySelector('#dockGradAngle');
+  const gradAngleOut = document.querySelector('#dockGradAngleValue');
+  if (gradStartInput) gradStartInput.value = settings.dockGradStart || '#38BDF8';
+  if (gradEndInput) gradEndInput.value = settings.dockGradEnd || '#A855F7';
+  if (gradAngleInput) gradAngleInput.value = String(settings.dockGradAngle ?? 135);
+  if (gradAngleOut) gradAngleOut.textContent = `${settings.dockGradAngle ?? 135}°`;
   const clickEffectSelect = document.querySelector('#clickEffectSelect');
   if (clickEffectSelect) clickEffectSelect.value = settings.clickEffect || 'bounce';
   const clickSoundSelect = document.querySelector('#clickSoundSelect');
@@ -4624,6 +4657,7 @@ const launcher = window.createLauncher({
     iconScale: settings.launcherIconScale,
   }),
   getCustomSearchEngines: () => settings.customSearchEngines || '',
+  getQuickBookmarks: () => settings.quickBookmarks || '',
   isClipboardHistoryEnabled: () => Boolean(settings.clipboardHistory),
   onQuickAction: (act) => {
     if (act === 'toggle-keep-awake') void toggleKeepAwakeMode();
@@ -4968,6 +5002,36 @@ document.querySelector('#clearClipboardBtn')?.addEventListener('click', async ()
 });
 document.querySelector('#customSearchEnginesInput')?.addEventListener('input', event => {
   settings.customSearchEngines = String(event.currentTarget.value || '').slice(0, 4000);
+  persistPreferences();
+});
+document.querySelector('#quickBookmarksInput')?.addEventListener('input', event => {
+  settings.quickBookmarks = String(event.currentTarget.value || '').slice(0, 4000);
+  persistPreferences();
+});
+document.querySelector('#glassTextureSelect')?.addEventListener('change', event => {
+  const val = ['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom'].includes(event.currentTarget.value) ? event.currentTarget.value : 'none';
+  settings.glassTexture = val;
+  if (val !== 'none' && settings.hideDockBackground) settings.hideDockBackground = false;
+  applyDockPreferences();
+  applyGlassSettings();
+  syncPreferenceControls();
+  persistPreferences();
+});
+for (const key of ['dockGradStart', 'dockGradEnd']) {
+  document.querySelector(`#${key}`)?.addEventListener('input', event => {
+    const hex = String(event.currentTarget.value || '').toUpperCase();
+    if (/^#[A-F\d]{6}$/.test(hex)) {
+      settings[key] = hex;
+      applyDockPreferences();
+      persistPreferences();
+    }
+  });
+}
+document.querySelector('#dockGradAngle')?.addEventListener('input', event => {
+  settings.dockGradAngle = Math.max(0, Math.min(360, Math.round(Number(event.currentTarget.value) || 135)));
+  const out = document.querySelector('#dockGradAngleValue');
+  if (out) out.textContent = `${settings.dockGradAngle}°`;
+  applyDockPreferences();
   persistPreferences();
 });
 document.querySelector('#autoProfileSwitchToggle')?.addEventListener('change', event => {
