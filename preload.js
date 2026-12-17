@@ -135,5 +135,6 @@ contextBridge.exposeInMainWorld('dockAPI', {
   listRemovableDrives: () => ipcRenderer.invoke('dock:list-removable-drives'),
   ejectRemovableDrive: (letter) => ipcRenderer.invoke('dock:eject-removable-drive', String(letter || '')),
   fetchWebsiteFavicon: (url) => ipcRenderer.invoke('dock:fetch-website-favicon', String(url || '')),
+  fetchWeather: (city) => ipcRenderer.invoke('dock:fetch-weather', String(city || '')),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });

@@ -930,6 +930,29 @@ async fn cmd_fetch_website_favicon(url: String) -> win_desktop::FaviconFetchResu
 }
 
 #[tauri::command]
+async fn cmd_fetch_weather(city: String) -> win_desktop::WeatherSnapshot {
+    let city_c = city.clone();
+    tauri::async_runtime::spawn_blocking(move || win_desktop::fetch_weather(&city_c))
+        .await
+        .unwrap_or(win_desktop::WeatherSnapshot {
+            ok: false,
+            city,
+            temp_c: 0,
+            feels_like_c: 0,
+            temp_min_c: 0,
+            temp_max_c: 0,
+            humidity: 0,
+            wind_kmh: 0,
+            weather_code: 0,
+            condition: String::new(),
+            condition_en: String::new(),
+            icon: "⛅".into(),
+            updated_at: String::new(),
+            message: Some("实时天气查询异常".into()),
+        })
+}
+
+#[tauri::command]
 async fn cmd_search_local_files(
     query: String,
     limit: Option<usize>,
@@ -1120,20 +1143,20 @@ async fn cmd_export_config(app: AppHandle, payload: serde_json::Value) -> Config
             message: Some("配置序列化失败".into()),
         };
     };
-    if serialized.len() > 8_000_000 {
+    if serialized.len() > 16_000_000 {
         return ConfigExportResult {
             ok: false,
             file_path: None,
             canceled: None,
-            message: Some("配置文件过大，无法导出".into()),
+            message: Some("配置文件过大（超过 16 MiB），无法导出".into()),
         };
     }
     let dest = app
         .dialog()
         .file()
-        .set_title("导出 Lume Dock 配置")
-        .set_file_name("lume-dock-config.json")
-        .add_filter("Lume Dock 配置", &["json"])
+        .set_title("导出 Lume Dock 完整配置备份")
+        .set_file_name("lume-dock-backup.json")
+        .add_filter("Lume Dock 配置备份", &["json"])
         .blocking_save_file();
     let Some(fp) = dest else {
         return ConfigExportResult {
@@ -1197,12 +1220,12 @@ async fn cmd_import_config(app: AppHandle) -> ConfigImportResult {
             message: Some("无法读取配置文件".into()),
         };
     };
-    if meta.len() > 8_000_000 {
+    if meta.len() > 16_000_000 {
         return ConfigImportResult {
             ok: false,
             data: None,
             canceled: None,
-            message: Some("配置文件过大，无法导入".into()),
+            message: Some("配置文件过大（超过 16 MiB），无法导入".into()),
         };
     }
     match fs::read_to_string(&path_str)
@@ -2540,6 +2563,7 @@ pub fn run() {
             cmd_list_removable_drives,
             cmd_eject_removable_drive,
             cmd_fetch_website_favicon,
+            cmd_fetch_weather,
             cmd_search_local_files,
             cmd_set_top_bar,
             cmd_set_top_bar_height,

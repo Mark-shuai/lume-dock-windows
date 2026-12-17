@@ -164,6 +164,135 @@ pub struct FaviconFetchResult {
     pub data_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherSnapshot {
+    pub ok: bool,
+    pub city: String,
+    pub temp_c: i32,
+    pub feels_like_c: i32,
+    pub temp_min_c: i32,
+    pub temp_max_c: i32,
+    pub humidity: u8,
+    pub wind_kmh: u32,
+    pub weather_code: u16,
+    pub condition: String,
+    pub condition_en: String,
+    pub icon: String,
+    pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+pub fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.trim().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+pub fn wmo_weather_info(code: u16) -> (&'static str, &'static str, &'static str) {
+    match code {
+        0 => ("晴", "Clear", "☀"),
+        1 => ("大部晴朗", "Mainly Clear", "🌤"),
+        2 => ("多云", "Partly Cloudy", "⛅"),
+        3 => ("阴", "Overcast", "☁"),
+        45 | 48 => ("雾", "Fog", "🌫"),
+        51 | 53 | 55 | 56 | 57 => ("毛毛雨", "Drizzle", "🌦"),
+        61 | 63 | 65 | 66 | 67 => ("雨", "Rain", "🌧"),
+        71 | 73 | 75 | 77 => ("雪", "Snow", "❄"),
+        80 | 81 | 82 => ("阵雨", "Showers", "🌦"),
+        85 | 86 => ("阵雪", "Snow Showers", "❄"),
+        95 | 96 | 99 => ("雷阵雨", "Thunderstorm", "⛈"),
+        _ => ("多云", "Cloudy", "⛅"),
+    }
+}
+
+pub fn parse_open_meteo_geocode(body: &str) -> Option<(String, f64, f64)> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let first = v.get("results")?.as_array()?.first()?;
+    let name = first.get("name")?.as_str()?.trim().to_string();
+    let lat = first.get("latitude")?.as_f64()?;
+    let lon = first.get("longitude")?.as_f64()?;
+    if name.is_empty() || !lat.is_finite() || !lon.is_finite() {
+        return None;
+    }
+    Some((name, lat, lon))
+}
+
+pub fn parse_open_meteo_forecast(
+    city: &str,
+    body: &str,
+    updated_at: &str,
+) -> Option<WeatherSnapshot> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let cur = v.get("current")?;
+    let temp = cur.get("temperature_2m")?.as_f64()?;
+    if !temp.is_finite() {
+        return None;
+    }
+    let feels = cur
+        .get("apparent_temperature")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .unwrap_or(temp);
+    let hum = cur
+        .get("relative_humidity_2m")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .unwrap_or(50.0)
+        .clamp(0.0, 100.0)
+        .round() as u8;
+    let wind = cur
+        .get("wind_speed_10m")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0)
+        .round() as u32;
+    let code = cur
+        .get("weather_code")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0) as u16;
+    let daily = v.get("daily");
+    let tmax = daily
+        .and_then(|d| d.get("temperature_2m_max"))
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.first())
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .unwrap_or(temp);
+    let tmin = daily
+        .and_then(|d| d.get("temperature_2m_min"))
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.first())
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .unwrap_or(temp);
+    let (cond_zh, cond_en, icon) = wmo_weather_info(code);
+    Some(WeatherSnapshot {
+        ok: true,
+        city: city.trim().to_string(),
+        temp_c: temp.round() as i32,
+        feels_like_c: feels.round() as i32,
+        temp_min_c: tmin.round() as i32,
+        temp_max_c: tmax.round() as i32,
+        humidity: hum,
+        wind_kmh: wind,
+        weather_code: code,
+        condition: cond_zh.into(),
+        condition_en: cond_en.into(),
+        icon: icon.into(),
+        updated_at: updated_at.to_string(),
+        message: None,
+    })
+}
+
 pub fn friendly_audio_app_name(display_name: &str, exe_name: &str) -> String {
     let trimmed_disp = display_name.trim();
     if !trimmed_disp.is_empty()
@@ -835,10 +964,11 @@ mod platform {
         brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex,
         encode_favicon_bytes_to_data_url, extract_wallpaper_palette_from_rgb, format_drive_usage,
         friendly_audio_app_name, merge_audio_sessions, normalize_drive_letter,
-        parse_public_favicon_origin, AudioSessionItem, AudioSessionsResult, AudioVolumeState,
+        parse_open_meteo_forecast, parse_open_meteo_geocode, parse_public_favicon_origin,
+        percent_encode_query, AudioSessionItem, AudioSessionsResult, AudioVolumeState,
         CursorPixelSample, DisplayBrightnessState, EjectDriveResult, FaviconFetchResult,
         RemovableDriveItem, RemovableDrivesResult, ScheduledShutdownResult, SystemActionResult,
-        SystemThemeState, WallpaperAccentResult,
+        SystemThemeState, WallpaperAccentResult, WeatherSnapshot,
     };
     use std::os::windows::process::CommandExt;
     use windows::core::{IUnknown, Interface, BSTR, HSTRING, PCWSTR, PWSTR, VARIANT};
@@ -2054,6 +2184,176 @@ mod platform {
         }
     }
 
+    fn winhttp_https_get_json(host: &str, path: &str, max_bytes: usize) -> Option<String> {
+        unsafe {
+            let ua = HSTRING::from("Lume-Dock-Weather/1.0");
+            let mut session = WinHttpOpen(
+                PCWSTR(ua.as_ptr()),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                None,
+                None,
+                0,
+            );
+            if session.is_null() {
+                session = WinHttpOpen(
+                    PCWSTR(ua.as_ptr()),
+                    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                    None,
+                    None,
+                    0,
+                );
+            }
+            if session.is_null() {
+                return None;
+            }
+            let _ = WinHttpSetTimeouts(session, 4500, 4500, 5000, 6000);
+            let host_w = HSTRING::from(host);
+            let conn = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), 443, 0);
+            if conn.is_null() {
+                let _ = WinHttpCloseHandle(session);
+                return None;
+            }
+            let verb = HSTRING::from("GET");
+            let path_w = HSTRING::from(path);
+            let req = WinHttpOpenRequest(
+                conn,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(path_w.as_ptr()),
+                None,
+                None,
+                std::ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            );
+            let mut bytes = Vec::new();
+            let mut ok_200 = false;
+            if !req.is_null() {
+                let sent = WinHttpSendRequest(req, None, None, 0, 0, 0);
+                if sent.is_ok() && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok() {
+                    let mut status: u32 = 0;
+                    let mut slen = std::mem::size_of::<u32>() as u32;
+                    let _ = WinHttpQueryHeaders(
+                        req,
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        PCWSTR::null(),
+                        Some(&mut status as *mut u32 as *mut std::ffi::c_void),
+                        &mut slen,
+                        std::ptr::null_mut(),
+                    );
+                    if status == 200 {
+                        ok_200 = true;
+                        loop {
+                            let mut avail = 0u32;
+                            if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                                break;
+                            }
+                            let to_read = (avail as usize).min(16_384);
+                            let mut chunk = vec![0u8; to_read];
+                            let mut read = 0u32;
+                            if WinHttpReadData(
+                                req,
+                                chunk.as_mut_ptr() as *mut std::ffi::c_void,
+                                to_read as u32,
+                                &mut read,
+                            )
+                            .is_err()
+                                || read == 0
+                            {
+                                break;
+                            }
+                            bytes.extend_from_slice(&chunk[..read as usize]);
+                            if bytes.len() >= max_bytes {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = WinHttpCloseHandle(req);
+            }
+            let _ = WinHttpCloseHandle(conn);
+            let _ = WinHttpCloseHandle(session);
+            if ok_200 && !bytes.is_empty() {
+                String::from_utf8(bytes).ok()
+            } else {
+                None
+            }
+        }
+    }
+
+    fn geo_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, f64, f64)>> {
+        static CACHE: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<String, (String, f64, f64)>>,
+        > = std::sync::OnceLock::new();
+        CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+    }
+
+    fn weather_error(city: &str, msg: &str) -> WeatherSnapshot {
+        WeatherSnapshot {
+            ok: false,
+            city: city.trim().to_string(),
+            temp_c: 0,
+            feels_like_c: 0,
+            temp_min_c: 0,
+            temp_max_c: 0,
+            humidity: 0,
+            wind_kmh: 0,
+            weather_code: 0,
+            condition: String::new(),
+            condition_en: String::new(),
+            icon: "⛅".into(),
+            updated_at: String::new(),
+            message: Some(msg.to_string()),
+        }
+    }
+
+    pub fn fetch_weather(city: &str) -> WeatherSnapshot {
+        let trimmed = city.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > 48 {
+            return weather_error(trimmed, "请先填写有效的城市名称");
+        }
+        let cache_key = trimmed.to_lowercase();
+        let cached = geo_cache()
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&cache_key).cloned());
+        let (resolved_name, lat, lon) = match cached {
+            Some(c) => c,
+            None => {
+                let encoded = percent_encode_query(trimmed);
+                let geo_path = format!(
+                    "/v1/search?name={encoded}&count=1&language=zh&format=json"
+                );
+                let Some(geo_body) =
+                    winhttp_https_get_json("geocoding-api.open-meteo.com", &geo_path, 32 * 1024)
+                else {
+                    return weather_error(trimmed, "天气查询连接失败，请检查网络或代理");
+                };
+                let Some(parsed) = parse_open_meteo_geocode(&geo_body) else {
+                    return weather_error(trimmed, "未找到该城市，请尝试更标准的城市名（如 上海 / Beijing）");
+                };
+                if let Ok(mut g) = geo_cache().lock() {
+                    if g.len() >= 32 {
+                        g.clear();
+                    }
+                    g.insert(cache_key, parsed.clone());
+                }
+                parsed
+            }
+        };
+        let forecast_path = format!(
+            "/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
+        );
+        let Some(body) = winhttp_https_get_json("api.open-meteo.com", &forecast_path, 32 * 1024)
+        else {
+            return weather_error(&resolved_name, "获取实时天气失败，请稍后重试");
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_default();
+        parse_open_meteo_forecast(&resolved_name, &body, &ts)
+            .unwrap_or_else(|| weather_error(&resolved_name, "天气数据解析异常"))
+    }
+
     pub fn schedule_system_shutdown(minutes: Option<u32>) -> ScheduledShutdownResult {
         match minutes {
             Some(m) if m > 0 => {
@@ -2104,10 +2404,10 @@ mod platform {
 
 #[cfg(windows)]
 pub use platform::{
-    eject_removable_drive, extract_wallpaper_accent, fetch_website_favicon, get_display_brightness,
-    get_system_theme, get_system_volume, list_audio_sessions, list_removable_drives,
-    run_system_action, sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume,
-    set_display_brightness, set_system_theme, set_system_volume,
+    eject_removable_drive, extract_wallpaper_accent, fetch_weather, fetch_website_favicon,
+    get_display_brightness, get_system_theme, get_system_volume, list_audio_sessions,
+    list_removable_drives, run_system_action, sample_cursor_pixel, schedule_system_shutdown,
+    set_app_audio_volume, set_display_brightness, set_system_theme, set_system_volume,
 };
 
 #[cfg(not(windows))]
@@ -2260,6 +2560,26 @@ pub fn fetch_website_favicon(_url: &str) -> FaviconFetchResult {
     }
 }
 
+#[cfg(not(windows))]
+pub fn fetch_weather(city: &str) -> WeatherSnapshot {
+    WeatherSnapshot {
+        ok: false,
+        city: city.trim().to_string(),
+        temp_c: 0,
+        feels_like_c: 0,
+        temp_min_c: 0,
+        temp_max_c: 0,
+        humidity: 0,
+        wind_kmh: 0,
+        weather_code: 0,
+        condition: String::new(),
+        condition_en: String::new(),
+        icon: "⛅".into(),
+        updated_at: String::new(),
+        message: Some("实时天气仅支持 Windows 桌面端按需查询".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2398,5 +2718,35 @@ mod tests {
             .unwrap();
         let data_url = encode_favicon_bytes_to_data_url(&raw).unwrap();
         assert!(data_url.starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn weather_query_encoder_wmo_map_and_open_meteo_parser_work_accurately() {
+        assert_eq!(percent_encode_query("上海"), "%E4%B8%8A%E6%B5%B7");
+        assert_eq!(percent_encode_query("New York"), "New%20York");
+        assert_eq!(wmo_weather_info(0), ("晴", "Clear", "☀"));
+        assert_eq!(wmo_weather_info(63), ("雨", "Rain", "🌧"));
+        assert_eq!(wmo_weather_info(95), ("雷阵雨", "Thunderstorm", "⛈"));
+
+        let geo_json = r#"{"results":[{"name":"上海市","latitude":31.2222,"longitude":121.4581}]}"#;
+        let (city, lat, lon) = parse_open_meteo_geocode(geo_json).unwrap();
+        assert_eq!(city, "上海市");
+        assert!((lat - 31.2222).abs() < 1e-4 && (lon - 121.4581).abs() < 1e-4);
+
+        let forecast_json = r#"{
+            "current":{"temperature_2m":22.6,"apparent_temperature":23.4,"relative_humidity_2m":64,"weather_code":2,"wind_speed_10m":11.7},
+            "daily":{"temperature_2m_max":[26.3],"temperature_2m_min":[17.8]}
+        }"#;
+        let snap = parse_open_meteo_forecast(&city, forecast_json, "1734420000").unwrap();
+        assert!(snap.ok);
+        assert_eq!(snap.city, "上海市");
+        assert_eq!(snap.temp_c, 23);
+        assert_eq!(snap.feels_like_c, 23);
+        assert_eq!(snap.temp_max_c, 26);
+        assert_eq!(snap.temp_min_c, 18);
+        assert_eq!(snap.humidity, 64);
+        assert_eq!(snap.wind_kmh, 12);
+        assert_eq!(snap.condition, "多云");
+        assert_eq!(snap.icon, "⛅");
     }
 }

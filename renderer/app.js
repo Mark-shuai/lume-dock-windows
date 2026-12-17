@@ -41,6 +41,7 @@ const defaultSettings = {
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
   hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, clickEffect: 'bounce', clickSound: 'off', iconShape: 'original', hoverEffect: 'magnify',
   topBar: false, dynamicIcons: true, wheelSwitchDesktop: false,
+  showWeather: false, weatherCity: '', weatherUnit: 'c',
   clipboardHistory: false, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', autoProfileSwitch: false,
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
   launcherMode: 'panel', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
@@ -184,6 +185,9 @@ function normalizeSettings(value) {
   result.quickSnippets = typeof source.quickSnippets === 'string'
     ? source.quickSnippets.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 6000)
     : '';
+  result.showWeather = source.showWeather === true;
+  result.weatherCity = boundedString(source.weatherCity, 48);
+  result.weatherUnit = source.weatherUnit === 'f' ? 'f' : 'c';
   result.glassTexture = ['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom'].includes(source.glassTexture) ? source.glassTexture : 'none';
   result.dockGradStart = typeof source.dockGradStart === 'string' && /^#[a-f\d]{6}$/i.test(source.dockGradStart) ? source.dockGradStart.toUpperCase() : defaultSettings.dockGradStart;
   result.dockGradEnd = typeof source.dockGradEnd === 'string' && /^#[a-f\d]{6}$/i.test(source.dockGradEnd) ? source.dockGradEnd.toUpperCase() : defaultSettings.dockGradEnd;
@@ -493,7 +497,7 @@ function reportHitRectsNow() {
       pushRect(wr.left - 4, wr.top - 4, wr.right + 4, wr.bottom + 4);
     }
   }
-  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover']) {
+  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover', '#focusHubPopover', '#eyedropperPopover', '#weatherPopover']) {
     const btn = document.querySelector(scrollId);
     if (btn && !btn.hidden) {
       const br = btn.getBoundingClientRect();
@@ -666,10 +670,16 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
+  const weatherConfigEl = document.querySelector('#weatherConfig');
+  if (weatherConfigEl) weatherConfigEl.hidden = !settings.showWeather;
+  const weatherCityEl = document.querySelector('#weatherCityInput');
+  if (weatherCityEl && document.activeElement !== weatherCityEl) weatherCityEl.value = settings.weatherCity || '';
+  const weatherUnitEl = document.querySelector('#weatherUnitSelect');
+  if (weatherUnitEl) weatherUnitEl.value = settings.weatherUnit === 'f' ? 'f' : 'c';
   const clearClipBtn = document.querySelector('#clearClipboardBtn');
   if (clearClipBtn) clearClipBtn.hidden = !settings.clipboardHistory;
   const customSearchInput = document.querySelector('#customSearchEnginesInput');
@@ -1564,12 +1574,18 @@ function syncSystemMonitorTimer() {
 
 sysMonitorStatus?.addEventListener('click', () => void togglePerfFlyout());
 
+const WEATHER_CACHE_KEY = 'lume-dock-weather-cache-v1';
+let weatherTimer = null;
+let weatherPending = false;
+let lastWeatherSnap = null;
+
 function syncSystemInfoTimers() {
   clearInterval(timeTimer);
   clearInterval(batteryTimer);
   timeTimer = null;
   batteryTimer = null;
   syncSystemMonitorTimer();
+  syncWeatherTimer();
   if (isSettingsWindow || !settings.systemInfo || !isForegroundActive()) {
     batteryStatus.hidden = true;
     return;
@@ -2037,13 +2053,36 @@ function addDroppedTargetsToGroup(groupId, paths) {
 function exportPayload() {
   customIconStore.sync();
   syncActiveProfileItems();
-  return { format: 'lume-dock-config', version: 1, exportedAt: new Date().toISOString(), items, settings, profiles: profileState, recentItems, libraryItems, customIcons: customIconStore.export(), dismissedTargets: [...dismissedTargets] };
+  syncActiveProfileItems();
+  let exportedNotes = [];
+  try {
+    const rawNotes = JSON.parse(localStorage.getItem('lume-dock-quick-notes-v1') || '[]');
+    if (Array.isArray(rawNotes)) {
+      exportedNotes = rawNotes
+        .filter(n => n && typeof n.text === 'string' && n.text.trim())
+        .slice(0, 100)
+        .map(n => ({ id: String(n.id || ''), text: n.text.slice(0, 200), done: Boolean(n.done) }));
+    }
+  } catch {}
+  return {
+    format: 'lume-dock-config',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    items,
+    settings,
+    profiles: profileState,
+    recentItems,
+    libraryItems,
+    customIcons: customIconStore.export(),
+    dismissedTargets: [...dismissedTargets],
+    quickNotes: exportedNotes,
+  };
 }
 
 function diagnosticSummary() {
   customIconStore.sync();
   const customRecords = customIconStore.export?.();
-  const { lyricsTitle, lyricsArtist, lyricsText, ...safePreferences } = settings;
+  const { lyricsTitle, lyricsArtist, lyricsText, quickBookmarks, quickSnippets, customSearchEngines, weatherCity, ...safePreferences } = settings;
   return {
     preferences: safePreferences,
     counts: {
@@ -2079,9 +2118,21 @@ async function exportDiagnostics() {
 async function exportConfig() {
   try {
     if (!window.dockAPI?.exportConfig) { showToast('请在 Lume Dock 应用中导出配置'); return; }
-    const result = await window.dockAPI.exportConfig(exportPayload());
-    if (result.ok) showToast('配置已导出');
-    else if (!result.canceled) showToast(result.message || '导出配置失败');
+    const payload = exportPayload();
+    const result = await window.dockAPI.exportConfig(payload);
+    if (result.ok) {
+      const pinnedCount = payload.items.filter(i => i.type !== 'separator').length;
+      const profileCount = payload.profiles?.list?.length || 1;
+      const iconCount = Array.isArray(payload.customIcons) ? payload.customIcons.length : 0;
+      const noteCount = Array.isArray(payload.quickNotes) ? payload.quickNotes.length : 0;
+      const extras = [
+        `${pinnedCount} 项固定`,
+        `${profileCount} 套场景`,
+        iconCount ? `${iconCount} 个自定义图标` : '',
+        noteCount ? `${noteCount} 条便签` : '',
+      ].filter(Boolean).join(' · ');
+      showToast(`完整备份已导出（${extras}）`);
+    } else if (!result.canceled) showToast(result.message || '导出配置失败');
   } catch { showToast('导出配置失败，请重试'); }
 }
 
@@ -2108,6 +2159,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   }
   const previous = { items, settings, recentItems, dismissedTargets, libraryItems, profileState };
   const previousIcons = localStorage.getItem(window.customIcons.STORAGE_KEY);
+  const previousNotes = localStorage.getItem('lume-dock-quick-notes-v1');
   items = [...items, ...fresh].slice(0, 500);
   if (data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) settings = normalizeSettings({ ...settings, ...data.settings });
   if (Array.isArray(data?.dismissedTargets)) dismissedTargets = new Set(data.dismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500));
@@ -2116,8 +2168,19 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   if (data?.profiles) profileState = normalizeProfiles(data.profiles, items);
   else syncActiveProfileItems();
   let customIconsWritten = false;
+  let notesWritten = false;
+  let importedNoteCount = 0;
   try {
     if (data?.customIcons !== undefined) { customIconStore.import(data.customIcons); customIconsWritten = true; }
+    if (Array.isArray(data?.quickNotes)) {
+      const cleanNotes = data.quickNotes
+        .filter(n => n && typeof n.text === 'string' && n.text.trim())
+        .slice(0, 100)
+        .map((n, idx) => ({ id: String(n.id || `imp-note-${Date.now()}-${idx}`), text: n.text.slice(0, 200), done: Boolean(n.done) }));
+      importedNoteCount = cleanNotes.length;
+      localStorage.setItem('lume-dock-quick-notes-v1', JSON.stringify(cleanNotes));
+      notesWritten = true;
+    }
     if (!save()) throw new Error('本地配置保存失败');
   } catch (failure) {
     ({ items, settings, recentItems, dismissedTargets, libraryItems, profileState } = previous);
@@ -2125,6 +2188,10 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
       if (previousIcons === null) localStorage.removeItem(window.customIcons.STORAGE_KEY);
       else localStorage.setItem(window.customIcons.STORAGE_KEY, previousIcons);
       customIconStore.sync();
+    }
+    if (notesWritten) {
+      if (previousNotes === null) localStorage.removeItem('lume-dock-quick-notes-v1');
+      else localStorage.setItem('lume-dock-quick-notes-v1', previousNotes);
     }
     showToast(failure.message || '导入配置失败');
     return false;
@@ -2135,6 +2202,8 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   applyGlassSettings();
   applyDockPreferences();
   syncPreferenceControls();
+  renderProfileBar();
+  if (notesWritten && typeof renderQuickNotes === 'function') renderQuickNotes();
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   for (const [id, outputId, unit] of glassControls) {
     document.querySelector(`#${id}`).value = settings[id];
@@ -2157,6 +2226,9 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
   void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
+  void window.dockAPI?.setBossKey?.(settings.bossKey || '');
+  void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
+  void window.dockAPI?.setClipboardHistory?.(Boolean(settings.clipboardHistory));
   void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
   void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
   syncSystemInfoTimers();
@@ -2166,7 +2238,8 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   syncRunningTimer();
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   const shortcutNote = copiedShortcuts > 0 ? `，同步 ${copiedShortcuts} 个收纳快捷方式` : '';
-  showToast(`${toastPrefix}，新增 ${fresh.length} 个入口${shortcutNote}`);
+  const noteText = importedNoteCount > 0 ? `、${importedNoteCount} 条便签` : '';
+  showToast(`${toastPrefix}，新增 ${fresh.length} 个入口${noteText}${shortcutNote}`);
   return true;
 }
 
@@ -5600,6 +5673,7 @@ function scheduleSharedStateSync(hint = null) {
   }, 0);
 }
 window.addEventListener('storage', event => {
+  if (event.key === WEATHER_CACHE_KEY) { paintWeatherUI(readCachedWeather()); return; }
   if (event.key !== null && !savedState.has(event.key) && event.key !== window.customIcons.STORAGE_KEY) return;
   scheduleSharedStateSync();
 });
@@ -5681,11 +5755,16 @@ function syncSharedState(hint = null) {
     if (itemsChanged || libraryChanged || recentChanged || iconsChanged || modeChanged || gridChanged) launcher.render({ preserveScroll: true });
   }
   if (iconsChanged) iconEditor.refresh();
-  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
+  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
     syncDynamicRunningSection();
+    if (previous.showRemovableDrives !== settings.showRemovableDrives) void refreshRemovableDrives(true);
     syncRunningTimer();
   }
   if (previous.systemInfo !== settings.systemInfo || previous.showSystemMonitor !== settings.showSystemMonitor) syncSystemInfoTimers();
+  if (previous.showWeather !== settings.showWeather || previous.weatherCity !== settings.weatherCity || previous.weatherUnit !== settings.weatherUnit) {
+    paintWeatherUI(readCachedWeather());
+    syncWeatherTimer();
+  }
   if (Object.keys(settings).some(key => key.startsWith('lyrics') && settings[key] !== previous[key])) renderLyrics({ reset: true });
   if (!isSettingsWindow && !isTopBarWindow && !isMirrorDock) {
     if (previous.hideOnFullscreen !== settings.hideOnFullscreen) void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
@@ -5831,6 +5910,7 @@ const volumePopover = document.querySelector('#volumePopover');
 const perfPopover = document.querySelector('#perfPopover');
 const focusHubPopover = document.querySelector('#focusHubPopover');
 const eyedropperPopover = document.querySelector('#eyedropperPopover');
+const weatherPopover = document.querySelector('#weatherPopover');
 let trayProxyLoading = false;
 let calViewYear = new Date().getFullYear();
 let calViewMonth = new Date().getMonth();
@@ -5838,13 +5918,13 @@ let currentVolumeState = { supported: false, percent: 50, muted: false };
 let perfFlyoutTimer = null;
 
 function hasOpenStatusFlyout() {
-  return [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover].some(el => el && !el.hidden);
+  return [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover, weatherPopover].some(el => el && !el.hidden);
 }
 
 function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
   const wasOpen = hasOpenStatusFlyout();
   stopEyedropperPolling();
-  for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover]) {
+  for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover, weatherPopover]) {
     if (el) el.hidden = true;
   }
   clearInterval(perfFlyoutTimer);
@@ -6299,7 +6379,7 @@ document.querySelector('#trayProxyOverflow')?.addEventListener('click', () => {
 });
 document.addEventListener('pointerdown', (event) => {
   if (!hasOpenStatusFlyout()) return;
-  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #trayProxyBtn, #tbTrayProxyBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #tbFocusBtn, #tbColorPickerBtn, #screenColorPickerBtn')) return;
+  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #weatherPopover, #trayProxyBtn, #tbTrayProxyBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #tbFocusBtn, #tbColorPickerBtn, #screenColorPickerBtn, #weatherStatus, #tbWeatherBtn')) return;
   closeAllStatusFlyouts();
 });
 
@@ -6725,4 +6805,178 @@ if (isTopBarWindow) {
   void refreshTopBarTelemetry();
   setInterval(() => { if (!document.hidden && !powerPaused) void refreshTopBarTelemetry(); }, 2000);
 }
-window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); stopEyedropperPolling(); });
+// === v0.23.0: Optional Minimal Weather Capsule (Default OFF, Zero Background Traffic) ===
+function formatWeatherTemp(tempC) {
+  const c = Math.round(Number(tempC) || 0);
+  if (settings.weatherUnit === 'f') return `${Math.round((c * 9) / 5 + 32)}°F`;
+  return `${c}°C`;
+}
+
+function readCachedWeather() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WEATHER_CACHE_KEY) || 'null');
+    if (!raw || typeof raw !== 'object' || !raw.ok) return null;
+    return raw;
+  } catch { return null; }
+}
+
+function paintWeatherUI(snap = null) {
+  if (snap && snap.ok) lastWeatherSnap = snap;
+  const activeSnap = (snap && snap.ok) ? snap : (lastWeatherSnap || readCachedWeather());
+  const city = String(settings.weatherCity || '').trim();
+  const visible = Boolean(settings.showWeather && city);
+  const matched = activeSnap && activeSnap.queryCity && activeSnap.queryCity.toLowerCase() === city.toLowerCase() ? activeSnap : null;
+  const chipText = matched ? `${matched.icon || '⛅'} ${formatWeatherTemp(matched.tempC)}` : `⛅ ${city.slice(0, 8)}`;
+  const isEn = activeLocale() === 'en-US';
+  for (const id of ['#weatherStatus', '#tbWeatherBtn']) {
+    const el = document.querySelector(id);
+    if (!el) continue;
+    el.hidden = !visible;
+    if (visible) {
+      el.textContent = chipText;
+      el.title = matched
+        ? `${matched.city} · ${isEn ? (matched.conditionEn || matched.condition) : matched.condition} · ${formatWeatherTemp(matched.tempC)}`
+        : `${city} · 点击获取实时天气`;
+    }
+  }
+  const pop = document.querySelector('#weatherPopover');
+  if (!pop) return;
+  const titleEl = document.querySelector('#weatherCityTitle');
+  const rangeEl = document.querySelector('#weatherRangeLabel');
+  const iconEl = document.querySelector('#weatherBigIcon');
+  const tempEl = document.querySelector('#weatherBigTemp');
+  const condEl = document.querySelector('#weatherCondLabel');
+  const feelsEl = document.querySelector('#weatherFeelsVal');
+  const humEl = document.querySelector('#weatherHumVal');
+  const windEl = document.querySelector('#weatherWindVal');
+  const updEl = document.querySelector('#weatherUpdatedLabel');
+  if (matched) {
+    if (titleEl) titleEl.textContent = matched.city || city;
+    if (rangeEl) rangeEl.textContent = `${formatWeatherTemp(matched.tempMinC)} ~ ${formatWeatherTemp(matched.tempMaxC)}`;
+    if (iconEl) iconEl.textContent = matched.icon || '⛅';
+    if (tempEl) tempEl.textContent = formatWeatherTemp(matched.tempC);
+    if (condEl) condEl.textContent = isEn ? (matched.conditionEn || matched.condition) : matched.condition;
+    if (feelsEl) feelsEl.textContent = formatWeatherTemp(matched.feelsLikeC);
+    if (humEl) humEl.textContent = `${matched.humidity}%`;
+    if (windEl) windEl.textContent = `${matched.windKmh} km/h`;
+    if (updEl) {
+      const ts = Number(matched.fetchedAtMs) || Date.now();
+      const d = new Date(ts);
+      const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      updEl.textContent = isEn ? `Updated ${hhmm}` : `更新于 ${hhmm}`;
+    }
+  } else {
+    if (titleEl) titleEl.textContent = city || '实时天气';
+    if (rangeEl) rangeEl.textContent = '-- ~ --';
+    if (iconEl) iconEl.textContent = '⛅';
+    if (tempEl) tempEl.textContent = '--°';
+    if (condEl) condEl.textContent = city ? '点击下方“刷新”获取实况' : '请在设置填写城市名';
+    if (feelsEl) feelsEl.textContent = '--';
+    if (humEl) humEl.textContent = '--%';
+    if (windEl) windEl.textContent = '-- km/h';
+    if (updEl) updEl.textContent = '按需低频刷新';
+  }
+}
+
+async function refreshWeather({ force = false, silent = true } = {}) {
+  const city = String(settings.weatherCity || '').trim();
+  if (!settings.showWeather || !city) {
+    paintWeatherUI(null);
+    return null;
+  }
+  const cached = readCachedWeather();
+  if (!force && cached && cached.queryCity?.toLowerCase() === city.toLowerCase() && (Date.now() - (Number(cached.fetchedAtMs) || 0)) < 25 * 60 * 1000) {
+    paintWeatherUI(cached);
+    return cached;
+  }
+  if (weatherPending || !window.dockAPI?.fetchWeather) {
+    paintWeatherUI(cached);
+    return cached;
+  }
+  weatherPending = true;
+  try {
+    const res = await window.dockAPI.fetchWeather(city);
+    if (res?.ok) {
+      const enriched = { ...res, queryCity: city, fetchedAtMs: Date.now() };
+      try { localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(enriched)); } catch {}
+      paintWeatherUI(enriched);
+      if (!silent) showToast(`已更新 ${enriched.city} 天气：${enriched.icon} ${formatWeatherTemp(enriched.tempC)}`);
+      return enriched;
+    }
+    if (!silent) showToast(res?.message || '获取天气失败，请检查城市名或网络');
+    paintWeatherUI(cached);
+    return null;
+  } catch {
+    if (!silent) showToast('获取天气失败，请稍后重试');
+    return null;
+  } finally {
+    weatherPending = false;
+  }
+}
+
+function syncWeatherTimer() {
+  clearInterval(weatherTimer);
+  weatherTimer = null;
+  paintWeatherUI(readCachedWeather());
+  if (isSettingsWindow || !settings.showWeather || !String(settings.weatherCity || '').trim() || !isForegroundActive() || !window.dockAPI?.fetchWeather) {
+    return;
+  }
+  void refreshWeather({ force: false, silent: true });
+  weatherTimer = setInterval(() => {
+    if (!document.hidden && !powerPaused && settings.showWeather) void refreshWeather({ force: true, silent: true });
+  }, 30 * 60 * 1000);
+}
+
+async function toggleWeatherFlyout() {
+  if (!(await openStatusFlyout(weatherPopover, 232))) return;
+  paintWeatherUI(readCachedWeather());
+  void refreshWeather({ force: false, silent: true });
+}
+
+document.querySelector('#weatherStatus')?.addEventListener('click', () => void toggleWeatherFlyout());
+document.querySelector('#tbWeatherBtn')?.addEventListener('click', () => void toggleWeatherFlyout());
+document.querySelector('#weatherRefreshBtn')?.addEventListener('click', () => void refreshWeather({ force: true, silent: false }));
+document.querySelector('#weatherConfigBtn')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  if (isTopBarWindow) void window.dockAPI?.openSettings?.();
+  else {
+    openSettings();
+    setTimeout(() => document.querySelector('#weatherCityInput')?.focus(), 120);
+  }
+});
+document.querySelector('#showWeatherToggle')?.addEventListener('change', (event) => {
+  settings.showWeather = event.currentTarget.checked;
+  const cfg = document.querySelector('#weatherConfig');
+  if (cfg) cfg.hidden = !settings.showWeather;
+  persistPreferences();
+  syncWeatherTimer();
+  if (settings.showWeather && settings.weatherCity) void refreshWeather({ force: false, silent: true });
+});
+document.querySelector('#weatherCityInput')?.addEventListener('input', (event) => {
+  settings.weatherCity = boundedString(event.currentTarget.value || '', 48);
+  persistPreferences();
+});
+document.querySelector('#weatherCityInput')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    void refreshWeather({ force: true, silent: false });
+  }
+});
+document.querySelector('#weatherUnitSelect')?.addEventListener('change', (event) => {
+  settings.weatherUnit = event.currentTarget.value === 'f' ? 'f' : 'c';
+  persistPreferences();
+  paintWeatherUI(readCachedWeather());
+});
+document.querySelector('#weatherFetchNowBtn')?.addEventListener('click', () => {
+  const input = document.querySelector('#weatherCityInput');
+  if (input) settings.weatherCity = boundedString(input.value || '', 48);
+  if (!settings.weatherCity) { showToast('请先输入城市名称（如 上海 / Beijing）'); input?.focus(); return; }
+  settings.showWeather = true;
+  const tg = document.querySelector('#showWeatherToggle');
+  if (tg) tg.checked = true;
+  persistPreferences();
+  void refreshWeather({ force: true, silent: false });
+});
+syncWeatherTimer();
+
+window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); clearInterval(weatherTimer); stopEyedropperPolling(); });

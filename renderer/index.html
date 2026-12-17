@@ -32,6 +32,7 @@
             <span class="topbar-media-title" id="tbMediaTitle"></span>
           </div>
           <button class="topbar-chip topbar-sysmon" id="tbSysMonBtn" type="button" hidden title="点击展开实时网速与性能小卡">CPU --%</button>
+          <button class="topbar-chip topbar-weather" id="tbWeatherBtn" type="button" hidden title="点击查看实时天气">⛅ --°C</button>
           <button class="topbar-chip" id="tbFocusBtn" type="button" title="番茄专注钟与随手便签">🍅</button>
           <button class="topbar-chip" id="tbKeepAwakeBtn" type="button" title="防息屏咖啡因模式（左键开关 · 右键切换定时）">☕</button>
           <button class="topbar-chip" id="tbColorPickerBtn" type="button" title="屏幕像素取色器（拾取任意颜色 #HEX）">💧</button>
@@ -57,6 +58,7 @@
             <span class="media-track" id="mediaTrack"></span>
           </div>
           <button class="system-chip sysmon-chip" id="sysMonitorStatus" type="button" hidden aria-label="实时资源监控（点击打开任务管理器）" title="点击打开任务管理器">CPU --% · MEM --%</button>
+          <button class="system-chip quick-chip weather-chip" id="weatherStatus" type="button" hidden aria-label="查看实时天气" title="点击查看实时天气">⛅ --°C</button>
           <button class="system-chip quick-chip" id="systemTime" type="button" aria-label="打开日期与时间设置" title="点击打开日期与时间设置">--:--</button>
           <span class="system-chip battery-chip" id="batteryStatus" hidden></span>
           <button class="system-chip quick-chip" id="wifiStatus" type="button" aria-label="打开网络与 Wi-Fi 设置" title="网络与 Wi-Fi">Wi-Fi</button>
@@ -247,6 +249,32 @@
         <footer class="flyout-footer">
           <button class="text-button" id="eyedropperLockBtn" type="button">复制 #HEX</button>
           <button class="primary-button" id="eyedropperApplyAccentBtn" type="button">设为强调色</button>
+        </footer>
+      </section>
+
+      <section class="status-flyout weather-flyout" id="weatherPopover" aria-labelledby="weatherCityTitle" hidden>
+        <header class="flyout-header">
+          <strong id="weatherCityTitle">实时天气</strong>
+          <span class="flyout-meta" id="weatherRangeLabel">-- ~ --</span>
+        </header>
+        <div class="weather-hero">
+          <span class="weather-icon" id="weatherBigIcon" aria-hidden="true">⛅</span>
+          <div class="weather-temp-wrap">
+            <strong class="weather-temp" id="weatherBigTemp">--°C</strong>
+            <span class="flyout-meta" id="weatherCondLabel">等待查询</span>
+          </div>
+        </div>
+        <div class="weather-meta-grid">
+          <div class="weather-stat"><small>体感</small><strong id="weatherFeelsVal">--</strong></div>
+          <div class="weather-stat"><small>湿度</small><strong id="weatherHumVal">--%</strong></div>
+          <div class="weather-stat"><small>风速</small><strong id="weatherWindVal">-- km/h</strong></div>
+        </div>
+        <footer class="flyout-footer">
+          <span class="flyout-meta" id="weatherUpdatedLabel">按需低频刷新</span>
+          <div class="cc-shutdown-actions">
+            <button class="text-button" id="weatherRefreshBtn" type="button">刷新</button>
+            <button class="text-button" id="weatherConfigBtn" type="button">切换城市</button>
+          </div>
         </footer>
       </section>
 
@@ -682,6 +710,18 @@
               <input class="switch" id="showSystemMonitorToggle" type="checkbox" />
             </label>
             <label class="setting-row">
+              <span><strong>显示状态栏极简天气（按需联网）</strong><small>默认关闭零联网；开启并填写城市后每 30 分钟按需获取实时天气（Open-Meteo），显示在顶栏与信息栏</small></span>
+              <input class="switch" id="showWeatherToggle" type="checkbox" />
+            </label>
+            <div class="weather-config" id="weatherConfig" hidden>
+              <input id="weatherCityInput" type="text" maxlength="48" placeholder="输入城市名（如 上海、北京、Tokyo）" autocomplete="off" />
+              <select class="inline-action-select" id="weatherUnitSelect" aria-label="温度单位">
+                <option value="c">°C</option>
+                <option value="f">°F</option>
+              </select>
+              <button class="text-button" id="weatherFetchNowBtn" type="button">获取天气</button>
+            </div>
+            <label class="setting-row">
               <span><strong>显示状态栏歌词</strong><small>在程序坞上方显示当前歌词，默认关闭</small></span>
               <input class="switch" id="lyricsToggle" type="checkbox" />
             </label>
@@ -740,7 +780,7 @@
                 <p class="section-title">固定应用</p>
                 <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
               </div>
-              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button><button class="text-button" id="resetAllCustomIconsBtn" type="button" title="清空所有自定义/批量导入的图标覆盖，恢复系统原始图标">还原默认图标</button><select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标"><option value="">+ 系统指令</option><option value="lock">一键锁屏</option><option value="screenshot">屏幕截图</option><option value="show-desktop">显示桌面</option><option value="task-view">多桌面视图</option><option value="toggle-mute">静音切换</option><option value="toggle-theme">切换深浅色</option><option value="keep-awake">防息屏咖啡因</option><option value="color-picker">屏幕取色器</option><option value="pomodoro">番茄专注钟</option><option value="notes">随手便签</option><option value="sleep">快速睡眠</option></select><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="addWebShortcutBtn" type="button" title="输入网址一键固定到程序坞并自动生成或获取网站图标">+ 网页快捷</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button">导出配置</button><button class="text-button" id="importConfigButton" type="button">导入配置</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
+              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button><button class="text-button" id="resetAllCustomIconsBtn" type="button" title="清空所有自定义/批量导入的图标覆盖，恢复系统原始图标">还原默认图标</button><select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标"><option value="">+ 系统指令</option><option value="lock">一键锁屏</option><option value="screenshot">屏幕截图</option><option value="show-desktop">显示桌面</option><option value="task-view">多桌面视图</option><option value="toggle-mute">静音切换</option><option value="toggle-theme">切换深浅色</option><option value="keep-awake">防息屏咖啡因</option><option value="color-picker">屏幕取色器</option><option value="pomodoro">番茄专注钟</option><option value="notes">随手便签</option><option value="sleep">快速睡眠</option></select><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="addWebShortcutBtn" type="button" title="输入网址一键固定到程序坞并自动生成或获取网站图标">+ 网页快捷</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button" title="一键导出完整本地配置备份（含所有场景、固定应用、自定义图标、书签/片段、随手便签与全部外观行为偏好）">完整备份导出</button><button class="text-button" id="importConfigButton" type="button" title="从 JSON 备份文件恢复配置与自定义图标（向后兼容旧版配置）">从备份恢复</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
             </div>
             <div class="manage-list" id="manageList"></div>
           </div>

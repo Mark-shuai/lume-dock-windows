@@ -165,6 +165,7 @@
     listRemovableDrives: () => invoke('cmd_list_removable_drives'),
     ejectRemovableDrive: (letter) => invoke('cmd_eject_removable_drive', { letter: String(letter || '') }),
     fetchWebsiteFavicon: (url) => invoke('cmd_fetch_website_favicon', { url: String(url || '') }),
+    fetchWeather: (city) => invoke('cmd_fetch_weather', { city: String(city || '') }),
     quit: () => invoke('cmd_quit'),
   };
 

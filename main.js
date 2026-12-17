@@ -1554,6 +1554,25 @@ ipcMain.handle('dock:eject-removable-drive', (_event, letter) => {
   return { ok: false, letter: norm, message: `${norm || '磁盘'} 不是可移动磁盘或已拔出` };
 });
 ipcMain.handle('dock:fetch-website-favicon', () => ({ ok: false, dataUrl: null }));
+ipcMain.handle('dock:fetch-weather', (_event, city) => {
+  const name = String(city || '').trim();
+  if (!name) return { ok: false, city: '', message: '请先填写城市名称' };
+  return {
+    ok: true,
+    city: name,
+    tempC: 23,
+    feelsLikeC: 24,
+    tempMinC: 18,
+    tempMaxC: 27,
+    humidity: 62,
+    windKmh: 11,
+    weatherCode: 2,
+    condition: '多云',
+    conditionEn: 'Partly Cloudy',
+    icon: '⛅',
+    updatedAt: String(Math.floor(Date.now() / 1000)),
+  };
+});
 
 ipcMain.handle('dock:quit', () => app.quit());
 

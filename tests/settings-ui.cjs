@@ -462,6 +462,41 @@ app.whenReady().then(async () => {
     await js('void refreshRemovableDrives(true)');
     await until(() => js('!document.querySelector(".dock-drive-item[data-drive-letter=\'E:\']")'), 'ejected USB drive disappears from Dock');
 
+    // v0.23.0: Full local backup/restore (with quick notes + redacted diagnostics) & optional minimal weather capsule/flyout.
+    const backupCheck = await prefs(`(() => {
+      settings.quickSnippets = 'priv=秘密=SECRET_SNIPPET_DATA';
+      settings.weatherCity = 'SecretCity';
+      localStorage.setItem('lume-dock-quick-notes-v1', JSON.stringify([{ id: 'n1', text: '备份测试便签', done: false }]));
+      const diag = JSON.stringify(diagnosticSummary());
+      const pack = exportPayload();
+      localStorage.setItem('lume-dock-quick-notes-v1', '[]');
+      const restored = applyImportedConfigData(pack, { toastPrefix: '恢复测试' });
+      const notesAfter = JSON.parse(localStorage.getItem('lume-dock-quick-notes-v1') || '[]');
+      settings.quickSnippets = '';
+      settings.weatherCity = '';
+      localStorage.setItem('lume-dock-quick-notes-v1', '[]');
+      persistPreferences();
+      return {
+        diagClean: !diag.includes('SECRET_SNIPPET_DATA') && !diag.includes('SecretCity'),
+        ver: pack.version,
+        hasNotes: Array.isArray(pack.quickNotes) && pack.quickNotes.length === 1,
+        restored,
+        notesRestored: notesAfter.length === 1 && notesAfter[0].text === '备份测试便签',
+      };
+    })()`);
+    assert.deepEqual(backupCheck, { diagClean: true, ver: 2, hasNotes: true, restored: true, notesRestored: true }, 'v2 full backup includes notes, restores cleanly, and redacts sensitive fields in diagnostics');
+
+    assert.equal(await js('settings.showWeather === false && document.querySelector("#weatherStatus").hidden'), true, 'weather capsule stays off by default');
+    await prefs('(() => { const t=document.querySelector("#showWeatherToggle"); t.click(); const c=document.querySelector("#weatherCityInput"); c.value="上海"; c.dispatchEvent(new Event("input",{bubbles:true})); document.querySelector("#weatherFetchNowBtn").click(); })()');
+    await until(() => js('!document.querySelector("#weatherStatus").hidden && document.querySelector("#weatherStatus").textContent.includes("23°C")'), 'weather capsule lights up on Dock with live temp');
+    await prefs('(() => { const u=document.querySelector("#weatherUnitSelect"); u.value="f"; u.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await until(() => js('document.querySelector("#weatherStatus").textContent.includes("73°F")'), 'weather capsule converts unit to Fahrenheit live');
+    await js('document.querySelector("#weatherStatus").click()');
+    await until(() => js('!document.querySelector("#weatherPopover").hidden && document.querySelector("#weatherCityTitle").textContent === "上海" && document.querySelector("#weatherHumVal").textContent === "62%"'), 'weather flyout displays city, humidity, and range');
+    await js('closeAllStatusFlyouts()');
+    await prefs('(() => { document.querySelector("#weatherUnitSelect").value="c"; document.querySelector("#weatherUnitSelect").dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#showWeatherToggle").click(); })()');
+    await until(() => js('settings.showWeather === false && document.querySelector("#weatherStatus").hidden && weatherTimer === null'), 'turning weather off hides capsule and stops timer');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
