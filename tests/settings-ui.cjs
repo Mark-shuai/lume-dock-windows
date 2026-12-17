@@ -7,8 +7,9 @@ require('../main');
 let stage = 'startup';
 setTimeout(() => { console.error('Settings test watchdog', stage, BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), loading: win.webContents.isLoading() }))); app.exit(1); }, 45000).unref();
 let scans = 0, batteries = 0, pendingReads = 0, diagnosticPayloads = [], openedTargets = [], shortcutCalls = [], mediaControls = [];
-for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export', 'open-target', 'dock:set-shortcut', 'app:check-update', 'media:set-enabled', 'media:control']) ipcMain.removeHandler(key);
+for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export', 'open-target', 'dock:set-shortcut', 'app:check-update', 'media:set-enabled', 'media:control', 'dock:list-windows']) ipcMain.removeHandler(key);
 ipcMain.handle('list-apps', () => ({ items: [] }));
+ipcMain.handle('dock:list-windows', () => ({ windows: [{ hwnd: '9001', title: 'Lume Notes', appName: 'Notepad', exe: 'C:\\Windows\\notepad.exe', active: true, minimized: false }] }));
 ipcMain.handle('scan-desktop', () => { scans++; return { items: [] }; });
 ipcMain.handle('system-info:battery', () => { batteries++; return { level: 80 }; });
 ipcMain.handle('desktop-integration:pending', () => { pendingReads++; return { items: [] }; });
@@ -401,7 +402,7 @@ app.whenReady().then(async () => {
     await until(() => js('settings.glassTexture === "none" && settings.accentColor === "#0A84FF"'), 'macos-dark preset restores clean default');
     await prefs('(() => { const bm=document.querySelector("#quickBookmarksInput"); bm.value="报销系统=https://example.com/expense"; bm.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('settings.quickBookmarks.includes("报销系统")'), 'quick bookmarks sync live to Dock');
-    await js('(() => { launcher.open(); const s=document.querySelector("#appSearch"); s.value="bm"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await js('(async () => { await launcher.open(); const s=document.querySelector("#appSearch"); s.value="bm"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-bookmark").length === 1'), 'launcher bm query lists saved bookmark');
     await js('(() => { const s=document.querySelector("#appSearch"); s.value="f 报销"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-file").length === 1 && Boolean(document.querySelector("#launcherQuick .quick-card-reveal"))'), 'launcher f query finds local file with reveal button');
@@ -423,7 +424,7 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#ccTileAwake").click()');
     await until(() => js('document.querySelector("#ccTileAwake").classList.contains("is-lit") && document.querySelector("#keepAwakeStatusBtn").classList.contains("is-lit")'), 'control center awake tile syncs with status chip');
     await js('document.querySelector("#ccTileAwake").click(); document.querySelector("[data-shutdown-min=\'30\']").click(); document.querySelector("#ccShutdownCancelBtn").click(); closeAllStatusFlyouts();');
-    await js('(() => { launcher.open(); const s=document.querySelector("#appSearch"); s.value="#0A84FF"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await js('(async () => { await launcher.open(); const s=document.querySelector("#appSearch"); s.value="#0A84FF"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('Boolean(document.querySelector("#launcherQuick .quick-color-swatch"))'), 'launcher renders live color swatch preview');
     await js('(() => { const s=document.querySelector("#appSearch"); s.value="100cm to inch"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelector("#launcherQuick .quick-card")?.textContent.includes("39.3701")'), 'launcher converts units offline');
@@ -440,7 +441,7 @@ app.whenReady().then(async () => {
 
     await prefs('(() => { const sn=document.querySelector("#quickSnippetsInput"); sn.value="mail=工作邮箱=dev@lumedock.app"; sn.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('settings.quickSnippets.includes("dev@lumedock.app")'), 'quick snippets sync live to Dock');
-    await js('(() => { launcher.open(); const s=document.querySelector("#appSearch"); s.value="s mail"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await js('(async () => { await launcher.open(); const s=document.querySelector("#appSearch"); s.value="s mail"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-snippet").length === 1'), 'launcher s query finds saved snippet');
     await js('(() => { const s=document.querySelector("#appSearch"); s.value="w"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-window").length >= 1'), 'launcher w query renders window switcher card');
