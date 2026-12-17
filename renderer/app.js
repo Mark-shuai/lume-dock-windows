@@ -5938,6 +5938,8 @@ function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
   }
 }
 
+let statusFlyoutOpenedAt = 0;
+
 async function openStatusFlyout(targetEl, topBarHeightPx) {
   if (!targetEl) return false;
   if (!targetEl.hidden) {
@@ -5945,6 +5947,7 @@ async function openStatusFlyout(targetEl, topBarHeightPx) {
     return false;
   }
   closeAllStatusFlyouts({ restoreWindow: false });
+  statusFlyoutOpenedAt = performance.now();
   if (isTopBarWindow) {
     await window.dockAPI?.setTopBarHeight?.(topBarHeightPx);
   } else {
@@ -6209,7 +6212,7 @@ document.querySelector('#ccMixerList')?.addEventListener('click', async (event) 
 });
 
 async function toggleVolumeFlyout() {
-  if (!(await openStatusFlyout(volumePopover, 430))) return;
+  if (!(await openStatusFlyout(volumePopover, 460))) return;
   void refreshSystemVolumeUI();
   void refreshControlCenterBrightness();
   void refreshControlCenterMixer();
@@ -6379,6 +6382,7 @@ document.querySelector('#trayProxyOverflow')?.addEventListener('click', () => {
 });
 document.addEventListener('pointerdown', (event) => {
   if (!hasOpenStatusFlyout()) return;
+  if (performance.now() - statusFlyoutOpenedAt < 140) return;
   if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #weatherPopover, #trayProxyBtn, #tbTrayProxyBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #tbFocusBtn, #tbColorPickerBtn, #screenColorPickerBtn, #weatherStatus, #tbWeatherBtn')) return;
   closeAllStatusFlyouts();
 });

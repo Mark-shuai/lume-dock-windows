@@ -612,6 +612,7 @@ pub struct RuntimeState {
     pub hide_taskbar: bool,
     pub taskbar_mode: String,
     pub top_bar_enabled: bool,
+    pub top_bar_height: i32,
     pub boss_hidden: bool,
     pub boss_key: String,
     pub clipboard_history_enabled: bool,
@@ -642,6 +643,7 @@ impl RuntimeState {
     pub fn new() -> Self {
         Self {
             panel_height: 600,
+            top_bar_height: 32,
             fullscreen_hide: true,
             display_mode: "primary".to_string(),
             taskbar_mode: "off".to_string(),
@@ -669,6 +671,54 @@ impl RuntimeState {
             self.recent_errors.pop_front();
         }
     }
+}
+
+/// Computes logical DIP & physical pixel rects for the standalone Top Status Bar (`topbar`).
+/// Preserves expanded flyout height (`32..=520`) and automatically sits right below a top-docked
+/// native Windows taskbar when `work_area.y > bounds.y` (avoiding overlap on non-default setups).
+pub fn compute_top_bar_rects(disp: &DisplayInfo, raw_height: i32) -> (Rect, Rect) {
+    let sf = disp.scale_factor.max(0.5);
+    let bar_h = raw_height.clamp(32, 520);
+    let top_y_dip = if disp.work_area.y > disp.bounds.y
+        && disp.work_area.y - disp.bounds.y <= 140
+    {
+        disp.work_area.y
+    } else {
+        disp.bounds.y
+    };
+    let max_h_dip = (disp.bounds.y + disp.bounds.height - top_y_dip).max(32);
+    let clamped_h = bar_h.min(max_h_dip);
+    let dip_rect = Rect {
+        x: disp.bounds.x,
+        y: top_y_dip,
+        width: disp.bounds.width.max(320),
+        height: clamped_h,
+    };
+    let phys_rect = if let Some(bp) = disp.bounds_phys {
+        let top_y_phys = if let Some(wp) = disp.work_phys {
+            if wp.y > bp.y && wp.y - bp.y <= (140.0 * sf).round() as i32 {
+                wp.y
+            } else {
+                bp.y
+            }
+        } else {
+            bp.y + (((top_y_dip - disp.bounds.y) as f64) * sf).round() as i32
+        };
+        Rect {
+            x: bp.x,
+            y: top_y_phys,
+            width: bp.width.max(320),
+            height: ((clamped_h as f64) * sf).round() as i32,
+        }
+    } else {
+        Rect {
+            x: ((dip_rect.x as f64) * sf).round() as i32,
+            y: ((dip_rect.y as f64) * sf).round() as i32,
+            width: ((dip_rect.width as f64) * sf).round() as i32,
+            height: ((dip_rect.height as f64) * sf).round() as i32,
+        }
+    };
+    (dip_rect, phys_rect)
 }
 
 pub fn iso_timestamp_now() -> String {
@@ -937,5 +987,41 @@ mod tests {
             false,
             true
         ));
+    }
+
+    #[test]
+    fn top_bar_rects_preserve_flyout_height_and_avoid_top_taskbar_overlap() {
+        let top_tb_disp = DisplayInfo {
+            id: "1".into(),
+            key: "id:1".into(),
+            label: "Primary".into(),
+            primary: true,
+            scale_factor: 1.25,
+            bounds: Rect { x: 0, y: 0, width: 1282, height: 720 },
+            work_area: Rect { x: 0, y: 48, width: 1282, height: 672 },
+            bounds_phys: Some(Rect { x: 0, y: 0, width: 1602, height: 900 }),
+            work_phys: Some(Rect { x: 0, y: 60, width: 1602, height: 840 }),
+        };
+        let (dip, phys) = compute_top_bar_rects(&top_tb_disp, 460);
+        assert_eq!(dip.y, 48);
+        assert_eq!(dip.height, 460);
+        assert_eq!(phys.y, 60);
+        assert_eq!(phys.height, 575);
+
+        let bottom_tb_disp = DisplayInfo {
+            id: "2".into(),
+            key: "id:2".into(),
+            label: "Bottom".into(),
+            primary: true,
+            scale_factor: 1.0,
+            bounds: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+            work_area: Rect { x: 0, y: 0, width: 1920, height: 1032 },
+            bounds_phys: Some(Rect { x: 0, y: 0, width: 1920, height: 1080 }),
+            work_phys: Some(Rect { x: 0, y: 0, width: 1920, height: 1032 }),
+        };
+        let (dip2, phys2) = compute_top_bar_rects(&bottom_tb_disp, 32);
+        assert_eq!(dip2.y, 0);
+        assert_eq!(dip2.height, 32);
+        assert_eq!(phys2.y, 0);
     }
 }

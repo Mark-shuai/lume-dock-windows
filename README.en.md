@@ -61,8 +61,8 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 
 Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.23.0-x64.exe` (`~4.5 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
-- **Portable**: `Lume-Dock-Tauri-Portable-0.23.0-x64.zip` (`~3.1 MiB`, supports in-place one-click updates)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.23.1-x64.exe` (`~4.5 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.23.1-x64.zip` (`~3.1 MiB`, supports in-place one-click updates)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
 
 ### Windows 10 Compatibility
@@ -80,7 +80,7 @@ Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lum
 Requires Rust stable (`x86_64-pc-windows-msvc` on Windows) and Node.js 22+:
 
 ```powershell
-# Run Rust unit tests (49 tests)
+# Run Rust unit tests (50 tests)
 cd src-tauri
 cargo test --lib
 

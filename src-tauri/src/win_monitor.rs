@@ -890,13 +890,17 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
     let _guard = Guard;
 
     while TOPBAR_PENDING.swap(false, Ordering::SeqCst) {
-        let (enabled, display_mode, current_id, should_hide_fs) = {
-            let g = state.lock().unwrap();
+        let (enabled, display_mode, current_id, should_hide_fs, bar_h) = {
+            let mut g = state.lock().unwrap();
+            if !g.top_bar_enabled {
+                g.top_bar_height = 32;
+            }
             (
                 g.top_bar_enabled,
                 g.display_mode.clone(),
                 g.current_display_id.clone(),
                 g.fullscreen_policy.should_hide() && !g.settings_open,
+                g.top_bar_height.clamp(32, 520),
             )
         };
         if !enabled {
@@ -911,29 +915,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
         else {
             continue;
         };
-        let sf = disp.scale_factor.max(0.5);
-        let bar_h = 32;
-        let dip_rect = Rect {
-            x: disp.bounds.x,
-            y: disp.bounds.y,
-            width: disp.bounds.width.max(320),
-            height: bar_h,
-        };
-        let phys_rect = if let Some(bp) = disp.bounds_phys {
-            Rect {
-                x: bp.x,
-                y: bp.y,
-                width: bp.width.max(320),
-                height: ((bar_h as f64) * sf).round() as i32,
-            }
-        } else {
-            Rect {
-                x: ((dip_rect.x as f64) * sf).round() as i32,
-                y: ((dip_rect.y as f64) * sf).round() as i32,
-                width: ((dip_rect.width as f64) * sf).round() as i32,
-                height: ((dip_rect.height as f64) * sf).round() as i32,
-            }
-        };
+        let (dip_rect, phys_rect) = crate::state::compute_top_bar_rects(disp, bar_h);
         if let Some(existing) = app.get_webview_window("topbar") {
             apply_rect_to_window(&existing, dip_rect, phys_rect, true);
             set_dock_visible(&existing, !should_hide_fs);
@@ -976,12 +958,14 @@ fn should_show_hidden_guard(state: &Arc<Mutex<RuntimeState>>) -> bool {
 }
 
 pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw_height: i32) {
+    let bar_h = raw_height.clamp(32, 520);
+    let (display_mode, current_id) = {
+        let mut g = state.lock().unwrap();
+        g.top_bar_height = bar_h;
+        (g.display_mode.clone(), g.current_display_id.clone())
+    };
     let Some(existing) = app.get_webview_window("topbar") else {
         return;
-    };
-    let (display_mode, current_id) = {
-        let g = state.lock().unwrap();
-        (g.display_mode.clone(), g.current_display_id.clone())
     };
     let displays = enumerate_all_displays(app);
     let Some(disp) = select_display(&display_mode, &displays, None, current_id.as_deref())
@@ -989,29 +973,7 @@ pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw
     else {
         return;
     };
-    let sf = disp.scale_factor.max(0.5);
-    let bar_h = raw_height.clamp(32, 360);
-    let dip_rect = Rect {
-        x: disp.bounds.x,
-        y: disp.bounds.y,
-        width: disp.bounds.width.max(320),
-        height: bar_h,
-    };
-    let phys_rect = if let Some(bp) = disp.bounds_phys {
-        Rect {
-            x: bp.x,
-            y: bp.y,
-            width: bp.width.max(320),
-            height: ((bar_h as f64) * sf).round() as i32,
-        }
-    } else {
-        Rect {
-            x: ((dip_rect.x as f64) * sf).round() as i32,
-            y: ((dip_rect.y as f64) * sf).round() as i32,
-            width: ((dip_rect.width as f64) * sf).round() as i32,
-            height: ((dip_rect.height as f64) * sf).round() as i32,
-        }
-    };
+    let (dip_rect, phys_rect) = crate::state::compute_top_bar_rects(disp, bar_h);
     apply_rect_to_window(&existing, dip_rect, phys_rect, true);
 }
 
@@ -1243,7 +1205,7 @@ pub fn spawn_background_monitor(
             #[cfg(windows)]
             {
                 if _taskbar_mode == "full-hide"
-                    && last_taskbar_guard.elapsed() >= Duration::from_millis(900)
+                    && last_taskbar_guard.elapsed() >= Duration::from_millis(350)
                 {
                     last_taskbar_guard = Instant::now();
                     if crate::win_taskbar::enforce_full_hide_if_needed() {

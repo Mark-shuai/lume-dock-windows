@@ -2214,18 +2214,28 @@ fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResu
     win_migration::migrate_legacy(&app_data_dir(&app))
 }
 
-#[tauri::command]
-fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
-    clear_boss_shortcut(&app, &shared);
-    clear_slot_shortcuts(&app, &shared);
+fn graceful_quit_app(app: &AppHandle, shared: &Arc<SharedApp>) {
+    clear_boss_shortcut(app, shared);
+    clear_slot_shortcuts(app, shared);
     win_clipboard::clear_history();
     win_desktop::stop_keep_awake_on_exit();
-    if let Some(tb) = app.get_webview_window("topbar") {
-        let _ = tb.destroy();
-    }
-    win_taskbar::restore_if_taken_over(&app_data_dir(&app));
+    win_taskbar::restore_if_taken_over(&app_data_dir(app));
     win_icons::clear_negative_cache();
+    for (_label, win) in app.webview_windows() {
+        let _ = win.destroy();
+    }
     app.exit(0);
+    // Safety watchdog: after system state is 100% restored above, guarantee process exit
+    // even if a hidden WebView2 instance stalls the Tauri event loop on Windows.
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        std::process::exit(0);
+    });
+}
+
+#[tauri::command]
+fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
+    graceful_quit_app(&app, &shared);
 }
 
 pub fn run() {
@@ -2254,11 +2264,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
             if argv.iter().any(|a| a == "--quit") {
-                clear_boss_shortcut(app, &shared_single);
-                clear_slot_shortcuts(app, &shared_single);
-                win_clipboard::clear_history();
-                win_taskbar::restore_if_taken_over(&app_data_dir(app));
-                app.exit(0);
+                graceful_quit_app(app, &shared_single);
                 return;
             }
             if let Some(pos) = argv.iter().position(|a| a == "--import") {
@@ -2394,12 +2400,7 @@ pub fn run() {
                     let _ = app.emit("tray:display-mode", mode);
                 }
                 "tray:quit" => {
-                    clear_slot_shortcuts(app, &shared_menu);
-                    if let Some(tb) = app.get_webview_window("topbar") {
-                        let _ = tb.destroy();
-                    }
-                    win_taskbar::restore_if_taken_over(&app_data_dir(app));
-                    app.exit(0);
+                    graceful_quit_app(app, &shared_menu);
                 }
                 _ => {}
             }

@@ -501,6 +501,15 @@ pub fn brightness_percent_to_raw(percent: u8, min: u32, max: u32) -> u32 {
     min + ((max - min) as f64 * p).round() as u32
 }
 
+/// Extracts an active 0..=100 brightness value from Win32 `DISPLAY_BRIGHTNESS` fields.
+pub fn extract_display_brightness_percent(policy: u8, ac: u8, dc: u8) -> u8 {
+    match policy {
+        1 => ac.min(100),
+        2 => dc.min(100),
+        _ => ac.max(dc).min(100),
+    }
+}
+
 pub fn colorref_to_rgb_hex(colorref: u32) -> (u8, u8, u8, String) {
     let r = (colorref & 0xFF) as u8;
     let g = ((colorref >> 8) & 0xFF) as u8;
@@ -962,13 +971,14 @@ pub fn extract_wallpaper_palette_from_rgb(pixels: &[[u8; 3]]) -> Vec<String> {
 mod platform {
     use super::{
         brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex,
-        encode_favicon_bytes_to_data_url, extract_wallpaper_palette_from_rgb, format_drive_usage,
-        friendly_audio_app_name, merge_audio_sessions, normalize_drive_letter,
-        parse_open_meteo_forecast, parse_open_meteo_geocode, parse_public_favicon_origin,
-        percent_encode_query, AudioSessionItem, AudioSessionsResult, AudioVolumeState,
-        CursorPixelSample, DisplayBrightnessState, EjectDriveResult, FaviconFetchResult,
-        RemovableDriveItem, RemovableDrivesResult, ScheduledShutdownResult, SystemActionResult,
-        SystemThemeState, WallpaperAccentResult, WeatherSnapshot,
+        encode_favicon_bytes_to_data_url, extract_display_brightness_percent,
+        extract_wallpaper_palette_from_rgb, format_drive_usage, friendly_audio_app_name,
+        merge_audio_sessions, normalize_drive_letter, parse_open_meteo_forecast,
+        parse_open_meteo_geocode, parse_public_favicon_origin, percent_encode_query,
+        AudioSessionItem, AudioSessionsResult, AudioVolumeState, CursorPixelSample,
+        DisplayBrightnessState, EjectDriveResult, FaviconFetchResult, RemovableDriveItem,
+        RemovableDrivesResult, ScheduledShutdownResult, SystemActionResult, SystemThemeState,
+        WallpaperAccentResult, WeatherSnapshot,
     };
     use std::os::windows::process::CommandExt;
     use windows::core::{IUnknown, Interface, BSTR, HSTRING, PCWSTR, PWSTR, VARIANT};
@@ -980,7 +990,8 @@ mod platform {
     };
     use windows::Win32::Devices::Display::{
         DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
-        GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
+        GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, DISPLAY_BRIGHTNESS,
+        IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS, PHYSICAL_MONITOR,
     };
     use windows::Win32::Foundation::{
         CloseHandle, BOOL, BOOLEAN, GENERIC_READ, GENERIC_WRITE, HANDLE, HWND, LPARAM, POINT,
@@ -1413,6 +1424,33 @@ mod platform {
         mons
     }
 
+    unsafe fn apply_wmi_proxy_blanket<T: Interface>(proxy: &T) {
+        if let Ok(unk) = proxy.cast::<IUnknown>() {
+            let _ = CoSetProxyBlanket(
+                &unk,
+                RPC_C_AUTHN_WINNT_VAL,
+                RPC_C_AUTHZ_NONE_VAL,
+                PCWSTR::null(),
+                RPC_C_AUTHN_LEVEL_CALL,
+                RPC_C_IMP_LEVEL_IMPERSONATE,
+                None,
+                EOAC_NONE,
+            );
+        }
+    }
+
+    fn variant_to_brightness_u32(val: &VARIANT) -> Option<u32> {
+        if let Ok(v) = u32::try_from(val) {
+            return Some(v.min(100));
+        }
+        if let Ok(v) = i32::try_from(val) {
+            if v >= 0 {
+                return Some((v as u32).min(100));
+            }
+        }
+        None
+    }
+
     fn with_wmi_services<F, T>(f: F) -> Option<T>
     where
         F: FnOnce(&IWbemServices) -> Option<T>,
@@ -1426,18 +1464,7 @@ mod platform {
                 let services = locator
                     .ConnectServer(&BSTR::from("ROOT\\WMI"), &empty, &empty, &empty, 0, &empty, None)
                     .ok()?;
-                if let Ok(unk) = services.cast::<IUnknown>() {
-                    let _ = CoSetProxyBlanket(
-                        &unk,
-                        RPC_C_AUTHN_WINNT_VAL,
-                        RPC_C_AUTHZ_NONE_VAL,
-                        PCWSTR::null(),
-                        RPC_C_AUTHN_LEVEL_CALL,
-                        RPC_C_IMP_LEVEL_IMPERSONATE,
-                        None,
-                        EOAC_NONE,
-                    );
-                }
+                apply_wmi_proxy_blanket(&services);
                 f(&services)
             })();
             if com_ok {
@@ -1452,19 +1479,23 @@ mod platform {
             let enumerator = services
                 .ExecQuery(
                     &BSTR::from("WQL"),
-                    &BSTR::from("SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE"),
+                    &BSTR::from("SELECT CurrentBrightness, Active FROM WmiMonitorBrightness"),
                     WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
                     None,
                 )
                 .ok()?;
+            apply_wmi_proxy_blanket(&enumerator);
             let prop = wide_nul("CurrentBrightness");
-            let mut sum = 0u32;
-            let mut count = 0usize;
+            let active_prop = wide_nul("Active");
+            let mut active_sum = 0u32;
+            let mut active_cnt = 0usize;
+            let mut any_sum = 0u32;
+            let mut any_cnt = 0usize;
             for _ in 0..8 {
                 let mut objs: [Option<IWbemClassObject>; 1] = [None];
                 let mut ret = 0u32;
-                let _ = enumerator.Next(WBEM_INFINITE, &mut objs, &mut ret);
-                if ret == 0 {
+                let hr = enumerator.Next(WBEM_INFINITE, &mut objs, &mut ret);
+                if hr.is_err() || ret == 0 {
                     break;
                 }
                 if let Some(obj) = objs[0].take() {
@@ -1473,15 +1504,27 @@ mod platform {
                         .Get(PCWSTR(prop.as_ptr()), 0, &mut val, None, None)
                         .is_ok()
                     {
-                        if let Ok(v) = u32::try_from(&val) {
-                            sum += v.min(100);
-                            count += 1;
+                        if let Some(v) = variant_to_brightness_u32(&val) {
+                            any_sum += v;
+                            any_cnt += 1;
+                            let mut act = VARIANT::default();
+                            let is_active = obj
+                                .Get(PCWSTR(active_prop.as_ptr()), 0, &mut act, None, None)
+                                .ok()
+                                .and_then(|_| bool::try_from(&act).ok())
+                                .unwrap_or(true);
+                            if is_active {
+                                active_sum += v;
+                                active_cnt += 1;
+                            }
                         }
                     }
                 }
             }
-            if count > 0 {
-                Some((sum, count))
+            if active_cnt > 0 {
+                Some((active_sum, active_cnt))
+            } else if any_cnt > 0 {
+                Some((any_sum, any_cnt))
             } else {
                 None
             }
@@ -1521,19 +1564,20 @@ mod platform {
             let enumerator = services
                 .ExecQuery(
                     &BSTR::from("WQL"),
-                    &BSTR::from("SELECT InstanceName FROM WmiMonitorBrightnessMethods WHERE Active = TRUE"),
+                    &BSTR::from("SELECT InstanceName FROM WmiMonitorBrightnessMethods"),
                     WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
                     None,
                 )
                 .ok()?;
+            apply_wmi_proxy_blanket(&enumerator);
             let rel_prop = wide_nul("__RELPATH");
             let method_bstr = BSTR::from("WmiSetBrightness");
             let mut updated = 0usize;
             for _ in 0..8 {
                 let mut objs: [Option<IWbemClassObject>; 1] = [None];
                 let mut ret = 0u32;
-                let _ = enumerator.Next(WBEM_INFINITE, &mut objs, &mut ret);
-                if ret == 0 {
+                let hr = enumerator.Next(WBEM_INFINITE, &mut objs, &mut ret);
+                if hr.is_err() || ret == 0 {
                     break;
                 }
                 if let Some(obj) = objs[0].take() {
@@ -1566,12 +1610,91 @@ mod platform {
         .unwrap_or(0)
     }
 
+    fn get_lcd_ioctl_brightness() -> Option<u8> {
+        let dev = wide_nul("\\\\.\\LCD");
+        unsafe {
+            let handle = CreateFileW(
+                PCWSTR(dev.as_ptr()),
+                GENERIC_READ.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                HANDLE::default(),
+            )
+            .ok()?;
+            let mut db = DISPLAY_BRIGHTNESS::default();
+            let mut returned = 0u32;
+            let ok = DeviceIoControl(
+                handle,
+                IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS,
+                None,
+                0,
+                Some(&mut db as *mut DISPLAY_BRIGHTNESS as *mut std::ffi::c_void),
+                std::mem::size_of::<DISPLAY_BRIGHTNESS>() as u32,
+                Some(&mut returned),
+                None,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            if ok {
+                Some(extract_display_brightness_percent(
+                    db.ucDisplayPolicy,
+                    db.ucACBrightness,
+                    db.ucDCBrightness,
+                ))
+            } else {
+                None
+            }
+        }
+    }
+
+    fn set_lcd_ioctl_brightness(percent: u8) -> bool {
+        let clamped = percent.min(100);
+        let dev = wide_nul("\\\\.\\LCD");
+        unsafe {
+            let Ok(handle) = CreateFileW(
+                PCWSTR(dev.as_ptr()),
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                HANDLE::default(),
+            ) else {
+                return false;
+            };
+            let db = DISPLAY_BRIGHTNESS {
+                ucDisplayPolicy: 3,
+                ucACBrightness: clamped,
+                ucDCBrightness: clamped,
+            };
+            let mut returned = 0u32;
+            let ok = DeviceIoControl(
+                handle,
+                IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS,
+                Some(&db as *const DISPLAY_BRIGHTNESS as *const std::ffi::c_void),
+                std::mem::size_of::<DISPLAY_BRIGHTNESS>() as u32,
+                None,
+                0,
+                Some(&mut returned),
+                None,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            ok
+        }
+    }
+
     pub fn get_display_brightness() -> DisplayBrightnessState {
         let mut sum_pct: u32 = 0;
         let mut ok_count: usize = 0;
         if let Some((wmi_sum, wmi_cnt)) = get_wmi_brightness() {
             sum_pct += wmi_sum;
             ok_count += wmi_cnt;
+        } else if let Some(lcd_pct) = get_lcd_ioctl_brightness() {
+            sum_pct += lcd_pct as u32;
+            ok_count += 1;
         }
         let mons = collect_hmonitors();
         for hmon in mons {
@@ -1611,6 +1734,9 @@ mod platform {
     pub fn set_display_brightness(percent: u8) -> DisplayBrightnessState {
         let clamped = percent.min(100);
         let mut ok_count: usize = set_wmi_brightness(clamped);
+        if ok_count == 0 && set_lcd_ioctl_brightness(clamped) {
+            ok_count += 1;
+        }
         let mons = collect_hmonitors();
         for hmon in mons {
             let mut count = 0u32;
@@ -2671,6 +2797,9 @@ mod tests {
         assert_eq!(brightness_percent_to_raw(50, 20, 100), 60);
         assert_eq!(brightness_percent_to_raw(0, 10, 90), 10);
         assert_eq!(brightness_percent_to_raw(100, 10, 90), 90);
+        assert_eq!(extract_display_brightness_percent(1, 80, 40), 80);
+        assert_eq!(extract_display_brightness_percent(2, 80, 40), 40);
+        assert_eq!(extract_display_brightness_percent(3, 65, 95), 95);
     }
 
     #[test]
