@@ -357,6 +357,8 @@
     ['#ccTileBluetooth small', 'Bluetooth'],
     ['#ccShutdownLabel', 'Auto Shutdown'],
     ['#ccShutdownCancelBtn', 'Cancel'],
+    ['#ccMixerTitle', '🎚 App Volume Mixer'],
+    ['#addWebShortcutBtn', '+ Web App'],
     ['#resetAllCustomIconsBtn', 'Reset Icons'],
     ['#profileRuleLabel', 'Auto-switch triggers for current profile (comma-separated process or title keywords)'],
   ];
@@ -374,6 +376,7 @@
     ['runningIndicatorsToggle', 'Running Indicators', 'Show indicator dots under active desktop apps'],
     ['notificationBadgesToggle', 'Unread Badges & Flash Alerts', 'Show red notification badge when apps like WeChat/QQ/Discord flash or have unread counts'],
     ['showRunningAppsToggle', 'Show Unpinned Running Apps', 'List open unpinned apps dynamically on the right side of the Dock'],
+    ['showRemovableDrivesToggle', 'Show Removable USB Drives', 'Show plugged-in USB drives on the Dock; click to open, right-click to eject safely'],
     ['windowFocusOnClickToggle', 'Click Icon to Switch Windows', 'Focus, minimize, or cycle open windows (Shift/middle-click for new window; scroll wheel on icon to cycle)'],
     ['hideOnFullscreenToggle', 'Auto-Hide in Fullscreen', 'Hide automatically when a fullscreen game or video runs on this monitor'],
     ['taskbarModeSelect', 'Hide Windows Taskbar', 'Auto-hide or fully hide the native taskbar without edge conflicts (auto-restores on exit)'],

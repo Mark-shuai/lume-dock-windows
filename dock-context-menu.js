@@ -67,6 +67,13 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
     ];
   }
+  if (kind === 'removable-drive') {
+    return [
+      { label: L('打开可移动磁盘', 'Open Removable Drive'), click: pick('open-drive') },
+      { type: 'separator' },
+      { label: L('⏏ 安全弹出磁盘', 'Eject Drive Safely'), click: pick('eject-drive') },
+    ];
+  }
   if (kind === 'apps') {
     return [
       { label: L('打开全部应用', 'Open All Apps'), click: pick('open-apps') },

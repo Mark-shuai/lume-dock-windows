@@ -35,13 +35,13 @@ const defaultSettings = {
   trashCollectedShortcuts: false,
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
-  showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, windowFocusOnClick: true, hideOnFullscreen: true,
+  showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, windowFocusOnClick: true, hideOnFullscreen: true,
   accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
   hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, clickEffect: 'bounce', clickSound: 'off', iconShape: 'original', hoverEffect: 'magnify',
   topBar: false, dynamicIcons: true, wheelSwitchDesktop: false,
-  clipboardHistory: false, customSearchEngines: '', quickBookmarks: '', autoProfileSwitch: false,
+  clipboardHistory: false, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', autoProfileSwitch: false,
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
   launcherMode: 'panel', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
 };
@@ -142,7 +142,7 @@ function hasPinnedTarget(target, list = items) {
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   result.glassStyle = source.glassStyle === 'liquid' ? 'liquid' : 'classic';
   result.language = ['zh-CN', 'en-US', 'system'].includes(source.language) ? source.language : defaultSettings.language;
@@ -180,6 +180,9 @@ function normalizeSettings(value) {
     : '';
   result.quickBookmarks = typeof source.quickBookmarks === 'string'
     ? source.quickBookmarks.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000)
+    : '';
+  result.quickSnippets = typeof source.quickSnippets === 'string'
+    ? source.quickSnippets.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 6000)
     : '';
   result.glassTexture = ['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom'].includes(source.glassTexture) ? source.glassTexture : 'none';
   result.dockGradStart = typeof source.dockGradStart === 'string' && /^#[a-f\d]{6}$/i.test(source.dockGradStart) ? source.dockGradStart.toUpperCase() : defaultSettings.dockGradStart;
@@ -663,7 +666,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -676,6 +679,10 @@ function syncPreferenceControls() {
   const quickBookmarksInput = document.querySelector('#quickBookmarksInput');
   if (quickBookmarksInput && document.activeElement !== quickBookmarksInput) {
     quickBookmarksInput.value = settings.quickBookmarks || '';
+  }
+  const quickSnippetsInput = document.querySelector('#quickSnippetsInput');
+  if (quickSnippetsInput && document.activeElement !== quickSnippetsInput) {
+    quickSnippetsInput.value = settings.quickSnippets || '';
   }
   const glassTextureSelect = document.querySelector('#glassTextureSelect');
   if (glassTextureSelect) glassTextureSelect.value = settings.glassTexture || 'none';
@@ -1076,6 +1083,8 @@ function syncRunningTimer() {
   runningTimer = null;
   clearInterval(windowsTimer);
   windowsTimer = null;
+  clearInterval(drivesTimer);
+  drivesTimer = null;
   runningGeneration++;
   windowsGeneration++;
   if (!canRefreshRunning()) {
@@ -1098,6 +1107,33 @@ function syncRunningTimer() {
     const pollMs = typeof window.dockAPI?.onWindowsDirty === 'function' ? 12000 : 3000;
     if (window.dockAPI?.listWindows) windowsTimer = setInterval(() => void refreshOpenWindows(), pollMs);
   }
+  if (!isSettingsWindow && settings.showRemovableDrives && window.dockAPI?.listRemovableDrives && isForegroundActive()) {
+    void refreshRemovableDrives();
+    drivesTimer = setInterval(() => void refreshRemovableDrives(), 4500);
+  } else if (!settings.showRemovableDrives && removableDrives.length) {
+    removableDrives = [];
+    removableDrivesSignature = '';
+    renderDock();
+  }
+}
+let removableDrives = [];
+let removableDrivesSignature = '';
+let drivesTimer = null;
+let drivesPending = false;
+async function refreshRemovableDrives(force = false) {
+  if (isSettingsWindow || (!force && (!settings.showRemovableDrives || !isForegroundActive())) || drivesPending || !window.dockAPI?.listRemovableDrives) return;
+  drivesPending = true;
+  try {
+    const res = await window.dockAPI.listRemovableDrives();
+    const next = settings.showRemovableDrives && Array.isArray(res?.drives) ? res.drives.slice(0, 6) : [];
+    const sig = next.map(d => `${d.letter}|${d.label}|${d.sizeText}`).join(';');
+    if (sig !== removableDrivesSignature) {
+      removableDrives = next;
+      removableDrivesSignature = sig;
+      renderDock();
+    }
+  } catch {}
+  finally { drivesPending = false; }
 }
 let windowsDirtyTimer = null;
 let lastDirtyRunningAt = 0;
@@ -2626,6 +2662,16 @@ function renderDock() {
   </article>`;
     }).join('')
     : '';
+  const driveSection = settings.showRemovableDrives && removableDrives.length
+    ? `<article class="dock-item dock-separator dock-drive-divider" role="separator" aria-label="可移动磁盘分隔线"><span></span></article>` + removableDrives.map(drive => {
+      const iconUrl = window.dockIcons?.removableDriveIconDataUrl?.(drive.letter) || '';
+      const tip = drive.sizeText ? `${drive.label} · ${drive.sizeText}（右键安全弹出）` : `${drive.label}（右键安全弹出）`;
+      return `<article class="dock-item dock-drive-item" data-drive-letter="${escapeHtml(drive.letter)}" data-drive-root="${escapeHtml(drive.rootPath)}" title="${escapeHtml(tip)}">
+    <button class="dock-icon" type="button" aria-label="${escapeHtml(tip)}"><img src="${escapeHtml(iconUrl)}" alt="" draggable="false" /></button>
+    <span class="dock-label">${escapeHtml(drive.label)}</span>
+  </article>`;
+    }).join('')
+    : '';
   const nativeDragAttr = window.__TAURI__?.core?.invoke ? 'draggable="false"' : 'draggable="true"';
   dockRow.innerHTML = `<article class="dock-item launcher-dock-item">
     <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="${escapeHtml(tr('dock.openAppsAria'))}" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: tr('dock.apps') })}</button>
@@ -2636,7 +2682,7 @@ function renderDock() {
   </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" ${nativeDragAttr} role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" ${nativeDragAttr}>
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
-  </article>`).join('') + runningSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>`;
+  </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>`;
   dockMotion.refresh();
   paintRunningIndicators();
   hydrateDockIcons();
@@ -3368,6 +3414,16 @@ dockRow.addEventListener('click', event => {
   else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
   else {
     const article = button.closest('.dock-item');
+    if (article?.dataset?.driveRoot) {
+      closeWindowPopover();
+      closeFolderStack();
+      closeGroupPopover();
+      void window.dockAPI?.openTarget?.(article.dataset.driveRoot).then(res => {
+        if (res?.ok) pulseDockArticle(article);
+        else if (res?.message) showToast(res.message);
+      }).catch(() => showToast('无法打开可移动磁盘'));
+      return;
+    }
     if (article?.dataset?.runningExe) {
       closeFolderStack();
       closeGroupPopover();
@@ -3448,6 +3504,8 @@ dockRow.addEventListener('contextmenu', async event => {
 
   const isSeparator = article.classList.contains('dock-separator');
   const isRecycleBin = article.dataset.systemId === 'recycle-bin';
+  const driveLetter = article.dataset.driveLetter || '';
+  const driveRoot = article.dataset.driveRoot || '';
   const isApps = Boolean(article.querySelector('#appsButton'));
   const isSettings = Boolean(article.querySelector('#settingsButton'));
   const runningGroup = article.dataset.runningExe ? openWindowsByExe.get(article.dataset.runningExe) : null;
@@ -3462,6 +3520,9 @@ dockRow.addEventListener('contextmenu', async event => {
   if (isSeparator) {
     if (!item) return;
     descriptor = { kind: 'separator', x, y };
+  } else if (driveLetter) {
+    descriptor = { kind: 'removable-drive', target: driveRoot || `${driveLetter}\\`, x, y };
+    iconTarget = null;
   } else if (isRecycleBin) {
     descriptor = { kind: 'recycle-bin', x, y };
     iconTarget = { id: 'recycle-bin', name: '回收站' };
@@ -3547,6 +3608,13 @@ dockRow.addEventListener('contextmenu', async event => {
   else if ((action === 'unpin' || action === 'remove-separator') && item) unpinDockItem(item);
   else if (action === 'open-recycle-bin') void window.dockAPI?.openRecycleBin?.();
   else if (action === 'empty-recycle-bin') void emptyRecycleBin();
+  else if (action === 'open-drive' && driveRoot) void window.dockAPI?.openTarget?.(driveRoot);
+  else if (action === 'eject-drive' && driveLetter) {
+    const res = await window.dockAPI?.ejectRemovableDrive?.(driveLetter).catch(() => null);
+    if (res?.message) showToast(res.message);
+    else showToast(res?.ok ? `已安全弹出 ${driveLetter}` : `弹出 ${driveLetter} 失败`);
+    if (res?.ok) setTimeout(() => void refreshRemovableDrives(true), 250);
+  }
   else if (action === 'open-apps') void launcher.open();
   else if (action === 'open-winx-menu') void window.dockAPI?.openWinXMenu?.();
   else if (action === 'open-task-view') void window.dockAPI?.openTaskView?.();
@@ -4456,19 +4524,36 @@ if (!isMirrorDock) {
     persistPreferences();
   });
 }
-function openAddDialog(targetGroupId = null) {
+let addDialogWebMode = false;
+function openAddDialog(targetGroupId = null, { webMode = false } = {}) {
   addDialogGroupId = typeof targetGroupId === 'string' && targetGroupId ? targetGroupId : null;
-  document.querySelector('#addForm').reset();
+  addDialogWebMode = Boolean(webMode);
+  const form = document.querySelector('#addForm');
+  form.reset();
   document.querySelector('#addError').textContent = '';
   const heading = document.querySelector('#addDialog h2');
   const submitBtn = document.querySelector('#addDialog button[type="submit"]');
+  const presetBar = document.querySelector('#webPresetBar');
+  const pickerRow = document.querySelector('#addDialog .target-picker');
   const grp = addDialogGroupId ? items.find(entry => entry.id === addDialogGroupId && entry.type === 'group') : null;
-  if (heading) heading.textContent = grp ? `添加到分组“${grp.name}”` : '添加一个入口';
-  if (submitBtn) submitBtn.textContent = grp ? '添加到分组' : '添加到程序坞';
+  if (heading) heading.textContent = grp ? `添加到分组“${grp.name}”` : (addDialogWebMode ? '固定网页到程序坞' : '添加一个入口');
+  if (submitBtn) submitBtn.textContent = grp ? '添加到分组' : (addDialogWebMode ? '固定网页' : '添加到程序坞');
+  if (presetBar) presetBar.hidden = !addDialogWebMode;
+  if (pickerRow) pickerRow.hidden = addDialogWebMode;
+  if (form?.elements?.name) form.elements.name.placeholder = addDialogWebMode ? '例如：GitHub / 哔哩哔哩' : '例如：工作文件夹';
+  if (form?.elements?.target) form.elements.target.placeholder = addDialogWebMode ? '例如：https://github.com 或直接输入域名' : '文件夹路径或 https:// 链接';
   addDialog.showModal();
 }
 document.querySelector('#addButton').addEventListener('click', () => openAddDialog(null));
-addDialog?.addEventListener('close', () => { addDialogGroupId = null; });
+document.querySelector('#addWebShortcutBtn')?.addEventListener('click', () => openAddDialog(null, { webMode: true }));
+document.querySelector('#webPresetBar')?.addEventListener('click', event => {
+  const chip = event.target.closest('.web-preset-chip');
+  if (!chip) return;
+  const form = document.querySelector('#addForm');
+  if (form?.elements?.name) form.elements.name.value = chip.dataset.webName || '';
+  if (form?.elements?.target) form.elements.target.value = chip.dataset.webUrl || '';
+});
+addDialog?.addEventListener('close', () => { addDialogGroupId = null; addDialogWebMode = false; });
 function targetKey(target) {
   const text = String(target).trim();
   return /^(?:[a-z]:[\\/]|\\\\)/i.test(text) ? text.replaceAll('/', '\\').toLowerCase() : text;
@@ -4545,11 +4630,18 @@ document.querySelector('#quitButton').addEventListener('click', () => window.doc
 document.querySelector('#addForm').addEventListener('submit', (event) => {
   event.preventDefault();
   const data = new FormData(event.currentTarget);
-  const name = boundedString(String(data.get('name') || ''), 40);
-  const target = safeTarget(String(data.get('target') || ''));
-  if (/^(?:javascript|data|vbscript):/i.test(String(data.get('target') || '').trim())) {
+  let rawTarget = String(data.get('target') || '').trim();
+  if (/^(?:javascript|data|vbscript):/i.test(rawTarget)) {
     document.querySelector('#addError').textContent = '不支持此类脚本或数据链接';
     return;
+  }
+  if (addDialogWebMode && rawTarget && !/^https?:\/\//i.test(rawTarget) && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[:/?#].*)?$/i.test(rawTarget)) {
+    rawTarget = `https://${rawTarget}`;
+  }
+  const target = safeTarget(rawTarget);
+  let name = boundedString(String(data.get('name') || ''), 40);
+  if (!name && /^https?:\/\//i.test(target)) {
+    try { name = new URL(target).hostname.replace(/^www\./i, '').slice(0, 20); } catch {}
   }
   if (!name || !target) return;
   if (hasPinnedTarget(target)) {
@@ -4559,6 +4651,18 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
   const nextDismissed = new Set(dismissedTargets);
   nextDismissed.delete(targetKey(target));
   const added = { id: `custom-${Date.now()}-${Math.random().toString(16).slice(2)}`, name, target, glyph: String(data.get('glyph') || name.slice(0, 1)).trim(), color: String(data.get('color') || 'amber'), pinned: true };
+  const maybeFetchFavicon = (itemObj) => {
+    if (!/^https?:\/\//i.test(itemObj.target || '') || !window.dockAPI?.fetchWebsiteFavicon) return;
+    void window.dockAPI.fetchWebsiteFavicon(itemObj.target).then(res => {
+      if (res?.ok && typeof res.dataUrl === 'string' && res.dataUrl.startsWith('data:image/png;base64,')) {
+        try {
+          customIconStore.set(itemObj, res.dataUrl);
+          renderDock();
+          if (settingsPanel.classList.contains('is-open')) renderManageList();
+        } catch {}
+      }
+    }).catch(() => {});
+  };
   if (addDialogGroupId) {
     const grp = items.find(entry => entry.id === addDialogGroupId && entry.type === 'group');
     if (grp) {
@@ -4573,12 +4677,14 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
       addDialogGroupId = null;
       addDialog.close();
       showToast(`已添加 ${name} 到分组“${grp.name}”`);
+      maybeFetchFavicon(added);
       if (launcher.isOpen()) launcher.render();
       return;
     }
   }
   if (!commitItems([...items, added], nextDismissed)) return;
   renderDock(); renderManageList(); addDialog.close(); showToast(`已添加 ${name}`);
+  maybeFetchFavicon(added);
   if (launcher.isOpen()) launcher.render();
 });
 
@@ -4658,6 +4764,29 @@ const launcher = window.createLauncher({
   }),
   getCustomSearchEngines: () => settings.customSearchEngines || '',
   getQuickBookmarks: () => settings.quickBookmarks || '',
+  getQuickSnippets: () => settings.quickSnippets || '',
+  getOpenWindows: () => [...openWindowsByExe.values()].flatMap(g => (g.windows || []).map(w => ({ ...w, appName: g.appName, exe: g.exe }))),
+  refreshOpenWindowsForLauncher: async () => {
+    if (!window.dockAPI?.listWindows) return [];
+    try {
+      const res = await window.dockAPI.listWindows();
+      const raw = Array.isArray(res?.windows) ? res.windows : [];
+      return raw.map(w => ({
+        hwnd: String(w.hwnd || ''),
+        title: String(w.title || ''),
+        appName: String(w.appName || w.exeName || ''),
+        exe: String(w.exe || ''),
+        active: Boolean(w.active),
+        minimized: Boolean(w.minimized),
+      })).filter(w => w.hwnd);
+    } catch { return []; }
+  },
+  focusWindowHwnd: async (hwnd) => {
+    if (!hwnd || !window.dockAPI?.windowAction) return false;
+    const res = await window.dockAPI.windowAction({ action: 'activate', hwnd: String(hwnd) }).catch(() => null);
+    if (res?.ok) setTimeout(() => void refreshOpenWindows(true), 180);
+    return Boolean(res?.ok);
+  },
   isClipboardHistoryEnabled: () => Boolean(settings.clipboardHistory),
   onQuickAction: (act) => {
     if (act === 'toggle-keep-awake') void toggleKeepAwakeMode();
@@ -5008,6 +5137,10 @@ document.querySelector('#quickBookmarksInput')?.addEventListener('input', event 
   settings.quickBookmarks = String(event.currentTarget.value || '').slice(0, 4000);
   persistPreferences();
 });
+document.querySelector('#quickSnippetsInput')?.addEventListener('input', event => {
+  settings.quickSnippets = String(event.currentTarget.value || '').slice(0, 6000);
+  persistPreferences();
+});
 document.querySelector('#glassTextureSelect')?.addEventListener('change', event => {
   const val = ['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom'].includes(event.currentTarget.value) ? event.currentTarget.value : 'none';
   settings.glassTexture = val;
@@ -5345,12 +5478,13 @@ async function applyTaskbarModePreference(desiredMode) {
 }
 taskbarModeSelect?.addEventListener('change', () => void applyTaskbarModePreference(taskbarModeSelect.value));
 
-for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
+for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked; persistPreferences();
     if (key === 'hideOnFullscreen') void window.dockAPI?.setFullscreenHide?.(settings[key]);
     if (key === 'dodgeWindow') void window.dockAPI?.setDodgeWindow?.(settings[key]);
     if (key === 'showRunningApps' || key === 'notificationBadges') syncDynamicRunningSection();
+    if (key === 'showRemovableDrives') void refreshRemovableDrives(true);
     if (key === 'showSystemMonitor') syncSystemMonitorTimer();
     syncRunningTimer();
   });
@@ -5923,10 +6057,82 @@ async function refreshControlCenterBrightness() {
   }
 }
 
+const appMixerTimers = new Map();
+function renderControlCenterMixer(sessions) {
+  const wrap = document.querySelector('#ccMixerWrap');
+  const listEl = document.querySelector('#ccMixerList');
+  const countEl = document.querySelector('#ccMixerCount');
+  if (!wrap || !listEl) return;
+  const rows = Array.isArray(sessions) ? sessions.slice(0, 8) : [];
+  if (!rows.length) {
+    wrap.hidden = true;
+    listEl.innerHTML = '';
+    if (countEl) countEl.textContent = '0';
+    return;
+  }
+  wrap.hidden = false;
+  if (countEl) countEl.textContent = String(rows.length);
+  listEl.innerHTML = rows.map(s => {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(s.percent) || 0)));
+    const muted = Boolean(s.muted) || pct === 0;
+    return `<div class="cc-mixer-row${s.active ? ' is-active' : ''}" data-mixer-pid="${s.pid}" role="listitem">
+      <button class="cc-mixer-mute${muted ? ' is-muted' : ''}" type="button" data-mixer-mute="${s.pid}" aria-pressed="${muted}" title="切换静音">${muted ? '🔇' : '🔊'}</button>
+      <span class="cc-mixer-name" title="${escapeHtml(s.name)}"><i class="cc-mixer-dot" aria-hidden="true"></i>${escapeHtml(s.name)}</span>
+      <input class="vol-range cc-mixer-slider" type="range" min="0" max="100" step="1" value="${pct}" data-mixer-slider="${s.pid}" aria-label="${escapeHtml(s.name)} 音量" />
+      <span class="cc-mixer-pct">${muted ? '静音' : `${pct}%`}</span>
+    </div>`;
+  }).join('');
+}
+
+async function refreshControlCenterMixer() {
+  const wrap = document.querySelector('#ccMixerWrap');
+  if (!wrap || !window.dockAPI?.listAudioSessions) { if (wrap) wrap.hidden = true; return; }
+  try {
+    const res = await window.dockAPI.listAudioSessions();
+    if (res?.supported && Array.isArray(res.sessions) && res.sessions.length) {
+      renderControlCenterMixer(res.sessions);
+    } else {
+      renderControlCenterMixer([]);
+    }
+  } catch {
+    renderControlCenterMixer([]);
+  }
+}
+
+document.querySelector('#ccMixerList')?.addEventListener('input', (event) => {
+  const slider = event.target.closest('[data-mixer-slider]');
+  if (!slider) return;
+  const pid = Number(slider.dataset.mixerSlider) || 0;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(slider.value) || 0)));
+  const row = slider.closest('.cc-mixer-row');
+  const pctEl = row?.querySelector('.cc-mixer-pct');
+  const muteBtn = row?.querySelector('.cc-mixer-mute');
+  if (pctEl) pctEl.textContent = pct === 0 ? '静音' : `${pct}%`;
+  if (muteBtn) {
+    muteBtn.textContent = pct === 0 ? '🔇' : '🔊';
+    muteBtn.classList.toggle('is-muted', pct === 0);
+    muteBtn.setAttribute('aria-pressed', String(pct === 0));
+  }
+  clearTimeout(appMixerTimers.get(pid));
+  appMixerTimers.set(pid, setTimeout(() => {
+    void window.dockAPI?.setAppAudioVolume?.(pid, pct, pct === 0 ? true : false).catch(() => null);
+  }, 45));
+});
+
+document.querySelector('#ccMixerList')?.addEventListener('click', async (event) => {
+  const btn = event.target.closest('[data-mixer-mute]');
+  if (!btn) return;
+  const pid = Number(btn.dataset.mixerMute) || 0;
+  const nextMuted = btn.getAttribute('aria-pressed') !== 'true';
+  const res = await window.dockAPI?.setAppAudioVolume?.(pid, null, nextMuted).catch(() => null);
+  if (res?.supported && Array.isArray(res.sessions)) renderControlCenterMixer(res.sessions);
+});
+
 async function toggleVolumeFlyout() {
-  if (!(await openStatusFlyout(volumePopover, 336))) return;
+  if (!(await openStatusFlyout(volumePopover, 430))) return;
   void refreshSystemVolumeUI();
   void refreshControlCenterBrightness();
+  void refreshControlCenterMixer();
   void refreshKeepAwakeUI();
   const themeTile = document.querySelector('#ccTileTheme span');
   if (themeTile) themeTile.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';

@@ -635,6 +635,178 @@
     return null;
   }
 
+  function parseQuickSnippets(rawText) {
+    if (typeof rawText !== 'string' || !rawText.trim()) return [];
+    const list = [];
+    const seen = new Set();
+    for (const line of rawText.split(/\r?\n/)) {
+      const trimmed = line.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq1 = trimmed.indexOf('=');
+      if (eq1 <= 0) continue;
+      const part1 = trimmed.slice(0, eq1).trim();
+      const rest = trimmed.slice(eq1 + 1);
+      let key = '';
+      let title = '';
+      let content = '';
+      const eq2 = rest.indexOf('=');
+      if (eq2 > 0 && part1.length <= 24 && !/\s/.test(part1)) {
+        key = part1.toLowerCase();
+        title = rest.slice(0, eq2).trim().slice(0, 48) || part1;
+        content = rest.slice(eq2 + 1).trim();
+      } else {
+        title = part1.slice(0, 48);
+        key = title.toLowerCase().slice(0, 24);
+        content = rest.trim();
+      }
+      if (!content) continue;
+      content = content.replace(/\\n/g, '\n').slice(0, 1200);
+      const dedup = `${key}|${title}|${content.slice(0, 40)}`;
+      if (seen.has(dedup)) continue;
+      seen.add(dedup);
+      list.push({ key, title, content });
+      if (list.length >= 60) break;
+    }
+    return list;
+  }
+
+  function matchSnippetQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    const m = /^(?:s|sn|snip|snippet|片段|短语)(?:\s+(.*))?$/i.exec(text);
+    if (!m) return null;
+    return { query: (m[1] || '').trim() };
+  }
+
+  function matchQuickSnippets(raw, snippetsText, limit = 6) {
+    const snippets = parseQuickSnippets(snippetsText);
+    const explicit = matchSnippetQuery(raw);
+    if (explicit) {
+      if (!snippets.length) {
+        return [{
+          id: 'quick-snippet-empty',
+          title: '尚未添加常用文本片段（Snippets）',
+          subtitle: '点击前往设置填写：缩写=标题=文本内容（如 mail=邮箱=me@example.com）',
+          action: 'open-settings',
+          badge: 'TXT',
+          isSnippet: true,
+        }];
+      }
+      const q = explicit.query.toLowerCase();
+      const hit = q
+        ? snippets.filter(s => s.key.includes(q) || s.title.toLowerCase().includes(q) || s.content.toLowerCase().includes(q))
+        : snippets;
+      if (!hit.length) {
+        return [{
+          id: 'quick-snippet-none',
+          title: `文本片段中未找到“${explicit.query}”`,
+          subtitle: '可前往设置页添加新的常用短语或邮箱模板',
+          action: 'open-settings',
+          badge: 'TXT',
+          isSnippet: true,
+        }];
+      }
+      return hit.slice(0, limit).map((s, idx) => {
+        const preview = s.content.replace(/\s+/g, ' ').slice(0, 56);
+        return {
+          id: `quick-snippet-${idx}-${s.key}`,
+          title: s.title,
+          subtitle: `${s.key ? `[${s.key}] ` : ''}${preview}${s.content.length > 56 ? '…' : ''} · 回车复制`,
+          action: 'copy-text',
+          copyText: s.content,
+          badge: 'TXT',
+          isSnippet: true,
+        };
+      });
+    }
+    if (!snippets.length || typeof raw !== 'string') return [];
+    const q = raw.trim().toLowerCase();
+    if (!q) return [];
+    const scored = [];
+    for (let i = 0; i < snippets.length; i++) {
+      const s = snippets[i];
+      let score = 0;
+      if (s.key && s.key === q) score = 100;
+      else if (q.length >= 2 && s.key && s.key.startsWith(q)) score = 70;
+      else if (q.length >= 2 && s.title.toLowerCase().includes(q)) score = 50;
+      if (score > 0) scored.push({ s, score, idx: i });
+    }
+    scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+    return scored.slice(0, limit).map(({ s, idx }) => {
+      const preview = s.content.replace(/\s+/g, ' ').slice(0, 56);
+      return {
+        id: `quick-snippet-${idx}-${s.key}`,
+        title: s.title,
+        subtitle: `${s.key ? `[${s.key}] ` : ''}${preview}${s.content.length > 56 ? '…' : ''} · 回车复制`,
+        action: 'copy-text',
+        copyText: s.content,
+        badge: 'TXT',
+        isSnippet: true,
+      };
+    });
+  }
+
+  function matchWindowQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    const m = /^(?:w|win|window|窗口)(?:\s+(.*))?$/i.exec(text);
+    if (!m) return null;
+    return { query: (m[1] || '').trim() };
+  }
+
+  function matchOpenWindows(raw, windowsList, limit = 8) {
+    const list = Array.isArray(windowsList) ? windowsList.filter(w => w && w.hwnd) : [];
+    const explicit = matchWindowQuery(raw);
+    const q = explicit ? explicit.query.toLowerCase() : String(raw || '').trim().toLowerCase();
+    if (!explicit && q.length < 2) return [];
+    if (explicit && !list.length) {
+      return [{
+        id: 'quick-win-empty',
+        title: '当前没有可切换的外部窗口',
+        subtitle: '打开任意桌面软件后即可在此输入 w 关键词秒切窗口',
+        action: 'noop',
+        badge: 'WIN',
+        isWindow: true,
+      }];
+    }
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const matched = [];
+    for (const w of list) {
+      const title = String(w.title || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+      const appName = String(w.appName || '').trim();
+      const hay = `${title} ${appName} ${String(w.exe || '')}`.toLowerCase();
+      if (tokens.length && !tokens.every(tok => hay.includes(tok))) continue;
+      let score = w.active ? 20 : (w.minimized ? 0 : 10);
+      if (q && title.toLowerCase().includes(q)) score += 40;
+      else if (q && appName.toLowerCase().includes(q)) score += 25;
+      matched.push({ w, title: title || appName || '未命名窗口', appName, score });
+    }
+    matched.sort((a, b) => b.score - a.score);
+    if (explicit && !matched.length) {
+      return [{
+        id: 'quick-win-none',
+        title: `未找到标题包含“${explicit.query}”的运行窗口`,
+        subtitle: '直接输入 w 可浏览全部已打开的桌面窗口',
+        action: 'noop',
+        badge: 'WIN',
+        isWindow: true,
+      }];
+    }
+    return matched.slice(0, limit).map(({ w, title, appName }) => {
+      const clipped = title.length > 54 ? `${title.slice(0, 53)}…` : title;
+      const stateTag = w.minimized ? ' · 已最小化' : (w.active ? ' · 当前前景' : '');
+      return {
+        id: `quick-win-${w.hwnd}`,
+        title: clipped,
+        subtitle: `${appName || '桌面窗口'}${stateTag} · 回车切到前台`,
+        action: 'focus-window',
+        hwnd: String(w.hwnd),
+        badge: 'WIN',
+        isWindow: true,
+      };
+    });
+  }
+
   function resolveQuickTools(raw, options = {}) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
@@ -642,24 +814,47 @@
     const convert = calc || url || webSearch
       ? null
       : (matchUnitConversion(raw) || matchBaseConversion(raw) || matchColorConversion(raw) || matchTimestampConversion(raw) || matchShutdownCommand(raw));
-    const bmExplicit = calc || url || webSearch || convert ? null : matchBookmarkQuery(raw);
-    const bookmarks = calc || url || webSearch || convert
+    const winExplicit = calc || url || webSearch || convert ? null : matchWindowQuery(raw);
+    const snipExplicit = calc || url || webSearch || convert || winExplicit ? null : matchSnippetQuery(raw);
+    const bmExplicit = calc || url || webSearch || convert || winExplicit || snipExplicit ? null : matchBookmarkQuery(raw);
+
+    const windows = calc || url || webSearch || convert || snipExplicit || bmExplicit
+      ? []
+      : matchOpenWindows(raw, options?.openWindows || [], winExplicit ? 10 : 3);
+    const snippets = calc || url || webSearch || convert || winExplicit || bmExplicit
+      ? []
+      : matchQuickSnippets(raw, options?.quickSnippets || '', snipExplicit ? 10 : 3);
+    const bookmarks = calc || url || webSearch || convert || winExplicit || snipExplicit
       ? []
       : matchQuickBookmarks(raw, options?.quickBookmarks || '', bmExplicit ? 10 : 4);
-    const commands = calc || url || webSearch || convert || bmExplicit ? [] : matchSystemCommands(raw, 4);
+    const commands = calc || url || webSearch || convert || winExplicit || snipExplicit || bmExplicit ? [] : matchSystemCommands(raw, 4);
     const actions = url
       ? [url]
       : (webSearch
         ? [webSearch]
         : (convert
           ? [convert]
-          : (bmExplicit ? bookmarks : [...bookmarks, ...commands].slice(0, 6))));
-    return { calc, actions, hasResults: Boolean(calc || actions.length), bookmarkMode: Boolean(bmExplicit), isConverted: Boolean(convert) };
+          : (winExplicit
+            ? windows
+            : (snipExplicit
+              ? snippets
+              : (bmExplicit ? bookmarks : [...snippets, ...windows, ...bookmarks, ...commands].slice(0, 6))))));
+    return {
+      calc,
+      actions,
+      hasResults: Boolean(calc || actions.length),
+      bookmarkMode: Boolean(bmExplicit),
+      windowMode: Boolean(winExplicit),
+      snippetMode: Boolean(snipExplicit),
+      isConverted: Boolean(convert),
+    };
   }
 
   const api = {
     evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, matchFileQuery,
     matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks,
+    matchSnippetQuery, parseQuickSnippets, matchQuickSnippets,
+    matchWindowQuery, matchOpenWindows,
     matchUnitConversion, matchBaseConversion, matchColorConversion, matchTimestampConversion, matchShutdownCommand,
     parseCustomSearchEngines, matchSystemCommands, resolveQuickTools,
     SYSTEM_COMMANDS, WEB_SEARCH_ENGINES,

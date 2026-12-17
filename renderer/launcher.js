@@ -1,7 +1,9 @@
 window.createLauncher = function createLauncher({ getPinned, getLibrary = () => [], getRecent = () => [], recordRecent = () => {}, keyForTarget, addPinned, removePinned, escape,
   notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740,
   getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
-  getCustomSearchEngines = () => '', getQuickBookmarks = () => '', isClipboardHistoryEnabled = () => false,
+  getCustomSearchEngines = () => '', getQuickBookmarks = () => '', getQuickSnippets = () => '',
+  getOpenWindows = () => [], refreshOpenWindowsForLauncher = null, focusWindowHwnd = null,
+  isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
   onToggleMode = null, onFullscreenChange = null }) {
   const panel = document.querySelector('#launcherPanel');
@@ -27,6 +29,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let issue = '';
   let filtered = [];
   let activeQuick = { calc: null, actions: [], hasResults: false };
+  let launcherWindowsCache = [];
   let launchPending = false;
   let composing = false;
   let scrollFrame = null;
@@ -411,14 +414,17 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     } else {
       clipboardQuerySeq++;
       fileQuerySeq++;
+      const currentWins = launcherWindowsCache.length ? launcherWindowsCache : (getOpenWindows?.() || []);
       activeQuick = window.launcherQuickTools?.resolveQuickTools?.(search.value, {
         customSearchEngines: getCustomSearchEngines?.() || '',
         quickBookmarks: getQuickBookmarks?.() || '',
+        quickSnippets: getQuickSnippets?.() || '',
+        openWindows: currentWins,
       }) || { calc: null, actions: [], hasResults: false };
       renderQuickTools();
       const rawTrim = search.value.trim();
       const isDirectWeb = activeQuick.actions.some(a => a.id?.startsWith('quick-url') || a.id?.startsWith('quick-search-'));
-      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
+      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.windowMode && !activeQuick.snippetMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
         void loadLocalFileQuickItems(rawTrim, 4, true);
       }
     }
@@ -443,11 +449,15 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         ? '纯内存剪贴板历史（按 Enter 或点击复制）'
         : activeQuick.fileMode
           ? '本机文件直搜（桌面 / 文档 / 下载 · 回车打开，点右侧定位目录）'
-          : activeQuick.bookmarkMode
-            ? '常用网址与命令收藏夹（按 Enter 或点击直达）'
-            : activeQuick.calc
-              ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}`
-              : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
+          : activeQuick.windowMode
+            ? '运行中窗口瞬切（按 Enter 或点击立即切换到前台）'
+            : activeQuick.snippetMode
+              ? '常用文本片段 Snippets（按 Enter 或点击复制到剪贴板）'
+              : activeQuick.bookmarkMode
+                ? '常用网址与命令收藏夹（按 Enter 或点击直达）'
+                : activeQuick.calc
+                  ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}`
+                  : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
     refresh.disabled = Boolean(loading);
     refresh.textContent = loading ? '正在读取…' : '刷新列表';
   }
@@ -569,7 +579,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     activeQuick.actions.forEach((action, index) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `quick-card${action.isClip ? ' quick-card-clip' : ''}${action.isFile ? ' quick-card-file' : ''}${action.isBookmark ? ' quick-card-bookmark' : ''}`;
+      btn.className = `quick-card${action.isClip ? ' quick-card-clip' : ''}${action.isFile ? ' quick-card-file' : ''}${action.isBookmark ? ' quick-card-bookmark' : ''}${action.isWindow ? ' quick-card-window' : ''}${action.isSnippet ? ' quick-card-snippet' : ''}`;
       btn.dataset.quickKind = 'action';
       btn.dataset.quickIndex = String(index);
       const badge = document.createElement('span');
@@ -610,6 +620,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
 
   async function runQuickAction(action) {
     if (!action || action.action === 'noop') return;
+    if (action.action === 'focus-window' && action.hwnd) {
+      const ok = focusWindowHwnd ? await focusWindowHwnd(action.hwnd) : false;
+      if (ok) close();
+      else notify('暂时无法切换到该窗口');
+      return;
+    }
     if (action.action === 'copy-text' && typeof action.copyText === 'string') {
       try {
         if (window.dockAPI?.copyClipboardText) await window.dockAPI.copyClipboardText(action.copyText);
@@ -735,6 +751,14 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     render();
     requestAnimationFrame(() => { if (!panel.hidden) renderGrid(true); });
     search.focus();
+    launcherWindowsCache = getOpenWindows?.() || [];
+    if (typeof refreshOpenWindowsForLauncher === 'function') {
+      void refreshOpenWindowsForLauncher().then(list => {
+        if (panel.hidden || !Array.isArray(list)) return;
+        launcherWindowsCache = list;
+        if (search.value.trim()) render();
+      }).catch(() => {});
+    }
     // Read through the main-process cache on every open; refresh bypasses it.
     await load();
   }
@@ -844,7 +868,9 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (event.isComposing || composing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (filtered.length) void launch(filtered[0]);
+      const quickFirst = Boolean(activeQuick.windowMode || activeQuick.snippetMode || activeQuick.bookmarkMode || activeQuick.clipboardMode || activeQuick.fileMode || activeQuick.isConverted);
+      if (quickFirst && activeQuick.actions.length) void runQuickAction(activeQuick.actions[0]);
+      else if (filtered.length) void launch(filtered[0]);
       else if (activeQuick.calc) void copyQuickCalc(activeQuick.calc);
       else if (activeQuick.actions.length) void runQuickAction(activeQuick.actions[0]);
     }

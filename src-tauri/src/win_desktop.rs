@@ -111,6 +111,248 @@ pub struct ScheduledShutdownResult {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSessionItem {
+    pub pid: u32,
+    pub name: String,
+    pub exe_name: String,
+    pub percent: u8,
+    pub muted: bool,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSessionsResult {
+    pub supported: bool,
+    pub sessions: Vec<AudioSessionItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovableDriveItem {
+    pub letter: String,
+    pub root_path: String,
+    pub label: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub size_text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovableDrivesResult {
+    pub supported: bool,
+    pub drives: Vec<RemovableDriveItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EjectDriveResult {
+    pub ok: bool,
+    pub letter: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaviconFetchResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
+}
+
+pub fn friendly_audio_app_name(display_name: &str, exe_name: &str) -> String {
+    let trimmed_disp = display_name.trim();
+    if !trimmed_disp.is_empty()
+        && !trimmed_disp.starts_with('@')
+        && !trimmed_disp.contains("\\System32\\")
+        && !trimmed_disp.contains("%SystemRoot%")
+    {
+        return trimmed_disp.chars().take(36).collect();
+    }
+    let stem = exe_name
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .strip_suffix(".exe")
+        .or_else(|| {
+            exe_name
+                .trim()
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or("")
+                .strip_suffix(".EXE")
+        })
+        .unwrap_or(exe_name.trim());
+    let lower = stem.to_ascii_lowercase();
+    let known = match lower.as_str() {
+        "chrome" => Some("Chrome"),
+        "msedge" => Some("Edge"),
+        "firefox" => Some("Firefox"),
+        "brave" => Some("Brave"),
+        "cloudmusic" => Some("网易云音乐"),
+        "qqmusic" => Some("QQ 音乐"),
+        "kugou" => Some("酷狗音乐"),
+        "spotify" => Some("Spotify"),
+        "wechat" | "weixin" => Some("微信"),
+        "qq" => Some("QQ"),
+        "discord" => Some("Discord"),
+        "telegram" => Some("Telegram"),
+        "vlc" => Some("VLC"),
+        "potplayermini64" | "potplayermini" => Some("PotPlayer"),
+        "obs64" | "obs32" => Some("OBS Studio"),
+        "steamwebhelper" | "steam" => Some("Steam"),
+        "bilibili" => Some("哔哩哔哩"),
+        "code" => Some("VS Code"),
+        _ => None,
+    };
+    if let Some(label) = known {
+        return label.to_string();
+    }
+    if stem.is_empty() {
+        return "未知应用".to_string();
+    }
+    let mut chars = stem.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => "未知应用".to_string(),
+    }
+}
+
+pub fn merge_audio_sessions(raw: Vec<AudioSessionItem>) -> Vec<AudioSessionItem> {
+    let mut by_pid: std::collections::HashMap<u32, AudioSessionItem> =
+        std::collections::HashMap::new();
+    for item in raw {
+        if item.pid == 0 {
+            continue;
+        }
+        match by_pid.get_mut(&item.pid) {
+            Some(existing) => {
+                if item.active && !existing.active {
+                    existing.active = true;
+                    existing.percent = item.percent;
+                    existing.muted = item.muted;
+                }
+                if existing.name == "未知应用" && item.name != "未知应用" {
+                    existing.name = item.name;
+                }
+            }
+            None => {
+                by_pid.insert(item.pid, item);
+            }
+        }
+    }
+    let mut out: Vec<AudioSessionItem> = by_pid.into_values().collect();
+    out.sort_by(|a, b| {
+        b.active
+            .cmp(&a.active)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+    out.truncate(12);
+    out
+}
+
+pub fn normalize_drive_letter(input: &str) -> Option<char> {
+    let trimmed = input.trim();
+    let ch = trimmed.chars().next()?.to_ascii_uppercase();
+    if !('C'..='Z').contains(&ch) {
+        return None;
+    }
+    let rest = &trimmed[1..];
+    if rest.is_empty() || rest == ":" || rest == ":\\" || rest == ":/" {
+        Some(ch)
+    } else {
+        None
+    }
+}
+
+pub fn format_drive_usage(free_bytes: u64, total_bytes: u64) -> String {
+    if total_bytes == 0 {
+        return String::new();
+    }
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    if total_bytes as f64 >= GB {
+        let free_g = free_bytes as f64 / GB;
+        let total_g = total_bytes as f64 / GB;
+        format!("可用 {:.1} / {:.1} GB", free_g, total_g)
+    } else {
+        let free_m = free_bytes as f64 / MB;
+        let total_m = total_bytes as f64 / MB;
+        format!("可用 {:.0} / {:.0} MB", free_m, total_m)
+    }
+}
+
+pub fn parse_public_favicon_origin(url: &str) -> Option<(String, u16, bool)> {
+    let trimmed = url.trim();
+    let (secure, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return None;
+    };
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    if authority.is_empty() || authority.contains('@') || authority.contains('[') {
+        return None;
+    }
+    let (host_raw, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().ok()?),
+        None => (authority, if secure { 443 } else { 80 }),
+    };
+    let host = host_raw.to_ascii_lowercase();
+    if host.is_empty()
+        || host.len() > 253
+        || !host.contains('.')
+        || host == "localhost"
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        if ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+        {
+            return None;
+        }
+    }
+    Some((host, port, secure))
+}
+
+pub fn encode_favicon_bytes_to_data_url(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return None;
+    }
+    let img = image::load_from_memory(bytes).ok()?;
+    let resized = img.thumbnail(96, 96).to_rgba8();
+    let mut canvas = image::RgbaImage::new(96, 96);
+    let ox = (96u32.saturating_sub(resized.width())) / 2;
+    let oy = (96u32.saturating_sub(resized.height())) / 2;
+    image::imageops::overlay(&mut canvas, &resized, ox as i64, oy as i64);
+    let mut png_bytes = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut png_bytes);
+    image::DynamicImage::ImageRgba8(canvas)
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .ok()?;
+    use base64::Engine;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+    ))
+}
+
 /// Maps hardware `[min, max]` brightness to `0..=100` percentage cleanly.
 pub fn brightness_raw_to_percent(cur: u32, min: u32, max: u32) -> u8 {
     if max <= min {
@@ -591,26 +833,59 @@ pub fn extract_wallpaper_palette_from_rgb(pixels: &[[u8; 3]]) -> Vec<String> {
 mod platform {
     use super::{
         brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex,
-        extract_wallpaper_palette_from_rgb, AudioVolumeState, CursorPixelSample,
-        DisplayBrightnessState, ScheduledShutdownResult, SystemActionResult, SystemThemeState,
-        WallpaperAccentResult,
+        encode_favicon_bytes_to_data_url, extract_wallpaper_palette_from_rgb, format_drive_usage,
+        friendly_audio_app_name, merge_audio_sessions, normalize_drive_letter,
+        parse_public_favicon_origin, AudioSessionItem, AudioSessionsResult, AudioVolumeState,
+        CursorPixelSample, DisplayBrightnessState, EjectDriveResult, FaviconFetchResult,
+        RemovableDriveItem, RemovableDrivesResult, ScheduledShutdownResult, SystemActionResult,
+        SystemThemeState, WallpaperAccentResult,
     };
     use std::os::windows::process::CommandExt;
-    use windows::core::PCWSTR;
+    use windows::core::{IUnknown, Interface, BSTR, HSTRING, PCWSTR, PWSTR, VARIANT};
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Get_Parent, CM_Request_Device_EjectW, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+        CR_SUCCESS, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, PNP_VETO_TYPE,
+        SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA,
+    };
     use windows::Win32::Devices::Display::{
         DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
         GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
     };
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{
+        CloseHandle, BOOL, BOOLEAN, GENERIC_READ, GENERIC_WRITE, HANDLE, HWND, LPARAM, POINT,
+        RECT, S_OK, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetDC, GetPixel, ReleaseDC, HDC, HMONITOR,
     };
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
+        IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
+        MMDeviceEnumerator,
+    };
+    use windows::Win32::Networking::WinHttp::{
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+        WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+        WinHttpSendRequest, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_QUERY_STATUS_CODE,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+        FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+        CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoTaskMemFree, CoUninitialize,
+        CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, EOAC_NONE,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::{
+        FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, GUID_DEVINTERFACE_DISK,
+        IOCTL_STORAGE_EJECT_MEDIA, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_MEDIA_REMOVAL,
+        PREVENT_MEDIA_REMOVAL, STORAGE_DEVICE_NUMBER,
     };
     use windows::Win32::System::Power::{
         SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
@@ -620,6 +895,14 @@ mod platform {
         HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
     };
     use windows::Win32::System::Shutdown::LockWorkStation;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::System::Wmi::{
+        IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
+        WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_INFINITE,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
         KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_RBUTTON, VK_SHIFT,
@@ -628,6 +911,10 @@ mod platform {
         GetCursorPos, SendMessageTimeoutW, SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG,
         SPI_GETDESKWALLPAPER, WM_SETTINGCHANGE,
     };
+
+    const DRIVE_REMOVABLE_TYPE: u32 = 2;
+    const RPC_C_AUTHN_WINNT_VAL: u32 = 10;
+    const RPC_C_AUTHZ_NONE_VAL: u32 = 0;
 
     const PERSONALIZE_KEY: &str =
         "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
@@ -996,10 +1283,167 @@ mod platform {
         mons
     }
 
+    fn with_wmi_services<F, T>(f: F) -> Option<T>
+    where
+        F: FnOnce(&IWbemServices) -> Option<T>,
+    {
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let res = (|| -> Option<T> {
+                let locator: IWbemLocator =
+                    CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
+                let empty = BSTR::new();
+                let services = locator
+                    .ConnectServer(&BSTR::from("ROOT\\WMI"), &empty, &empty, &empty, 0, &empty, None)
+                    .ok()?;
+                if let Ok(unk) = services.cast::<IUnknown>() {
+                    let _ = CoSetProxyBlanket(
+                        &unk,
+                        RPC_C_AUTHN_WINNT_VAL,
+                        RPC_C_AUTHZ_NONE_VAL,
+                        PCWSTR::null(),
+                        RPC_C_AUTHN_LEVEL_CALL,
+                        RPC_C_IMP_LEVEL_IMPERSONATE,
+                        None,
+                        EOAC_NONE,
+                    );
+                }
+                f(&services)
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+            res
+        }
+    }
+
+    fn get_wmi_brightness() -> Option<(u32, usize)> {
+        with_wmi_services(|services| unsafe {
+            let enumerator = services
+                .ExecQuery(
+                    &BSTR::from("WQL"),
+                    &BSTR::from("SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE"),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    None,
+                )
+                .ok()?;
+            let prop = wide_nul("CurrentBrightness");
+            let mut sum = 0u32;
+            let mut count = 0usize;
+            for _ in 0..8 {
+                let mut objs: [Option<IWbemClassObject>; 1] = [None];
+                let mut ret = 0u32;
+                let _ = enumerator.Next(WBEM_INFINITE, &mut objs, &mut ret);
+                if ret == 0 {
+                    break;
+                }
+                if let Some(obj) = objs[0].take() {
+                    let mut val = VARIANT::default();
+                    if obj
+                        .Get(PCWSTR(prop.as_ptr()), 0, &mut val, None, None)
+                        .is_ok()
+                    {
+                        if let Ok(v) = u32::try_from(&val) {
+                            sum += v.min(100);
+                            count += 1;
+                        }
+                    }
+                }
+            }
+            if count > 0 {
+                Some((sum, count))
+            } else {
+                None
+            }
+        })
+    }
+
+    fn set_wmi_brightness(percent: u8) -> usize {
+        with_wmi_services(|services| unsafe {
+            let mut class_obj: Option<IWbemClassObject> = None;
+            services
+                .GetObject(
+                    &BSTR::from("WmiMonitorBrightnessMethods"),
+                    WBEM_GENERIC_FLAG_TYPE(0),
+                    None,
+                    Some(&mut class_obj),
+                    None,
+                )
+                .ok()?;
+            let class_obj = class_obj?;
+            let method_w = wide_nul("WmiSetBrightness");
+            let mut in_sig: Option<IWbemClassObject> = None;
+            class_obj
+                .GetMethod(PCWSTR(method_w.as_ptr()), 0, &mut in_sig, std::ptr::null_mut())
+                .ok()?;
+            let in_params = in_sig?.SpawnInstance(0).ok()?;
+            let timeout_w = wide_nul("Timeout");
+            let bright_w = wide_nul("Brightness");
+            let v_timeout = VARIANT::from(0u32);
+            let v_bright = VARIANT::from(percent.min(100));
+            in_params
+                .Put(PCWSTR(timeout_w.as_ptr()), 0, &v_timeout, 0)
+                .ok()?;
+            in_params
+                .Put(PCWSTR(bright_w.as_ptr()), 0, &v_bright, 0)
+                .ok()?;
+
+            let enumerator = services
+                .ExecQuery(
+                    &BSTR::from("WQL"),
+                    &BSTR::from("SELECT InstanceName FROM WmiMonitorBrightnessMethods WHERE Active = TRUE"),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    None,
+                )
+                .ok()?;
+            let rel_prop = wide_nul("__RELPATH");
+            let method_bstr = BSTR::from("WmiSetBrightness");
+            let mut updated = 0usize;
+            for _ in 0..8 {
+                let mut objs: [Option<IWbemClassObject>; 1] = [None];
+                let mut ret = 0u32;
+                let _ = enumerator.Next(WBEM_INFINITE, &mut objs, &mut ret);
+                if ret == 0 {
+                    break;
+                }
+                if let Some(obj) = objs[0].take() {
+                    let mut val = VARIANT::default();
+                    if obj
+                        .Get(PCWSTR(rel_prop.as_ptr()), 0, &mut val, None, None)
+                        .is_ok()
+                    {
+                        if let Ok(rel_path) = BSTR::try_from(&val) {
+                            if services
+                                .ExecMethod(
+                                    &rel_path,
+                                    &method_bstr,
+                                    WBEM_GENERIC_FLAG_TYPE(0),
+                                    None,
+                                    &in_params,
+                                    None,
+                                    None,
+                                )
+                                .is_ok()
+                            {
+                                updated += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            Some(updated)
+        })
+        .unwrap_or(0)
+    }
+
     pub fn get_display_brightness() -> DisplayBrightnessState {
-        let mons = collect_hmonitors();
         let mut sum_pct: u32 = 0;
         let mut ok_count: usize = 0;
+        if let Some((wmi_sum, wmi_cnt)) = get_wmi_brightness() {
+            sum_pct += wmi_sum;
+            ok_count += wmi_cnt;
+        }
+        let mons = collect_hmonitors();
         for hmon in mons {
             let mut count = 0u32;
             if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err()
@@ -1036,8 +1480,8 @@ mod platform {
 
     pub fn set_display_brightness(percent: u8) -> DisplayBrightnessState {
         let clamped = percent.min(100);
+        let mut ok_count: usize = set_wmi_brightness(clamped);
         let mons = collect_hmonitors();
-        let mut ok_count: usize = 0;
         for hmon in mons {
             let mut count = 0u32;
             if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err()
@@ -1064,6 +1508,549 @@ mod platform {
             supported: ok_count > 0,
             percent: clamped,
             monitor_count: ok_count,
+        }
+    }
+
+    fn process_exe_name_by_pid(pid: u32) -> String {
+        if pid == 0 {
+            return String::new();
+        }
+        unsafe {
+            let Ok(proc_handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return String::new();
+            };
+            let mut buf = vec![0u16; 320];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                proc_handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(proc_handle);
+            if !ok || len == 0 {
+                return String::new();
+            }
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            full.rsplit(['\\', '/']).next().unwrap_or("").to_string()
+        }
+    }
+
+    pub fn list_audio_sessions() -> AudioSessionsResult {
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let res = (|| -> Option<AudioSessionsResult> {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                let device = enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .ok()?;
+                let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
+                let list = mgr.GetSessionEnumerator().ok()?;
+                let count = list.GetCount().ok()?.clamp(0, 64);
+                let own_pid = std::process::id();
+                let mut raw = Vec::new();
+                for i in 0..count {
+                    let Ok(ctrl) = list.GetSession(i) else { continue };
+                    let state = ctrl.GetState().ok();
+                    if state == Some(AudioSessionStateExpired) {
+                        continue;
+                    }
+                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+                    if ctrl2.IsSystemSoundsSession() == S_OK {
+                        continue;
+                    }
+                    let pid = ctrl2.GetProcessId().ok().unwrap_or(0);
+                    if pid == 0 || pid == own_pid {
+                        continue;
+                    }
+                    let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
+                    let scalar = vol.GetMasterVolume().ok().unwrap_or(1.0);
+                    let muted = vol.GetMute().ok().map(|b| b.as_bool()).unwrap_or(false);
+                    let disp = match ctrl.GetDisplayName() {
+                        Ok(pw) => {
+                            let s = if pw.0.is_null() {
+                                String::new()
+                            } else {
+                                pw.to_string().unwrap_or_default()
+                            };
+                            if !pw.0.is_null() {
+                                CoTaskMemFree(Some(pw.0 as *const std::ffi::c_void));
+                            }
+                            s
+                        }
+                        Err(_) => String::new(),
+                    };
+                    let exe_name = process_exe_name_by_pid(pid);
+                    let name = friendly_audio_app_name(&disp, &exe_name);
+                    raw.push(AudioSessionItem {
+                        pid,
+                        name,
+                        exe_name,
+                        percent: (scalar.clamp(0.0, 1.0) * 100.0).round() as u8,
+                        muted,
+                        active: state == Some(AudioSessionStateActive),
+                    });
+                }
+                Some(AudioSessionsResult {
+                    supported: true,
+                    sessions: merge_audio_sessions(raw),
+                })
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+            res.unwrap_or(AudioSessionsResult {
+                supported: false,
+                sessions: Vec::new(),
+            })
+        }
+    }
+
+    pub fn set_app_audio_volume(
+        target_pid: u32,
+        percent: Option<u8>,
+        muted: Option<bool>,
+    ) -> AudioSessionsResult {
+        if target_pid == 0 {
+            return list_audio_sessions();
+        }
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let _ = (|| -> Option<()> {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                let device = enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .ok()?;
+                let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
+                let list = mgr.GetSessionEnumerator().ok()?;
+                let count = list.GetCount().ok()?.clamp(0, 64);
+                for i in 0..count {
+                    let Ok(ctrl) = list.GetSession(i) else { continue };
+                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+                    if ctrl2.GetProcessId().ok().unwrap_or(0) != target_pid {
+                        continue;
+                    }
+                    if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                        if let Some(p) = percent {
+                            let scalar = (p.min(100) as f32) / 100.0;
+                            let _ = vol.SetMasterVolume(scalar, std::ptr::null());
+                            if p > 0 && muted.is_none() {
+                                let _ = vol.SetMute(false, std::ptr::null());
+                            }
+                        }
+                        if let Some(m) = muted {
+                            let _ = vol.SetMute(m, std::ptr::null());
+                        }
+                    }
+                }
+                Some(())
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+        }
+        list_audio_sessions()
+    }
+
+    pub fn list_removable_drives() -> RemovableDrivesResult {
+        let mask = unsafe { GetLogicalDrives() };
+        let mut drives = Vec::new();
+        for bit in 2u32..26u32 {
+            if (mask & (1u32 << bit)) == 0 {
+                continue;
+            }
+            let ch = (b'A' + bit as u8) as char;
+            let root = format!("{ch}:\\");
+            let root_w = wide_nul(&root);
+            let dtype = unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) };
+            if dtype != DRIVE_REMOVABLE_TYPE {
+                continue;
+            }
+            let mut vol_buf = vec![0u16; 128];
+            let has_vol = unsafe {
+                GetVolumeInformationW(
+                    PCWSTR(root_w.as_ptr()),
+                    Some(&mut vol_buf),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .is_ok()
+            };
+            let vol_nul = vol_buf.iter().position(|&c| c == 0).unwrap_or(vol_buf.len());
+            let raw_label = if has_vol {
+                String::from_utf16_lossy(&vol_buf[..vol_nul]).trim().to_string()
+            } else {
+                String::new()
+            };
+            let (mut free_avail, mut total_bytes, mut _total_free) = (0u64, 0u64, 0u64);
+            let has_space = unsafe {
+                GetDiskFreeSpaceExW(
+                    PCWSTR(root_w.as_ptr()),
+                    Some(&mut free_avail),
+                    Some(&mut total_bytes),
+                    Some(&mut _total_free),
+                )
+                .is_ok()
+            };
+            // Skip empty card-reader slots with no inserted media
+            if !has_space && raw_label.is_empty() {
+                continue;
+            }
+            let label = if raw_label.is_empty() {
+                format!("可移动磁盘 ({ch}:)")
+            } else {
+                format!("{raw_label} ({ch}:)")
+            };
+            let size_text = format_drive_usage(free_avail, total_bytes);
+            drives.push(RemovableDriveItem {
+                letter: format!("{ch}:"),
+                root_path: root,
+                label,
+                total_bytes,
+                free_bytes: free_avail,
+                size_text,
+            });
+        }
+        RemovableDrivesResult {
+            supported: true,
+            drives,
+        }
+    }
+
+    fn query_storage_device_number(device_path: &str) -> Option<STORAGE_DEVICE_NUMBER> {
+        let w = wide_nul(device_path);
+        unsafe {
+            let handle = CreateFileW(
+                PCWSTR(w.as_ptr()),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                HANDLE::default(),
+            )
+            .ok()?;
+            let mut sdn = STORAGE_DEVICE_NUMBER::default();
+            let mut returned = 0u32;
+            let ok = DeviceIoControl(
+                handle,
+                IOCTL_STORAGE_GET_DEVICE_NUMBER,
+                None,
+                0,
+                Some(&mut sdn as *mut STORAGE_DEVICE_NUMBER as *mut std::ffi::c_void),
+                std::mem::size_of::<STORAGE_DEVICE_NUMBER>() as u32,
+                Some(&mut returned),
+                None,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            if ok { Some(sdn) } else { None }
+        }
+    }
+
+    fn try_pnp_eject(ch: char) -> Option<Result<(), String>> {
+        let vol_path = format!("\\\\.\\{ch}:");
+        let target_sdn = query_storage_device_number(&vol_path)?;
+        unsafe {
+            let dev_info = SetupDiGetClassDevsW(
+                Some(&GUID_DEVINTERFACE_DISK),
+                PCWSTR::null(),
+                HWND::default(),
+                DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+            )
+            .ok()?;
+            let mut outcome: Option<Result<(), String>> = None;
+            let mut index = 0u32;
+            loop {
+                let mut iface_data = SP_DEVICE_INTERFACE_DATA {
+                    cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                    ..Default::default()
+                };
+                if SetupDiEnumDeviceInterfaces(
+                    dev_info,
+                    None,
+                    &GUID_DEVINTERFACE_DISK,
+                    index,
+                    &mut iface_data,
+                )
+                .is_err()
+                {
+                    break;
+                }
+                index += 1;
+
+                let mut req_size = 0u32;
+                let _ = SetupDiGetDeviceInterfaceDetailW(
+                    dev_info,
+                    &iface_data,
+                    None,
+                    0,
+                    Some(&mut req_size),
+                    None,
+                );
+                if req_size < 8 || req_size > 8192 {
+                    continue;
+                }
+                let mut aligned_buf = vec![0u64; ((req_size as usize) + 7) / 8];
+                let detail_ptr = aligned_buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+                (*detail_ptr).cbSize =
+                    std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+                let mut dev_data = SP_DEVINFO_DATA {
+                    cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                    ..Default::default()
+                };
+                if SetupDiGetDeviceInterfaceDetailW(
+                    dev_info,
+                    &iface_data,
+                    Some(detail_ptr),
+                    req_size,
+                    None,
+                    Some(&mut dev_data),
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                let path_ptr = std::ptr::addr_of!((*detail_ptr).DevicePath) as *const u16;
+                let path_str = PCWSTR(path_ptr).to_string().unwrap_or_default();
+                let Some(sdn) = query_storage_device_number(&path_str) else {
+                    continue;
+                };
+                if sdn.DeviceType == target_sdn.DeviceType
+                    && sdn.DeviceNumber == target_sdn.DeviceNumber
+                {
+                    let mut parent = 0u32;
+                    let target_dev = if CM_Get_Parent(&mut parent, dev_data.DevInst, 0) == CR_SUCCESS
+                    {
+                        parent
+                    } else {
+                        dev_data.DevInst
+                    };
+                    let mut veto_type = PNP_VETO_TYPE::default();
+                    let mut veto_buf = vec![0u16; 260];
+                    let cr = CM_Request_Device_EjectW(
+                        target_dev,
+                        Some(&mut veto_type),
+                        Some(&mut veto_buf),
+                        0,
+                    );
+                    if cr == CR_SUCCESS {
+                        outcome = Some(Ok(()));
+                    } else {
+                        let nul = veto_buf.iter().position(|&c| c == 0).unwrap_or(0);
+                        let veto = String::from_utf16_lossy(&veto_buf[..nul]);
+                        let msg = if veto.trim().is_empty() {
+                            format!("无法弹出 {ch}:，设备可能正在读写或被程序占用")
+                        } else {
+                            format!("无法弹出 {ch}:，正被程序占用")
+                        };
+                        outcome = Some(Err(msg));
+                    }
+                    break;
+                }
+            }
+            let _ = SetupDiDestroyDeviceInfoList(dev_info);
+            outcome
+        }
+    }
+
+    pub fn eject_removable_drive(letter: &str) -> EjectDriveResult {
+        let Some(ch) = normalize_drive_letter(letter) else {
+            return EjectDriveResult {
+                ok: false,
+                letter: letter.to_string(),
+                message: Some("无效的盘符".into()),
+            };
+        };
+        if ch == 'C' {
+            return EjectDriveResult {
+                ok: false,
+                letter: "C:".into(),
+                message: Some("系统盘不可弹出".into()),
+            };
+        }
+        let root_w = wide_nul(&format!("{ch}:\\"));
+        let dtype = unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) };
+        if dtype != DRIVE_REMOVABLE_TYPE {
+            return EjectDriveResult {
+                ok: false,
+                letter: format!("{ch}:"),
+                message: Some(format!("{ch}: 不是可移动磁盘或已拔出")),
+            };
+        }
+        if let Some(pnp_res) = try_pnp_eject(ch) {
+            return match pnp_res {
+                Ok(()) => EjectDriveResult {
+                    ok: true,
+                    letter: format!("{ch}:"),
+                    message: Some(format!("已安全弹出 {ch}:，现在可以拔出设备")),
+                },
+                Err(msg) => EjectDriveResult {
+                    ok: false,
+                    letter: format!("{ch}:"),
+                    message: Some(msg),
+                },
+            };
+        }
+        // Fallback: volume lock + dismount + storage media eject IOCTL
+        let vol_w = wide_nul(&format!("\\\\.\\{ch}:"));
+        unsafe {
+            let Ok(handle) = CreateFileW(
+                PCWSTR(vol_w.as_ptr()),
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                HANDLE::default(),
+            ) else {
+                return EjectDriveResult {
+                    ok: false,
+                    letter: format!("{ch}:"),
+                    message: Some(format!("无法访问 {ch}:，请关闭正在使用该盘的窗口后重试")),
+                };
+            };
+            let mut returned = 0u32;
+            let _ = DeviceIoControl(handle, FSCTL_LOCK_VOLUME, None, 0, None, 0, Some(&mut returned), None);
+            let _ = DeviceIoControl(handle, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0, Some(&mut returned), None);
+            let pmr = PREVENT_MEDIA_REMOVAL {
+                PreventMediaRemoval: BOOLEAN(0),
+            };
+            let _ = DeviceIoControl(
+                handle,
+                IOCTL_STORAGE_MEDIA_REMOVAL,
+                Some(&pmr as *const PREVENT_MEDIA_REMOVAL as *const std::ffi::c_void),
+                std::mem::size_of::<PREVENT_MEDIA_REMOVAL>() as u32,
+                None,
+                0,
+                Some(&mut returned),
+                None,
+            );
+            let ejected = DeviceIoControl(
+                handle,
+                IOCTL_STORAGE_EJECT_MEDIA,
+                None,
+                0,
+                None,
+                0,
+                Some(&mut returned),
+                None,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            EjectDriveResult {
+                ok: ejected,
+                letter: format!("{ch}:"),
+                message: Some(if ejected {
+                    format!("已安全弹出 {ch}:，现在可以拔出设备")
+                } else {
+                    format!("弹出 {ch}: 失败，请确认没有文件正在占用")
+                }),
+            }
+        }
+    }
+
+    pub fn fetch_website_favicon(url: &str) -> FaviconFetchResult {
+        let Some((host, port, secure)) = parse_public_favicon_origin(url) else {
+            return FaviconFetchResult { ok: false, data_url: None };
+        };
+        unsafe {
+            let ua = HSTRING::from("Lume-Dock-Favicon/1.0");
+            let mut session = WinHttpOpen(
+                PCWSTR(ua.as_ptr()),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                None,
+                None,
+                0,
+            );
+            if session.is_null() {
+                session = WinHttpOpen(
+                    PCWSTR(ua.as_ptr()),
+                    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                    None,
+                    None,
+                    0,
+                );
+            }
+            if session.is_null() {
+                return FaviconFetchResult { ok: false, data_url: None };
+            }
+            let _ = WinHttpSetTimeouts(session, 2500, 2500, 3000, 3500);
+            let host_w = HSTRING::from(host);
+            let conn = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), port, 0);
+            if conn.is_null() {
+                let _ = WinHttpCloseHandle(session);
+                return FaviconFetchResult { ok: false, data_url: None };
+            }
+            let verb = HSTRING::from("GET");
+            let path_w = HSTRING::from("/favicon.ico");
+            let flags = if secure { WINHTTP_FLAG_SECURE } else { Default::default() };
+            let req = WinHttpOpenRequest(
+                conn,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(path_w.as_ptr()),
+                None,
+                None,
+                std::ptr::null(),
+                flags,
+            );
+            let mut bytes = Vec::new();
+            if !req.is_null() {
+                let sent = WinHttpSendRequest(req, None, None, 0, 0, 0);
+                if sent.is_ok() && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok() {
+                    let mut status: u32 = 0;
+                    let mut slen = std::mem::size_of::<u32>() as u32;
+                    let _ = WinHttpQueryHeaders(
+                        req,
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        PCWSTR::null(),
+                        Some(&mut status as *mut u32 as *mut std::ffi::c_void),
+                        &mut slen,
+                        std::ptr::null_mut(),
+                    );
+                    if status == 200 {
+                        loop {
+                            let mut avail = 0u32;
+                            if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                                break;
+                            }
+                            let to_read = (avail as usize).min(16_384);
+                            let mut chunk = vec![0u8; to_read];
+                            let mut read = 0u32;
+                            if WinHttpReadData(
+                                req,
+                                chunk.as_mut_ptr() as *mut std::ffi::c_void,
+                                to_read as u32,
+                                &mut read,
+                            )
+                            .is_err()
+                                || read == 0
+                            {
+                                break;
+                            }
+                            bytes.extend_from_slice(&chunk[..read as usize]);
+                            if bytes.len() >= 256 * 1024 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = WinHttpCloseHandle(req);
+            }
+            let _ = WinHttpCloseHandle(conn);
+            let _ = WinHttpCloseHandle(session);
+            match encode_favicon_bytes_to_data_url(&bytes) {
+                Some(data_url) => FaviconFetchResult {
+                    ok: true,
+                    data_url: Some(data_url),
+                },
+                None => FaviconFetchResult { ok: false, data_url: None },
+            }
         }
     }
 
@@ -1117,9 +2104,10 @@ mod platform {
 
 #[cfg(windows)]
 pub use platform::{
-    extract_wallpaper_accent, get_display_brightness, get_system_theme, get_system_volume,
-    run_system_action, sample_cursor_pixel, schedule_system_shutdown, set_display_brightness,
-    set_system_theme, set_system_volume,
+    eject_removable_drive, extract_wallpaper_accent, fetch_website_favicon, get_display_brightness,
+    get_system_theme, get_system_volume, list_audio_sessions, list_removable_drives,
+    run_system_action, sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume,
+    set_display_brightness, set_system_theme, set_system_volume,
 };
 
 #[cfg(not(windows))]
@@ -1227,6 +2215,51 @@ pub fn schedule_system_shutdown(minutes: Option<u32>) -> ScheduledShutdownResult
     }
 }
 
+#[cfg(not(windows))]
+pub fn list_audio_sessions() -> AudioSessionsResult {
+    AudioSessionsResult {
+        supported: false,
+        sessions: Vec::new(),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_app_audio_volume(
+    _target_pid: u32,
+    _percent: Option<u8>,
+    _muted: Option<bool>,
+) -> AudioSessionsResult {
+    AudioSessionsResult {
+        supported: false,
+        sessions: Vec::new(),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn list_removable_drives() -> RemovableDrivesResult {
+    RemovableDrivesResult {
+        supported: false,
+        drives: Vec::new(),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn eject_removable_drive(letter: &str) -> EjectDriveResult {
+    EjectDriveResult {
+        ok: false,
+        letter: letter.to_string(),
+        message: Some("安全弹出磁盘仅支持 Windows".into()),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn fetch_website_favicon(_url: &str) -> FaviconFetchResult {
+    FaviconFetchResult {
+        ok: false,
+        data_url: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1318,5 +2351,52 @@ mod tests {
         assert_eq!(brightness_percent_to_raw(50, 20, 100), 60);
         assert_eq!(brightness_percent_to_raw(0, 10, 90), 10);
         assert_eq!(brightness_percent_to_raw(100, 10, 90), 90);
+    }
+
+    #[test]
+    fn audio_session_naming_and_merging_prioritizes_active_sessions() {
+        assert_eq!(friendly_audio_app_name("@%SystemRoot%\\System32\\AudioSrv.Dll,-202", "cloudmusic.exe"), "网易云音乐");
+        assert_eq!(friendly_audio_app_name("Custom Player", "foo.exe"), "Custom Player");
+        assert_eq!(friendly_audio_app_name("", "myplayer.exe"), "Myplayer");
+
+        let merged = merge_audio_sessions(vec![
+            AudioSessionItem { pid: 101, name: "Edge".into(), exe_name: "msedge.exe".into(), percent: 40, muted: false, active: false },
+            AudioSessionItem { pid: 101, name: "Edge".into(), exe_name: "msedge.exe".into(), percent: 75, muted: false, active: true },
+            AudioSessionItem { pid: 202, name: "网易云音乐".into(), exe_name: "cloudmusic.exe".into(), percent: 55, muted: true, active: false },
+            AudioSessionItem { pid: 0, name: "Invalid".into(), exe_name: "".into(), percent: 100, muted: false, active: true },
+        ]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].pid, 101);
+        assert!(merged[0].active);
+        assert_eq!(merged[0].percent, 75);
+        assert_eq!(merged[1].pid, 202);
+    }
+
+    #[test]
+    fn removable_drive_normalization_and_usage_formatting_stay_safe() {
+        assert_eq!(normalize_drive_letter("e"), Some('E'));
+        assert_eq!(normalize_drive_letter("F:\\"), Some('F'));
+        assert_eq!(normalize_drive_letter("A:"), None);
+        assert_eq!(normalize_drive_letter("C:\\Windows"), None);
+        assert_eq!(format_drive_usage(12 * 1024 * 1024 * 1024, 64 * 1024 * 1024 * 1024), "可用 12.0 / 64.0 GB");
+        assert_eq!(format_drive_usage(256 * 1024 * 1024, 512 * 1024 * 1024), "可用 256 / 512 MB");
+    }
+
+    #[test]
+    fn favicon_origin_validator_blocks_local_ssrf_and_encodes_png_bytes() {
+        assert_eq!(parse_public_favicon_origin("https://github.com/Mark-shuai"), Some(("github.com".into(), 443, true)));
+        assert_eq!(parse_public_favicon_origin("http://example.com:8080/a"), Some(("example.com".into(), 8080, false)));
+        assert_eq!(parse_public_favicon_origin("http://localhost:3000"), None);
+        assert_eq!(parse_public_favicon_origin("http://127.0.0.1/test"), None);
+        assert_eq!(parse_public_favicon_origin("http://192.168.1.1/"), None);
+        assert_eq!(parse_public_favicon_origin("javascript:alert(1)"), None);
+
+        let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([10, 132, 255, 255]));
+        let mut raw = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut raw), image::ImageFormat::Png)
+            .unwrap();
+        let data_url = encode_favicon_bytes_to_data_url(&raw).unwrap();
+        assert!(data_url.starts_with("data:image/png;base64,"));
     }
 }

@@ -139,3 +139,50 @@ test('offline unit, base, color, timestamp converters and shutdown commands work
   assert.equal(matchShutdownCommand('取消关机').minutes, 0);
   assert.equal(resolveQuickTools('#0A84FF').actions[0].colorSwatch, '#0A84FF');
 });
+
+test('window switcher and text snippets work in explicit and direct launcher queries', () => {
+  const {
+    parseQuickSnippets, matchSnippetQuery, matchQuickSnippets,
+    matchWindowQuery, matchOpenWindows, resolveQuickTools,
+  } = require('../renderer/quick-tools.js');
+
+  assert.deepEqual(matchSnippetQuery('s'), { query: '' });
+  assert.deepEqual(matchSnippetQuery('s mail'), { query: 'mail' });
+  assert.deepEqual(matchSnippetQuery('片段 地址'), { query: '地址' });
+  assert.equal(matchSnippetQuery('spotify'), null);
+
+  const rawSnips = [
+    '# comment',
+    'mail=工作邮箱=me@example.com',
+    'sig=邮件签名=谢谢，\\nLume Team',
+    '收货地址=上海市浦东新区88号',
+  ].join('\n');
+  const parsed = parseQuickSnippets(rawSnips);
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[1].content, '谢谢，\nLume Team');
+  assert.equal(matchQuickSnippets('s', rawSnips).length, 3);
+  assert.equal(matchQuickSnippets('mail', rawSnips)[0].copyText, 'me@example.com');
+  assert.equal(resolveQuickTools('s sig', { quickSnippets: rawSnips }).snippetMode, true);
+  assert.equal(resolveQuickTools('mail', { quickSnippets: rawSnips }).actions[0].badge, 'TXT');
+
+  assert.deepEqual(matchWindowQuery('w'), { query: '' });
+  assert.deepEqual(matchWindowQuery('w chrome github'), { query: 'chrome github' });
+  assert.deepEqual(matchWindowQuery('窗口 报销'), { query: '报销' });
+  assert.equal(matchWindowQuery('wechat'), null);
+
+  const wins = [
+    { hwnd: '1001', title: 'lume-dock-windows - GitHub - Google Chrome', appName: 'Chrome', exe: 'chrome.exe', active: false, minimized: false },
+    { hwnd: '1002', title: 'win_desktop.rs - Visual Studio Code', appName: 'VS Code', exe: 'Code.exe', active: true, minimized: false },
+    { hwnd: '1003', title: '报销清单.xlsx - Excel', appName: 'Excel', exe: 'EXCEL.EXE', active: false, minimized: true },
+  ];
+  const allW = matchOpenWindows('w', wins);
+  assert.equal(allW.length, 3);
+  assert.equal(allW[0].hwnd, '1002');
+  const hitW = matchOpenWindows('w chrome github', wins);
+  assert.equal(hitW.length, 1);
+  assert.equal(hitW[0].hwnd, '1001');
+  assert.equal(hitW[0].action, 'focus-window');
+  const directW = resolveQuickTools('报销清单', { openWindows: wins });
+  assert.equal(directW.actions[0].hwnd, '1003');
+  assert.equal(resolveQuickTools('w excel', { openWindows: wins }).windowMode, true);
+});

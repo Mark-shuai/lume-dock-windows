@@ -156,6 +156,15 @@
     getDisplayBrightness: () => invoke('cmd_get_display_brightness'),
     setDisplayBrightness: (percent) => invoke('cmd_set_display_brightness', { percent: Math.max(0, Math.min(100, Math.round(Number(percent) || 0))) }),
     scheduleShutdown: (minutes = 0) => invoke('cmd_schedule_shutdown', { minutes: Number(minutes) > 0 ? Math.round(Number(minutes)) : null }),
+    listAudioSessions: () => invoke('cmd_list_audio_sessions'),
+    setAppAudioVolume: (pid, percent = null, muted = null) => invoke('cmd_set_app_audio_volume', {
+      pid: Number(pid) || 0,
+      percent: percent === null || percent === undefined ? null : Math.max(0, Math.min(100, Math.round(Number(percent) || 0))),
+      muted: typeof muted === 'boolean' ? muted : null,
+    }),
+    listRemovableDrives: () => invoke('cmd_list_removable_drives'),
+    ejectRemovableDrive: (letter) => invoke('cmd_eject_removable_drive', { letter: String(letter || '') }),
+    fetchWebsiteFavicon: (url) => invoke('cmd_fetch_website_favicon', { url: String(url || '') }),
     quit: () => invoke('cmd_quit'),
   };
 

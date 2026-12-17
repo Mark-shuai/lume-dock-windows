@@ -872,6 +872,64 @@ async fn cmd_schedule_shutdown(minutes: Option<u32>) -> win_desktop::ScheduledSh
 }
 
 #[tauri::command]
+async fn cmd_list_audio_sessions() -> win_desktop::AudioSessionsResult {
+    tauri::async_runtime::spawn_blocking(win_desktop::list_audio_sessions)
+        .await
+        .unwrap_or(win_desktop::AudioSessionsResult {
+            supported: false,
+            sessions: Vec::new(),
+        })
+}
+
+#[tauri::command]
+async fn cmd_set_app_audio_volume(
+    pid: u32,
+    percent: Option<u8>,
+    muted: Option<bool>,
+) -> win_desktop::AudioSessionsResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        win_desktop::set_app_audio_volume(pid, percent, muted)
+    })
+    .await
+    .unwrap_or(win_desktop::AudioSessionsResult {
+        supported: false,
+        sessions: Vec::new(),
+    })
+}
+
+#[tauri::command]
+async fn cmd_list_removable_drives() -> win_desktop::RemovableDrivesResult {
+    tauri::async_runtime::spawn_blocking(win_desktop::list_removable_drives)
+        .await
+        .unwrap_or(win_desktop::RemovableDrivesResult {
+            supported: false,
+            drives: Vec::new(),
+        })
+}
+
+#[tauri::command]
+async fn cmd_eject_removable_drive(letter: String) -> win_desktop::EjectDriveResult {
+    let letter_c = letter.clone();
+    tauri::async_runtime::spawn_blocking(move || win_desktop::eject_removable_drive(&letter_c))
+        .await
+        .unwrap_or(win_desktop::EjectDriveResult {
+            ok: false,
+            letter,
+            message: Some("安全弹出磁盘执行异常".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_fetch_website_favicon(url: String) -> win_desktop::FaviconFetchResult {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::fetch_website_favicon(&url))
+        .await
+        .unwrap_or(win_desktop::FaviconFetchResult {
+            ok: false,
+            data_url: None,
+        })
+}
+
+#[tauri::command]
 async fn cmd_search_local_files(
     query: String,
     limit: Option<usize>,
@@ -2477,6 +2535,11 @@ pub fn run() {
             cmd_get_display_brightness,
             cmd_set_display_brightness,
             cmd_schedule_shutdown,
+            cmd_list_audio_sessions,
+            cmd_set_app_audio_volume,
+            cmd_list_removable_drives,
+            cmd_eject_removable_drive,
+            cmd_fetch_website_favicon,
             cmd_search_local_files,
             cmd_set_top_bar,
             cmd_set_top_bar_height,

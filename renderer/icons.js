@@ -157,6 +157,55 @@
     return null;
   }
 
+  function webBadgeDataUrl(url, name = '') {
+    const raw = String(url || '').trim();
+    let host = '';
+    try { host = new URL(raw).hostname.replace(/^www\./i, ''); } catch { host = raw.replace(/^https?:\/\//i, '').split('/')[0]; }
+    const palettes = [
+      ['#38bdf8', '#2563eb'],
+      ['#f472b6', '#db2777'],
+      ['#34d399', '#059669'],
+      ['#fbbf24', '#ea580c'],
+      ['#a78bfa', '#6d28d9'],
+      ['#22d3ee', '#0284c7'],
+      ['#fb7185', '#e11d48'],
+    ];
+    let hash = 0;
+    const seed = host || name || 'web';
+    for (let i = 0; i < seed.length; i++) hash = ((hash * 31) + seed.charCodeAt(i)) >>> 0;
+    const [c1, c2] = palettes[hash % palettes.length];
+    const cleanName = String(name || host || 'W').trim();
+    const badge = (cleanName.slice(0, 1) || 'W').toUpperCase().replace(/[<>&"']/g, '');
+    const shortHost = (host.split('.')[0] || 'WEB').slice(0, 8).toUpperCase().replace(/[<>&"']/g, '');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs><linearGradient id="wbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#wbg)" stroke="#ffffff33" stroke-width="2"/>
+      <circle cx="64" cy="54" r="30" fill="#ffffff1f"/>
+      <text x="64" y="68" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="44" font-weight="800" fill="#ffffff">${badge}</text>
+      <rect x="24" y="89" width="80" height="19" rx="9.5" fill="#00000038"/>
+      <text x="64" y="102.5" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="11.5" font-weight="700" fill="#ffffff" letter-spacing="0.6">${shortHost}</text>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function removableDriveIconDataUrl(letter = 'U:') {
+    const clean = String(letter || 'U:').toUpperCase().replace(/[^A-Z0-9:]/g, '').slice(0, 2) || 'U:';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs>
+        <linearGradient id="dbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f1f5f9"/><stop offset="100%" stop-color="#cbd5e1"/></linearGradient>
+        <linearGradient id="dbody" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/></linearGradient>
+      </defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#dbg)" stroke="#0f172a22" stroke-width="2"/>
+      <rect x="34" y="20" width="60" height="22" rx="6" fill="#94a3b8" stroke="#475569" stroke-width="2"/>
+      <rect x="46" y="27" width="10" height="8" rx="2" fill="#334155"/>
+      <rect x="72" y="27" width="10" height="8" rx="2" fill="#334155"/>
+      <rect x="24" y="38" width="80" height="68" rx="14" fill="url(#dbody)" stroke="#ffffff26" stroke-width="2"/>
+      <circle cx="88" cy="54" r="4.5" fill="#38bdf8"/>
+      <text x="64" y="84" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="28" font-weight="800" fill="#f8fafc" letter-spacing="0.5">${clean}</text>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
   function preferred(item) {
     const custom = window.customIconStore?.get(item);
     if (custom) return custom;
@@ -173,15 +222,21 @@
     }
     if (defaults.has(item.id)) return `${base}${item.id}.png`;
     if (item.icon?.startsWith('data:image/png;base64,')) return item.icon;
+    if (/^https?:\/\//i.test(String(item.target || '').trim())) {
+      return webBadgeDataUrl(item.target, item.name);
+    }
     return null;
   }
   function fallback(item) {
+    if (/^https?:\/\//i.test(String(item?.target || '').trim())) {
+      return webBadgeDataUrl(item.target, item.name);
+    }
     const match = functionalIcons.get(String(item.name || '').toLocaleLowerCase());
     return `${base}${match || 'generic'}.png`;
   }
   window.dockIcons = {
     preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl,
-    actionIconDataUrl, SYSTEM_ACTION_CATALOG,
+    actionIconDataUrl, webBadgeDataUrl, removableDriveIconDataUrl, SYSTEM_ACTION_CATALOG,
     asset: (name) => `${base}${name}.png`,
     previewApps: ['apps', 'browser', 'files', 'terminal', 'music', 'notes', 'calendar', 'downloads', 'calculator', 'photos', 'mail', 'maps', 'clock', 'reminders', 'settings']
       .map((id, index) => ({ id, name: ['全部应用', '浏览器', '文件', '终端', '音乐', '便签', '日历', '下载', '计算器', '照片', '邮件', '地图', '时钟', '提醒事项', '设置'][index], target: `preview:${id}`, icon: null, source: '外观预览' })),

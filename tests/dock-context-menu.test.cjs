@@ -72,6 +72,10 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     labels: ['打开回收站', '清空回收站…', '---', '更换图标…'],
     actions: ['open-recycle-bin', 'empty-recycle-bin', 'edit-icon'],
   });
+  assert.deepEqual(collect({ kind: 'removable-drive', target: 'E:\\' }), {
+    labels: ['打开可移动磁盘', '---', '⏏ 安全弹出磁盘'],
+    actions: ['open-drive', 'eject-drive'],
+  });
   assert.deepEqual(collect({ kind: 'apps' }), {
     labels: ['打开全部应用', '---', '更换图标…'],
     actions: ['open-apps', 'edit-icon'],

@@ -412,6 +412,12 @@ app.whenReady().then(async () => {
     // v0.21.0: Control Center flyout (DDC/CI brightness slider, quick tiles, scheduled shutdown) + Launcher offline converters.
     await js('document.querySelector("#soundStatus").click()');
     await until(() => js('!document.querySelector("#volumePopover").hidden && !document.querySelector("#ccBrightnessWrap").hidden && document.querySelector("#ccBrightnessVal").textContent === "76%"'), 'control center opens with DDC/CI brightness');
+    // v0.22.0: Per-app audio mixer renders active sessions and responds to slider & mute controls.
+    await until(() => js('!document.querySelector("#ccMixerWrap").hidden && document.querySelectorAll("#ccMixerList .cc-mixer-row").length === 2'), 'control center renders per-app audio mixer rows');
+    await js('(() => { const sl=document.querySelector("#ccMixerList [data-mixer-slider=\'4001\']"); sl.value="33"; sl.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('document.querySelector("#ccMixerList [data-mixer-pid=\'4001\'] .cc-mixer-pct").textContent === "33%"'), 'per-app mixer slider updates percentage live');
+    await js('document.querySelector("#ccMixerList [data-mixer-mute=\'4002\']").click()');
+    await until(() => js('document.querySelector("#ccMixerList [data-mixer-mute=\'4002\']").getAttribute("aria-pressed") === "true"'), 'per-app mixer mute button toggles session mute');
     await js('(() => { const sl=document.querySelector("#ccBrightnessSlider"); sl.value="55"; sl.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelector("#ccBrightnessVal").textContent === "55%"'), 'control center brightness slider updates live');
     await js('document.querySelector("#ccTileAwake").click()');
@@ -422,6 +428,39 @@ app.whenReady().then(async () => {
     await js('(() => { const s=document.querySelector("#appSearch"); s.value="100cm to inch"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('document.querySelector("#launcherQuick .quick-card")?.textContent.includes("39.3701")'), 'launcher converts units offline');
     await js('launcher.close();');
+
+    // v0.22.0: Web shortcut pinning (+ auto https:// & SVG badge), text snippets, window switcher, and removable USB drive icon.
+    await prefs('document.querySelector("#addWebShortcutBtn").click()');
+    await until(() => prefs('document.querySelector("#addDialog").open && !document.querySelector("#webPresetBar").hidden'), 'web shortcut dialog opens with presets');
+    await prefs('(() => { const f=document.querySelector("#addForm"); f.elements.name.value="Rust Docs"; f.elements.target.value="docs.rs"; f.requestSubmit(); })()');
+    await until(() => js('items.some(i => i.target === "https://docs.rs")'), 'web shortcut normalizes domain to https and syncs to Dock');
+    assert.ok(await js('(() => { const it = items.find(i => i.target === "https://docs.rs"); const img = document.querySelector(`.dock-item[data-id="${it.id}"] img`); return Boolean(img && img.src.startsWith("data:image/svg+xml")); })()'), 'pinned web shortcut renders crisp SVG web badge');
+    await prefs('(() => { const idx = items.findIndex(i => i.target === "https://docs.rs"); if (idx >= 0) { commitItems(items.filter((_, i) => i !== idx)); renderManageList(); } })()');
+    await until(() => js('!items.some(i => i.target === "https://docs.rs")'), 'temporary web shortcut cleaned up');
+
+    await prefs('(() => { const sn=document.querySelector("#quickSnippetsInput"); sn.value="mail=工作邮箱=dev@lumedock.app"; sn.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('settings.quickSnippets.includes("dev@lumedock.app")'), 'quick snippets sync live to Dock');
+    await js('(() => { launcher.open(); const s=document.querySelector("#appSearch"); s.value="s mail"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-snippet").length === 1'), 'launcher s query finds saved snippet');
+    await js('(() => { const s=document.querySelector("#appSearch"); s.value="w"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('document.querySelectorAll("#launcherQuick .quick-card-window").length >= 1'), 'launcher w query renders window switcher card');
+    await js('launcher.close();');
+    await prefs('(() => { const sn=document.querySelector("#quickSnippetsInput"); sn.value=""; sn.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('settings.quickSnippets === ""'), 'quick snippets cleared cleanly');
+
+    ipcMain.removeHandler('dock:list-removable-drives');
+    let usbMounted = true;
+    ipcMain.handle('dock:list-removable-drives', () => ({
+      supported: true,
+      drives: usbMounted ? [{ letter: 'E:', rootPath: 'E:\\', label: '工作U盘 (E:)', totalBytes: 64e9, freeBytes: 24e9, sizeText: '可用 22.4 / 59.6 GB' }] : [],
+    }));
+    await js('void refreshRemovableDrives(true)');
+    await until(() => js('Boolean(document.querySelector(".dock-drive-item[data-drive-letter=\'E:\']"))'), 'plugged-in USB removable drive renders on Dock');
+    await js('document.querySelector(".dock-drive-item[data-drive-letter=\'E:\'] .dock-icon").click()');
+    await until(() => openedTargets.includes('E:\\'), 'clicking USB drive opens its root path');
+    usbMounted = false;
+    await js('void refreshRemovableDrives(true)');
+    await until(() => js('!document.querySelector(".dock-drive-item[data-drive-letter=\'E:\']")'), 'ejected USB drive disappears from Dock');
 
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);

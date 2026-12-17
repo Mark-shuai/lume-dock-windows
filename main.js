@@ -1525,6 +1525,35 @@ ipcMain.handle('dock:schedule-shutdown', (_event, minutes) => {
   mockShutdownMinutes = 0;
   return { ok: true, active: false, minutes: 0, message: '已取消定时关机计划' };
 });
+const mockAudioSessions = [
+  { pid: 4001, name: 'Chrome', exeName: 'chrome.exe', percent: 72, muted: false, active: true },
+  { pid: 4002, name: '网易云音乐', exeName: 'cloudmusic.exe', percent: 45, muted: false, active: false },
+];
+const mockRemovableDrives = [];
+ipcMain.handle('dock:list-audio-sessions', () => ({ supported: true, sessions: mockAudioSessions.map(s => ({ ...s })) }));
+ipcMain.handle('dock:set-app-audio-volume', (_event, payload = {}) => {
+  const pid = Number(payload?.pid) || 0;
+  const target = mockAudioSessions.find(s => s.pid === pid);
+  if (target) {
+    if (typeof payload?.percent === 'number' && Number.isFinite(payload.percent)) {
+      target.percent = Math.max(0, Math.min(100, Math.round(payload.percent)));
+      if (target.percent > 0 && typeof payload?.muted !== 'boolean') target.muted = false;
+    }
+    if (typeof payload?.muted === 'boolean') target.muted = payload.muted;
+  }
+  return { supported: true, sessions: mockAudioSessions.map(s => ({ ...s })) };
+});
+ipcMain.handle('dock:list-removable-drives', () => ({ supported: true, drives: mockRemovableDrives.map(d => ({ ...d })) }));
+ipcMain.handle('dock:eject-removable-drive', (_event, letter) => {
+  const norm = String(letter || '').trim().toUpperCase().replace(/[\\/]+$/, '');
+  const idx = mockRemovableDrives.findIndex(d => d.letter.toUpperCase() === norm || d.letter.toUpperCase() === `${norm}:`);
+  if (idx >= 0) {
+    const [removed] = mockRemovableDrives.splice(idx, 1);
+    return { ok: true, letter: removed.letter, message: `已安全弹出 ${removed.letter}，现在可以拔出设备` };
+  }
+  return { ok: false, letter: norm, message: `${norm || '磁盘'} 不是可移动磁盘或已拔出` };
+});
+ipcMain.handle('dock:fetch-website-favicon', () => ({ ok: false, dataUrl: null }));
 
 ipcMain.handle('dock:quit', () => app.quit());
 

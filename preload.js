@@ -130,5 +130,10 @@ contextBridge.exposeInMainWorld('dockAPI', {
   getDisplayBrightness: () => ipcRenderer.invoke('dock:get-display-brightness'),
   setDisplayBrightness: (percent) => ipcRenderer.invoke('dock:set-display-brightness', Number(percent) || 0),
   scheduleShutdown: (minutes = 0) => ipcRenderer.invoke('dock:schedule-shutdown', Number(minutes) || 0),
+  listAudioSessions: () => ipcRenderer.invoke('dock:list-audio-sessions'),
+  setAppAudioVolume: (pid, percent = null, muted = null) => ipcRenderer.invoke('dock:set-app-audio-volume', { pid, percent, muted }),
+  listRemovableDrives: () => ipcRenderer.invoke('dock:list-removable-drives'),
+  ejectRemovableDrive: (letter) => ipcRenderer.invoke('dock:eject-removable-drive', String(letter || '')),
+  fetchWebsiteFavicon: (url) => ipcRenderer.invoke('dock:fetch-website-favicon', String(url || '')),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });

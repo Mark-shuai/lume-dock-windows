@@ -122,6 +122,11 @@ pub fn build_context_menu(
             sep()?;
             add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
         }
+        "removable-drive" => {
+            add("ctx:open-drive", tr("打开可移动磁盘", "Open Removable Drive"))?;
+            sep()?;
+            add("ctx:eject-drive", tr("⏏ 安全弹出磁盘", "Eject Drive Safely"))?;
+        }
         "apps" => {
             add("ctx:open-apps", tr("打开全部应用", "Open All Apps"))?;
             add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;

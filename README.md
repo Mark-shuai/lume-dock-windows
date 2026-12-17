@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.21.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.22.0`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.21.0-x64.exe`（`~4.5 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.21.0-x64.zip`（`~3.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.22.0-x64.exe`（`~4.5 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.22.0-x64.zip`（`~3.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 
 ### Windows 10 适配说明
@@ -98,7 +98,7 @@
 需要 Rust stable 工具链（含 `x86_64-pc-windows-msvc`）与 Node.js 22+（仅用于调用 `@tauri-apps/cli`）：
 
 ```powershell
-# 运行 Rust 单元测试（45 项，跨平台可跑）
+# 运行 Rust 单元测试（48 项，跨平台可跑）
 cd src-tauri
 cargo test --lib
 
@@ -111,7 +111,7 @@ npx --yes @tauri-apps/cli@2 build --bundles nsis
 
 ```powershell
 npm ci
-npm test                 # 162 项 Node 单元测试
+npm test                 # 163 项 Node 单元测试
 npm run test:windows     # 智能避让、切窗、动态运行区、场景模式、虚拟分组
 npm run test:stacks      # 文件夹堆叠排序、钻取与网格/列表切换
 npm run test:context-menu
@@ -160,8 +160,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.21.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.22.0）</strong></summary>
 
+- **`v0.22.0`（控制中心完全体 & U 盘安全弹出 & 窗口瞬切版）**：继续坚持零 DLL 注入、免管理员权限、0 PowerShell 与体积克制，一次性落地 3 大旗舰能力升级：① **控制中心完全体**：在原外接屏 DDC/CI 亮度基础上新增纯 Rust COM WMI 笔记本内置屏亮度（`WmiMonitorBrightnessMethods`），实现**台式外接屏 + 笔记本自带屏全覆盖**；并接入微软官方 COM `IAudioSessionManager2` **单应用独立音量混音器**，在控制中心内直接为浏览器、游戏、音乐等正在发声的应用单独拉条或静音；② **网页快捷固定 + 可移动 U 盘动态挂载与安全弹出**：设置页新增「+ 网页快捷」弹窗（含常用站点快捷填入、纯域名自动补全 `https://`、按需 WinHTTP 提取网站 Favicon 并离线优雅回退彩色矢量站点徽标）；插上 U 盘 / 移动硬盘时 Dock 右侧自动亮起对应盘符图标，左键打开、右键通过原生 PnP 设备树 `CM_Request_Device_EjectW`（兜底卷锁卸出 IOCTL）一键安全弹出；③ **启动台运行中窗口瞬切 + 自定义文本片段（Snippets）**：启动台输入 `w` / `w 关键词` 或直接搜窗口标题即可秒切外部窗口至前台；设置页可维护常用短语/邮箱/地址片段（`缩写=标题=正文`），启动台输入 `s` 或缩写回车直接复制到剪贴板。
 - **`v0.21.0`（合一控制中心 & 离线万能换算版）**：继续坚持零 DLL 注入、免管理员权限与零体积膨胀，落地 3 项高频效率升级：① **macOS 风格合一「控制中心」玻璃轻浮层**：在原音量滑块基础上整合原生 Win32 `Win32_Devices_Display` DDC/CI 硬件显示器亮度滑块（自动检测支持、防抖调光，不支持时优雅隐藏）、4 宫格快捷控制砖（防息屏 / 日夜深浅色 / Wi-Fi / 蓝牙）以及系统定时关机（15 / 30 / 60 / 120 分钟与一键取消）；② **启动台 0KB 离线万能换算与定时命令**：新增长度/重量/温度/存储单位中英文互转（如 `100cm to inch`、`37c to f`、`256gb mb`、`5kg 斤`）、程序员进制互转（`0xff`、`0b101010`、`255 to hex`）、带色块实时预览的颜色互转（`#0A84FF` ↔ `rgb` ↔ `hsl`）、Unix 时间戳互转（`ts`/`now`/10或13位时间戳）以及定时关机命令（`关机 30`/`取消关机`）；③ **一键还原全部默认图标**：设置页新增「还原默认图标」按钮（带二次确认），与图标包批量导入形成完整闭环。
 - **`v0.20.0`（本机文件瞬搜 & 渐变底座桌搭版）**：① **纯 Rust 按需本机文件瞬搜（`win_files.rs`）**：启动台输入 `f 关键词` 或直接搜即可极速查找桌面/文档/下载/图片/视频等高频目录文件（回车直开、辅助操作定位目录），无后台常驻索引服务；② **启动台常用网址与命令收藏夹**：输入 `bm` / `收藏` 秒查常用网址、文件夹与系统命令，支持设置页维护与一键导入导出；③ **6 种 0KB 底座渐变纹理槽 + 自定义双色渐变 + 10 套桌搭预设**：零图片体积膨胀，支持极光/落日/深海/森林/樱雾/液态玻璃等 10 套一键桌搭方案。
 - **`v0.19.0`（防闪桌面自愈 & 专注生产力套件版）**：① **防闪桌面 / `Win+D` 置顶保活与锁屏唤醒自愈**：后台低耗守卫消除切桌面、锁屏解锁后 Dock 闪现消失或失位；② **2–4 窗并排平铺与专注最小化其他**：窗口悬停预览卡新增一键平铺全部窗口与专注单窗按钮；③ **线程安全咖啡因防息屏 + 屏幕像素取色器 + 番茄专注钟/离线随手便签双合一轻浮层**：纯 Win32 `SetThreadExecutionState` / `GetDC`+`GetPixel` 实现，退出程序 100% 释放防息屏状态。
