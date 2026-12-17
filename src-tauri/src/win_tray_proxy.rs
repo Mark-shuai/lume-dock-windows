@@ -14,6 +14,134 @@ pub struct TrayProxyItem {
     pub source: String,
     pub x: i32,
     pub y: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+fn normalize_match_token(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_' | '.' | ':' | '—' | '·' | '|' | '(' | ')' | '[' | ']'))
+        .collect()
+}
+
+fn strip_tray_status_suffix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    for sep in [" - ", " — ", " · ", " | ", "\n", " (", "（", ": ", "："] {
+        if let Some((head, _)) = trimmed.split_once(sep) {
+            if head.trim().chars().count() >= 2 {
+                return head.trim();
+            }
+        }
+    }
+    trimmed
+}
+
+/// Zero-injection matcher connecting a tray button's UIA label (e.g. `"微信"`, `"Clash Verge v2.0"`,
+/// `"Steam - 已登录"`) to a known local executable/shortcut target so we can display its real HD icon.
+pub fn match_tray_name_to_target(
+    tray_name: &str,
+    candidates: &[(String, String)],
+) -> Option<String> {
+    let base = strip_tray_status_suffix(tray_name);
+    let base_norm = normalize_match_token(base);
+    let full_norm = normalize_match_token(tray_name);
+    if base_norm.is_empty() {
+        return None;
+    }
+
+    // Well-known Chinese/English tray label aliases -> exe/app keywords.
+    let aliases: &[&str] = if full_norm.contains("微信") || full_norm.contains("wechat") {
+        &["wechat", "weixin", "微信"]
+    } else if full_norm.contains("网易云") || full_norm.contains("cloudmusic") {
+        &["cloudmusic", "网易云音乐", "网易云"]
+    } else if full_norm.contains("qq音乐") || full_norm.contains("qqmusic") {
+        &["qqmusic", "qq音乐"]
+    } else if full_norm == "qq" || base_norm == "qq" || full_norm.contains("腾讯qq") {
+        &["qq", "腾讯qq"]
+    } else if full_norm.contains("钉钉") || full_norm.contains("dingtalk") {
+        &["dingtalk", "钉钉"]
+    } else if full_norm.contains("飞书") || full_norm.contains("feishu") || full_norm.contains("lark") {
+        &["feishu", "lark", "飞书"]
+    } else if full_norm.contains("clash") {
+        &["clashverge", "clashnyanpasu", "clashforwindows", "clash"]
+    } else if full_norm.contains("steam") {
+        &["steam"]
+    } else if full_norm.contains("discord") {
+        &["discord"]
+    } else if full_norm.contains("v2ray") {
+        &["v2rayn", "v2ray"]
+    } else if full_norm.contains("小黑盒") || full_norm.contains("heybox") {
+        &["heybox", "小黑盒"]
+    } else if full_norm.contains("snipaste") {
+        &["snipaste"]
+    } else if full_norm.contains("pixpin") {
+        &["pixpin"]
+    } else if full_norm.contains("potplayer") {
+        &["potplayer"]
+    } else if full_norm.contains("obs") {
+        &["obs64", "obsstudio", "obs"]
+    } else if full_norm.contains("nvidia") {
+        &["nvidia", "nvcontainer"]
+    } else if full_norm.contains("powertoys") {
+        &["powertoys"]
+    } else if full_norm.contains("oneDrive") || full_norm.contains("onedrive") {
+        &["onedrive"]
+    } else {
+        &[]
+    };
+
+    let mut best: Option<(i32, &str)> = None;
+    for (cand_name, cand_target) in candidates {
+        if cand_target.trim().is_empty() {
+            continue;
+        }
+        let cn = normalize_match_token(cand_name);
+        let stem = std::path::Path::new(cand_target)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(normalize_match_token)
+            .unwrap_or_default();
+
+        let mut score = 0i32;
+        if !cn.is_empty() && (cn == base_norm || cn == full_norm) {
+            score = 100;
+        } else if !stem.is_empty() && (stem == base_norm || stem == full_norm) {
+            score = 95;
+        } else if !aliases.is_empty()
+            && aliases.iter().any(|a| cn == *a || stem == *a)
+        {
+            score = 92;
+        } else if !aliases.is_empty()
+            && aliases
+                .iter()
+                .any(|a| a.len() >= 3 && (cn.contains(a) || stem.contains(a)))
+        {
+            score = 80;
+        } else if base_norm.chars().count() >= 3
+            && !cn.is_empty()
+            && (cn.starts_with(&base_norm) || base_norm.starts_with(&cn))
+        {
+            score = 72;
+        } else if base_norm.chars().count() >= 3
+            && !stem.is_empty()
+            && (stem.starts_with(&base_norm) || base_norm.starts_with(&stem))
+        {
+            score = 68;
+        } else if base_norm.chars().count() >= 4
+            && !cn.is_empty()
+            && (cn.contains(&base_norm) || full_norm.contains(&cn))
+        {
+            score = 55;
+        }
+
+        if score > best.map(|b| b.0).unwrap_or(0) {
+            best = Some((score, cand_target.as_str()));
+        }
+    }
+
+    best.map(|(_, t)| t.to_string())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -266,9 +394,31 @@ mod platform {
                         source: "taskbar".into(),
                         x: cx,
                         y: cy,
+                        icon: None,
                     });
                     if items.len() >= 24 {
                         break;
+                    }
+                }
+                if !items.is_empty() {
+                    let mut candidates: Vec<(String, String)> = Vec::new();
+                    let own_pid = std::process::id();
+                    let win_res = crate::win_windows::list_windows(own_pid, "");
+                    for w in win_res.windows {
+                        if !w.exe.is_empty() {
+                            candidates.push((w.app_name, w.exe));
+                        }
+                    }
+                    let app_res = crate::win_apps::list_apps(&[], false);
+                    for a in app_res.items {
+                        if !a.target.is_empty() {
+                            candidates.push((a.name, a.target));
+                        }
+                    }
+                    for item in &mut items {
+                        if let Some(target) = super::match_tray_name_to_target(&item.name, &candidates) {
+                            item.icon = crate::win_icons::get_icon_cached(&target);
+                        }
                     }
                 }
                 TrayProxyListResult {
@@ -465,5 +615,31 @@ mod tests {
         assert!(is_third_party_tray_button("NotifyItemIcon", "微信"));
         assert!(is_third_party_tray_button("NotifyItemIcon", "Clash Verge"));
         assert!(is_third_party_tray_button("", "v2rayN"));
+    }
+
+    #[test]
+    fn tray_icon_matcher_resolves_chinese_english_and_suffixed_tray_labels() {
+        let cands = vec![
+            ("微信".into(), "C:\\Program Files\\Tencent\\Weixin\\Weixin.exe".into()),
+            ("Clash Verge".into(), "C:\\Tools\\Clash Verge\\clash-verge.exe".into()),
+            ("Steam".into(), "C:\\Program Files (x86)\\Steam\\steam.exe".into()),
+            ("网易云音乐".into(), "C:\\Program Files\\Netease\\CloudMusic\\cloudmusic.exe".into()),
+        ];
+        assert_eq!(
+            match_tray_name_to_target("微信 - 3条未读消息", &cands).as_deref(),
+            Some("C:\\Program Files\\Tencent\\Weixin\\Weixin.exe")
+        );
+        assert_eq!(
+            match_tray_name_to_target("Clash Verge v2.0.3", &cands).as_deref(),
+            Some("C:\\Tools\\Clash Verge\\clash-verge.exe")
+        );
+        assert_eq!(
+            match_tray_name_to_target("Steam (已登录)", &cands).as_deref(),
+            Some("C:\\Program Files (x86)\\Steam\\steam.exe")
+        );
+        assert_eq!(
+            match_tray_name_to_target("网易云音乐 - 正在播放", &cands).as_deref(),
+            Some("C:\\Program Files\\Netease\\CloudMusic\\cloudmusic.exe")
+        );
     }
 }

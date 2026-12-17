@@ -134,6 +134,14 @@
     setTaskbarMode: (mode) => invoke('cmd_set_taskbar_mode', { mode: String(mode || 'off') }),
     detectLegacyConfig: () => invoke('cmd_detect_legacy_config'),
     migrateLegacyConfig: () => invoke('cmd_migrate_legacy_config'),
+    getSystemVolume: () => invoke('cmd_get_system_volume'),
+    setSystemVolume: (percent, muted) => invoke('cmd_set_system_volume', {
+      percent: percent !== undefined && percent !== null ? Math.max(0, Math.min(100, Math.round(Number(percent)))) : null,
+      muted: typeof muted === 'boolean' ? muted : null,
+    }),
+    getSystemTheme: () => invoke('cmd_get_system_theme'),
+    setSystemTheme: (dark) => invoke('cmd_set_system_theme', { dark: Boolean(dark) }),
+    extractWallpaperAccent: () => invoke('cmd_extract_wallpaper_accent'),
     quit: () => invoke('cmd_quit'),
   };
 

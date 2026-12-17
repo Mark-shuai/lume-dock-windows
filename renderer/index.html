@@ -21,7 +21,7 @@
           </div>
         </div>
         <div class="topbar-group topbar-center">
-          <button class="topbar-chip topbar-clock" id="tbClockBtn" type="button" title="打开日期与时间设置">--:--</button>
+          <button class="topbar-chip topbar-clock" id="tbClockBtn" type="button" title="点击弹出农历迷你月历">--:--</button>
           <button class="topbar-chip topbar-lyrics" id="tbLyricsBtn" type="button" hidden></button>
         </div>
         <div class="topbar-group topbar-right">
@@ -31,12 +31,13 @@
             <button class="topbar-mini-btn" id="tbMediaNext" type="button" title="下一首">›</button>
             <span class="topbar-media-title" id="tbMediaTitle"></span>
           </div>
-          <button class="topbar-chip topbar-sysmon" id="tbSysMonBtn" type="button" hidden title="打开任务管理器">CPU --%</button>
+          <button class="topbar-chip topbar-sysmon" id="tbSysMonBtn" type="button" hidden title="点击展开实时网速与性能小卡">CPU --%</button>
           <button class="topbar-chip" id="tbWifiBtn" type="button" title="网络与 Wi-Fi">Wi-Fi</button>
           <button class="topbar-chip" id="tbBluetoothBtn" type="button" title="蓝牙">蓝牙</button>
-          <button class="topbar-chip" id="tbSoundBtn" type="button" title="声音（滚轮调音量、中键静音）">⌁ 音频</button>
+          <button class="topbar-chip" id="tbSoundBtn" type="button" title="点击调节系统音量（滚轮微调、中键静音）">🔊 音频</button>
           <span class="topbar-chip topbar-battery" id="tbBatteryChip" hidden></span>
           <button class="topbar-chip topbar-tray-btn" id="tbTrayProxyBtn" type="button" title="系统托盘聚合图标（左键激活 / 右键呼出原菜单）">⌃ 托盘</button>
+          <button class="topbar-chip" id="tbThemeToggleBtn" type="button" title="一键同步切换 Windows 与程序坞深浅色模式">☾</button>
           <button class="topbar-chip" id="tbSettingsBtn" type="button" title="打开 Lume Dock 设置">⚙</button>
         </div>
       </header>
@@ -96,6 +97,75 @@
         <footer class="tray-proxy-footer">
           <button class="text-button" id="trayProxyRefresh" type="button">刷新列表</button>
           <button class="text-button" id="trayProxyOverflow" type="button">展开系统隐藏托盘 (Win+B)</button>
+        </footer>
+      </section>
+
+      <section class="status-flyout calendar-flyout" id="calendarPopover" aria-labelledby="calMonthLabel" hidden>
+        <header class="flyout-header">
+          <div class="cal-title-wrap">
+            <strong id="calMonthLabel">2026年12月</strong>
+            <small id="calLunarSummary"></small>
+          </div>
+          <div class="cal-nav-actions">
+            <button class="flyout-mini-btn" id="calPrevMonthBtn" type="button" aria-label="上个月" title="上个月">‹</button>
+            <button class="flyout-mini-btn cal-today-btn" id="calTodayBtn" type="button" title="回到今天">今</button>
+            <button class="flyout-mini-btn" id="calNextMonthBtn" type="button" aria-label="下个月" title="下个月">›</button>
+          </div>
+        </header>
+        <div class="cal-weekdays" id="calWeekdays" aria-hidden="true">
+          <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="is-weekend">六</span><span class="is-weekend">日</span>
+        </div>
+        <div class="cal-grid" id="calGrid" role="grid" aria-label="当月日历"></div>
+        <footer class="flyout-footer">
+          <span id="calFooterHint" class="flyout-meta">农历 &amp; 传统节日</span>
+          <button class="text-button" id="calOpenSettingsBtn" type="button">系统日期设置</button>
+        </footer>
+      </section>
+
+      <section class="status-flyout volume-flyout" id="volumePopover" aria-labelledby="volFlyoutTitle" hidden>
+        <header class="flyout-header">
+          <strong id="volFlyoutTitle">系统音量</strong>
+          <output class="vol-percent-badge" id="volPercentLabel">--%</output>
+        </header>
+        <div class="vol-slider-row">
+          <button class="flyout-mini-btn vol-mute-btn" id="volMuteBtn" type="button" aria-label="静音或取消静音" title="切换静音">🔊</button>
+          <input class="vol-range" id="volSliderInput" type="range" min="0" max="100" step="1" value="50" aria-label="系统主音量" />
+        </div>
+        <footer class="flyout-footer">
+          <span class="flyout-meta" id="volHint">拖动滑块或滚轮精准调音</span>
+          <button class="text-button" id="volOpenSettingsBtn" type="button">系统声音设置</button>
+        </footer>
+      </section>
+
+      <section class="status-flyout perf-flyout" id="perfPopover" aria-labelledby="perfFlyoutTitle" hidden>
+        <header class="flyout-header">
+          <strong id="perfFlyoutTitle">实时系统性能</strong>
+          <span class="flyout-meta" id="perfNetLiveLabel">↓0 KB/s ↑0 KB/s</span>
+        </header>
+        <div class="perf-bars">
+          <div class="perf-metric-row">
+            <div class="perf-metric-head"><span>CPU 占用</span><strong id="perfCpuVal">--%</strong></div>
+            <div class="perf-track"><div class="perf-fill perf-fill-cpu" id="perfCpuBar"></div></div>
+          </div>
+          <div class="perf-metric-row">
+            <div class="perf-metric-head"><span>内存占用</span><strong id="perfMemVal">--%</strong></div>
+            <div class="perf-track"><div class="perf-fill perf-fill-mem" id="perfMemBar"></div></div>
+          </div>
+        </div>
+        <div class="perf-spark-box">
+          <div class="perf-spark-legend">
+            <span class="spark-tag spark-rx">● 下载</span>
+            <span class="spark-tag spark-tx">● 上传</span>
+            <span class="flyout-meta" id="perfPeakLabel">近 30 秒</span>
+          </div>
+          <svg class="perf-spark-svg" id="perfSparkSvg" viewBox="0 0 240 54" preserveAspectRatio="none" aria-hidden="true">
+            <polyline class="spark-line-rx" id="perfSparkRx" points="" />
+            <polyline class="spark-line-tx" id="perfSparkTx" points="" />
+          </svg>
+        </div>
+        <footer class="flyout-footer">
+          <span class="flyout-meta" id="perfMemDetail">--</span>
+          <button class="text-button" id="perfOpenTaskMgrBtn" type="button">打开任务管理器</button>
         </footer>
       </section>
 
@@ -320,15 +390,20 @@
               <button type="button" data-accent="#30D158" style="--swatch:#30D158" aria-label="绿色" aria-pressed="false"></button>
               <button type="button" data-accent="#64D2FF" style="--swatch:#64D2FF" aria-label="青色" aria-pressed="false"></button>
               <label class="custom-accent">自选<input id="accentColor" type="color" aria-label="自定义强调色" value="#0a84ff" /></label>
-            </div></div>
-            <label class="setting-row theme-setting">
+              <button class="text-button wallpaper-accent-btn" id="wallpaperAccentBtn" type="button" title="离线提取当前 Windows 桌面壁纸的主色调作为强调色">壁纸取色</button>
+            </div>
+            <div class="wallpaper-palette" id="wallpaperPaletteRow" hidden aria-label="壁纸推荐配色"></div></div>
+            <div class="setting-row theme-setting">
               <span><strong>外观主题</strong><small>浅色、深色，或跟随 Windows 外观</small></span>
-              <select id="themeSelect" aria-label="外观主题">
-                <option value="system">跟随系统</option>
-                <option value="light">浅色</option>
-                <option value="dark">深色</option>
-              </select>
-            </label>
+              <div class="theme-control-group">
+                <select id="themeSelect" aria-label="外观主题">
+                  <option value="system">跟随系统</option>
+                  <option value="light">浅色</option>
+                  <option value="dark">深色</option>
+                </select>
+                <button class="text-button" id="toggleSystemThemeBtn" type="button" title="一键同步切换 Windows 系统与 Lume Dock 的深浅色模式">切换系统日夜</button>
+              </div>
+            </div>
             <label class="setting-row theme-setting">
               <span><strong>界面语言</strong><small>切换简体中文、English 或跟随系统语言</small></span>
               <select id="languageSelect" aria-label="界面语言">
@@ -668,6 +743,7 @@
     <script src="./quick-tools.js"></script>
     <script src="./launcher-grid.js"></script>
     <script src="./theme-share.js"></script>
+    <script src="./lunar-calendar.js"></script>
     <script src="./launcher.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>

@@ -111,5 +111,10 @@ contextBridge.exposeInMainWorld('dockAPI', {
   listSystemTrayIcons: () => ipcRenderer.invoke('dock:list-tray-icons'),
   activateSystemTrayIcon: (name, rightClick = false) => ipcRenderer.invoke('dock:activate-tray-icon', { name: String(name || ''), rightClick: rightClick === true }),
   openNativeTrayOverflow: () => ipcRenderer.invoke('dock:open-native-tray-overflow'),
+  getSystemVolume: () => ipcRenderer.invoke('dock:get-system-volume'),
+  setSystemVolume: (percent, muted) => ipcRenderer.invoke('dock:set-system-volume', { ...(percent !== undefined && percent !== null ? { percent: Number(percent) } : {}), ...(typeof muted === 'boolean' ? { muted } : {}) }),
+  getSystemTheme: () => ipcRenderer.invoke('dock:get-system-theme'),
+  setSystemTheme: (dark) => ipcRenderer.invoke('dock:set-system-theme', Boolean(dark)),
+  extractWallpaperAccent: () => ipcRenderer.invoke('dock:extract-wallpaper-accent'),
   quit: () => ipcRenderer.invoke('dock:quit'),
 });

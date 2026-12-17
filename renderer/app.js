@@ -467,7 +467,7 @@ function reportHitRectsNow() {
       pushRect(wr.left - 4, wr.top - 4, wr.right + 4, wr.bottom + 4);
     }
   }
-  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext']) {
+  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover']) {
     const btn = document.querySelector(scrollId);
     if (btn && !btn.hidden) {
       const br = btn.getBoundingClientRect();
@@ -1315,11 +1315,11 @@ function updateSystemTime() {
   const tbClockBtn = document.querySelector('#tbClockBtn');
   if (tbClockBtn) tbClockBtn.textContent = formatted;
   const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now);
-  const titleText = isEn ? `${fullDate} (Click to open Date & Time settings)` : `${fullDate}（点击打开日期与时间设置）`;
+  const titleText = isEn ? `${fullDate} (Click for mini calendar)` : `${fullDate}（点击弹出农历迷你月历）`;
   if (systemTime) systemTime.title = titleText;
   if (tbClockBtn) tbClockBtn.title = titleText;
 }
-systemTime?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:dateandtime'));
+systemTime?.addEventListener('click', () => void toggleCalendarFlyout());
 document.querySelector('#winxStatus')?.addEventListener('click', () => void window.dockAPI?.openWinXMenu?.());
 document.querySelector('#taskViewStatus')?.addEventListener('click', () => void window.dockAPI?.openTaskView?.());
 
@@ -1430,6 +1430,7 @@ function formatCompactRate(bps) {
 }
 
 function renderSystemMonitor(snap) {
+  if (snap?.supported) recordPerfSample(snap);
   if (!sysMonitorStatus) return;
   const visible = Boolean(!isSettingsWindow && settings.showSystemMonitor && snap?.supported);
   sysMonitorStatus.hidden = !visible;
@@ -1438,12 +1439,12 @@ function renderSystemMonitor(snap) {
   const down = formatCompactRate(snap.netDownBps);
   const up = formatCompactRate(snap.netUpBps);
   sysMonitorStatus.textContent = `CPU ${snap.cpuPercent}% · MEM ${snap.memPercent}% · ↓${down} ↑${up}`;
-  sysMonitorStatus.title = `CPU ${snap.cpuPercent}% | 内存 ${snap.memUsedGb}/${snap.memTotalGb} GB (${snap.memPercent}%) | 下载 ${down}/s · 上传 ${up}/s（点击打开任务管理器）`;
+  sysMonitorStatus.title = `CPU ${snap.cpuPercent}% | 内存 ${snap.memUsedGb}/${snap.memTotalGb} GB (${snap.memPercent}%) | 下载 ${down}/s · 上传 ${up}/s（点击展开实时性能小卡）`;
   scheduleReportHitRects();
 }
 
 async function refreshSystemMonitor() {
-  if (isSettingsWindow || !settings.showSystemMonitor || !isForegroundActive() || sysMonitorPending || !window.dockAPI?.getSystemMonitor) return;
+  if (isSettingsWindow || isTopBarWindow || !settings.showSystemMonitor || !isForegroundActive() || sysMonitorPending || !window.dockAPI?.getSystemMonitor) return;
   sysMonitorPending = true;
   try {
     const snap = await window.dockAPI.getSystemMonitor();
@@ -1455,7 +1456,7 @@ async function refreshSystemMonitor() {
 function syncSystemMonitorTimer() {
   clearInterval(sysMonitorTimer);
   sysMonitorTimer = null;
-  if (isSettingsWindow || !settings.showSystemMonitor || !isForegroundActive() || !window.dockAPI?.getSystemMonitor) {
+  if (isSettingsWindow || isTopBarWindow || !settings.showSystemMonitor || !isForegroundActive() || !window.dockAPI?.getSystemMonitor) {
     if (sysMonitorStatus) sysMonitorStatus.hidden = true;
     dockShell.classList.remove('has-sysmon');
     return;
@@ -1464,7 +1465,7 @@ function syncSystemMonitorTimer() {
   sysMonitorTimer = setInterval(() => void refreshSystemMonitor(), 2000);
 }
 
-sysMonitorStatus?.addEventListener('click', () => void window.dockAPI?.openTarget?.('taskmgr.exe'));
+sysMonitorStatus?.addEventListener('click', () => void togglePerfFlyout());
 
 function syncSystemInfoTimers() {
   clearInterval(timeTimer);
@@ -1496,22 +1497,24 @@ window.addEventListener('beforeunload', () => {
 });
 let lastVolumeWheelAt = 0;
 function handleVolumeWheel(event) {
-  if (!window.dockAPI?.adjustVolume) return;
+  if (!window.dockAPI?.adjustVolume && !window.dockAPI?.setSystemVolume) return;
   const now = Date.now();
   if (now - lastVolumeWheelAt < 70) return;
   lastVolumeWheelAt = now;
   event.preventDefault();
   event.stopPropagation();
   const delta = event.deltaY < 0 ? 1 : -1;
-  void window.dockAPI.adjustVolume(delta, false);
+  if (window.dockAPI?.adjustVolume) {
+    void Promise.resolve(window.dockAPI.adjustVolume(delta, false)).then(() => void refreshSystemVolumeUI());
+  }
 }
 const soundStatusEl = document.querySelector('#soundStatus');
-soundStatusEl.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:sound'));
+soundStatusEl.addEventListener('click', () => void toggleVolumeFlyout());
 soundStatusEl.addEventListener('wheel', handleVolumeWheel, { passive: false });
 soundStatusEl.addEventListener('auxclick', (event) => {
   if (event.button === 1 && window.dockAPI?.adjustVolume) {
     event.preventDefault();
-    void window.dockAPI.adjustVolume(0, true);
+    void Promise.resolve(window.dockAPI.adjustVolume(0, true)).then(() => void refreshSystemVolumeUI());
   }
 });
 mediaStatus?.addEventListener('wheel', handleVolumeWheel, { passive: false });
@@ -4769,6 +4772,58 @@ function changeAccent(color) {
 }
 document.querySelector('#accentColor').addEventListener('input', event => changeAccent(event.currentTarget.value));
 document.querySelectorAll('[data-accent]').forEach(button => button.addEventListener('click', () => changeAccent(button.dataset.accent)));
+document.querySelector('#wallpaperAccentBtn')?.addEventListener('click', async () => {
+  const btn = document.querySelector('#wallpaperAccentBtn');
+  if (!window.dockAPI?.extractWallpaperAccent) { showToast('当前环境不支持壁纸取色'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const res = await window.dockAPI.extractWallpaperAccent();
+    if (!res?.ok || !res.accent) {
+      showToast(res?.message || '未能从当前壁纸提取到强调色');
+      return;
+    }
+    changeAccent(res.accent);
+    const paletteRow = document.querySelector('#wallpaperPaletteRow');
+    if (paletteRow && Array.isArray(res.palette) && res.palette.length) {
+      paletteRow.replaceChildren();
+      const label = document.createElement('span');
+      label.textContent = activeLocale() === 'en-US' ? 'Wallpaper:' : '壁纸推荐：';
+      paletteRow.appendChild(label);
+      for (const hex of res.palette.slice(0, 4)) {
+        const sw = document.createElement('button');
+        sw.type = 'button';
+        sw.style.setProperty('--swatch', hex);
+        sw.title = hex;
+        sw.setAttribute('aria-label', hex);
+        sw.addEventListener('click', () => changeAccent(hex));
+        paletteRow.appendChild(sw);
+      }
+      paletteRow.hidden = false;
+    }
+    showToast(activeLocale() === 'en-US' ? `Applied wallpaper accent ${res.accent}` : `已应用壁纸主题色 ${res.accent}`);
+  } catch {
+    showToast('壁纸取色失败');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+async function toggleSystemAndDockTheme() {
+  const currentlyDark = document.documentElement.dataset.theme === 'dark';
+  const nextDark = !currentlyDark;
+  if (window.dockAPI?.setSystemTheme) {
+    try { await window.dockAPI.setSystemTheme(nextDark); } catch {}
+  }
+  settings.theme = nextDark ? 'dark' : 'light';
+  applyTheme();
+  syncPreferenceControls();
+  persistPreferences();
+  const tbThemeBtn = document.querySelector('#tbThemeToggleBtn');
+  if (tbThemeBtn) tbThemeBtn.textContent = nextDark ? '☾' : '☀';
+  showToast(nextDark
+    ? (activeLocale() === 'en-US' ? 'Switched Windows & Dock to Dark mode' : '已同步切换 Windows 与程序坞为深色模式')
+    : (activeLocale() === 'en-US' ? 'Switched Windows & Dock to Light mode' : '已同步切换 Windows 与程序坞为浅色模式'));
+}
+document.querySelector('#toggleSystemThemeBtn')?.addEventListener('click', () => void toggleSystemAndDockTheme());
 document.querySelector('#compactDockSize')?.addEventListener('click', () => {
   settings.iconSize = 44;
   settings.iconGap = 3;
@@ -5140,9 +5195,9 @@ function syncSharedState(hint = null) {
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   if (document.querySelector('dialog[open]')) return;
-  if (trayProxyPopover && !trayProxyPopover.hidden) {
+  if (hasOpenStatusFlyout()) {
     event.preventDefault();
-    closeTrayProxyPopover();
+    closeAllStatusFlyouts();
     return;
   }
   if (windowPopover && !windowPopover.hidden) {
@@ -5221,11 +5276,78 @@ if (!isSettingsWindow) {
   dockShell?.addEventListener('wheel', handleDesktopWheel, { passive: false });
 }
 
-// === Zero-injection System Tray Proxy Popover ===
+// === Zero-injection System Tray Proxy Popover + Built-in Status Flyouts (Calendar / Volume / Perf) ===
 const trayProxyPopover = document.querySelector('#trayProxyPopover');
 const trayProxyList = document.querySelector('#trayProxyList');
 const trayProxyEmpty = document.querySelector('#trayProxyEmpty');
+const calendarPopover = document.querySelector('#calendarPopover');
+const volumePopover = document.querySelector('#volumePopover');
+const perfPopover = document.querySelector('#perfPopover');
 let trayProxyLoading = false;
+let calViewYear = new Date().getFullYear();
+let calViewMonth = new Date().getMonth();
+let currentVolumeState = { supported: false, percent: 50, muted: false };
+let perfFlyoutTimer = null;
+
+function hasOpenStatusFlyout() {
+  return [trayProxyPopover, calendarPopover, volumePopover, perfPopover].some(el => el && !el.hidden);
+}
+
+function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
+  const wasOpen = hasOpenStatusFlyout();
+  for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover]) {
+    if (el) el.hidden = true;
+  }
+  clearInterval(perfFlyoutTimer);
+  perfFlyoutTimer = null;
+  if (!wasOpen || !restoreWindow) return;
+  if (isTopBarWindow) {
+    void window.dockAPI?.setTopBarHeight?.(32);
+  } else if (!launcher.isOpen() && !settingsPanel.classList.contains('is-open')) {
+    void window.dockAPI?.setPopoverOpen?.(false);
+    scheduleReportHitRects();
+  }
+}
+
+async function openStatusFlyout(targetEl, topBarHeightPx) {
+  if (!targetEl) return false;
+  if (!targetEl.hidden) {
+    closeAllStatusFlyouts();
+    return false;
+  }
+  closeAllStatusFlyouts({ restoreWindow: false });
+  if (isTopBarWindow) {
+    await window.dockAPI?.setTopBarHeight?.(topBarHeightPx);
+  } else {
+    closeWindowPopover();
+    closeFolderStack({ restoreHeight: false });
+    closeGroupPopover({ restoreHeight: false });
+    await window.dockAPI?.setPopoverOpen?.(true);
+  }
+  targetEl.hidden = false;
+  scheduleReportHitRects();
+  return true;
+}
+
+function resolveLocalTrayIcon(entry) {
+  if (entry?.icon && typeof entry.icon === 'string' && entry.icon.startsWith('data:image/')) {
+    return entry.icon;
+  }
+  const clean = String(entry?.name || '').trim().toLowerCase();
+  if (!clean) return '';
+  const base = clean.split(/\s[-—·|]\s|\s*\(|\s*（|[:：]/)[0].trim();
+  const pool = [...flattenPinnedApps(items), ...(Array.isArray(libraryItems) ? libraryItems : [])];
+  for (const app of pool) {
+    const an = String(app?.name || '').trim().toLowerCase();
+    if (!an) continue;
+    if (an === clean || an === base || (base.length >= 2 && (an.includes(base) || base.includes(an)))) {
+      const custom = window.customIconStore?.get?.(app);
+      if (custom) return custom;
+      if (app.icon && typeof app.icon === 'string' && app.icon.startsWith('data:image/')) return app.icon;
+    }
+  }
+  return '';
+}
 
 async function refreshTrayProxyList() {
   if (!trayProxyList || trayProxyLoading) return;
@@ -5244,20 +5366,30 @@ async function refreshTrayProxyList() {
       btn.type = 'button';
       btn.className = 'tray-proxy-item';
       btn.title = `${entry.name}（左键唤起 · 右键呼出原软件菜单）`;
-      const badge = document.createElement('span');
-      badge.className = 'tray-proxy-badge';
-      badge.textContent = (entry.name || '?').slice(0, 1).toUpperCase();
+      const iconSrc = resolveLocalTrayIcon(entry);
+      if (iconSrc) {
+        const img = document.createElement('img');
+        img.className = 'tray-proxy-img';
+        img.src = iconSrc;
+        img.alt = '';
+        btn.appendChild(img);
+      } else {
+        const badge = document.createElement('span');
+        badge.className = 'tray-proxy-badge';
+        badge.textContent = (entry.name || '?').slice(0, 1).toUpperCase();
+        btn.appendChild(badge);
+      }
       const label = document.createElement('span');
       label.className = 'tray-proxy-name';
       label.textContent = entry.name;
-      btn.append(badge, label);
+      btn.appendChild(label);
       btn.addEventListener('click', async () => {
-        closeTrayProxyPopover();
+        closeAllStatusFlyouts();
         await window.dockAPI?.activateSystemTrayIcon?.(entry.name, false);
       });
       btn.addEventListener('contextmenu', async (ev) => {
         ev.preventDefault();
-        closeTrayProxyPopover();
+        closeAllStatusFlyouts();
         await window.dockAPI?.activateSystemTrayIcon?.(entry.name, true);
       });
       trayProxyList.appendChild(btn);
@@ -5270,44 +5402,224 @@ async function refreshTrayProxyList() {
 }
 
 async function openTrayProxyPopover() {
-  if (!trayProxyPopover) return;
-  if (!trayProxyPopover.hidden) { closeTrayProxyPopover(); return; }
-  if (isTopBarWindow) {
-    await window.dockAPI?.setTopBarHeight?.(310);
-  } else {
-    closeWindowPopover();
-    closeFolderStack({ restoreHeight: false });
-    closeGroupPopover({ restoreHeight: false });
-    await window.dockAPI?.setPopoverOpen?.(true);
-  }
-  trayProxyPopover.hidden = false;
-  scheduleReportHitRects();
+  if (!(await openStatusFlyout(trayProxyPopover, 310))) return;
   await refreshTrayProxyList();
 }
 
-function closeTrayProxyPopover() {
-  if (!trayProxyPopover || trayProxyPopover.hidden) return;
-  trayProxyPopover.hidden = true;
-  if (isTopBarWindow) {
-    void window.dockAPI?.setTopBarHeight?.(32);
-  } else if (!launcher.isOpen() && !settingsPanel.classList.contains('is-open')) {
-    void window.dockAPI?.setPopoverOpen?.(false);
-    scheduleReportHitRects();
+function renderCalendarFlyout() {
+  const grid = document.querySelector('#calGrid');
+  const monthLabel = document.querySelector('#calMonthLabel');
+  const lunarSummary = document.querySelector('#calLunarSummary');
+  if (!grid || !window.lumeCalendar) return;
+  const today = new Date();
+  const isEn = activeLocale() === 'en-US';
+  if (monthLabel) {
+    monthLabel.textContent = isEn
+      ? new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long' }).format(new Date(calViewYear, calViewMonth, 1))
+      : `${calViewYear}年${calViewMonth + 1}月`;
+  }
+  const todayLunar = window.lumeCalendar.getLunarInfo(today);
+  if (lunarSummary) {
+    lunarSummary.textContent = todayLunar.month
+      ? `${todayLunar.yearName ? `${todayLunar.yearName}年 ` : ''}${todayLunar.month}${todayLunar.dayText}${todayLunar.festival ? ` · ${todayLunar.festival}` : ''}`
+      : '';
+  }
+  const weekdaysEl = document.querySelector('#calWeekdays');
+  if (weekdaysEl) {
+    const names = isEn ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : ['一', '二', '三', '四', '五', '六', '日'];
+    [...weekdaysEl.children].forEach((span, idx) => { span.textContent = names[idx] || ''; });
+  }
+  const { cells } = window.lumeCalendar.buildMonthGrid(calViewYear, calViewMonth, today);
+  grid.replaceChildren();
+  for (const c of cells) {
+    const el = document.createElement('div');
+    el.className = `cal-cell${c.inMonth ? '' : ' is-outside'}${c.isToday ? ' is-today' : ''}${c.isWeekend ? ' is-weekend' : ''}${c.lunar.isFestival ? ' is-festival' : ''}`;
+    el.setAttribute('role', 'gridcell');
+    const daySpan = document.createElement('span');
+    daySpan.className = 'cal-day';
+    daySpan.textContent = String(c.day);
+    const subSpan = document.createElement('span');
+    subSpan.className = 'cal-sub';
+    subSpan.textContent = c.lunar.subLabel || '';
+    el.append(daySpan, subSpan);
+    grid.appendChild(el);
   }
 }
 
+async function toggleCalendarFlyout() {
+  const now = new Date();
+  calViewYear = now.getFullYear();
+  calViewMonth = now.getMonth();
+  renderCalendarFlyout();
+  await openStatusFlyout(calendarPopover, 356);
+}
+
+function paintVolumeUI(vol) {
+  if (!vol) return;
+  currentVolumeState = {
+    supported: Boolean(vol.supported),
+    percent: Math.max(0, Math.min(100, Math.round(Number(vol.percent) || 0))),
+    muted: Boolean(vol.muted),
+  };
+  const icon = currentVolumeState.muted || currentVolumeState.percent === 0 ? '🔇' : currentVolumeState.percent < 45 ? '🔉' : '🔊';
+  const pctLabel = document.querySelector('#volPercentLabel');
+  const slider = document.querySelector('#volSliderInput');
+  const muteBtn = document.querySelector('#volMuteBtn');
+  if (pctLabel) pctLabel.textContent = currentVolumeState.muted ? '静音' : `${currentVolumeState.percent}%`;
+  if (slider && document.activeElement !== slider) slider.value = String(currentVolumeState.percent);
+  if (muteBtn) {
+    muteBtn.textContent = icon;
+    muteBtn.classList.toggle('is-muted', currentVolumeState.muted);
+  }
+  const tbSound = document.querySelector('#tbSoundBtn');
+  if (tbSound && currentVolumeState.supported) {
+    tbSound.textContent = currentVolumeState.muted ? '🔇 静音' : `${icon} ${currentVolumeState.percent}%`;
+  }
+  if (soundStatusEl && currentVolumeState.supported) {
+    soundStatusEl.textContent = currentVolumeState.muted ? '🔇 静音' : `${icon} ${currentVolumeState.percent}%`;
+  }
+}
+
+async function refreshSystemVolumeUI() {
+  if (!window.dockAPI?.getSystemVolume) return;
+  try {
+    const vol = await window.dockAPI.getSystemVolume();
+    if (vol?.supported) paintVolumeUI(vol);
+  } catch {}
+}
+
+async function toggleVolumeFlyout() {
+  if (!(await openStatusFlyout(volumePopover, 206))) return;
+  await refreshSystemVolumeUI();
+}
+
+function buildSparkPoints(samples, maxVal, width = 240, height = 50) {
+  if (!samples.length) return '';
+  const peak = Math.max(maxVal, 1024);
+  const step = samples.length > 1 ? width / (samples.length - 1) : width;
+  return samples.map((val, idx) => {
+    const x = (idx * step).toFixed(1);
+    const ratio = Math.max(0, Math.min(1, val / peak));
+    const y = (height - 3 - ratio * (height - 7)).toFixed(1);
+    return `${x},${y}`;
+  }).join(' ');
+}
+
+function recordPerfSample(snap) {
+  if (!snap?.supported) return;
+  recordPerfSample._lastSnap = snap;
+  const hist = recordPerfSample._history || (recordPerfSample._history = []);
+  hist.push({ down: Math.max(0, Number(snap.netDownBps) || 0), up: Math.max(0, Number(snap.netUpBps) || 0) });
+  if (hist.length > 30) hist.shift();
+  const pop = document.querySelector('#perfPopover');
+  if (pop && !pop.hidden) renderPerfFlyout(snap);
+}
+
+function renderPerfFlyout(snap) {
+  const s = snap || recordPerfSample._lastSnap;
+  const hist = recordPerfSample._history || [];
+  const cpu = Math.max(0, Math.min(100, Math.round(Number(s?.cpuPercent) || 0)));
+  const mem = Math.max(0, Math.min(100, Math.round(Number(s?.memPercent) || 0)));
+  const down = formatCompactRate(s?.netDownBps || 0);
+  const up = formatCompactRate(s?.netUpBps || 0);
+  const cpuVal = document.querySelector('#perfCpuVal');
+  const memVal = document.querySelector('#perfMemVal');
+  const cpuBar = document.querySelector('#perfCpuBar');
+  const memBar = document.querySelector('#perfMemBar');
+  const netLbl = document.querySelector('#perfNetLiveLabel');
+  const memDet = document.querySelector('#perfMemDetail');
+  const peakLbl = document.querySelector('#perfPeakLabel');
+  const rxLine = document.querySelector('#perfSparkRx');
+  const txLine = document.querySelector('#perfSparkTx');
+  if (cpuVal) cpuVal.textContent = `${cpu}%`;
+  if (memVal) memVal.textContent = `${mem}%`;
+  if (cpuBar) cpuBar.style.width = `${cpu}%`;
+  if (memBar) memBar.style.width = `${mem}%`;
+  if (netLbl) netLbl.textContent = `↓${down}/s ↑${up}/s`;
+  if (memDet) memDet.textContent = s?.memTotalGb ? `${s.memUsedGb} / ${s.memTotalGb} GB` : `MEM ${mem}%`;
+  const downs = hist.map(p => p.down);
+  const ups = hist.map(p => p.up);
+  const peak = Math.max(1024, ...downs, ...ups);
+  if (peakLbl) peakLbl.textContent = `峰值 ${formatCompactRate(peak)}/s`;
+  if (rxLine) rxLine.setAttribute('points', buildSparkPoints(downs, peak));
+  if (txLine) txLine.setAttribute('points', buildSparkPoints(ups, peak));
+}
+
+async function togglePerfFlyout() {
+  if (!(await openStatusFlyout(perfPopover, 266))) return;
+  const pull = async () => {
+    try {
+      const snap = await window.dockAPI?.getSystemMonitor?.();
+      if (snap?.supported) recordPerfSample(snap);
+      else renderPerfFlyout(recordPerfSample._lastSnap);
+    } catch {
+      renderPerfFlyout(recordPerfSample._lastSnap);
+    }
+  };
+  await pull();
+  clearInterval(perfFlyoutTimer);
+  perfFlyoutTimer = setInterval(() => { if (!perfPopover.hidden) void pull(); }, 1500);
+}
+
+document.querySelector('#calPrevMonthBtn')?.addEventListener('click', () => {
+  calViewMonth -= 1;
+  if (calViewMonth < 0) { calViewMonth = 11; calViewYear -= 1; }
+  renderCalendarFlyout();
+});
+document.querySelector('#calNextMonthBtn')?.addEventListener('click', () => {
+  calViewMonth += 1;
+  if (calViewMonth > 11) { calViewMonth = 0; calViewYear += 1; }
+  renderCalendarFlyout();
+});
+document.querySelector('#calTodayBtn')?.addEventListener('click', () => {
+  const now = new Date();
+  calViewYear = now.getFullYear();
+  calViewMonth = now.getMonth();
+  renderCalendarFlyout();
+});
+document.querySelector('#calOpenSettingsBtn')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openTarget?.('ms-settings:dateandtime');
+});
+let volSendTimer = null;
+document.querySelector('#volSliderInput')?.addEventListener('input', (event) => {
+  const val = Math.max(0, Math.min(100, Math.round(Number(event.currentTarget.value) || 0)));
+  paintVolumeUI({ supported: true, percent: val, muted: val === 0 });
+  clearTimeout(volSendTimer);
+  volSendTimer = setTimeout(() => {
+    void window.dockAPI?.setSystemVolume?.(val, val === 0 ? true : false).then(v => { if (v?.supported) paintVolumeUI(v); });
+  }, 35);
+});
+document.querySelector('#volMuteBtn')?.addEventListener('click', async () => {
+  const nextMuted = !currentVolumeState.muted;
+  if (window.dockAPI?.setSystemVolume) {
+    const v = await window.dockAPI.setSystemVolume(null, nextMuted);
+    if (v?.supported) paintVolumeUI(v);
+  } else if (window.dockAPI?.adjustVolume) {
+    await window.dockAPI.adjustVolume(0, true);
+  }
+});
+document.querySelector('#volOpenSettingsBtn')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openTarget?.('ms-settings:sound');
+});
+document.querySelector('#perfOpenTaskMgrBtn')?.addEventListener('click', () => {
+  closeAllStatusFlyouts();
+  void window.dockAPI?.openTarget?.('taskmgr.exe');
+});
+
 document.querySelector('#trayProxyBtn')?.addEventListener('click', () => void openTrayProxyPopover());
 document.querySelector('#tbTrayProxyBtn')?.addEventListener('click', () => void openTrayProxyPopover());
-document.querySelector('#trayProxyClose')?.addEventListener('click', () => closeTrayProxyPopover());
+document.querySelector('#trayProxyClose')?.addEventListener('click', () => closeAllStatusFlyouts());
 document.querySelector('#trayProxyRefresh')?.addEventListener('click', () => void refreshTrayProxyList());
 document.querySelector('#trayProxyOverflow')?.addEventListener('click', () => {
-  closeTrayProxyPopover();
+  closeAllStatusFlyouts();
   void window.dockAPI?.openNativeTrayOverflow?.();
 });
 document.addEventListener('pointerdown', (event) => {
-  if (!trayProxyPopover || trayProxyPopover.hidden) return;
-  if (event.target.closest('#trayProxyPopover, #trayProxyBtn, #tbTrayProxyBtn')) return;
-  closeTrayProxyPopover();
+  if (!hasOpenStatusFlyout()) return;
+  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #trayProxyBtn, #tbTrayProxyBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn')) return;
+  closeAllStatusFlyouts();
 });
 
 // === Standalone macOS-style Top Status Bar Controller (?view=topbar) ===
@@ -5317,22 +5629,33 @@ if (isTopBarWindow) {
   document.querySelector('#tbPrevDesktopBtn')?.addEventListener('click', () => void window.dockAPI?.switchVirtualDesktop?.(-1));
   document.querySelector('#tbTaskViewBtn')?.addEventListener('click', () => void window.dockAPI?.openTaskView?.());
   document.querySelector('#tbNextDesktopBtn')?.addEventListener('click', () => void window.dockAPI?.switchVirtualDesktop?.(1));
-  document.querySelector('#tbClockBtn')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:dateandtime'));
+  document.querySelector('#tbClockBtn')?.addEventListener('click', () => void toggleCalendarFlyout());
   document.querySelector('#tbLyricsBtn')?.addEventListener('click', () => void window.dockAPI?.openSettings?.());
   document.querySelector('#tbMediaPrev')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('previous'));
   document.querySelector('#tbMediaPlay')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('play-pause'));
   document.querySelector('#tbMediaNext')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('next'));
-  document.querySelector('#tbSysMonBtn')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('taskmgr.exe'));
+  document.querySelector('#tbSysMonBtn')?.addEventListener('click', () => void togglePerfFlyout());
   document.querySelector('#tbWifiBtn')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:network-wifi'));
   document.querySelector('#tbBluetoothBtn')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:bluetooth'));
   const tbSound = document.querySelector('#tbSoundBtn');
-  tbSound?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:sound'));
+  tbSound?.addEventListener('click', () => void toggleVolumeFlyout());
   tbSound?.addEventListener('wheel', handleVolumeWheel, { passive: false });
-  tbSound?.addEventListener('auxclick', (e) => { if (e.button === 1 && window.dockAPI?.adjustVolume) { e.preventDefault(); void window.dockAPI.adjustVolume(0, true); } });
+  tbSound?.addEventListener('auxclick', (e) => {
+    if (e.button === 1 && window.dockAPI?.adjustVolume) {
+      e.preventDefault();
+      void Promise.resolve(window.dockAPI.adjustVolume(0, true)).then(() => void refreshSystemVolumeUI());
+    }
+  });
+  const tbThemeBtn = document.querySelector('#tbThemeToggleBtn');
+  if (tbThemeBtn) {
+    tbThemeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
+    tbThemeBtn.addEventListener('click', () => void toggleSystemAndDockTheme());
+  }
   document.querySelector('#tbSettingsBtn')?.addEventListener('click', () => void window.dockAPI?.openSettings?.());
 
   const refreshTopBarTelemetry = async () => {
     updateSystemTime();
+    if (tbThemeBtn) tbThemeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
     const tbLyrics = document.querySelector('#tbLyricsBtn');
     if (tbLyrics) {
       const lines = lyricsLines();
@@ -5361,14 +5684,16 @@ if (isTopBarWindow) {
         }
       }
     } catch {}
+    void refreshSystemVolumeUI();
     try {
       const tbMon = document.querySelector('#tbSysMonBtn');
       if (tbMon && window.dockAPI?.getSystemMonitor) {
         if (settings.showSystemMonitor) {
           const snap = await window.dockAPI.getSystemMonitor();
           if (snap?.supported) {
+            recordPerfSample(snap);
             tbMon.hidden = false;
-            tbMon.textContent = `↓${formatNetRate(snap.rxBytesPerSec)} ↑${formatNetRate(snap.txBytesPerSec)} · CPU ${Math.round(snap.cpuPercent || 0)}%`;
+            tbMon.textContent = `↓${formatCompactRate(snap.netDownBps)} ↑${formatCompactRate(snap.netUpBps)} · CPU ${Math.round(snap.cpuPercent || 0)}%`;
           } else tbMon.hidden = true;
         } else {
           tbMon.hidden = true;
@@ -5379,4 +5704,4 @@ if (isTopBarWindow) {
   void refreshTopBarTelemetry();
   setInterval(() => { if (!document.hidden && !powerPaused) void refreshTopBarTelemetry(); }, 2000);
 }
-window.addEventListener('beforeunload', () => clearTimeout(sharedStateTimer));
+window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); });

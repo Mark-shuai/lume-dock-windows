@@ -3,6 +3,7 @@ mod folder_stack;
 mod state;
 mod win_apps;
 mod win_backdrop;
+mod win_desktop;
 mod win_events;
 mod win_hotkeys;
 mod win_icons;
@@ -659,6 +660,63 @@ async fn cmd_open_native_tray_overflow() -> bool {
     tauri::async_runtime::spawn_blocking(win_tray_proxy::open_native_tray_overflow)
         .await
         .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn cmd_get_system_volume() -> win_desktop::AudioVolumeState {
+    tauri::async_runtime::spawn_blocking(win_desktop::get_system_volume)
+        .await
+        .unwrap_or(win_desktop::AudioVolumeState {
+            supported: false,
+            percent: 50,
+            muted: false,
+        })
+}
+
+#[tauri::command]
+async fn cmd_set_system_volume(
+    percent: Option<u8>,
+    muted: Option<bool>,
+) -> win_desktop::AudioVolumeState {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::set_system_volume(percent, muted))
+        .await
+        .unwrap_or(win_desktop::AudioVolumeState {
+            supported: false,
+            percent: percent.unwrap_or(50).min(100),
+            muted: muted.unwrap_or(false),
+        })
+}
+
+#[tauri::command]
+async fn cmd_get_system_theme() -> win_desktop::SystemThemeState {
+    tauri::async_runtime::spawn_blocking(win_desktop::get_system_theme)
+        .await
+        .unwrap_or(win_desktop::SystemThemeState {
+            supported: false,
+            dark: true,
+        })
+}
+
+#[tauri::command]
+async fn cmd_set_system_theme(dark: bool) -> win_desktop::SystemThemeState {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::set_system_theme(dark))
+        .await
+        .unwrap_or(win_desktop::SystemThemeState {
+            supported: false,
+            dark,
+        })
+}
+
+#[tauri::command]
+async fn cmd_extract_wallpaper_accent() -> win_desktop::WallpaperAccentResult {
+    tauri::async_runtime::spawn_blocking(win_desktop::extract_wallpaper_accent)
+        .await
+        .unwrap_or(win_desktop::WallpaperAccentResult {
+            ok: false,
+            accent: None,
+            palette: Vec::new(),
+            message: Some("壁纸取色任务失败".into()),
+        })
 }
 
 #[tauri::command]
@@ -2112,6 +2170,11 @@ pub fn run() {
             cmd_list_system_tray_icons,
             cmd_activate_system_tray_icon,
             cmd_open_native_tray_overflow,
+            cmd_get_system_volume,
+            cmd_set_system_volume,
+            cmd_get_system_theme,
+            cmd_set_system_theme,
+            cmd_extract_wallpaper_accent,
             cmd_set_top_bar,
             cmd_set_top_bar_height,
             cmd_open_launcher,

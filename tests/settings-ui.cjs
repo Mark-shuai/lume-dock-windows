@@ -158,6 +158,14 @@ app.whenReady().then(async () => {
       return tbWin.webContents.executeJavaScript(`document.body.classList.contains('topbar-window') && getComputedStyle(document.querySelector('#topStatusBar')).display !== 'none' && /\\d{1,2}:\\d{2}/.test(document.querySelector('#tbClockBtn')?.textContent || '')`);
     }, 'standalone Top Bar renders live clock and hides dock');
     assert.equal(await tbWin.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.dock')).display`), 'none', 'Top Bar window hides Dock DOM');
+    // Top Bar built-in glass flyouts (Mini Lunar Calendar & Real System Volume Slider) open and expand cleanly.
+    await tbWin.webContents.executeJavaScript(`document.querySelector('#tbClockBtn').click()`);
+    await until(() => tbWin.webContents.executeJavaScript(`!document.querySelector('#calendarPopover').hidden && document.querySelectorAll('#calGrid .cal-cell').length === 42`), 'Top Bar mini lunar calendar flyout opens');
+    await tbWin.webContents.executeJavaScript(`document.querySelector('#tbSoundBtn').click()`);
+    await until(() => tbWin.webContents.executeJavaScript(`!document.querySelector('#volumePopover').hidden && document.querySelector('#calendarPopover').hidden && document.querySelector('#volPercentLabel').textContent === '62%'`), 'Top Bar volume flyout opens with real percent');
+    await tbWin.webContents.executeJavaScript(`document.querySelector('#volMuteBtn').click()`);
+    await until(() => tbWin.webContents.executeJavaScript(`document.querySelector('#volPercentLabel').textContent === '静音'`), 'Top Bar volume mute toggle works');
+    await tbWin.webContents.executeJavaScript(`document.querySelector('#volMuteBtn').click()`);
     await prefs('document.querySelector("#topBarToggle").click()');
     await until(() => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.getTitle() === 'Lume Dock Status Bar'), 'standalone Top Bar window destroyed');
     // Left/right vertical dock position switches live without moving settings window or breaking proportions.
@@ -274,9 +282,23 @@ app.whenReady().then(async () => {
     await until(() => js('timeTimer!==null&&batteryTimer!==null'), 'Dock polling remains active');
     assert.equal(await prefs('timeTimer===null&&batteryTimer===null&&runningTimer===null'), true);
     assert.ok(batteries > 0);
-    await js('document.querySelector("#systemTime").click();document.querySelector("#wifiStatus").click();document.querySelector("#bluetoothStatus").click();document.querySelector("#displayStatus").click()');
+    // Clicking Dock systemTime opens the built-in Mini Lunar Calendar flyout; footer opens Date & Time settings.
+    await js('document.querySelector("#systemTime").click()');
+    await until(() => js('!document.querySelector("#calendarPopover").hidden && document.querySelectorAll("#calGrid .cal-cell").length === 42'), 'Dock mini lunar calendar opens');
+    await js('document.querySelector("#calOpenSettingsBtn").click();document.querySelector("#wifiStatus").click();document.querySelector("#bluetoothStatus").click();document.querySelector("#displayStatus").click()');
     await until(() => openedTargets.includes('ms-settings:display'), 'system info quick chips');
     assert.ok(openedTargets.includes('ms-settings:dateandtime') && openedTargets.includes('ms-settings:network-wifi') && openedTargets.includes('ms-settings:bluetooth'));
+    // Wallpaper accent extraction & one-click OS+Dock theme toggle work from Settings.
+    const prevTheme = await prefs('settings.theme');
+    await prefs('document.querySelector("#wallpaperAccentBtn").click()');
+    await until(() => js('settings.accentColor === "#30B0C7"'), 'wallpaper accent applies live to Dock');
+    assert.ok(await prefs('!document.querySelector("#wallpaperPaletteRow").hidden && document.querySelectorAll("#wallpaperPaletteRow button").length === 4'), 'wallpaper palette renders 4 candidate swatches');
+    await prefs('document.querySelector("#toggleSystemThemeBtn").click()');
+    await until(() => js(`settings.theme !== ${JSON.stringify(prevTheme)}`), 'one-click system+dock theme toggle works');
+    await prefs('document.querySelector("#toggleSystemThemeBtn").click()');
+    await until(() => js(`settings.theme === ${JSON.stringify(prevTheme)}`), 'one-click theme toggle restores cleanly');
+    await prefs('document.querySelector(\'[data-accent="#0A84FF"]\').click()');
+    await until(() => js('settings.accentColor === "#0A84FF"'), 'accent restored');
     assert.ok(await js('/\\d+\\/\\d+/.test(document.querySelector("#systemTime").textContent)'), 'systemTime renders date + weekday + time');
     assert.equal(panel.isAlwaysOnTop(), false, 'settings window must not stay forced always-on-top');
     assert.deepEqual(await prefs('[...document.querySelectorAll("#taskbarModeSelect option")].map(o => o.value)'), ['off', 'auto-hide', 'full-hide'], '3-mode taskbar select present');

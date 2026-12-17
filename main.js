@@ -1374,6 +1374,27 @@ ipcMain.handle('dock:switch-virtual-desktop', () => false);
 ipcMain.handle('dock:list-tray-icons', () => ({ supported: false, items: [], hasOverflow: false }));
 ipcMain.handle('dock:activate-tray-icon', () => false);
 ipcMain.handle('dock:open-native-tray-overflow', () => false);
+let mockSystemVolume = { supported: true, percent: 62, muted: false };
+let mockSystemTheme = { supported: true, dark: true };
+ipcMain.handle('dock:get-system-volume', () => ({ ...mockSystemVolume }));
+ipcMain.handle('dock:set-system-volume', (_event, payload) => {
+  if (Number.isFinite(Number(payload?.percent))) {
+    mockSystemVolume.percent = Math.max(0, Math.min(100, Math.round(Number(payload.percent))));
+    if (mockSystemVolume.percent > 0 && payload?.muted === undefined) mockSystemVolume.muted = false;
+  }
+  if (typeof payload?.muted === 'boolean') mockSystemVolume.muted = payload.muted;
+  return { ...mockSystemVolume };
+});
+ipcMain.handle('dock:get-system-theme', () => ({ ...mockSystemTheme }));
+ipcMain.handle('dock:set-system-theme', (_event, dark) => {
+  mockSystemTheme.dark = Boolean(dark);
+  return { ...mockSystemTheme };
+});
+ipcMain.handle('dock:extract-wallpaper-accent', () => ({
+  ok: true,
+  accent: '#30B0C7',
+  palette: ['#30B0C7', '#FF9F0A', '#BF5AF2', '#30D158'],
+}));
 
 ipcMain.handle('dock:quit', () => app.quit());
 
