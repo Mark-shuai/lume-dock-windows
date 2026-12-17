@@ -16,6 +16,12 @@ pub struct TrayProxyItem {
     pub y: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hwnd: Option<String>,
+    #[serde(default)]
+    pub running_hidden: bool,
 }
 
 fn normalize_match_token(raw: &str) -> String {
@@ -207,6 +213,95 @@ pub fn is_third_party_tray_button(auto_id: &str, name: &str) -> bool {
     true
 }
 
+/// Merges visible/overflow UIA tray items with zero-injection hidden tray-resident desktop apps
+/// (e.g. Heybox / WeChat / QQ minimized to tray via X), deduplicating by normalized executable path
+/// or display token while preserving native UIA coordinates whenever available.
+pub fn merge_tray_proxy_items(
+    mut uia_items: Vec<TrayProxyItem>,
+    resident_apps: Vec<crate::win_windows::HiddenTrayApp>,
+) -> Vec<TrayProxyItem> {
+    let mut existing_targets: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut existing_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for item in &uia_items {
+        if let Some(ref t) = item.target {
+            let ek = crate::win_windows::executable_key(t);
+            if !ek.is_empty() {
+                existing_targets.insert(ek);
+            }
+        }
+        let n = normalize_match_token(strip_tray_status_suffix(&item.name));
+        if !n.is_empty() {
+            existing_names.insert(n);
+        }
+    }
+
+    for res in resident_apps {
+        let ek = if res.exe_key.is_empty() {
+            crate::win_windows::executable_key(&res.exe)
+        } else {
+            res.exe_key.clone()
+        };
+        let norm_name = normalize_match_token(&res.name);
+        // If already captured via UIA, enrich that entry with target/hwnd/running_hidden.
+        let mut merged_into_existing = false;
+        for item in &mut uia_items {
+            let same_target = item
+                .target
+                .as_deref()
+                .map(|t| !ek.is_empty() && crate::win_windows::exe_matches_target(t, &ek))
+                .unwrap_or(false);
+            let item_norm = normalize_match_token(strip_tray_status_suffix(&item.name));
+            let same_name = !norm_name.is_empty()
+                && !item_norm.is_empty()
+                && (item_norm == norm_name
+                    || (norm_name.chars().count() >= 2 && item_norm.contains(&norm_name))
+                    || (item_norm.chars().count() >= 2 && norm_name.contains(&item_norm)));
+            if same_target || same_name {
+                if item.target.is_none() && !res.exe.is_empty() {
+                    item.target = Some(res.exe.clone());
+                }
+                if item.hwnd.is_none() {
+                    item.hwnd = res.hwnd.clone();
+                }
+                item.running_hidden = true;
+                merged_into_existing = true;
+                break;
+            }
+        }
+        if merged_into_existing {
+            continue;
+        }
+        if (!ek.is_empty() && existing_targets.contains(&ek))
+            || (!norm_name.is_empty() && existing_names.contains(&norm_name))
+        {
+            continue;
+        }
+        if !ek.is_empty() {
+            existing_targets.insert(ek);
+        }
+        if !norm_name.is_empty() {
+            existing_names.insert(norm_name);
+        }
+        uia_items.push(TrayProxyItem {
+            id: format!("resident-{}", uia_items.len()),
+            name: res.name,
+            source: "resident".into(),
+            x: 0,
+            y: 0,
+            icon: None,
+            target: if res.exe.is_empty() { None } else { Some(res.exe) },
+            hwnd: res.hwnd,
+            running_hidden: true,
+        });
+        if uia_items.len() >= 24 {
+            break;
+        }
+    }
+
+    uia_items
+}
+
 #[cfg(windows)]
 mod platform {
     use super::{is_third_party_tray_button, TrayProxyItem, TrayProxyListResult};
@@ -227,7 +322,8 @@ mod platform {
         MOUSEEVENTF_RIGHTUP, MOUSEINPUT, VIRTUAL_KEY, VK_B, VK_LWIN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetCursorPos, GetWindowRect, SetCursorPos,
+        FindWindowW, GetCursorPos, GetWindowRect, IsWindowVisible, SetCursorPos, ShowWindow,
+        SW_SHOWNA,
     };
 
     fn find_window_by_class(class_name: &str) -> Option<HWND> {
@@ -293,216 +389,357 @@ mod platform {
         }
     }
 
-    pub fn list_system_tray_icons() -> TrayProxyListResult {
-        let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") else {
-            return TrayProxyListResult {
-                supported: true,
-                items: Vec::new(),
-                has_overflow: false,
-            };
-        };
+    fn scan_uia_container(
+        automation: &IUIAutomation,
+        hwnd: HWND,
+        source_label: &str,
+        filter_half: bool,
+        seen: &mut HashSet<String>,
+        items: &mut Vec<TrayProxyItem>,
+        has_overflow: &mut bool,
+    ) {
         unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let result = (|| -> TrayProxyListResult {
-                let Ok(automation): windows::core::Result<IUIAutomation> =
-                    CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-                else {
-                    return TrayProxyListResult {
-                        supported: true,
-                        items: Vec::new(),
-                        has_overflow: false,
-                    };
-                };
-                let mut tray_rect = RECT::default();
-                let has_tray_rect = GetWindowRect(tray_hwnd, &mut tray_rect).is_ok();
-                let tray_w = tray_rect.right - tray_rect.left;
-                let tray_h = tray_rect.bottom - tray_rect.top;
-                let Ok(root) = automation.ElementFromHandle(tray_hwnd) else {
-                    return TrayProxyListResult {
-                        supported: true,
-                        items: Vec::new(),
-                        has_overflow: false,
-                    };
-                };
-                let Ok(cond) = automation.CreateTrueCondition() else {
-                    return TrayProxyListResult {
-                        supported: true,
-                        items: Vec::new(),
-                        has_overflow: false,
-                    };
-                };
-                let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
-                    return TrayProxyListResult {
-                        supported: true,
-                        items: Vec::new(),
-                        has_overflow: false,
-                    };
-                };
-                let len = arr.Length().unwrap_or(0).min(400);
-                let mut items = Vec::new();
-                let mut seen = HashSet::new();
-                let mut has_overflow = false;
-                for i in 0..len {
-                    let Ok(el) = arr.GetElement(i) else { continue };
-                    if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
-                        continue;
-                    }
-                    let Ok(rect) = el.CurrentBoundingRectangle() else { continue };
-                    let w = rect.right - rect.left;
-                    let h = rect.bottom - rect.top;
-                    if w < 12 || h < 12 || w > 96 || h > 96 {
-                        continue;
-                    }
-                    let cx = rect.left + w / 2;
-                    let cy = rect.top + h / 2;
-                    let auto_id = el
-                        .CurrentAutomationId()
-                        .map(|b| b.to_string())
-                        .unwrap_or_default();
-                    let name = el
-                        .CurrentName()
-                        .map(|b| b.to_string())
-                        .unwrap_or_default();
-                    if is_chevron_button(&auto_id, &name) {
-                        has_overflow = true;
-                        continue;
-                    }
-                    if !is_third_party_tray_button(&auto_id, &name) {
-                        continue;
-                    }
-                    let aid_low = auto_id.trim().to_ascii_lowercase();
-                    let explicit_tray = aid_low == "notifyitemicon"
-                        || aid_low.contains("notify")
-                        || aid_low.contains("tray");
-                    if !explicit_tray && has_tray_rect {
-                        let horizontal = tray_w >= tray_h;
-                        if horizontal && cx < tray_rect.left + tray_w / 2 {
-                            continue;
-                        }
-                        if !horizontal && cy < tray_rect.top + tray_h / 2 {
-                            continue;
-                        }
-                    }
-                    let clean_name = name.trim().to_string();
-                    let dedup = clean_name.to_ascii_lowercase();
-                    if !seen.insert(dedup) {
-                        continue;
-                    }
-                    items.push(TrayProxyItem {
-                        id: format!("tray-{}", items.len()),
-                        name: clean_name,
-                        source: "taskbar".into(),
-                        x: cx,
-                        y: cy,
-                        icon: None,
-                    });
-                    if items.len() >= 24 {
-                        break;
-                    }
-                }
-                if !items.is_empty() {
-                    let mut candidates: Vec<(String, String)> = Vec::new();
-                    let own_pid = std::process::id();
-                    let win_res = crate::win_windows::list_windows(own_pid, "");
-                    for w in win_res.windows {
-                        if !w.exe.is_empty() {
-                            candidates.push((w.app_name, w.exe));
-                        }
-                    }
-                    let app_res = crate::win_apps::list_apps(&[], false);
-                    for a in app_res.items {
-                        if !a.target.is_empty() {
-                            candidates.push((a.name, a.target));
-                        }
-                    }
-                    for item in &mut items {
-                        if let Some(target) = super::match_tray_name_to_target(&item.name, &candidates) {
-                            item.icon = crate::win_icons::get_icon_cached(&target);
-                        }
-                    }
-                }
-                TrayProxyListResult {
-                    supported: true,
-                    items,
-                    has_overflow,
-                }
-            })();
-            if com_ok {
-                CoUninitialize();
+            if !IsWindowVisible(hwnd).as_bool() {
+                return;
             }
-            result
+            let mut tray_rect = RECT::default();
+            let has_tray_rect = GetWindowRect(hwnd, &mut tray_rect).is_ok();
+            let tray_w = tray_rect.right - tray_rect.left;
+            let tray_h = tray_rect.bottom - tray_rect.top;
+            let Ok(root) = automation.ElementFromHandle(hwnd) else {
+                return;
+            };
+            let Ok(cond) = automation.CreateTrueCondition() else {
+                return;
+            };
+            let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return;
+            };
+            let len = arr.Length().unwrap_or(0).min(400);
+            for i in 0..len {
+                let Ok(el) = arr.GetElement(i) else { continue };
+                if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
+                    continue;
+                }
+                let Ok(rect) = el.CurrentBoundingRectangle() else { continue };
+                let w = rect.right - rect.left;
+                let h = rect.bottom - rect.top;
+                if w < 12 || h < 12 || w > 96 || h > 96 {
+                    continue;
+                }
+                let cx = rect.left + w / 2;
+                let cy = rect.top + h / 2;
+                let auto_id = el
+                    .CurrentAutomationId()
+                    .map(|b| b.to_string())
+                    .unwrap_or_default();
+                let name = el
+                    .CurrentName()
+                    .map(|b| b.to_string())
+                    .unwrap_or_default();
+                if is_chevron_button(&auto_id, &name) {
+                    *has_overflow = true;
+                    continue;
+                }
+                if !is_third_party_tray_button(&auto_id, &name) {
+                    continue;
+                }
+                let aid_low = auto_id.trim().to_ascii_lowercase();
+                let explicit_tray = aid_low == "notifyitemicon"
+                    || aid_low.contains("notify")
+                    || aid_low.contains("tray");
+                if filter_half && !explicit_tray && has_tray_rect {
+                    let horizontal = tray_w >= tray_h;
+                    if horizontal && cx < tray_rect.left + tray_w / 2 {
+                        continue;
+                    }
+                    if !horizontal && cy < tray_rect.top + tray_h / 2 {
+                        continue;
+                    }
+                }
+                let clean_name = name.trim().to_string();
+                let dedup = clean_name.to_ascii_lowercase();
+                if !seen.insert(dedup) {
+                    continue;
+                }
+                items.push(TrayProxyItem {
+                    id: format!("tray-{}", items.len()),
+                    name: clean_name,
+                    source: source_label.into(),
+                    x: cx,
+                    y: cy,
+                    icon: None,
+                    target: None,
+                    hwnd: None,
+                    running_hidden: false,
+                });
+                if items.len() >= 24 {
+                    break;
+                }
+            }
         }
     }
 
-    pub fn activate_system_tray_icon(target_name: &str, right_click: bool) -> bool {
-        let needle = target_name.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            return false;
-        }
-        let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") else {
-            return false;
-        };
+    pub fn list_system_tray_icons() -> TrayProxyListResult {
+        let own_pid = std::process::id();
+        let own_exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        let mut uia_items: Vec<TrayProxyItem> = Vec::new();
+        let mut has_overflow = false;
+
         unsafe {
             let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let ok = (|| -> bool {
-                let Ok(automation): windows::core::Result<IUIAutomation> =
-                    CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-                else {
-                    return false;
-                };
-                let Ok(root) = automation.ElementFromHandle(tray_hwnd) else {
-                    return false;
-                };
-                let Ok(cond) = automation.CreateTrueCondition() else {
-                    return false;
-                };
-                let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
-                    return false;
-                };
-                let len = arr.Length().unwrap_or(0).min(400);
-                for i in 0..len {
-                    let Ok(el) = arr.GetElement(i) else { continue };
-                    if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
-                        continue;
+            if let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            {
+                let mut seen = HashSet::new();
+                if let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") {
+                    if IsWindowVisible(tray_hwnd).as_bool() {
+                        scan_uia_container(
+                            &automation,
+                            tray_hwnd,
+                            "taskbar",
+                            true,
+                            &mut seen,
+                            &mut uia_items,
+                            &mut has_overflow,
+                        );
+                    } else {
+                        has_overflow = true;
                     }
-                    let name = el
-                        .CurrentName()
-                        .map(|b| b.to_string())
-                        .unwrap_or_default();
-                    if name.trim().to_ascii_lowercase() != needle {
-                        continue;
-                    }
-                    let Ok(rect) = el.CurrentBoundingRectangle() else { continue };
-                    let cx = rect.left + (rect.right - rect.left) / 2;
-                    let cy = rect.top + (rect.bottom - rect.top) / 2;
-                    if !right_click {
-                        if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
-                            if let Ok(inv) = unk.cast::<IUIAutomationInvokePattern>() {
-                                if inv.Invoke().is_ok() {
-                                    return true;
-                                }
-                            }
-                        }
-                        click_point(cx, cy, false, true);
-                        return true;
-                    }
-                    // For right-click, keep cursor near the spawned context menu so user can pick an item.
-                    click_point(cx, cy, true, false);
-                    return true;
                 }
-                false
-            })();
+                if let Some(ov_hwnd) = find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                    .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
+                {
+                    scan_uia_container(
+                        &automation,
+                        ov_hwnd,
+                        "overflow",
+                        false,
+                        &mut seen,
+                        &mut uia_items,
+                        &mut has_overflow,
+                    );
+                }
+            }
             if com_ok {
                 CoUninitialize();
             }
-            ok
         }
+
+        // Discover hidden tray-resident desktop apps directly (works even when Shell_TrayWnd is
+        // completely hidden or Windows 11 folded the icon into the "^" overflow flyout).
+        let resident_apps = crate::win_windows::list_hidden_tray_resident_apps(own_pid, &own_exe);
+
+        if !uia_items.is_empty() {
+            let mut candidates: Vec<(String, String)> = Vec::new();
+            for r in &resident_apps {
+                if !r.exe.is_empty() {
+                    candidates.push((r.name.clone(), r.exe.clone()));
+                }
+            }
+            let win_res = crate::win_windows::list_windows(own_pid, &own_exe);
+            for w in win_res.windows {
+                if !w.exe.is_empty() {
+                    candidates.push((w.app_name, w.exe));
+                }
+            }
+            for proc_path in crate::win_windows::list_running_process_paths() {
+                if let Some(known) = crate::win_windows::known_tray_resident_app_name(&proc_path) {
+                    candidates.push((known.to_string(), proc_path));
+                }
+            }
+            let app_res = crate::win_apps::list_apps(&[], false);
+            for a in app_res.items {
+                if !a.target.is_empty() {
+                    candidates.push((a.name, a.target));
+                }
+            }
+            for item in &mut uia_items {
+                if let Some(target) = super::match_tray_name_to_target(&item.name, &candidates) {
+                    item.target = Some(target);
+                }
+            }
+        }
+
+        let mut items = super::merge_tray_proxy_items(uia_items, resident_apps);
+        for item in &mut items {
+            if item.icon.is_none() {
+                if let Some(ref target) = item.target {
+                    item.icon = crate::win_icons::get_icon_cached(target);
+                }
+            }
+        }
+
+        TrayProxyListResult {
+            supported: true,
+            items,
+            has_overflow,
+        }
+    }
+
+    fn try_activate_uia_in_hwnd(
+        automation: &IUIAutomation,
+        hwnd: HWND,
+        needle: &str,
+        right_click: bool,
+    ) -> bool {
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                return false;
+            }
+            let Ok(root) = automation.ElementFromHandle(hwnd) else {
+                return false;
+            };
+            let Ok(cond) = automation.CreateTrueCondition() else {
+                return false;
+            };
+            let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return false;
+            };
+            let len = arr.Length().unwrap_or(0).min(400);
+            for i in 0..len {
+                let Ok(el) = arr.GetElement(i) else { continue };
+                if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
+                    continue;
+                }
+                let name = el
+                    .CurrentName()
+                    .map(|b| b.to_string())
+                    .unwrap_or_default();
+                if name.trim().to_ascii_lowercase() != needle {
+                    continue;
+                }
+                let Ok(rect) = el.CurrentBoundingRectangle() else { continue };
+                let w = rect.right - rect.left;
+                let h = rect.bottom - rect.top;
+                if w < 8 || h < 8 {
+                    continue;
+                }
+                let cx = rect.left + w / 2;
+                let cy = rect.top + h / 2;
+                if !right_click {
+                    if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
+                        if let Ok(inv) = unk.cast::<IUIAutomationInvokePattern>() {
+                            if inv.Invoke().is_ok() {
+                                return true;
+                            }
+                        }
+                    }
+                    click_point(cx, cy, false, true);
+                    return true;
+                }
+                click_point(cx, cy, true, false);
+                return true;
+            }
+            false
+        }
+    }
+
+    pub fn activate_system_tray_icon(
+        target_name: &str,
+        target_exe: Option<&str>,
+        right_click: bool,
+    ) -> bool {
+        let needle = target_name.trim().to_ascii_lowercase();
+        if needle.is_empty() && target_exe.map(|s| s.trim().is_empty()).unwrap_or(true) {
+            return false;
+        }
+
+        // 1) Try native UIA activation on visible taskbar or open overflow flyout first.
+        if !needle.is_empty() {
+            unsafe {
+                let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                let uia_ok = (|| -> bool {
+                    let Ok(automation): windows::core::Result<IUIAutomation> =
+                        CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                    else {
+                        return false;
+                    };
+                    if let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") {
+                        if try_activate_uia_in_hwnd(&automation, tray_hwnd, &needle, right_click) {
+                            return true;
+                        }
+                    }
+                    if let Some(ov_hwnd) = find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                        .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
+                    {
+                        if try_activate_uia_in_hwnd(&automation, ov_hwnd, &needle, right_click) {
+                            return true;
+                        }
+                    }
+                    false
+                })();
+                if com_ok {
+                    CoUninitialize();
+                }
+                if uia_ok {
+                    return true;
+                }
+            }
+        }
+
+        // 2) For right-click on hidden-taskbar/resident entries without a visible tray button,
+        // return false so the renderer cleanly shows Lume's action menu (Reveal / Pin / Close).
+        if right_click {
+            return false;
+        }
+
+        // 3) Left-click multi-path zero-injection wake: resolves target executable and invokes
+        // Lume's 5-stage hidden-window / single-instance restore pipeline (works even when
+        // Shell_TrayWnd is completely hidden or the icon lives inside "^" overflow).
+        let own_pid = std::process::id();
+        let own_exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        let mut resolved_target = target_exe
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        if resolved_target.is_none() && !needle.is_empty() {
+            let mut candidates: Vec<(String, String)> = Vec::new();
+            for r in crate::win_windows::list_hidden_tray_resident_apps(own_pid, &own_exe) {
+                if !r.exe.is_empty() {
+                    candidates.push((r.name, r.exe));
+                }
+            }
+            for proc_path in crate::win_windows::list_running_process_paths() {
+                if let Some(known) = crate::win_windows::known_tray_resident_app_name(&proc_path) {
+                    candidates.push((known.to_string(), proc_path));
+                }
+            }
+            let app_res = crate::win_apps::list_apps(&[], false);
+            for a in app_res.items {
+                if !a.target.is_empty() {
+                    candidates.push((a.name, a.target));
+                }
+            }
+            resolved_target = super::match_tray_name_to_target(target_name, &candidates);
+        }
+
+        if let Some(target) = resolved_target {
+            let res = crate::win_windows::reveal_hidden_app_window(own_pid, &own_exe, &target);
+            if res.ok {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn open_native_tray_overflow() -> bool {
-        // First try clicking the visible overflow chevron button cleanly via UIA.
+        // If Shell_TrayWnd was hidden by full-hide mode, momentarily show it without activating
+        // so clicking the overflow chevron or sending Win+B can actually open the native flyout.
         if let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") {
             unsafe {
+                if !IsWindowVisible(tray_hwnd).as_bool() {
+                    let _ = ShowWindow(tray_hwnd, SW_SHOWNA);
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
                 let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
                 let clicked = (|| -> bool {
                     let Ok(automation): windows::core::Result<IUIAutomation> =
@@ -592,7 +829,11 @@ pub fn list_system_tray_icons() -> TrayProxyListResult {
 }
 
 #[cfg(not(windows))]
-pub fn activate_system_tray_icon(_target_name: &str, _right_click: bool) -> bool {
+pub fn activate_system_tray_icon(
+    _target_name: &str,
+    _target_exe: Option<&str>,
+    _right_click: bool,
+) -> bool {
     false
 }
 
@@ -640,6 +881,46 @@ mod tests {
         assert_eq!(
             match_tray_name_to_target("网易云音乐 - 正在播放", &cands).as_deref(),
             Some("C:\\Program Files\\Netease\\CloudMusic\\cloudmusic.exe")
+        );
+    }
+
+    #[test]
+    fn tray_proxy_merges_uia_and_hidden_resident_apps_without_duplicates() {
+        let uia = vec![TrayProxyItem {
+            id: "tray-0".into(),
+            name: "微信 - 在线".into(),
+            source: "taskbar".into(),
+            x: 1800,
+            y: 1060,
+            icon: None,
+            target: Some("C:\\Program Files\\Tencent\\Weixin\\Weixin.exe".into()),
+            hwnd: None,
+            running_hidden: false,
+        }];
+        let residents = vec![
+            crate::win_windows::HiddenTrayApp {
+                name: "微信".into(),
+                exe: "C:\\Program Files\\Tencent\\Weixin\\Weixin.exe".into(),
+                exe_key: "c:\\program files\\tencent\\weixin\\weixin.exe".into(),
+                hwnd: Some("1001".into()),
+            },
+            crate::win_windows::HiddenTrayApp {
+                name: "小黑盒".into(),
+                exe: "C:\\Program Files\\Heybox\\heybox.exe".into(),
+                exe_key: "c:\\program files\\heybox\\heybox.exe".into(),
+                hwnd: Some("2002".into()),
+            },
+        ];
+        let merged = merge_tray_proxy_items(uia, residents);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].source, "taskbar");
+        assert!(merged[0].running_hidden);
+        assert_eq!(merged[0].hwnd.as_deref(), Some("1001"));
+        assert_eq!(merged[1].name, "小黑盒");
+        assert_eq!(merged[1].source, "resident");
+        assert_eq!(
+            merged[1].target.as_deref(),
+            Some("C:\\Program Files\\Heybox\\heybox.exe")
         );
     }
 }

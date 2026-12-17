@@ -654,10 +654,14 @@ async fn cmd_list_system_tray_icons() -> win_tray_proxy::TrayProxyListResult {
 }
 
 #[tauri::command]
-async fn cmd_activate_system_tray_icon(name: String, right_click: Option<bool>) -> bool {
+async fn cmd_activate_system_tray_icon(
+    name: String,
+    right_click: Option<bool>,
+    target: Option<String>,
+) -> bool {
     let rc = right_click.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        win_tray_proxy::activate_system_tray_icon(&name, rc)
+        win_tray_proxy::activate_system_tray_icon(&name, target.as_deref(), rc)
     })
     .await
     .unwrap_or(false)

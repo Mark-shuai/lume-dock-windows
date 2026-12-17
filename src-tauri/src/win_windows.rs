@@ -22,6 +22,16 @@ pub struct WindowRecord {
     pub unread_count: u32,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HiddenTrayApp {
+    pub name: String,
+    pub exe: String,
+    pub exe_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hwnd: Option<String>,
+}
+
 /// Computes target `(x, y, width, height)` inside a monitor work area for quick snap modes.
 pub fn compute_snap_rect(
     left: i32,
@@ -637,7 +647,16 @@ pub fn build_tray_match_candidates(exe_key: &str, hidden_title: &str) -> Vec<Str
         "telegram.exe" => &["telegram"],
         "baidunetdisk.exe" => &["百度网盘"],
         "thunder.exe" | "thunderstart.exe" => &["迅雷", "thunder"],
-        "heybox.exe" | "xiaoheihe.exe" => &["小黑盒", "heybox"],
+        "heybox.exe" | "heyboxacc.exe" | "xiaoheihe.exe" => &["小黑盒", "heybox"],
+        "clash-verge.exe" | "clash for windows.exe" | "clash-nyanpasu.exe" | "mihomo-party.exe" => {
+            &["clash", "clash verge", "mihomo"]
+        }
+        "v2rayn.exe" => &["v2rayn", "v2ray"],
+        "snipaste.exe" => &["snipaste"],
+        "pixpin.exe" => &["pixpin"],
+        "epicgameslauncher.exe" => &["epic games", "epic"],
+        "battle.net.exe" => &["战网", "battle.net"],
+        "kook.exe" => &["kook", "开黑啦"],
         _ => &[],
     };
     for &alias in aliases {
@@ -703,6 +722,205 @@ pub fn is_overflow_chevron_button(automation_id: &str, name: &str) -> bool {
         || low.contains("show hidden icons")
         || low.contains("notification chevron")
         || low.contains("隐藏图标")
+}
+
+/// Canonical display name for popular Windows apps that commonly minimize to the system tray
+/// when closed with X (even if they hide or destroy their main top-level window).
+pub fn known_tray_resident_app_name(exe_key: &str) -> Option<&'static str> {
+    let norm = executable_key(exe_key);
+    match exe_basename(&norm) {
+        "heybox.exe" | "heyboxacc.exe" | "xiaoheihe.exe" => Some("小黑盒"),
+        "weixin.exe" | "wechat.exe" | "wechatapp.exe" => Some("微信"),
+        "qq.exe" | "qqsclauncher.exe" => Some("QQ"),
+        "tim.exe" => Some("TIM"),
+        "wxwork.exe" => Some("企业微信"),
+        "dingtalk.exe" | "dingtalklauncher.exe" => Some("钉钉"),
+        "feishu.exe" | "lark.exe" => Some("飞书"),
+        "steam.exe" => Some("Steam"),
+        "cloudmusic.exe" => Some("网易云音乐"),
+        "qqmusic.exe" => Some("QQ音乐"),
+        "kugou.exe" => Some("酷狗音乐"),
+        "kuwo.exe" => Some("酷我音乐"),
+        "discord.exe" => Some("Discord"),
+        "telegram.exe" => Some("Telegram"),
+        "spotify.exe" => Some("Spotify"),
+        "clash-verge.exe" | "clash for windows.exe" | "clash-nyanpasu.exe" | "mihomo-party.exe" => {
+            Some("Clash")
+        }
+        "v2rayn.exe" => Some("v2rayN"),
+        "baidunetdisk.exe" => Some("百度网盘"),
+        "aliyunpan.exe" | "adrive.exe" => Some("阿里云盘"),
+        "thunder.exe" | "thunderstart.exe" => Some("迅雷"),
+        "snipaste.exe" => Some("Snipaste"),
+        "pixpin.exe" => Some("PixPin"),
+        "epicgameslauncher.exe" => Some("Epic Games"),
+        "battle.net.exe" => Some("暴雪战网"),
+        "uu.exe" | "uubooster.exe" => Some("UU加速器"),
+        "leigod.exe" | "leishen.exe" => Some("雷神加速器"),
+        "kook.exe" => Some("KOOK"),
+        "yy.exe" => Some("YY语音"),
+        "obs64.exe" => Some("OBS Studio"),
+        "potplayermini64.exe" | "potplayermini.exe" => Some("PotPlayer"),
+        "obsidian.exe" => Some("Obsidian"),
+        "everything.exe" => Some("Everything"),
+        "motrix.exe" => Some("Motrix"),
+        "qbittorrent.exe" => Some("qBittorrent"),
+        _ => None,
+    }
+}
+
+/// Strictly filters system services, shell chrome, helper/updater subprocesses, and multi-window
+/// browsers/editors/terminals so the Dock background tray strip never shows noisy invisible helpers.
+pub fn is_hidden_tray_resident_noise(exe_key: &str, title: &str) -> bool {
+    let norm = executable_key(exe_key);
+    if norm.is_empty() {
+        return true;
+    }
+    let base = exe_basename(&norm);
+    const RESIDENT_NOISE: &[&str] = &[
+        "explorer.exe",
+        "msedgewebview2.exe",
+        "webviewhost.exe",
+        "svchost.exe",
+        "conhost.exe",
+        "dllhost.exe",
+        "sihost.exe",
+        "ctfmon.exe",
+        "smartscreen.exe",
+        "taskhostw.exe",
+        "dwm.exe",
+        "fontdrvhost.exe",
+        "spoolsv.exe",
+        "lsass.exe",
+        "csrss.exe",
+        "services.exe",
+        "winlogon.exe",
+        "consent.exe",
+        "msiexec.exe",
+        "wuauclt.exe",
+        "tiworker.exe",
+        "trustedinstaller.exe",
+        "backgroundtaskhost.exe",
+        "compattelrunner.exe",
+        "gamebar.exe",
+        "gamebarftserver.exe",
+        "securityhealthsystray.exe",
+        "securityhealthservice.exe",
+        "phoneexperiencehost.exe",
+        "msedge.exe",
+        "chrome.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "vivaldi.exe",
+        "arc.exe",
+        "code.exe",
+        "cursor.exe",
+        "windowsterminal.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "cmd.exe",
+        "notepad.exe",
+        "calc.exe",
+        "calculatorapp.exe",
+        "mspaint.exe",
+        "snippingtool.exe",
+        "taskmgr.exe",
+        "regedit.exe",
+        "mmc.exe",
+        "crashpad_handler.exe",
+        "update.exe",
+        "updater.exe",
+        "steamwebhelper.exe",
+        "cefprocess.exe",
+        "qcef.exe",
+        "qqprotect.exe",
+        "txplatform.exe",
+        "wechatappex.exe",
+        "wechatplayer.exe",
+        "wechatbrowser.exe",
+        "heyboxhelper.exe",
+        "nvdisplay.container.exe",
+        "rtkauduservice64.exe",
+        "igfxem.exe",
+    ];
+    if RESIDENT_NOISE.contains(&base) {
+        return true;
+    }
+    if norm.starts_with("c:\\windows\\")
+        || base.contains("crashpad")
+        || base.contains("helper")
+        || base.contains("service")
+        || base.contains("daemon")
+        || base.contains("updater")
+        || base.contains("broker")
+        || base.contains("webview")
+    {
+        return true;
+    }
+    let low_title = title.trim().to_ascii_lowercase();
+    if low_title == "default ime" || low_title == "msctfime ui" || low_title.contains("gdi+ window") {
+        return true;
+    }
+    false
+}
+
+/// Returns true when re-launching an already-running executable via `ShellExecuteW("open")`
+/// safely invokes the app's own single-instance window-restore handler instead of spawning a
+/// duplicate window (works even when `Shell_TrayWnd` is fully hidden or the icon is in overflow).
+pub fn supports_single_instance_tray_reopen(exe_key: &str) -> bool {
+    let norm = executable_key(exe_key);
+    if norm.is_empty() || !norm.ends_with(".exe") {
+        return false;
+    }
+    if known_tray_resident_app_name(&norm).is_some() {
+        return true;
+    }
+    if is_hidden_tray_resident_noise(&norm, "") {
+        return false;
+    }
+    let base = exe_basename(&norm);
+    const MULTI_INSTANCE_DENY: &[&str] = &[
+        "winword.exe",
+        "excel.exe",
+        "powerpnt.exe",
+        "onenote.exe",
+        "photoshop.exe",
+        "devenv.exe",
+        "idea64.exe",
+        "pycharm64.exe",
+        "webstorm64.exe",
+        "rider64.exe",
+        "goland64.exe",
+        "clion64.exe",
+        "zed.exe",
+        "sublime_text.exe",
+        "notepad++.exe",
+        "vlc.exe",
+        "wt.exe",
+    ];
+    !MULTI_INSTANCE_DENY.contains(&base)
+}
+
+/// Combined validator used when discovering hidden tray-resident desktop applications.
+#[allow(clippy::too_many_arguments)]
+pub fn is_valid_hidden_tray_candidate(
+    exe_path: &str,
+    class_name: &str,
+    title: &str,
+    width: i32,
+    height: i32,
+    has_frame_style: bool,
+    is_app_window: bool,
+    own_exe: &str,
+) -> bool {
+    if is_noise_executable(exe_path, class_name, own_exe)
+        || is_hidden_tray_resident_noise(exe_path, title)
+    {
+        return false;
+    }
+    score_hidden_tray_window(class_name, title, width, height, has_frame_style, is_app_window)
+        .is_some()
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -1586,6 +1804,9 @@ mod platform {
             return (None, None);
         };
         unsafe {
+            if !IsWindowVisible(tray_hwnd).as_bool() {
+                return (None, None);
+            }
             let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let res = (|| -> (Option<HWND>, Option<(i32, i32)>) {
                 let automation: windows::core::Result<IUIAutomation> =
@@ -1838,10 +2059,12 @@ mod platform {
             let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
         }
 
-        let running_match = ctx.best.is_some()
-            || running_process_paths()
-                .iter()
-                .any(|p| exe_matches_target(p, &target_exe));
+        let running_paths = running_process_paths();
+        let running_exe_path = running_paths
+            .iter()
+            .find(|p| exe_matches_target(p, &target_exe))
+            .cloned();
+        let running_match = ctx.best.is_some() || running_exe_path.is_some();
         if !running_match {
             return WindowActionResult {
                 ok: false,
@@ -1856,7 +2079,8 @@ mod platform {
         let hidden_cls = ctx.best.as_ref().map(|(_, _, c, _)| c.as_str()).unwrap_or("");
         let candidates = build_tray_match_candidates(&target_exe, hidden_title);
 
-        // Path 1: Click the app's own visible notification area icon via UIA (zero flicker).
+        // Path 1: Click the app's own visible notification area icon via UIA (zero flicker;
+        // skipped automatically when native taskbar is fully hidden).
         let (woke_visible, chevron_pos) =
             try_wake_visible_tray_uia(own_pid, own_exe, &target_exe, &candidates);
         if woke_visible.is_some() {
@@ -1870,7 +2094,7 @@ mod platform {
         }
 
         // Path 2: For WeChat (3.x & 4.x Qt), send its official global hotkey Ctrl+Alt+W (zero flicker,
-        // works even when the WeChat icon is tucked inside the Win11 overflow tray).
+        // works even when the WeChat icon is tucked inside the Win11 overflow tray or taskbar is hidden).
         if is_wechat_executable(&target_exe)
             && try_wake_wechat_hotkey(own_pid, own_exe, &target_exe).is_some()
         {
@@ -1883,7 +2107,8 @@ mod platform {
             };
         }
 
-        // Path 3: Expand the Windows 11/10 overflow tray chevron and click the matching app icon.
+        // Path 3: Expand the Windows 11/10 overflow tray chevron and click the matching app icon
+        // (only when Shell_TrayWnd was visible and yielded a valid chevron coordinate).
         if try_wake_overflow_tray_uia(own_pid, own_exe, &target_exe, &candidates, chevron_pos)
             .is_some()
         {
@@ -1896,16 +2121,66 @@ mod platform {
             };
         }
 
-        // Path 4: Classic Win32 async reveal ONLY for non-Qt / non-WeChat apps.
-        // Never force-show Qt/WeChat HWNDs with ShowWindow because Qt ignores input while hidden.
+        // Path 4: Classic Win32 async reveal ONLY for non-Qt / non-WeChat apps, verified for
+        // real visibility so Electron/CEF helper shells (e.g. Heybox / QQNT) fall through to Path 5.
         if let Some((_, best_hwnd, _, _)) = ctx.best {
             if !is_qt_or_wechat_tray_app(&target_exe, hidden_cls) {
                 unsafe {
                     reveal_hwnd_async(best_hwnd);
                 }
+                if let Some(woke) =
+                    wait_for_visible_app_window(own_pid, own_exe, &target_exe, 180)
+                {
+                    unsafe {
+                        focus_hwnd(woke);
+                    }
+                    return WindowActionResult {
+                        ok: true,
+                        action: Some("revealed".into()),
+                        closed: None,
+                        total: None,
+                        message: None,
+                    };
+                }
+            }
+        }
+
+        // Path 5: Zero-injection single-instance re-activation via ShellExecuteW("open").
+        // Modern tray-resident desktop apps (Heybox, WeChat, QQNT, Steam, NetEase Music, Discord,
+        // Clash, Feishu, DingTalk, etc.) honor their single-instance lock and cleanly restore +
+        // focus their main window even when Shell_TrayWnd is fully hidden or tucked in "^" overflow.
+        if supports_single_instance_tray_reopen(&target_exe) {
+            let reopen_target = if trimmed.to_ascii_lowercase().ends_with(".lnk")
+                && Path::new(trimmed).exists()
+            {
+                trimmed.to_string()
+            } else if let Some(ref running) = running_exe_path {
+                if Path::new(running).exists() {
+                    running.clone()
+                } else {
+                    target_exe.clone()
+                }
+            } else {
+                target_exe.clone()
+            };
+            if !reopen_target.is_empty() && crate::win_shell::open_target(&reopen_target).ok {
+                if let Some(woke) =
+                    wait_for_visible_app_window(own_pid, own_exe, &target_exe, 520)
+                {
+                    unsafe {
+                        focus_hwnd(woke);
+                    }
+                    return WindowActionResult {
+                        ok: true,
+                        action: Some("revealed".into()),
+                        closed: None,
+                        total: None,
+                        message: None,
+                    };
+                }
                 return WindowActionResult {
                     ok: true,
-                    action: Some("revealed".into()),
+                    action: Some("reopened".into()),
                     closed: None,
                     total: None,
                     message: None,
@@ -2737,11 +3012,204 @@ mod platform {
             error: None,
         }
     }
+
+    /// Returns currently running process full executable paths (normalized lowercase keys).
+    pub fn list_running_process_paths() -> Vec<String> {
+        running_process_paths().into_iter().collect()
+    }
+
+    /// Discovers third-party desktop applications that are currently minimized/hidden to the
+    /// system tray (no visible top-level window, e.g. Heybox, WeChat, QQ, Steam, NetEase Music).
+    /// Completely independent of `Shell_TrayWnd` visibility and Windows 11 `"^"` overflow folding.
+    pub fn list_hidden_tray_resident_apps(own_pid: u32, own_exe: &str) -> Vec<HiddenTrayApp> {
+        let visible = list_windows(own_pid, own_exe);
+        let mut visible_exes: HashSet<String> = HashSet::new();
+        let mut visible_roots: HashSet<String> = HashSet::new();
+        for w in &visible.windows {
+            let ek = executable_key(&w.exe);
+            if !ek.is_empty() {
+                if let Some(root) = app_install_dir_prefix(&ek) {
+                    visible_roots.insert(root);
+                }
+                visible_exes.insert(ek);
+            }
+        }
+
+        struct HiddenCtx {
+            own_pid: u32,
+            own_exe: String,
+            visible_exes: HashSet<String>,
+            visible_roots: HashSet<String>,
+            best_by_key: HashMap<String, (i64, HiddenTrayApp)>,
+        }
+
+        unsafe extern "system" fn enum_hidden_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam.0 as *mut HiddenCtx);
+            if IsWindowVisible(hwnd).as_bool() || !IsWindowEnabled(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == ctx.own_pid {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let is_app = (ex & WS_EX_APPWINDOW.0) != 0;
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 && !is_app {
+                return BOOL(1);
+            }
+            if (ex & WS_EX_NOACTIVATE.0) != 0 && !is_app {
+                return BOOL(1);
+            }
+            if !is_app {
+                if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
+                    if !owner.0.is_null() && IsWindowVisible(owner).as_bool() {
+                        return BOOL(1);
+                    }
+                }
+            }
+            let raw_exe = query_process_path(pid);
+            let ek = executable_key(&raw_exe);
+            if ek.is_empty() || ctx.visible_exes.contains(&ek) {
+                return BOOL(1);
+            }
+            if let Some(root) = app_install_dir_prefix(&ek) {
+                if ctx.visible_roots.contains(&root) {
+                    return BOOL(1);
+                }
+            }
+            let mut cls_buf = [0u16; 256];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf);
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len.max(0) as usize]);
+
+            let title_len = GetWindowTextLengthW(hwnd);
+            if title_len <= 0 {
+                return BOOL(1);
+            }
+            let mut title_buf = vec![0u16; (title_len as usize).min(256) + 2];
+            let got = GetWindowTextW(hwnd, &mut title_buf);
+            let title = clean_title(&String::from_utf16_lossy(&title_buf[..got.max(0) as usize]), 96);
+            if title.is_empty() {
+                return BOOL(1);
+            }
+
+            let mut cur_rect = RECT::default();
+            let (cw, ch) = if GetWindowRect(hwnd, &mut cur_rect).is_ok() {
+                (cur_rect.right - cur_rect.left, cur_rect.bottom - cur_rect.top)
+            } else {
+                (0, 0)
+            };
+            let mut wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let (nw, nh) = if GetWindowPlacement(hwnd, &mut wp).is_ok() {
+                let nr = wp.rcNormalPosition;
+                (nr.right - nr.left, nr.bottom - nr.top)
+            } else {
+                (0, 0)
+            };
+            let eff_w = cw.max(nw);
+            let eff_h = ch.max(nh);
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let has_frame_style =
+                (style & (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_MINIMIZEBOX.0 | WS_SYSMENU.0)) != 0;
+
+            if !is_valid_hidden_tray_candidate(
+                &raw_exe,
+                &cls,
+                &title,
+                eff_w,
+                eff_h,
+                has_frame_style,
+                is_app,
+                &ctx.own_exe,
+            ) {
+                return BOOL(1);
+            }
+            let Some(score) =
+                score_hidden_tray_window(&cls, &title, eff_w, eff_h, has_frame_style, is_app)
+            else {
+                return BOOL(1);
+            };
+            let dedup_key = app_install_dir_prefix(&ek).unwrap_or_else(|| ek.clone());
+            let display_name = known_tray_resident_app_name(&ek)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| resolve_app_name(&raw_exe, &title));
+            let entry = HiddenTrayApp {
+                name: display_name,
+                exe: raw_exe,
+                exe_key: ek,
+                hwnd: Some((hwnd.0 as usize).to_string()),
+            };
+            if ctx
+                .best_by_key
+                .get(&dedup_key)
+                .map(|(old_score, _)| score > *old_score)
+                .unwrap_or(true)
+            {
+                ctx.best_by_key.insert(dedup_key, (score, entry));
+            }
+            BOOL(1)
+        }
+
+        let mut ctx = HiddenCtx {
+            own_pid,
+            own_exe: own_exe.to_string(),
+            visible_exes,
+            visible_roots,
+            best_by_key: HashMap::new(),
+        };
+        unsafe {
+            let _ = EnumWindows(Some(enum_hidden_cb), LPARAM(&mut ctx as *mut HiddenCtx as isize));
+        }
+
+        // Also capture well-known tray-resident apps that destroy their main HWND completely
+        // while keeping their tray process alive (e.g. WeChat 4.x Qt / Heybox / Clash / Steam).
+        for proc_path in running_process_paths() {
+            if ctx.visible_exes.contains(&proc_path) {
+                continue;
+            }
+            if let Some(root) = app_install_dir_prefix(&proc_path) {
+                if ctx.visible_roots.contains(&root) {
+                    continue;
+                }
+            }
+            let Some(known_name) = known_tray_resident_app_name(&proc_path) else {
+                continue;
+            };
+            if is_noise_executable(&proc_path, "", own_exe) {
+                continue;
+            }
+            let dedup_key = app_install_dir_prefix(&proc_path).unwrap_or_else(|| proc_path.clone());
+            ctx.best_by_key.entry(dedup_key).or_insert_with(|| {
+                (
+                    1,
+                    HiddenTrayApp {
+                        name: known_name.to_string(),
+                        exe: proc_path.clone(),
+                        exe_key: proc_path,
+                        hwnd: None,
+                    },
+                )
+            });
+        }
+
+        let mut items: Vec<HiddenTrayApp> = ctx
+            .best_by_key
+            .into_values()
+            .map(|(_, app)| app)
+            .collect();
+        items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        items.truncate(20);
+        items
+    }
 }
 
 #[cfg(windows)]
 pub use platform::{
-    activate_window, capture_window_thumbnail, close_window, get_running_targets, list_windows,
+    activate_window, capture_window_thumbnail, close_window, get_running_targets,
+    list_hidden_tray_resident_apps, list_running_process_paths, list_windows,
     list_windows_with_attention, minimize_other_windows, minimize_window,
     prewarm_window_thumbnail, query_process_exe_key_for_hwnd, resolve_lnk_app_id,
     resolve_lnk_details, reveal_hidden_app_window, snap_window, tile_windows,
@@ -2918,6 +3386,18 @@ pub fn reveal_hidden_app_window(_own_pid: u32, _own_exe: &str, _raw_target: &str
         total: None,
         message: None,
     }
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn list_hidden_tray_resident_apps(_own_pid: u32, _own_exe: &str) -> Vec<HiddenTrayApp> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn list_running_process_paths() -> Vec<String> {
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -3105,5 +3585,63 @@ mod tests {
         assert_eq!(four.len(), 4);
         assert_eq!(four[3], (960, 520, 960, 520));
         assert!(compute_tile_rects(0, 0, 100, 100, 2).is_empty());
+    }
+
+    #[test]
+    fn hidden_tray_resident_filters_and_single_instance_reopen_stay_safe() {
+        assert_eq!(
+            known_tray_resident_app_name("C:\\Program Files\\Heybox\\heybox.exe"),
+            Some("小黑盒")
+        );
+        assert_eq!(
+            known_tray_resident_app_name("C:\\Program Files\\Tencent\\Weixin\\Weixin.exe"),
+            Some("微信")
+        );
+        assert_eq!(
+            known_tray_resident_app_name("C:\\Program Files (x86)\\Steam\\steam.exe"),
+            Some("Steam")
+        );
+        assert!(is_valid_hidden_tray_candidate(
+            "C:\\Program Files\\Heybox\\heybox.exe",
+            "Chrome_WidgetWin_1",
+            "小黑盒",
+            1280,
+            800,
+            true,
+            true,
+            "C:\\Apps\\Lume Dock.exe"
+        ));
+        assert!(!is_valid_hidden_tray_candidate(
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "Chrome_WidgetWin_1",
+            "Google Chrome",
+            1280,
+            800,
+            true,
+            true,
+            "C:\\Apps\\Lume Dock.exe"
+        ));
+        assert!(!is_valid_hidden_tray_candidate(
+            "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\msedgewebview2.exe",
+            "Chrome_WidgetWin_1",
+            "WebView",
+            800,
+            600,
+            true,
+            false,
+            "C:\\Apps\\Lume Dock.exe"
+        ));
+        assert!(supports_single_instance_tray_reopen(
+            "C:\\Program Files\\Heybox\\heybox.exe"
+        ));
+        assert!(supports_single_instance_tray_reopen(
+            "C:\\Program Files\\Tencent\\QQNT\\QQ.exe"
+        ));
+        assert!(!supports_single_instance_tray_reopen(
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+        ));
+        assert!(!supports_single_instance_tray_reopen(
+            "C:\\Users\\demo\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
+        ));
     }
 }

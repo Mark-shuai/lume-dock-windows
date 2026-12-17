@@ -109,7 +109,11 @@ contextBridge.exposeInMainWorld('dockAPI', {
   openTaskView: () => ipcRenderer.invoke('dock:open-task-view'),
   switchVirtualDesktop: (direction) => ipcRenderer.invoke('dock:switch-virtual-desktop', Number(direction) || 1),
   listSystemTrayIcons: () => ipcRenderer.invoke('dock:list-tray-icons'),
-  activateSystemTrayIcon: (name, rightClick = false) => ipcRenderer.invoke('dock:activate-tray-icon', { name: String(name || ''), rightClick: rightClick === true }),
+  activateSystemTrayIcon: (name, rightClick = false, target = '') => ipcRenderer.invoke('dock:activate-tray-icon', {
+    name: String(name || ''),
+    rightClick: rightClick === true,
+    target: target ? String(target) : '',
+  }),
   openNativeTrayOverflow: () => ipcRenderer.invoke('dock:open-native-tray-overflow'),
   getSystemVolume: () => ipcRenderer.invoke('dock:get-system-volume'),
   setSystemVolume: (percent, muted) => ipcRenderer.invoke('dock:set-system-volume', { ...(percent !== undefined && percent !== null ? { percent: Number(percent) } : {}), ...(typeof muted === 'boolean' ? { muted } : {}) }),

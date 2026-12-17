@@ -127,6 +127,20 @@ pub fn build_context_menu(
             sep()?;
             add("ctx:eject-drive", tr("⏏ 安全弹出磁盘", "Eject Drive Safely"))?;
         }
+        "tray-app" => {
+            add("ctx:wake-tray-app", tr("打开 / 唤起窗口", "Show Window"))?;
+            if !target.is_empty() {
+                add("ctx:pin-tray-app", tr("固定到程序坞", "Pin to Dock"))?;
+            }
+            if can_reveal(target) {
+                add("ctx:reveal-tray-app", tr("在资源管理器中显示", "Show in Explorer"))?;
+            }
+            sep()?;
+            add(
+                "ctx:open-tray-overflow",
+                tr("展开系统隐藏托盘 (Win+B)", "Open System Hidden Tray (Win+B)"),
+            )?;
+        }
         "apps" => {
             add("ctx:open-apps", tr("打开全部应用", "Open All Apps"))?;
             add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;

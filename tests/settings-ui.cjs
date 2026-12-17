@@ -498,6 +498,42 @@ app.whenReady().then(async () => {
     await prefs('(() => { document.querySelector("#weatherUnitSelect").value="c"; document.querySelector("#weatherUnitSelect").dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#showWeatherToggle").click(); })()');
     await until(() => js('settings.showWeather === false && document.querySelector("#weatherStatus").hidden && weatherTimer === null'), 'turning weather off hides capsule and stops timer');
 
+    // v0.24.0: Inline background system tray strip trailing the Dock + hidden resident wake target propagation.
+    const trayActivations = [];
+    ipcMain.removeHandler('dock:list-tray-icons');
+    ipcMain.handle('dock:list-tray-icons', () => ({
+      supported: true,
+      hasOverflow: true,
+      items: [
+        { id: 'resident-0', name: '小黑盒', source: 'resident', x: 0, y: 0, target: 'C:\\Program Files\\Heybox\\heybox.exe', runningHidden: true },
+        { id: 'tray-1', name: 'Steam', source: 'taskbar', x: 1800, y: 1060, target: 'C:\\Program Files (x86)\\Steam\\steam.exe', runningHidden: false },
+      ],
+    }));
+    ipcMain.removeHandler('dock:activate-tray-icon');
+    ipcMain.handle('dock:activate-tray-icon', (_ev, payload) => {
+      trayActivations.push(payload);
+      return true;
+    });
+    assert.equal(await prefs('document.querySelector("#showDockTrayToggle")?.checked'), true, 'showDockTray toggle defaults on');
+    await js('void refreshDockTray(true)');
+    await until(() => js('document.querySelectorAll(".dock-tray-item").length === 2 && Boolean(document.querySelector(".dock-tray-item.is-hidden-resident"))'), 'background tray apps render inline trailing the Dock');
+    const trayOrderOk = await js(`(() => {
+      const nodes = [...document.querySelectorAll("#dockRow > .dock-item")];
+      const settingsIdx = nodes.findIndex(n => n.classList.contains("dock-footer"));
+      const trayIdx = nodes.findIndex(n => n.classList.contains("dock-tray-item"));
+      return settingsIdx >= 0 && trayIdx > settingsIdx;
+    })()`);
+    assert.equal(trayOrderOk, true, 'background tray strip trails behind the Dock footer');
+    await js('document.querySelector(".dock-tray-item.is-hidden-resident .dock-icon").click()');
+    await until(() => trayActivations.some(a => a?.name === '小黑盒' && a?.rightClick === false && a?.target === 'C:\\Program Files\\Heybox\\heybox.exe'), 'clicking Dock tray icon passes hidden resident target for wake');
+    await prefs('document.querySelector("#showDockTrayToggle").click()');
+    await until(() => js('settings.showDockTray === false && document.querySelectorAll(".dock-tray-item").length === 0'), 'disabling showDockTray hides trailing tray strip');
+    await prefs('document.querySelector("#showDockTrayToggle").click()');
+    await until(() => js('settings.showDockTray === true'), 're-enabling showDockTray restores setting');
+    ipcMain.removeHandler('dock:list-tray-icons');
+    ipcMain.handle('dock:list-tray-icons', () => ({ supported: true, hasOverflow: false, items: [] }));
+    await js('void refreshDockTray(true)');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

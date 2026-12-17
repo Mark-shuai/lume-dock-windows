@@ -35,7 +35,7 @@ const defaultSettings = {
   trashCollectedShortcuts: false,
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
-  showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, windowFocusOnClick: true, hideOnFullscreen: true,
+  showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, showDockTray: true, windowFocusOnClick: true, hideOnFullscreen: true,
   accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
@@ -143,7 +143,7 @@ function hasPinnedTarget(target, list = items) {
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'showDockTray', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
   result.glassStyle = source.glassStyle === 'liquid' ? 'liquid' : 'classic';
   result.language = ['zh-CN', 'en-US', 'system'].includes(source.language) ? source.language : defaultSettings.language;
@@ -670,7 +670,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'showDockTray', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -1095,6 +1095,8 @@ function syncRunningTimer() {
   windowsTimer = null;
   clearInterval(drivesTimer);
   drivesTimer = null;
+  clearInterval(dockTrayTimer);
+  dockTrayTimer = null;
   runningGeneration++;
   windowsGeneration++;
   if (!canRefreshRunning()) {
@@ -1125,6 +1127,14 @@ function syncRunningTimer() {
     removableDrivesSignature = '';
     renderDock();
   }
+  if (!isSettingsWindow && settings.showDockTray && window.dockAPI?.listSystemTrayIcons && isForegroundActive()) {
+    void refreshDockTray();
+    dockTrayTimer = setInterval(() => void refreshDockTray(), 4500);
+  } else if (!settings.showDockTray && dockTrayItems.length) {
+    dockTrayItems = [];
+    dockTraySignature = '';
+    renderDock();
+  }
 }
 let removableDrives = [];
 let removableDrivesSignature = '';
@@ -1145,6 +1155,38 @@ async function refreshRemovableDrives(force = false) {
   } catch {}
   finally { drivesPending = false; }
 }
+let dockTrayItems = [];
+let dockTraySignature = '';
+let dockTrayTimer = null;
+let dockTrayPending = false;
+let dockTrayDirtyTimer = null;
+const dockTrayById = new Map();
+function computeVisibleDockTrayItems() {
+  if (!settings.showDockTray || !dockTrayItems.length) return [];
+  const visible = [];
+  for (const entry of dockTrayItems) {
+    if (!entry?.name) continue;
+    const targetExe = entry.target ? targetKey(entry.target) : '';
+    if (targetExe && (hasPinnedTarget(entry.target) || openWindowsByExe.has(targetExe))) continue;
+    visible.push(entry);
+  }
+  return visible;
+}
+async function refreshDockTray(force = false) {
+  if (isSettingsWindow || (!force && (!settings.showDockTray || !isForegroundActive())) || dockTrayPending || !window.dockAPI?.listSystemTrayIcons) return;
+  dockTrayPending = true;
+  try {
+    const res = await window.dockAPI.listSystemTrayIcons();
+    const next = settings.showDockTray && Array.isArray(res?.items) ? res.items.slice(0, 20) : [];
+    const sig = next.map(t => `${t.name}|${t.source}|${t.target || ''}|${t.runningHidden ? 1 : 0}|${t.icon ? 1 : 0}`).join(';');
+    if (sig !== dockTraySignature) {
+      dockTrayItems = next;
+      dockTraySignature = sig;
+      renderDock();
+    }
+  } catch {}
+  finally { dockTrayPending = false; }
+}
 let windowsDirtyTimer = null;
 let lastDirtyRunningAt = 0;
 if (!isSettingsWindow && typeof window.dockAPI?.onWindowsDirty === 'function') {
@@ -1156,6 +1198,13 @@ if (!isSettingsWindow && typeof window.dockAPI?.onWindowsDirty === 'function') {
       if (canRefreshRunning() && Date.now() - lastDirtyRunningAt >= 1500) {
         lastDirtyRunningAt = Date.now();
         void refreshRunningIndicators();
+      }
+      if (settings.showDockTray && window.dockAPI?.listSystemTrayIcons && isForegroundActive()) {
+        clearTimeout(dockTrayDirtyTimer);
+        dockTrayDirtyTimer = setTimeout(() => {
+          dockTrayDirtyTimer = null;
+          void refreshDockTray();
+        }, 320);
       }
     }, 55);
   });
@@ -2745,6 +2794,31 @@ function renderDock() {
   </article>`;
     }).join('')
     : '';
+  dockTrayById.clear();
+  const visibleTray = computeVisibleDockTrayItems();
+  const maxInlineTray = 8;
+  const shownTray = visibleTray.slice(0, maxInlineTray);
+  const overflowTrayCount = Math.max(0, visibleTray.length - shownTray.length);
+  const dockTraySection = shownTray.length
+    ? `<article class="dock-item dock-separator dock-tray-divider" role="separator" aria-label="后台托盘分隔线"><span></span></article>` + shownTray.map((entry, idx) => {
+      const trayId = `dock-tray-${idx}`;
+      dockTrayById.set(trayId, entry);
+      const iconSrc = resolveLocalTrayIcon(entry);
+      const tip = `${entry.name}（后台托盘 · 左键唤起 / 右键菜单）`;
+      const visual = iconSrc
+        ? `<img src="${escapeHtml(iconSrc)}" alt="" draggable="false" />`
+        : `<span class="dock-tray-badge">${escapeHtml((entry.name || '?').slice(0, 1).toUpperCase())}</span>`;
+      return `<article class="dock-item dock-tray-item${entry.runningHidden ? ' is-hidden-resident' : ''}" data-tray-id="${trayId}" title="${escapeHtml(tip)}">
+    <button class="dock-icon" type="button" aria-label="${escapeHtml(tip)}">${visual}</button>
+    <span class="dock-label">${escapeHtml(entry.name)}</span>
+  </article>`;
+    }).join('') + (overflowTrayCount > 0
+      ? `<article class="dock-item dock-tray-item dock-tray-more" data-tray-more="1" title="查看全部后台托盘应用（还有 ${overflowTrayCount} 个）">
+    <button class="dock-icon" type="button" aria-label="查看其余 ${overflowTrayCount} 个后台托盘应用">+${overflowTrayCount}</button>
+    <span class="dock-label">更多托盘</span>
+  </article>`
+      : '')
+    : '';
   const nativeDragAttr = window.__TAURI__?.core?.invoke ? 'draggable="false"' : 'draggable="true"';
   dockRow.innerHTML = `<article class="dock-item launcher-dock-item">
     <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="${escapeHtml(tr('dock.openAppsAria'))}" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: tr('dock.apps') })}</button>
@@ -2755,7 +2829,7 @@ function renderDock() {
   </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" ${nativeDragAttr} role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" ${nativeDragAttr}>
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
-  </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>`;
+  </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>` + dockTraySection;
   dockMotion.refresh();
   paintRunningIndicators();
   hydrateDockIcons();
@@ -3487,6 +3561,37 @@ dockRow.addEventListener('click', event => {
   else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
   else {
     const article = button.closest('.dock-item');
+    if (article?.dataset?.trayMore) {
+      closeWindowPopover();
+      closeFolderStack();
+      closeGroupPopover();
+      void openTrayProxyPopover();
+      return;
+    }
+    if (article?.dataset?.trayId) {
+      closeWindowPopover();
+      closeFolderStack();
+      closeGroupPopover();
+      const trayEntry = dockTrayById.get(article.dataset.trayId);
+      if (!trayEntry) return;
+      void (async () => {
+        const ok = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, false, trayEntry.target || '').catch(() => false);
+        if (!ok && trayEntry.target && window.dockAPI?.revealHiddenWindow) {
+          const rev = await window.dockAPI.revealHiddenWindow(trayEntry.target).catch(() => null);
+          if (!rev?.ok && rev?.message) showToast(rev.message);
+          else if (rev?.ok) pulseDockArticle(article);
+        } else if (ok) {
+          pulseDockArticle(article);
+        } else {
+          showToast(`暂时无法唤起 ${trayEntry.name}，可右键展开系统托盘`);
+        }
+        setTimeout(() => {
+          void refreshOpenWindows();
+          void refreshDockTray(true);
+        }, 380);
+      })();
+      return;
+    }
     if (article?.dataset?.driveRoot) {
       closeWindowPopover();
       closeFolderStack();
@@ -3579,11 +3684,19 @@ dockRow.addEventListener('contextmenu', async event => {
   const isRecycleBin = article.dataset.systemId === 'recycle-bin';
   const driveLetter = article.dataset.driveLetter || '';
   const driveRoot = article.dataset.driveRoot || '';
+  const trayEntry = article.dataset.trayId ? dockTrayById.get(article.dataset.trayId) : null;
   const isApps = Boolean(article.querySelector('#appsButton'));
   const isSettings = Boolean(article.querySelector('#settingsButton'));
   const runningGroup = article.dataset.runningExe ? openWindowsByExe.get(article.dataset.runningExe) : null;
   const item = article.dataset.id ? items.find(entry => entry.id === article.dataset.id) : null;
   const itemWinGroup = item ? matchItemWindows(item) : null;
+
+  if (trayEntry) {
+    // Prefer opening the app's native system tray context menu when the taskbar tray icon is visible;
+    // when taskbar is hidden or the app lives in "^" overflow / resident mode, fall through to Lume's menu.
+    const nativeHandled = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, true, trayEntry.target || '').catch(() => false);
+    if (nativeHandled) return;
+  }
 
   const rect = article.getBoundingClientRect();
   const x = event.clientX || Math.round(rect.left + rect.width / 2);
@@ -3593,6 +3706,9 @@ dockRow.addEventListener('contextmenu', async event => {
   if (isSeparator) {
     if (!item) return;
     descriptor = { kind: 'separator', x, y };
+  } else if (trayEntry) {
+    descriptor = { kind: 'tray-app', name: trayEntry.name, target: trayEntry.target || '', x, y };
+    iconTarget = null;
   } else if (driveLetter) {
     descriptor = { kind: 'removable-drive', target: driveRoot || `${driveLetter}\\`, x, y };
     iconTarget = null;
@@ -3687,6 +3803,21 @@ dockRow.addEventListener('contextmenu', async event => {
     if (res?.message) showToast(res.message);
     else showToast(res?.ok ? `已安全弹出 ${driveLetter}` : `弹出 ${driveLetter} 失败`);
     if (res?.ok) setTimeout(() => void refreshRemovableDrives(true), 250);
+  }
+  else if (action === 'wake-tray-app' && trayEntry) {
+    const ok = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, false, trayEntry.target || '').catch(() => false);
+    if (!ok && trayEntry.target) void window.dockAPI?.revealHiddenWindow?.(trayEntry.target);
+    setTimeout(() => { void refreshOpenWindows(); void refreshDockTray(true); }, 380);
+  }
+  else if (action === 'pin-tray-app' && trayEntry?.target) {
+    pinRunningApp({ appName: trayEntry.name, exe: trayEntry.target });
+    setTimeout(() => void refreshDockTray(true), 200);
+  }
+  else if (action === 'reveal-tray-app' && trayEntry?.target) {
+    void revealDockItem({ target: trayEntry.target });
+  }
+  else if (action === 'open-tray-overflow') {
+    void window.dockAPI?.openNativeTrayOverflow?.();
   }
   else if (action === 'open-apps') void launcher.open();
   else if (action === 'open-winx-menu') void window.dockAPI?.openWinXMenu?.();
@@ -5551,13 +5682,17 @@ async function applyTaskbarModePreference(desiredMode) {
 }
 taskbarModeSelect?.addEventListener('change', () => void applyTaskbarModePreference(taskbarModeSelect.value));
 
-for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
+for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'showDockTray', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked; persistPreferences();
     if (key === 'hideOnFullscreen') void window.dockAPI?.setFullscreenHide?.(settings[key]);
     if (key === 'dodgeWindow') void window.dockAPI?.setDodgeWindow?.(settings[key]);
     if (key === 'showRunningApps' || key === 'notificationBadges') syncDynamicRunningSection();
     if (key === 'showRemovableDrives') void refreshRemovableDrives(true);
+    if (key === 'showDockTray') {
+      if (!settings.showDockTray) { dockTrayItems = []; dockTraySignature = ''; renderDock(); }
+      else void refreshDockTray(true);
+    }
     if (key === 'showSystemMonitor') syncSystemMonitorTimer();
     syncRunningTimer();
   });
@@ -5755,9 +5890,13 @@ function syncSharedState(hint = null) {
     if (itemsChanged || libraryChanged || recentChanged || iconsChanged || modeChanged || gridChanged) launcher.render({ preserveScroll: true });
   }
   if (iconsChanged) iconEditor.refresh();
-  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
+  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.showDockTray !== settings.showDockTray || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
     syncDynamicRunningSection();
     if (previous.showRemovableDrives !== settings.showRemovableDrives) void refreshRemovableDrives(true);
+    if (previous.showDockTray !== settings.showDockTray) {
+      if (!settings.showDockTray) { dockTrayItems = []; dockTraySignature = ''; renderDock(); }
+      else void refreshDockTray(true);
+    }
     syncRunningTimer();
   }
   if (previous.systemInfo !== settings.systemInfo || previous.showSystemMonitor !== settings.showSystemMonitor) syncSystemInfoTimers();
@@ -6017,12 +6156,20 @@ async function refreshTrayProxyList() {
       btn.appendChild(label);
       btn.addEventListener('click', async () => {
         closeAllStatusFlyouts();
-        await window.dockAPI?.activateSystemTrayIcon?.(entry.name, false);
+        const ok = await window.dockAPI?.activateSystemTrayIcon?.(entry.name, false, entry.target || '').catch(() => false);
+        if (!ok && entry.target && window.dockAPI?.revealHiddenWindow) {
+          await window.dockAPI.revealHiddenWindow(entry.target).catch(() => null);
+        }
+        setTimeout(() => { void refreshOpenWindows(); void refreshDockTray(true); }, 380);
       });
       btn.addEventListener('contextmenu', async (ev) => {
         ev.preventDefault();
         closeAllStatusFlyouts();
-        await window.dockAPI?.activateSystemTrayIcon?.(entry.name, true);
+        const ok = await window.dockAPI?.activateSystemTrayIcon?.(entry.name, true, entry.target || '').catch(() => false);
+        if (!ok && entry.target && window.dockAPI?.openNativeTrayOverflow) {
+          showToast(`${entry.name} 位于后台托盘，正在展开系统隐藏托盘`);
+          await window.dockAPI.openNativeTrayOverflow().catch(() => false);
+        }
       });
       trayProxyList.appendChild(btn);
     }
