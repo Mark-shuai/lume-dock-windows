@@ -10,6 +10,58 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkAreaRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// Computes the expanded monitor work area when a taskbar sitting along one edge of `monitor`
+/// is hidden, without disturbing any unrelated appbars docked on other edges.
+/// Returns `None` if the taskbar's edge is already released.
+pub fn compute_expanded_work_area(
+    monitor: WorkAreaRect,
+    work: WorkAreaRect,
+    taskbar: WorkAreaRect,
+) -> Option<WorkAreaRect> {
+    let mut next = work;
+    let bottom_gap = monitor.bottom - work.bottom;
+    let top_gap = work.top - monitor.top;
+    let left_gap = work.left - monitor.left;
+    let right_gap = monitor.right - work.right;
+
+    if (16..=180).contains(&bottom_gap)
+        && taskbar.bottom >= monitor.bottom - 8
+        && taskbar.top >= work.bottom - 16
+    {
+        next.bottom = monitor.bottom;
+    } else if (16..=180).contains(&top_gap)
+        && taskbar.top <= monitor.top + 8
+        && taskbar.bottom <= work.top + 16
+    {
+        next.top = monitor.top;
+    } else if (16..=220).contains(&left_gap)
+        && taskbar.left <= monitor.left + 8
+        && taskbar.right <= work.left + 16
+    {
+        next.left = monitor.left;
+    } else if (16..=220).contains(&right_gap)
+        && taskbar.right >= monitor.right - 8
+        && taskbar.left >= work.right - 16
+    {
+        next.right = monitor.right;
+    }
+
+    if next != work {
+        Some(next)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskbarRestoreState {
@@ -17,6 +69,8 @@ pub struct TaskbarRestoreState {
     pub original_auto_hide: bool,
     #[serde(default)]
     pub full_hidden: bool,
+    #[serde(default)]
+    pub original_work_areas: Vec<WorkAreaRect>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,11 +153,13 @@ pub fn plan_mode_transition(
             taken_over: true,
             original_auto_hide: system_currently_auto_hide,
             full_hidden,
+            original_work_areas: Vec::new(),
         });
         let updated = TaskbarRestoreState {
             taken_over: true,
             original_auto_hide: record.original_auto_hide,
             full_hidden,
+            original_work_areas: record.original_work_areas,
         };
         let action = if system_currently_auto_hide {
             TaskbarAction::NoOp
@@ -129,8 +185,12 @@ pub fn plan_mode_transition(
 
 #[cfg(windows)]
 mod platform {
+    use super::{compute_expanded_work_area, WorkAreaRect};
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
@@ -139,8 +199,9 @@ mod platform {
         SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowThreadProcessId,
-        IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE,
+        FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+        IsWindowVisible, ShowWindow, SystemParametersInfoW, SPIF_SENDCHANGE, SPI_SETWORKAREA,
+        SW_HIDE, SW_SHOWNOACTIVATE,
     };
 
     fn shell_tray_hwnd() -> Option<HWND> {
@@ -239,20 +300,138 @@ mod platform {
         }
     }
 
+    fn to_work_rect(r: RECT) -> WorkAreaRect {
+        WorkAreaRect {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        }
+    }
+
+    fn rect_center_inside(inner: WorkAreaRect, outer: WorkAreaRect) -> bool {
+        let cx = inner.left + (inner.right - inner.left) / 2;
+        let cy = inner.top + (inner.bottom - inner.top) / 2;
+        cx >= outer.left && cx < outer.right && cy >= outer.top && cy < outer.bottom
+    }
+
+    pub fn any_taskbar_work_area_reserved() -> bool {
+        unsafe {
+            for hwnd in all_taskbar_hwnds() {
+                let mut tb_rc = RECT::default();
+                if GetWindowRect(hwnd, &mut tb_rc).is_err() {
+                    continue;
+                }
+                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                    continue;
+                }
+                if compute_expanded_work_area(
+                    to_work_rect(mi.rcMonitor),
+                    to_work_rect(mi.rcWork),
+                    to_work_rect(tb_rc),
+                )
+                .is_some()
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Ensures monitors hosting hidden taskbars release the taskbar strip from `rcWork`
+    /// via `SPI_SETWORKAREA | SPIF_SENDCHANGE`, so maximized browsers/apps truly reach the
+    /// physical screen bottom. Records each monitor's original `rcWork` before mutating.
+    pub fn expand_work_areas_for_hidden_taskbars(saved_originals: &mut Vec<WorkAreaRect>) -> bool {
+        let mut changed = false;
+        unsafe {
+            for hwnd in all_taskbar_hwnds() {
+                let mut tb_rc = RECT::default();
+                if GetWindowRect(hwnd, &mut tb_rc).is_err() {
+                    continue;
+                }
+                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                    continue;
+                }
+                let mon = to_work_rect(mi.rcMonitor);
+                let work = to_work_rect(mi.rcWork);
+                let tb = to_work_rect(tb_rc);
+                if let Some(expanded) = compute_expanded_work_area(mon, work, tb) {
+                    if !saved_originals.iter().any(|w| rect_center_inside(*w, mon)) {
+                        saved_originals.push(work);
+                    }
+                    let mut rc = RECT {
+                        left: expanded.left,
+                        top: expanded.top,
+                        right: expanded.right,
+                        bottom: expanded.bottom,
+                    };
+                    if SystemParametersInfoW(
+                        SPI_SETWORKAREA,
+                        0,
+                        Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
+                        SPIF_SENDCHANGE,
+                    )
+                    .is_ok()
+                    {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn restore_saved_work_areas(saved_originals: &[WorkAreaRect]) {
+        unsafe {
+            for orig in saved_originals {
+                let mut rc = RECT {
+                    left: orig.left,
+                    top: orig.top,
+                    right: orig.right,
+                    bottom: orig.bottom,
+                };
+                let _ = SystemParametersInfoW(
+                    SPI_SETWORKAREA,
+                    0,
+                    Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
+                    SPIF_SENDCHANGE,
+                );
+            }
+        }
+    }
+
     /// Gently re-hides `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` if Explorer revealed them
     /// (for example after pressing the Win key or hot-plugging a monitor), while yielding
     /// whenever the user currently has Start Menu / Search / Quick Settings open.
-    pub fn enforce_full_hide() {
+    /// Also re-expands `rcWork` if Explorer quietly reclaimed the hidden taskbar band.
+    pub fn enforce_full_hide(saved_originals: &mut Vec<WorkAreaRect>) -> bool {
         if is_windows_shell_flyout_foreground() {
-            return;
+            return false;
         }
+        let mut changed = false;
         unsafe {
             for hwnd in all_taskbar_hwnds() {
                 if IsWindowVisible(hwnd).as_bool() {
                     let _ = ShowWindow(hwnd, SW_HIDE);
+                    changed = true;
                 }
             }
         }
+        if expand_work_areas_for_hidden_taskbars(saved_originals) {
+            changed = true;
+        }
+        changed
     }
 
     pub fn query_auto_hide() -> Result<bool, String> {
@@ -300,6 +479,7 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
+    use super::WorkAreaRect;
     pub fn query_auto_hide() -> Result<bool, String> {
         Ok(false)
     }
@@ -309,8 +489,17 @@ mod platform {
     pub fn set_taskbars_visible(_visible: bool) -> bool {
         false
     }
+    pub fn any_taskbar_work_area_reserved() -> bool {
+        false
+    }
+    pub fn expand_work_areas_for_hidden_taskbars(_saved_originals: &mut Vec<WorkAreaRect>) -> bool {
+        false
+    }
+    pub fn restore_saved_work_areas(_saved_originals: &[WorkAreaRect]) {}
     #[allow(dead_code)]
-    pub fn enforce_full_hide() {}
+    pub fn enforce_full_hide(_saved_originals: &mut Vec<WorkAreaRect>) -> bool {
+        false
+    }
 }
 
 pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
@@ -386,7 +575,12 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
         *guard = load_persisted_state(app_data_dir);
     }
     let current = guard.clone();
-    let (next_state, action) = plan_mode_transition(current, mode, system_now);
+    let prev_originals = current
+        .as_ref()
+        .map(|s| s.original_work_areas.clone())
+        .unwrap_or_default();
+    let prev_original_auto_hide = current.as_ref().map(|s| s.original_auto_hide).unwrap_or(false);
+    let (mut next_state, action) = plan_mode_transition(current, mode, system_now);
 
     // Always make the native taskbar visible first when leaving full-hide mode.
     if mode != "full-hide" {
@@ -410,8 +604,16 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                 message: Some(msg),
             };
         }
-        // Give Explorer a brief moment to apply the state, then verify via ABM_GETSTATE.
-        std::thread::sleep(std::time::Duration::from_millis(160));
+        // Give Explorer up to ~320ms to finish updating rcWork before hiding/checking.
+        for _ in 0..4 {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            if target_hide && !platform::any_taskbar_work_area_reserved() {
+                break;
+            }
+            if !target_hide && platform::any_taskbar_work_area_reserved() {
+                break;
+            }
+        }
         let verified = platform::query_auto_hide().unwrap_or(system_now);
         if verified != target_hide && mode == "auto-hide" {
             if desired_hide {
@@ -434,6 +636,13 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
 
     if mode == "full-hide" {
         let _ = platform::set_taskbars_visible(false);
+        if let Some(ref mut st) = next_state {
+            let _ = platform::expand_work_areas_for_hidden_taskbars(&mut st.original_work_areas);
+        }
+    } else if mode == "off" && !prev_original_auto_hide && !prev_originals.is_empty() {
+        if !platform::any_taskbar_work_area_reserved() {
+            platform::restore_saved_work_areas(&prev_originals);
+        }
     }
 
     *guard = next_state.clone();
@@ -451,15 +660,25 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn enforce_full_hide_if_needed() {
+pub fn enforce_full_hide_if_needed() -> bool {
     #[cfg(windows)]
     {
-        platform::enforce_full_hide();
+        if let Ok(mut guard) = RESTORE_LOCK.lock() {
+            if let Some(ref mut st) = *guard {
+                return platform::enforce_full_hide(&mut st.original_work_areas);
+            }
+        }
+        let mut scratch = Vec::new();
+        platform::enforce_full_hide(&mut scratch)
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 
-/// Restores the user's original Windows taskbar visibility & auto-hide setting if Lume Dock
-/// had taken it over. Called during clean app shutdown and when turning taskbar sync off.
+/// Restores the user's original Windows taskbar visibility, auto-hide setting & work area
+/// if Lume Dock had taken them over. Called during clean app shutdown and when turning sync off.
 pub fn restore_if_taken_over(app_data_dir: &Path) {
     if !cfg!(windows) {
         return;
@@ -479,6 +698,13 @@ pub fn restore_if_taken_over(app_data_dir: &Path) {
         let current = platform::query_auto_hide().unwrap_or(!rec.original_auto_hide);
         if current != rec.original_auto_hide {
             let _ = platform::apply_auto_hide(rec.original_auto_hide);
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
+        if !rec.original_auto_hide
+            && !rec.original_work_areas.is_empty()
+            && !platform::any_taskbar_work_area_reserved()
+        {
+            platform::restore_saved_work_areas(&rec.original_work_areas);
         }
     }
     *guard = None;
@@ -500,6 +726,7 @@ mod tests {
                 taken_over: true,
                 original_auto_hide: false,
                 full_hidden: false,
+                original_work_areas: Vec::new(),
             })
         );
 
@@ -512,6 +739,7 @@ mod tests {
                 taken_over: true,
                 original_auto_hide: false,
                 full_hidden: true,
+                original_work_areas: Vec::new(),
             })
         );
 
@@ -537,6 +765,7 @@ mod tests {
                 taken_over: true,
                 original_auto_hide: true,
                 full_hidden: false,
+                original_work_areas: Vec::new(),
             })
         );
 
@@ -557,6 +786,12 @@ mod tests {
             taken_over: true,
             original_auto_hide: false,
             full_hidden: true,
+            original_work_areas: vec![WorkAreaRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1032,
+            }],
         };
         save_persisted_state(&dir, Some(&sample));
         assert_eq!(load_persisted_state(&dir), Some(sample));
@@ -566,5 +801,26 @@ mod tests {
         save_persisted_state(&dir, None);
         assert_eq!(load_persisted_state(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compute_expanded_work_area_releases_only_hidden_taskbar_edge() {
+        let mon = WorkAreaRect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        // Standard bottom taskbar reserves 48px; also preserve an unrelated 32px top appbar.
+        let work = WorkAreaRect { left: 0, top: 32, right: 1920, bottom: 1032 };
+        let tb = WorkAreaRect { left: 0, top: 1032, right: 1920, bottom: 1080 };
+        assert_eq!(
+            compute_expanded_work_area(mon, work, tb),
+            Some(WorkAreaRect { left: 0, top: 32, right: 1920, bottom: 1080 })
+        );
+        // Already expanded -> None (no redundant SPI_SETWORKAREA).
+        let full = WorkAreaRect { left: 0, top: 32, right: 1920, bottom: 1080 };
+        assert_eq!(compute_expanded_work_area(mon, full, tb), None);
+        // Auto-hidden taskbar shifted to bottom 2px while rcWork still stuck at 1032 -> still expands.
+        let tb_shifted = WorkAreaRect { left: 0, top: 1078, right: 1920, bottom: 1080 };
+        assert_eq!(
+            compute_expanded_work_area(mon, work, tb_shifted),
+            Some(WorkAreaRect { left: 0, top: 32, right: 1920, bottom: 1080 })
+        );
     }
 }

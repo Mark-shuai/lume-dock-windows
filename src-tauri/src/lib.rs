@@ -1737,41 +1737,48 @@ fn cmd_taskbar_status(app: AppHandle) -> win_taskbar::TaskbarStatus {
 }
 
 #[tauri::command]
-fn cmd_set_taskbar_auto_hide(
+async fn cmd_set_taskbar_auto_hide(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
-) -> win_taskbar::TaskbarStatus {
+) -> Result<win_taskbar::TaskbarStatus, String> {
     cmd_set_taskbar_mode(
         app,
         shared,
         if enabled { "auto-hide".into() } else { "off".into() },
     )
+    .await
 }
 
 #[tauri::command]
-fn cmd_set_taskbar_mode(
+async fn cmd_set_taskbar_mode(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     mode: String,
-) -> win_taskbar::TaskbarStatus {
+) -> Result<win_taskbar::TaskbarStatus, String> {
     let norm = win_taskbar::normalize_taskbar_mode(&mode);
-    let res = win_taskbar::set_taskbar_mode(&app_data_dir(&app), norm);
+    let data_dir = app_data_dir(&app);
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        win_taskbar::set_taskbar_mode(&data_dir, norm)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     if res.ok && res.supported {
         if let Ok(mut g) = shared.state.lock() {
             g.taskbar_mode = norm.to_string();
             g.hide_taskbar = norm != "off";
         }
         sync_tray_checks(&shared);
+        apply_all_dock_bounds(&app, &shared.state);
         let app_clone = app.clone();
         let state_clone = shared.state.clone();
         std::thread::spawn(move || {
-            // Allow Explorer a brief moment to update monitor work area (rcWork)
+            // Secondary alignment pass in case Explorer finishes animating rcWork slightly later.
             std::thread::sleep(std::time::Duration::from_millis(240));
             apply_all_dock_bounds(&app_clone, &state_clone);
         });
     }
-    res
+    Ok(res)
 }
 
 #[tauri::command]
@@ -1889,34 +1896,35 @@ pub fn run() {
                     let next_mode = {
                         let g = shared_menu.state.lock().unwrap();
                         if g.taskbar_mode == "off" {
-                            "auto-hide"
+                            "full-hide"
                         } else {
                             "off"
                         }
                     };
-                    let res = win_taskbar::set_taskbar_mode(&app_data_dir(app), next_mode);
-                    let applied_mode = if res.ok && res.supported {
-                        if let Ok(mut g) = shared_menu.state.lock() {
-                            g.taskbar_mode = next_mode.to_string();
-                            g.hide_taskbar = next_mode != "off";
-                        }
-                        let app_clone = app.clone();
-                        let state_clone = shared_menu.state.clone();
-                        std::thread::spawn(move || {
+                    let app_clone = app.clone();
+                    let shared_clone = shared_menu.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let res = win_taskbar::set_taskbar_mode(&app_data_dir(&app_clone), next_mode);
+                        let applied_mode = if res.ok && res.supported {
+                            if let Ok(mut g) = shared_clone.state.lock() {
+                                g.taskbar_mode = next_mode.to_string();
+                                g.hide_taskbar = next_mode != "off";
+                            }
+                            apply_all_dock_bounds(&app_clone, &shared_clone.state);
                             std::thread::sleep(std::time::Duration::from_millis(240));
-                            apply_all_dock_bounds(&app_clone, &state_clone);
-                        });
-                        next_mode.to_string()
-                    } else {
-                        shared_menu
-                            .state
-                            .lock()
-                            .map(|g| g.taskbar_mode.clone())
-                            .unwrap_or_else(|_| "off".into())
-                    };
-                    sync_tray_checks(&shared_menu);
-                    let _ = app.emit("tray:hide-taskbar", applied_mode != "off");
-                    let _ = app.emit("tray:taskbar-mode", applied_mode);
+                            apply_all_dock_bounds(&app_clone, &shared_clone.state);
+                            next_mode.to_string()
+                        } else {
+                            shared_clone
+                                .state
+                                .lock()
+                                .map(|g| g.taskbar_mode.clone())
+                                .unwrap_or_else(|_| "off".into())
+                        };
+                        sync_tray_checks(&shared_clone);
+                        let _ = app_clone.emit("tray:hide-taskbar", applied_mode != "off");
+                        let _ = app_clone.emit("tray:taskbar-mode", applied_mode);
+                    });
                 }
                 "tray:pos-bottom" | "tray:pos-top" | "tray:pos-left" | "tray:pos-right" => {
                     let (pos, label) = match id {

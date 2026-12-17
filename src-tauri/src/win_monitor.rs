@@ -1113,7 +1113,9 @@ pub fn spawn_background_monitor(
                     && last_taskbar_guard.elapsed() >= Duration::from_millis(900)
                 {
                     last_taskbar_guard = Instant::now();
-                    crate::win_taskbar::enforce_full_hide_if_needed();
+                    if crate::win_taskbar::enforce_full_hide_if_needed() {
+                        apply_all_dock_bounds(&app, &state);
+                    }
                 }
                 let fg_seq = events.fg_seq();
                 let list_seq = events.list_seq();
