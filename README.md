@@ -4,14 +4,14 @@
 
 **冷静、克制、极速的 Windows 10 / 11 桌面程序坞与启动台**
 
-**~4.3 MiB 安装包 · ~2.8 MiB 便携版 · Rust + Tauri v2 · 0 PowerShell · 原生 Win32 / DWM**
+**~4.7 MiB 安装包 · ~3.2 MiB 便携版 · Rust + Tauri v2 · 0 PowerShell · 原生 Win32 / DWM**
 
-[简体中文](./README.md) · [English](./README.en.md) · [下载正式版 (Releases)](https://github.com/Mark-shuai/lume-dock-windows/releases/latest)
+[简体中文](./README.md) · [English](./README.en.md) · [下载正式版 (Releases)](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) · [🎨 主题分享码广场](https://github.com/Mark-shuai/lume-dock-windows/issues/2)
 
 ![Windows 10 / 11 x64](https://img.shields.io/badge/Windows%2010%20%2F%2011-x64-0A84FF?style=flat-square&logo=windows11)
 ![Rust + Tauri v2](https://img.shields.io/badge/Rust%20%2B-Tauri%20v2-F97316?style=flat-square&logo=tauri)
-![Installer 4.3 MiB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-~4.3%20MiB-30D158?style=flat-square)
-![Portable 2.8 MiB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-~2.8%20MiB-30D158?style=flat-square)
+![Installer 4.7 MiB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-~4.7%20MiB-30D158?style=flat-square)
+![Portable 3.2 MiB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-~3.2%20MiB-30D158?style=flat-square)
 ![Zero PowerShell](https://img.shields.io/badge/PowerShell%20%E5%AD%90%E8%BF%9B%E7%A8%8B-0-6366F1?style=flat-square)
 ![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
 
@@ -74,11 +74,12 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.24.1`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.24.2`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.24.1-x64.exe`（`~4.7 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.24.1-x64.zip`（`~3.2 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.24.2-x64.exe`（`~4.7 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.24.2-x64.zip`（`~3.2 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
+- **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
 ### Windows 10 适配说明
 
@@ -160,8 +161,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.24.1）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.24.2）</strong></summary>
 
+- **`v0.24.2`（主题分享码广场直达入口版）**：在设置页「外观预设」栏与「导入主题分享码」弹窗内新增「主题广场 ↗」按钮，按需打开官方 [GitHub 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2)（内置 6 套官方精选 `LUME1:...` 桌搭分享码，方便一键复制导入与社区晒图交流），继续保持零后台联网。
 - **`v0.24.1`（顶栏不遮挡窗口 & 网易云/QQ音乐全覆盖专项版）**：精准解决两项社区高频实机反馈：① **独立顶部状态栏真正预留屏幕顶部 `32px` 工作区**：开启顶栏时通过标准 Win32 `SPI_SETWORKAREA` 自动在对应屏幕预留顶栏物理高度，并温和下移当前已最大化的 Chrome / Edge / 应用窗口，彻底告别顶栏遮挡浏览器标签页与右上角 `— □ ×` 按钮；关闭顶栏或退出程序 100% 无损恢复原工作区（持久化防崩溃残留、绝不与底部隐藏任务栏冲突）；② **双引擎零注入媒体显示与切歌全覆盖**：WinRT SMTC 改为遍历全会话优先锁定 `Playing` 音乐（不再被后台暂停的浏览器网页抢占），并新增针对网易云音乐、QQ 音乐、酷狗、酷我、汽水音乐、落雪音乐、Spotify 等桌面客户端的窗口标题 + 音频会话零注入兜底识别与全局媒体键（`VK_MEDIA_*`）切歌兜底；同步修复开启独立顶栏或主 Dock 自动隐藏时媒体不轮询的问题，切歌后 280ms 即时刷新曲目。
 - **`v0.24.0`（液态玻璃极光全新品牌图标 & Dock 尾部直显后台托盘区版）**：继续坚持零 DLL 注入、免管理员权限与 0 PowerShell 子进程，落地两项高频呼声大升级：① **全新液态玻璃极光品牌视觉体系**：重绘多分辨率 `build/icon.ico`（16–256px，小尺寸托盘专属满幅锐化）与 `build/icon.png`（极光折光棱镜 L 主图标），并同步换新 Dock 内置「深空极光九宫格启动台」与「深空极光水晶齿轮设置」图标，统一 `n=5.0` Apple Squircle 透明圆角比例；② **Dock 尾部直显后台托盘区 + 五级零注入唤起引擎**：针对小黑盒、微信、QQ、Steam、网易云等关闭窗口后缩进系统托盘/Win11 `^` 溢出区的常见软件，新增「隐藏主窗口 + 托盘常驻进程」零注入扫描，直接紧跟在 Dock 栏最右侧以紧凑玻璃微胶囊横排直显（默认开启、可自由开关，无需再点二级弹窗，支持左键一键唤起与右键原软件菜单 / Lume 快捷操作菜单）；同步强化 5 级后台唤起管线（可见托盘 UIA → 微信 `Ctrl+Alt+W` → 溢出区 → 非 Qt 隐藏窗异步恢复校验 → 单实例安全重激活），即便在**彻底隐藏原生任务栏**状态下也能稳定拉回前台。
 - **`v0.23.1`（Windows 实机验收专项修复版）**：基于 Windows 11 笔记本真机深度验收报告精准根治 3 项核心体验与 3 项细节问题：① **根治独立顶栏浮层自动缩回**：后台 `sync_top_bar_window` 严格保留当前展开中的浮层高度（`32–520px`）不再被任务栏守卫或布局同步拍扁回 `32px`，并增加控制中心 `460px` 完整高度与 `140ms` 点击防抖，确保控制中心、月历、天气与托盘盒稳定停留可交互；② **笔记本内置屏亮度双通道加固**：为 WMI `IEnumWbemClassObject` 枚举器补齐 `CoSetProxyBlanket` 安全代理并兼容 `Active` 属性查询，同时新增零 COM 依赖的 `\\.\LCD` 内核 IOCTL 亮度读写兜底通道，覆盖更多 OEM 笔记本面板；③ **加固 `--quit` 优雅退出与细节抛光**：统一退出管线确保清理全局状态、还原任务栏、销毁全部 WebView2 窗口并兜底终止无僵尸残留；当系统任务栏置顶且未隐藏时顶栏自动避让 `work_area.y` 防止重叠；彻底隐藏任务栏守卫周期收紧至 `350ms`；优化系统托盘盒空态引导文案。

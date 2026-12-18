@@ -5386,6 +5386,16 @@ document.querySelector('#profileMatchAppsInput')?.addEventListener('input', even
     profileState = nextProfiles;
   }
 });
+const THEME_SHOWCASE_URL = 'https://github.com/Mark-shuai/lume-dock-windows/issues/2';
+function openThemeShowcase() {
+  if (window.dockAPI?.openTarget) {
+    void window.dockAPI.openTarget(THEME_SHOWCASE_URL);
+  } else {
+    window.open(THEME_SHOWCASE_URL, '_blank', 'noopener');
+  }
+}
+document.querySelector('#themeShowcaseBtn')?.addEventListener('click', openThemeShowcase);
+document.querySelector('#themeCodeGalleryLink')?.addEventListener('click', openThemeShowcase);
 document.querySelector('#copyThemeCodeBtn')?.addEventListener('click', async () => {
   const code = window.themeShare?.encodeThemeCode?.(settings);
   if (!code) { showToast('无法生成主题分享码'); return; }

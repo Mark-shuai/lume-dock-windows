@@ -534,6 +534,10 @@ app.whenReady().then(async () => {
     ipcMain.handle('dock:list-tray-icons', () => ({ supported: true, hasOverflow: false, items: [] }));
     await js('void refreshDockTray(true)');
 
+    // v0.24.2: Theme showcase direct entry from Settings opens official GitHub Theme Showcase Issue #2.
+    await prefs('document.querySelector("#themeShowcaseBtn").click()');
+    await until(() => openedTargets.includes('https://github.com/Mark-shuai/lume-dock-windows/issues/2'), 'Theme Showcase button opens GitHub theme gallery');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
