@@ -514,7 +514,7 @@ app.whenReady().then(async () => {
       trayActivations.push(payload);
       return true;
     });
-    assert.equal(await prefs('document.querySelector("#showDockTrayToggle")?.checked'), true, 'showDockTray toggle defaults on');
+    assert.equal(await prefs('document.querySelector("#dockTrayModeSelect")?.value'), 'expanded', 'dockTrayMode defaults to expanded');
     await js('void refreshDockTray(true)');
     await until(() => js('document.querySelectorAll(".dock-tray-item").length === 2 && Boolean(document.querySelector(".dock-tray-item.is-hidden-resident"))'), 'background tray apps render inline trailing the Dock');
     const trayOrderOk = await js(`(() => {
@@ -526,10 +526,14 @@ app.whenReady().then(async () => {
     assert.equal(trayOrderOk, true, 'background tray strip trails behind the Dock footer');
     await js('document.querySelector(".dock-tray-item.is-hidden-resident .dock-icon").click()');
     await until(() => trayActivations.some(a => a?.name === '小黑盒' && a?.rightClick === false && a?.target === 'C:\\Program Files\\Heybox\\heybox.exe'), 'clicking Dock tray icon passes hidden resident target for wake');
-    await prefs('document.querySelector("#showDockTrayToggle").click()');
-    await until(() => js('settings.showDockTray === false && document.querySelectorAll(".dock-tray-item").length === 0'), 'disabling showDockTray hides trailing tray strip');
-    await prefs('document.querySelector("#showDockTrayToggle").click()');
-    await until(() => js('settings.showDockTray === true'), 're-enabling showDockTray restores setting');
+    // v0.24.3: Collapsed tray folder mode renders a single drawer trigger button with badge count.
+    await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "collapsed"; s.dispatchEvent(new Event("change")); })()');
+    await until(() => js('settings.dockTrayMode === "collapsed" && document.querySelectorAll(".dock-tray-folder").length === 1 && document.querySelector(".dock-tray-count-badge")?.textContent === "2"'), 'collapsed tray mode renders single folder button with count badge');
+    await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "off"; s.dispatchEvent(new Event("change")); })()');
+    await until(() => js('settings.showDockTray === false && settings.dockTrayMode === "off" && document.querySelectorAll(".dock-tray-item").length === 0'), 'disabling dockTrayMode hides trailing tray strip');
+    await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "expanded"; s.dispatchEvent(new Event("change")); })()');
+    await until(() => js('settings.showDockTray === true && settings.dockTrayMode === "expanded"'), 're-enabling dockTrayMode restores expanded setting');
+    assert.equal(await prefs('Boolean(document.querySelector("#dodgeExcludeAppsInput"))'), true, 'dodge/fullscreen exclusion input is present in settings');
     ipcMain.removeHandler('dock:list-tray-icons');
     ipcMain.handle('dock:list-tray-icons', () => ({ supported: true, hasOverflow: false, items: [] }));
     await js('void refreshDockTray(true)');

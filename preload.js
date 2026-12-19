@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   setLayout: (layout) => ipcRenderer.invoke('dock:set-layout', layout),
   setFullscreenHide: (enabled) => ipcRenderer.invoke('dock:set-fullscreen-hide', enabled),
   setDodgeWindow: (enabled) => ipcRenderer.invoke('dock:set-dodge-window', enabled === true),
+  setDodgeExcludeApps: (apps) => ipcRenderer.invoke('dock:set-dodge-exclude-apps', Array.isArray(apps) ? apps : []),
   getRunningTargets: (targets, refresh = false) => ipcRenderer.invoke('dock:running-targets', targets, refresh === true),
   listWindows: () => ipcRenderer.invoke('dock:list-windows'),
   windowAction: (payload) => ipcRenderer.invoke('dock:window-action', payload),
@@ -109,11 +110,13 @@ contextBridge.exposeInMainWorld('dockAPI', {
   openTaskView: () => ipcRenderer.invoke('dock:open-task-view'),
   switchVirtualDesktop: (direction) => ipcRenderer.invoke('dock:switch-virtual-desktop', Number(direction) || 1),
   listSystemTrayIcons: () => ipcRenderer.invoke('dock:list-tray-icons'),
-  activateSystemTrayIcon: (name, rightClick = false, target = '') => ipcRenderer.invoke('dock:activate-tray-icon', {
+  activateSystemTrayIcon: (name, rightClick = false, target = '', forceNativeMenu = false) => ipcRenderer.invoke('dock:activate-tray-icon', {
     name: String(name || ''),
     rightClick: rightClick === true,
     target: target ? String(target) : '',
+    forceNativeMenu: forceNativeMenu === true,
   }),
+  quitTrayApp: (target) => ipcRenderer.invoke('dock:quit-tray-app', String(target || '')),
   openNativeTrayOverflow: () => ipcRenderer.invoke('dock:open-native-tray-overflow'),
   getSystemVolume: () => ipcRenderer.invoke('dock:get-system-volume'),
   setSystemVolume: (percent, muted) => ipcRenderer.invoke('dock:set-system-volume', { ...(percent !== undefined && percent !== null ? { percent: Number(percent) } : {}), ...(typeof muted === 'boolean' ? { muted } : {}) }),

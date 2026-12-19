@@ -80,6 +80,100 @@ pub fn is_protected_trash_path(raw: &str, protected_dirs: &[String]) -> bool {
     norm == "c:\\windows" || norm.starts_with("c:\\windows\\")
 }
 
+/// Expands `%VAR%` environment placeholders commonly embedded in Windows shortcuts and system
+/// tool paths (e.g. `%windir%\system32\taskmgr.exe`).
+pub fn expand_windows_env_vars(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.contains('%') {
+        return trimmed.to_string();
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '%' {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '%') {
+                let end = i + 1 + rel_end;
+                let key: String = chars[i + 1..end].iter().collect();
+                if !key.is_empty() && !key.contains(['\\', '/', ' ']) {
+                    let val = std::env::var(&key)
+                        .or_else(|_| {
+                            let upper = key.to_ascii_uppercase();
+                            std::env::var(&upper)
+                        })
+                        .ok();
+                    if let Some(v) = val {
+                        out.push_str(&v);
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Returns true if a launch target may require a UAC `"runas"` elevation fallback when normal
+/// `ShellExecuteW` returns an error (e.g. `taskmgr.exe`, `.msc` consoles, Process Explorer).
+pub fn supports_uac_runas_fallback(target: &str) -> bool {
+    let low = target.trim().to_ascii_lowercase();
+    if low.starts_with("http://")
+        || low.starts_with("https://")
+        || low.starts_with("ms-")
+        || low.starts_with("shell:")
+        || low.starts_with("apps-folder:")
+    {
+        return false;
+    }
+    low.ends_with(".exe")
+        || low.ends_with(".lnk")
+        || low.ends_with(".msc")
+        || low.ends_with(".bat")
+        || low.ends_with(".cmd")
+        || low.ends_with(".com")
+}
+
+/// Resolves bare built-in Windows system tool names (like `taskmgr.exe`) to `%SystemRoot%\System32`
+/// when `system_root` is available, avoiding PATH lookup failures under unusual shells.
+pub fn resolve_known_system_tool_path(target: &str, system_root: Option<&str>) -> String {
+    let expanded = expand_windows_env_vars(target);
+    let trimmed = expanded.trim();
+    if trimmed.contains(['\\', '/', ':']) {
+        return trimmed.to_string();
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let known = matches!(
+        low.as_str(),
+        "taskmgr.exe"
+            | "taskmgr"
+            | "regedit.exe"
+            | "mmc.exe"
+            | "resmon.exe"
+            | "perfmon.exe"
+            | "devmgmt.msc"
+            | "services.msc"
+            | "compmgmt.msc"
+            | "eventvwr.msc"
+            | "diskmgmt.msc"
+            | "msconfig.exe"
+    );
+    if !known {
+        return trimmed.to_string();
+    }
+    let file = if low == "taskmgr" {
+        "taskmgr.exe"
+    } else {
+        trimmed
+    };
+    if let Some(root) = system_root.map(|s| s.trim().trim_end_matches(['\\', '/'])).filter(|s| !s.is_empty()) {
+        return format!("{root}\\System32\\{file}");
+    }
+    file.to_string()
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -88,6 +182,9 @@ mod platform {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW,
@@ -113,7 +210,50 @@ mod platform {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
     }
 
+    struct ComStaGuard(bool);
+    impl ComStaGuard {
+        fn enter() -> Self {
+            let ok = unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok()
+            };
+            Self(ok)
+        }
+    }
+    impl Drop for ComStaGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    fn shell_execute_path(file: &str, params: Option<&str>, dir_ptr: PCWSTR, verb: Option<&str>) -> isize {
+        let wide_file = HSTRING::from(file);
+        let wide_params = params.map(HSTRING::from);
+        let wide_verb = verb.map(HSTRING::from);
+        let verb_ptr = wide_verb
+            .as_ref()
+            .map(|v| PCWSTR(v.as_ptr()))
+            .unwrap_or(PCWSTR::null());
+        let params_ptr = wide_params
+            .as_ref()
+            .map(|p| PCWSTR(p.as_ptr()))
+            .unwrap_or(PCWSTR::null());
+        unsafe {
+            ShellExecuteW(
+                None,
+                verb_ptr,
+                PCWSTR(wide_file.as_ptr()),
+                params_ptr,
+                dir_ptr,
+                SW_SHOWNORMAL,
+            )
+            .0 as isize
+        }
+    }
+
     pub fn open_target(target: &str) -> BasicResult {
+        let _com = ComStaGuard::enter();
         let trimmed = target.trim();
         if trimmed.is_empty() {
             return BasicResult {
@@ -132,8 +272,19 @@ mod platform {
                     canceled: None,
                 };
             }
+            if let Some(expanded_path) = crate::win_apps::expand_known_folder_guid_path(app_id) {
+                if Path::new(&expanded_path).exists() {
+                    return open_target(&expanded_path);
+                }
+            }
+            let shell_uri = format!("shell:AppsFolder\\{app_id}");
+            if shell_execute_path(&shell_uri, None, PCWSTR::null(), None) > 32
+                || shell_execute_path(&shell_uri, None, PCWSTR::null(), Some("open")) > 32
+            {
+                return BasicResult { ok: true, message: None, count: None, canceled: None };
+            }
             let status = Command::new("explorer.exe")
-                .arg(format!("shell:AppsFolder\\{app_id}"))
+                .arg(&shell_uri)
                 .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
                 .spawn();
             return match status {
@@ -142,11 +293,18 @@ mod platform {
             };
         }
 
-        let wide_file = HSTRING::from(trimmed);
-        let wide_open = HSTRING::from("open");
-        let lower = trimmed.to_ascii_lowercase();
+        let sys_root = std::env::var("SystemRoot")
+            .or_else(|_| std::env::var("WINDIR"))
+            .ok();
+        let candidate = resolve_known_system_tool_path(trimmed, sys_root.as_deref());
+        let effective = if candidate != trimmed && Path::new(&candidate).exists() {
+            candidate
+        } else {
+            expand_windows_env_vars(trimmed)
+        };
+        let lower = effective.to_ascii_lowercase();
         let wide_dir = if lower.ends_with(".exe") || lower.ends_with(".com") {
-            Path::new(trimmed)
+            Path::new(&effective)
                 .parent()
                 .filter(|p| p.is_dir())
                 .map(|p| HSTRING::from(p.as_os_str()))
@@ -157,18 +315,23 @@ mod platform {
             .as_ref()
             .map(|d| PCWSTR(d.as_ptr()))
             .unwrap_or(PCWSTR::null());
-        let hinst = unsafe {
-            ShellExecuteW(
-                None,
-                PCWSTR(wide_open.as_ptr()),
-                PCWSTR(wide_file.as_ptr()),
-                None,
-                dir_ptr,
-                SW_SHOWNORMAL,
-            )
-        };
-        if (hinst.0 as isize) > 32 {
+
+        let mut code = shell_execute_path(&effective, None, dir_ptr, None);
+        if code <= 32 {
+            code = shell_execute_path(&effective, None, dir_ptr, Some("open"));
+        }
+        if code <= 32 && supports_uac_runas_fallback(&effective) {
+            code = shell_execute_path(&effective, None, dir_ptr, Some("runas"));
+        }
+        if code > 32 {
             BasicResult { ok: true, message: None, count: None, canceled: None }
+        } else if code == 5 {
+            BasicResult {
+                ok: false,
+                message: Some("启动被取消或需要管理员权限".into()),
+                count: None,
+                canceled: Some(true),
+            }
         } else {
             BasicResult {
                 ok: false,
@@ -180,6 +343,7 @@ mod platform {
     }
 
     pub fn open_target_with(target: &str, files: &[String]) -> BasicResult {
+        let _com = ComStaGuard::enter();
         let clean_files: Vec<String> = files
             .iter()
             .map(|s| s.trim().to_string())
@@ -208,7 +372,7 @@ mod platform {
                 }
             }
         } else {
-            (trimmed.to_string(), String::new())
+            (expand_windows_env_vars(trimmed), String::new())
         };
         let mut cmd = Command::new(&exe);
         cmd.args(&clean_files)
@@ -223,6 +387,37 @@ mod platform {
                 count: Some(clean_files.len()),
                 canceled: None,
             },
+            Err(e) if e.raw_os_error() == Some(740) => {
+                let joined_args = clean_files
+                    .iter()
+                    .map(|p| format!("\"{}\"", p.replace('"', "")))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let wide_dir = if !cwd.is_empty() && Path::new(&cwd).is_dir() {
+                    Some(HSTRING::from(cwd))
+                } else {
+                    None
+                };
+                let dir_ptr = wide_dir
+                    .as_ref()
+                    .map(|d| PCWSTR(d.as_ptr()))
+                    .unwrap_or(PCWSTR::null());
+                if shell_execute_path(&exe, Some(&joined_args), dir_ptr, Some("runas")) > 32 {
+                    BasicResult {
+                        ok: true,
+                        message: None,
+                        count: Some(clean_files.len()),
+                        canceled: None,
+                    }
+                } else {
+                    BasicResult {
+                        ok: false,
+                        message: Some("启动需要管理员权限或已取消".into()),
+                        count: None,
+                        canceled: Some(true),
+                    }
+                }
+            }
             Err(e) => BasicResult {
                 ok: false,
                 message: Some(format!("无法使用该程序打开文件：{e}")),
@@ -888,5 +1083,26 @@ mod tests {
         assert!(is_protected_trash_path("C:\\Windows\\System32\\cmd.exe", &protected));
         assert!(is_protected_trash_path("C:\\Users\\Demo\\Desktop", &protected));
         assert!(!is_protected_trash_path("C:\\Users\\Demo\\Desktop\\temp.txt", &protected));
+    }
+
+    #[test]
+    fn system_tool_and_uac_launch_helpers_resolve_taskmgr() {
+        assert_eq!(
+            resolve_known_system_tool_path("taskmgr.exe", Some("C:\\Windows")),
+            "C:\\Windows\\System32\\taskmgr.exe"
+        );
+        assert_eq!(
+            resolve_known_system_tool_path("taskmgr", Some("C:\\Windows\\")),
+            "C:\\Windows\\System32\\taskmgr.exe"
+        );
+        assert_eq!(
+            resolve_known_system_tool_path("C:\\Tools\\procexp64.exe", Some("C:\\Windows")),
+            "C:\\Tools\\procexp64.exe"
+        );
+        assert!(supports_uac_runas_fallback("C:\\Windows\\System32\\taskmgr.exe"));
+        assert!(supports_uac_runas_fallback("C:\\ProgramData\\Start Menu\\Task Manager.lnk"));
+        assert!(supports_uac_runas_fallback("services.msc"));
+        assert!(!supports_uac_runas_fallback("https://example.com"));
+        assert!(!supports_uac_runas_fallback("ms-settings:display"));
     }
 }

@@ -1380,8 +1380,10 @@ ipcMain.handle('dock:open-launcher', () => {
 });
 ipcMain.handle('dock:open-task-view', () => false);
 ipcMain.handle('dock:switch-virtual-desktop', () => false);
+ipcMain.handle('dock:set-dodge-exclude-apps', () => true);
 ipcMain.handle('dock:list-tray-icons', () => ({ supported: false, items: [], hasOverflow: false }));
 ipcMain.handle('dock:activate-tray-icon', () => false);
+ipcMain.handle('dock:quit-tray-app', () => ({ ok: false, message: '退出后台程序仅支持 Windows' }));
 ipcMain.handle('dock:open-native-tray-overflow', () => false);
 let mockSystemVolume = { supported: true, percent: 62, muted: false };
 let mockSystemTheme = { supported: true, dark: true };

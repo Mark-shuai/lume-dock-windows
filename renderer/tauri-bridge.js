@@ -64,11 +64,13 @@
     openTaskView: () => invoke('cmd_open_task_view'),
     switchVirtualDesktop: (direction) => invoke('cmd_switch_virtual_desktop', { direction: Number(direction) || 1 }),
     listSystemTrayIcons: () => invoke('cmd_list_system_tray_icons'),
-    activateSystemTrayIcon: (name, rightClick = false, target = '') => invoke('cmd_activate_system_tray_icon', {
+    activateSystemTrayIcon: (name, rightClick = false, target = '', forceNativeMenu = false) => invoke('cmd_activate_system_tray_icon', {
       name: String(name || ''),
       rightClick: rightClick === true,
       target: target ? String(target) : null,
+      forceNativeMenu: forceNativeMenu === true,
     }),
+    quitTrayApp: (target) => invoke('cmd_quit_tray_app', { target: String(target || '') }),
     openNativeTrayOverflow: () => invoke('cmd_open_native_tray_overflow'),
     setTopBar: (enabled) => invoke('cmd_set_top_bar', { enabled: enabled === true }),
     setTopBarHeight: (height) => invoke('cmd_set_top_bar_height', { height: Number(height) || 32 }),
@@ -97,6 +99,7 @@
     setLayout: (layout) => invoke('cmd_set_layout', { layout }),
     setFullscreenHide: (enabled) => invoke('cmd_set_fullscreen_hide', { enabled: enabled === true }),
     setDodgeWindow: (enabled) => invoke('cmd_set_dodge_window', { enabled: enabled === true }),
+    setDodgeExcludeApps: (apps) => invoke('cmd_set_dodge_exclude_apps', { apps: Array.isArray(apps) ? apps : [] }),
     getRunningTargets: (targets) => invoke('cmd_get_running_targets', { targets: Array.isArray(targets) ? targets : [] }),
     listWindows: () => invoke('cmd_list_windows'),
     captureWindowThumbnail: (hwnd) => invoke('cmd_capture_window_thumbnail', { hwnd: String(hwnd || '') }),

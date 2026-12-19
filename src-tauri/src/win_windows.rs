@@ -604,6 +604,70 @@ pub fn is_wechat_executable(exe_key: &str) -> bool {
     matches!(base, "weixin.exe" | "wechat.exe" | "wechatapp.exe")
 }
 
+/// Identifies Tencent QQ / QQNT / TIM executables whose binary supports multi-login instances.
+/// Re-launching `QQ.exe` via `ShellExecuteW` spawns a brand-new login window instead of restoring
+/// an already-logged-in tray window, so QQ must be woken via native tray UIA or `Ctrl+Alt+Z`.
+pub fn is_qq_executable(exe_key: &str) -> bool {
+    let norm = executable_key(exe_key);
+    let base = exe_basename(&norm);
+    matches!(base, "qq.exe" | "qqsclauncher.exe" | "qqsc.exe" | "tim.exe")
+}
+
+/// Returns true for Windows built-in or third-party single-instance diagnostic/admin tools that
+/// run elevated (High IL) and cleanly bring their existing window to the foreground when invoked
+/// again through `ShellExecuteW` if UIPI blocks medium-IL `SetForegroundWindow`.
+pub fn is_single_instance_elevated_tool(exe_key: &str) -> bool {
+    let norm = executable_key(exe_key);
+    let base = exe_basename(&norm);
+    matches!(
+        base,
+        "taskmgr.exe"
+            | "procexp.exe"
+            | "procexp64.exe"
+            | "procexp64a.exe"
+            | "systeminformer.exe"
+            | "processhacker.exe"
+            | "resmon.exe"
+            | "perfmon.exe"
+    )
+}
+
+/// Guards `quit_tray_app` so core Windows shell/system processes can never be terminated from the
+/// Dock tray context menu.
+pub fn is_protected_quit_target(exe_key: &str) -> bool {
+    let norm = executable_key(exe_key);
+    if norm.is_empty() || !norm.ends_with(".exe") {
+        return true;
+    }
+    if norm.starts_with("c:\\windows\\system32\\")
+        || norm.starts_with("c:\\windows\\syswow64\\")
+        || norm == "c:\\windows\\explorer.exe"
+    {
+        return true;
+    }
+    let base = exe_basename(&norm);
+    matches!(
+        base,
+        "explorer.exe"
+            | "svchost.exe"
+            | "csrss.exe"
+            | "lsass.exe"
+            | "winlogon.exe"
+            | "wininit.exe"
+            | "services.exe"
+            | "dwm.exe"
+            | "sihost.exe"
+            | "smss.exe"
+            | "system"
+            | "ctfmon.exe"
+            | "taskhostw.exe"
+            | "shellexperiencehost.exe"
+            | "startmenuexperiencehost.exe"
+            | "securityhealthsystray.exe"
+            | "securityhealthservice.exe"
+    )
+}
+
 /// Returns true for Qt/WeChat tray-hosted windows where forcing Win32 `ShowWindow` from outside
 /// leaves Qt's internal `QWidget::isVisible()` state false and freezes the repainted frame.
 pub fn is_qt_or_wechat_tray_app(exe_key: &str, class_name: &str) -> bool {
@@ -873,14 +937,17 @@ pub fn supports_single_instance_tray_reopen(exe_key: &str) -> bool {
     if norm.is_empty() || !norm.ends_with(".exe") {
         return false;
     }
-    if known_tray_resident_app_name(&norm).is_some() {
-        return true;
-    }
-    if is_hidden_tray_resident_noise(&norm, "") {
+    // QQ / QQNT / TIM allow multiple concurrent login instances; running the executable again
+    // launches a second login window instead of waking the tray-minimized session.
+    if is_qq_executable(&norm) {
         return false;
     }
     let base = exe_basename(&norm);
     const MULTI_INSTANCE_DENY: &[&str] = &[
+        "qq.exe",
+        "qqsclauncher.exe",
+        "qqsc.exe",
+        "tim.exe",
         "winword.exe",
         "excel.exe",
         "powerpnt.exe",
@@ -899,7 +966,16 @@ pub fn supports_single_instance_tray_reopen(exe_key: &str) -> bool {
         "vlc.exe",
         "wt.exe",
     ];
-    !MULTI_INSTANCE_DENY.contains(&base)
+    if MULTI_INSTANCE_DENY.contains(&base) {
+        return false;
+    }
+    if known_tray_resident_app_name(&norm).is_some() {
+        return true;
+    }
+    if is_hidden_tray_resident_noise(&norm, "") {
+        return false;
+    }
+    true
 }
 
 /// Combined validator used when discovering hidden tray-resident desktop applications.
@@ -1074,11 +1150,15 @@ mod platform {
     use std::sync::Mutex;
     use windows::core::{Interface, GUID, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{
-        BOOL, CloseHandle, E_ACCESSDENIED, HWND, LPARAM, POINT, RECT, WPARAM,
+        BOOL, CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, InvalidateRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -1092,8 +1172,9 @@ mod platform {
         TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Threading::{
-        AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
-        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        AttachThreadInput, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+        QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, TreeScope_Descendants,
@@ -1112,12 +1193,13 @@ mod platform {
         GetClassNameW, GetCursorPos, GetForegroundWindow, GetLastActivePopup, GetWindow,
         GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetCursorPos,
-        SetForegroundWindow, SetWindowPos, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE,
-        GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, SC_CLOSE, SC_RESTORE, SWP_ASYNCWINDOWPOS,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-        SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE,
-        WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE,
+        GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, SC_CLOSE, SC_RESTORE,
+        SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL,
+        WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_SYSMENU,
+        WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
@@ -1523,6 +1605,40 @@ mod platform {
         }
     }
 
+    /// Returns true if `pid` runs with an elevated (administrator) token. When a medium-IL Dock
+    /// tries to inspect a High-IL process token, `OpenProcessToken` may also return access denied,
+    /// which likewise indicates UIPI elevation isolation.
+    fn is_process_elevated(pid: u32) -> bool {
+        if pid == 0 {
+            return false;
+        }
+        unsafe {
+            let Ok(proc_h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return false;
+            };
+            let mut token = HANDLE::default();
+            let opened = OpenProcessToken(proc_h, TOKEN_QUERY, &mut token).is_ok();
+            let _ = CloseHandle(proc_h);
+            if !opened {
+                // On Windows, a non-elevated process calling OpenProcessToken on an elevated
+                // process fails with ERROR_ACCESS_DENIED.
+                return true;
+            }
+            let mut elev = TOKEN_ELEVATION::default();
+            let mut ret_len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut elev as *mut TOKEN_ELEVATION as *mut std::ffi::c_void),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut ret_len,
+            )
+            .is_ok();
+            let _ = CloseHandle(token);
+            ok && elev.TokenIsElevated != 0
+        }
+    }
+
     pub fn activate_window(raw: &str) -> WindowActionResult {
         let Some(hwnd) = parse_hwnd(raw) else {
             return WindowActionResult {
@@ -1533,8 +1649,49 @@ mod platform {
                 message: Some("窗口已关闭".into()),
             };
         };
+        let mut pid = 0u32;
+        let (was_iconic, elevated) = unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            (IsIconic(hwnd).as_bool(), is_process_elevated(pid))
+        };
         unsafe {
             focus_hwnd(hwnd);
+        }
+        if elevated {
+            std::thread::sleep(std::time::Duration::from_millis(45));
+            let still_blocked = unsafe {
+                let fg = GetForegroundWindow();
+                let mut fg_pid = 0u32;
+                if !fg.0.is_null() {
+                    GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+                }
+                (was_iconic && IsIconic(hwnd).as_bool()) || (fg != hwnd && fg_pid != pid)
+            };
+            if still_blocked {
+                let exe = query_process_path(pid);
+                if !exe.is_empty()
+                    && is_single_instance_elevated_tool(&exe)
+                    && crate::win_shell::open_target(&exe).ok
+                {
+                    return WindowActionResult {
+                        ok: true,
+                        action: Some("activated".into()),
+                        closed: None,
+                        total: None,
+                        message: None,
+                    };
+                }
+                return WindowActionResult {
+                    ok: false,
+                    action: Some("uipi_blocked".into()),
+                    closed: None,
+                    total: None,
+                    message: Some(
+                        "该窗口以管理员权限运行，受 Windows UIPI 保护无法直接拉起；已尝试重新唤起或请按 Alt+Tab 切换"
+                            .into(),
+                    ),
+                };
+            }
         }
         WindowActionResult {
             ok: true,
@@ -1641,7 +1798,12 @@ mod platform {
         }
     }
 
-    fn click_screen_point_and_restore_cursor(cx: i32, cy: i32, restore: Option<POINT>) {
+    fn click_screen_point_and_restore_cursor(
+        cx: i32,
+        cy: i32,
+        double_click: bool,
+        restore: Option<POINT>,
+    ) {
         let down = INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
@@ -1674,10 +1836,56 @@ mod platform {
             let _ = SendInput(&[down], std::mem::size_of::<INPUT>() as i32);
             std::thread::sleep(std::time::Duration::from_millis(15));
             let _ = SendInput(&[up], std::mem::size_of::<INPUT>() as i32);
+            if double_click {
+                std::thread::sleep(std::time::Duration::from_millis(38));
+                let _ = SendInput(&[down], std::mem::size_of::<INPUT>() as i32);
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                let _ = SendInput(&[up], std::mem::size_of::<INPUT>() as i32);
+            }
             std::thread::sleep(std::time::Duration::from_millis(20));
             if let Some(pt) = restore {
                 let _ = SetCursorPos(pt.x, pt.y);
             }
+        }
+    }
+
+    fn is_taskbar_truly_visible(tray_hwnd: HWND) -> bool {
+        unsafe {
+            if !IsWindowVisible(tray_hwnd).as_bool() {
+                return false;
+            }
+            let mut rc = RECT::default();
+            if GetWindowRect(tray_hwnd, &mut rc).is_err() {
+                return false;
+            }
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
+            if w < 24 || h < 24 {
+                return false;
+            }
+            let mon = MonitorFromPoint(
+                POINT {
+                    x: rc.left + w / 2,
+                    y: rc.top + h / 2,
+                },
+                MONITOR_DEFAULTTONEAREST,
+            );
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+                return true;
+            }
+            let mr = mi.rcMonitor;
+            let ix_l = rc.left.max(mr.left);
+            let ix_t = rc.top.max(mr.top);
+            let ix_r = rc.right.min(mr.right);
+            let ix_b = rc.bottom.min(mr.bottom);
+            let vis_w = (ix_r - ix_l).max(0);
+            let vis_h = (ix_b - ix_t).max(0);
+            // When Windows auto-hide collapses Shell_TrayWnd to a 2px edge sliver, reject it.
+            vis_w >= 24 && vis_h >= 24
         }
     }
 
@@ -1713,9 +1921,14 @@ mod platform {
         }
     }
 
-    /// Sends WeChat's official default global reveal hotkey (`Ctrl + Alt + W`) when WeChat is
-    /// verified running in the background with no visible main window.
-    fn try_wake_wechat_hotkey(own_pid: u32, own_exe: &str, target_exe: &str) -> Option<HWND> {
+    /// Sends a standard `Ctrl + Alt + <key>` global reveal hotkey when the app is verified running
+    /// in the background with no visible main window (WeChat: `W`, QQ / TIM: `Z`).
+    fn try_wake_ctrl_alt_hotkey(
+        own_pid: u32,
+        own_exe: &str,
+        target_exe: &str,
+        vk_code: u16,
+    ) -> Option<HWND> {
         unsafe {
             let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
             let win_down = ((GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0)
@@ -1723,7 +1936,7 @@ mod platform {
             if shift_down || win_down {
                 return None;
             }
-            let key_w = VIRTUAL_KEY(0x57); // 'W'
+            let key = VIRTUAL_KEY(vk_code);
             let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
@@ -1739,14 +1952,22 @@ mod platform {
             let inputs = [
                 make_key(VK_CONTROL, false),
                 make_key(VK_MENU, false),
-                make_key(key_w, false),
-                make_key(key_w, true),
+                make_key(key, false),
+                make_key(key, true),
                 make_key(VK_MENU, true),
                 make_key(VK_CONTROL, true),
             ];
             let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         }
-        wait_for_visible_app_window(own_pid, own_exe, target_exe, 300)
+        wait_for_visible_app_window(own_pid, own_exe, target_exe, 320)
+    }
+
+    fn try_wake_wechat_hotkey(own_pid: u32, own_exe: &str, target_exe: &str) -> Option<HWND> {
+        try_wake_ctrl_alt_hotkey(own_pid, own_exe, target_exe, 0x57) // 'W'
+    }
+
+    fn try_wake_qq_hotkey(own_pid: u32, own_exe: &str, target_exe: &str) -> Option<HWND> {
+        try_wake_ctrl_alt_hotkey(own_pid, own_exe, target_exe, 0x5A) // 'Z'
     }
 
     fn find_window_by_class(class_name: &str) -> Option<HWND> {
@@ -1899,7 +2120,7 @@ mod platform {
             return (None, None);
         };
         unsafe {
-            if !IsWindowVisible(tray_hwnd).as_bool() {
+            if !is_taskbar_truly_visible(tray_hwnd) {
                 return (None, None);
             }
             let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
@@ -1921,9 +2142,16 @@ mod platform {
                     }
                     let mut orig = POINT::default();
                     let saved = GetCursorPos(&mut orig).is_ok().then_some(orig);
-                    click_screen_point_and_restore_cursor(cx, cy, saved);
+                    click_screen_point_and_restore_cursor(cx, cy, false, saved);
                     if let Some(woke) =
-                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 280)
+                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 240)
+                    {
+                        return (Some(woke), chevron);
+                    }
+                    // Classic tray apps (e.g. classic QQ / NetEase Music) require a left double-click.
+                    click_screen_point_and_restore_cursor(cx, cy, true, saved);
+                    if let Some(woke) =
+                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 260)
                     {
                         return (Some(woke), chevron);
                     }
@@ -1953,8 +2181,8 @@ mod platform {
         unsafe {
             let mut orig = POINT::default();
             let saved = GetCursorPos(&mut orig).is_ok().then_some(orig);
-            click_screen_point_and_restore_cursor(chev_x, chev_y, None);
-            std::thread::sleep(std::time::Duration::from_millis(110));
+            click_screen_point_and_restore_cursor(chev_x, chev_y, false, None);
+            std::thread::sleep(std::time::Duration::from_millis(120));
 
             let overflow_hwnd = find_window_by_class("TopLevelWindowForOverflowXamlIsland")
                 .or_else(|| find_window_by_class("NotifyIconOverflowWindow"));
@@ -1987,8 +2215,12 @@ mod platform {
                         return Some(woke);
                     }
                 }
-                click_screen_point_and_restore_cursor(cx, cy, saved);
-                if let Some(woke) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 320) {
+                click_screen_point_and_restore_cursor(cx, cy, false, saved);
+                if let Some(woke) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 240) {
+                    return Some(woke);
+                }
+                click_screen_point_and_restore_cursor(cx, cy, true, saved);
+                if let Some(woke) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 260) {
                     return Some(woke);
                 }
                 send_escape_key();
@@ -2000,6 +2232,35 @@ mod platform {
                 }
                 None
             }
+        }
+    }
+
+    /// Last-resort tray UIA wake when `Shell_TrayWnd` was fully hidden by Lume's full-hide mode:
+    /// momentarily reveals `Shell_TrayWnd` without activating, clicks the matching app icon (or
+    /// overflow flyout icon), and immediately hides `Shell_TrayWnd` back.
+    fn try_wake_via_momentary_taskbar_uia(
+        own_pid: u32,
+        own_exe: &str,
+        target_exe: &str,
+        candidates: &[String],
+    ) -> Option<HWND> {
+        if candidates.is_empty() {
+            return None;
+        }
+        let tray_hwnd = find_window_by_class("Shell_TrayWnd")?;
+        unsafe {
+            if IsWindowVisible(tray_hwnd).as_bool() {
+                return None;
+            }
+            let _ = ShowWindow(tray_hwnd, SW_SHOWNA);
+            std::thread::sleep(std::time::Duration::from_millis(75));
+            let (woke_vis, chev) =
+                try_wake_visible_tray_uia(own_pid, own_exe, target_exe, candidates);
+            let woke = woke_vis.or_else(|| {
+                try_wake_overflow_tray_uia(own_pid, own_exe, target_exe, candidates, chev)
+            });
+            let _ = ShowWindow(tray_hwnd, SW_HIDE);
+            woke
         }
     }
 
@@ -2188,10 +2449,20 @@ mod platform {
             };
         }
 
-        // Path 2: For WeChat (3.x & 4.x Qt), send its official global hotkey Ctrl+Alt+W (zero flicker,
-        // works even when the WeChat icon is tucked inside the Win11 overflow tray or taskbar is hidden).
+        // Path 2: Official zero-flicker global reveal hotkeys (WeChat Ctrl+Alt+W, QQ/TIM Ctrl+Alt+Z).
         if is_wechat_executable(&target_exe)
             && try_wake_wechat_hotkey(own_pid, own_exe, &target_exe).is_some()
+        {
+            return WindowActionResult {
+                ok: true,
+                action: Some("revealed".into()),
+                closed: None,
+                total: None,
+                message: None,
+            };
+        }
+        if is_qq_executable(&target_exe)
+            && try_wake_qq_hotkey(own_pid, own_exe, &target_exe).is_some()
         {
             return WindowActionResult {
                 ok: true,
@@ -2217,7 +2488,7 @@ mod platform {
         }
 
         // Path 4: Classic Win32 async reveal ONLY for non-Qt / non-WeChat apps, verified for
-        // real visibility so Electron/CEF helper shells (e.g. Heybox / QQNT) fall through to Path 5.
+        // real visibility so Electron/CEF helper shells (e.g. Heybox / QQNT) fall through cleanly.
         if let Some((_, best_hwnd, _, _)) = ctx.best {
             if !is_qt_or_wechat_tray_app(&target_exe, hidden_cls) {
                 unsafe {
@@ -2240,10 +2511,27 @@ mod platform {
             }
         }
 
+        // Path 4.5: When Shell_TrayWnd was completely hidden (full-hide taskbar mode) and the app
+        // cannot safely re-activate via single-instance relaunch (e.g. QQ / TIM / WeChat with
+        // custom hotkey), momentarily unhide Shell_TrayWnd without activating to click its native
+        // tray icon and immediately hide Shell_TrayWnd again.
+        if !supports_single_instance_tray_reopen(&target_exe)
+            && try_wake_via_momentary_taskbar_uia(own_pid, own_exe, &target_exe, &candidates)
+                .is_some()
+        {
+            return WindowActionResult {
+                ok: true,
+                action: Some("revealed".into()),
+                closed: None,
+                total: None,
+                message: None,
+            };
+        }
+
         // Path 5: Zero-injection single-instance re-activation via ShellExecuteW("open").
-        // Modern tray-resident desktop apps (Heybox, WeChat, QQNT, Steam, NetEase Music, Discord,
+        // Modern single-instance tray-resident apps (Heybox, Steam, NetEase Music, Discord,
         // Clash, Feishu, DingTalk, etc.) honor their single-instance lock and cleanly restore +
-        // focus their main window even when Shell_TrayWnd is fully hidden or tucked in "^" overflow.
+        // focus their main window. Multi-instance apps like QQ / TIM are explicitly excluded above.
         if supports_single_instance_tray_reopen(&target_exe) {
             let reopen_target = if trimmed.to_ascii_lowercase().ends_with(".lnk")
                 && Path::new(trimmed).exists()
@@ -2289,7 +2577,16 @@ mod platform {
                 action: Some("tray_hint".into()),
                 closed: None,
                 total: None,
-                message: Some("微信已在后台托盘运行，请点击右下角托盘图标打开（或检查快捷键 Ctrl+Alt+W）".into()),
+                message: Some("微信已在后台托盘运行，可右键点「呼出原软件托盘菜单」或按 Ctrl+Alt+W 打开".into()),
+            };
+        }
+        if is_qq_executable(&target_exe) {
+            return WindowActionResult {
+                ok: true,
+                action: Some("tray_hint".into()),
+                closed: None,
+                total: None,
+                message: Some("QQ 已在后台托盘运行，可右键点「呼出原软件托盘菜单」或按 Ctrl+Alt+Z 唤起".into()),
             };
         }
 
@@ -2299,6 +2596,118 @@ mod platform {
             closed: None,
             total: None,
             message: None,
+        }
+    }
+
+    /// Exits a background/tray-resident third-party desktop app cleanly: first posts `WM_CLOSE`
+    /// to its top-level windows, then terminates remaining matching user processes after a brief
+    /// grace period (because tray apps typically ignore `WM_CLOSE` by hiding back to tray).
+    pub fn quit_tray_app(own_pid: u32, own_exe: &str, raw_target: &str) -> WindowActionResult {
+        let trimmed = raw_target.trim();
+        let target_exe = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
+            resolve_lnk_details(trimmed)
+                .map(|(t, _, _)| executable_key(&t))
+                .unwrap_or_default()
+        } else {
+            executable_key(trimmed)
+        };
+        if target_exe.is_empty()
+            || target_exe == executable_key(own_exe)
+            || is_protected_quit_target(&target_exe)
+        {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("为保护系统稳定性，不支持直接退出该系统进程".into()),
+            };
+        }
+
+        let collect_matching_pids = || -> Vec<u32> {
+            let mut pids = Vec::new();
+            unsafe {
+                let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                    return pids;
+                };
+                let mut pe = PROCESSENTRY32W {
+                    dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                    ..Default::default()
+                };
+                if Process32FirstW(snap, &mut pe).is_ok() {
+                    loop {
+                        let pid = pe.th32ProcessID;
+                        if pid > 4 && pid != own_pid {
+                            let path = query_process_path(pid);
+                            if !path.is_empty() && exe_matches_target(&path, &target_exe) {
+                                pids.push(pid);
+                            }
+                        }
+                        if Process32NextW(snap, &mut pe).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = CloseHandle(snap);
+            }
+            pids
+        };
+
+        let initial_pids = collect_matching_pids();
+        if initial_pids.is_empty() {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: Some(0),
+                total: Some(0),
+                message: Some("未找到正在运行的该后台程序".into()),
+            };
+        }
+
+        // Step 1: Post WM_CLOSE to any top-level windows owned by matching PIDs.
+        struct CloseCtx {
+            pids: HashSet<u32>,
+        }
+        unsafe extern "system" fn close_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &*(lparam.0 as *const CloseCtx);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if ctx.pids.contains(&pid) {
+                let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            BOOL(1)
+        }
+        let close_ctx = CloseCtx {
+            pids: initial_pids.iter().copied().collect(),
+        };
+        unsafe {
+            let _ = EnumWindows(Some(close_cb), LPARAM(&close_ctx as *const CloseCtx as isize));
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        let remaining = collect_matching_pids();
+        let mut terminated = 0usize;
+        for pid in &remaining {
+            unsafe {
+                if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, *pid) {
+                    if TerminateProcess(h, 0).is_ok() {
+                        terminated += 1;
+                    }
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+        let exited = initial_pids.len().saturating_sub(remaining.len()) + terminated;
+        WindowActionResult {
+            ok: exited > 0,
+            action: Some("quit".into()),
+            closed: Some(exited),
+            total: Some(initial_pids.len()),
+            message: if exited > 0 {
+                None
+            } else {
+                Some("该后台程序权限较高，无法直接退出，请右键展开系统托盘手动退出".into())
+            },
         }
     }
 
@@ -3368,7 +3777,7 @@ pub use platform::{
     activate_window, capture_window_thumbnail, close_window, find_music_player_window_track,
     get_running_targets, list_hidden_tray_resident_apps, list_running_process_paths, list_windows,
     list_windows_with_attention, minimize_other_windows, minimize_window,
-    prewarm_window_thumbnail, query_process_exe_key_for_hwnd, resolve_lnk_app_id,
+    prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app, resolve_lnk_app_id,
     resolve_lnk_details, reveal_hidden_app_window, snap_window, tile_windows,
     toggle_window_topmost,
 };
@@ -3542,6 +3951,17 @@ pub fn reveal_hidden_app_window(_own_pid: u32, _own_exe: &str, _raw_target: &str
         closed: None,
         total: None,
         message: None,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn quit_tray_app(_own_pid: u32, _own_exe: &str, _raw_target: &str) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("退出后台程序仅支持 Windows".into()),
     }
 }
 
@@ -3797,9 +4217,26 @@ mod tests {
         assert!(supports_single_instance_tray_reopen(
             "C:\\Program Files\\Heybox\\heybox.exe"
         ));
-        assert!(supports_single_instance_tray_reopen(
+        // QQ / QQNT / TIM support multi-login instances and must NEVER be re-launched via exe reopen.
+        assert!(!supports_single_instance_tray_reopen(
             "C:\\Program Files\\Tencent\\QQNT\\QQ.exe"
         ));
+        assert!(!supports_single_instance_tray_reopen(
+            "C:\\Program Files (x86)\\Tencent\\QQ\\Bin\\QQScLauncher.exe"
+        ));
+        assert!(!supports_single_instance_tray_reopen(
+            "C:\\Program Files (x86)\\Tencent\\TIM\\Bin\\TIM.exe"
+        ));
+        assert!(is_qq_executable("C:\\Program Files\\Tencent\\QQNT\\QQ.exe"));
+        assert!(is_single_instance_elevated_tool(
+            "C:\\Windows\\System32\\Taskmgr.exe"
+        ));
+        assert!(is_single_instance_elevated_tool(
+            "C:\\Tools\\Sysinternals\\procexp64.exe"
+        ));
+        assert!(is_protected_quit_target("C:\\Windows\\explorer.exe"));
+        assert!(is_protected_quit_target("C:\\Windows\\System32\\svchost.exe"));
+        assert!(!is_protected_quit_target("C:\\Program Files\\Tencent\\QQNT\\QQ.exe"));
         assert!(!supports_single_instance_tray_reopen(
             "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
         ));

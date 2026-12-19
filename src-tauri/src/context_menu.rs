@@ -129,12 +129,36 @@ pub fn build_context_menu(
         }
         "tray-app" => {
             add("ctx:wake-tray-app", tr("打开 / 唤起窗口", "Show Window"))?;
+            add(
+                "ctx:native-tray-menu",
+                tr("呼出原软件托盘菜单", "Open App Native Tray Menu"),
+            )?;
             if !target.is_empty() {
                 add("ctx:pin-tray-app", tr("固定到程序坞", "Pin to Dock"))?;
             }
             if can_reveal(target) {
                 add("ctx:reveal-tray-app", tr("在资源管理器中显示", "Show in Explorer"))?;
             }
+            sep()?;
+            add(
+                "ctx:hide-tray-app",
+                tr("从托盘区隐藏此应用", "Hide From Dock Tray"),
+            )?;
+            if !target.is_empty() && !crate::win_windows::is_protected_quit_target(target) {
+                add("ctx:quit-tray-app", tr("退出此后台程序", "Quit Background App"))?;
+            }
+            sep()?;
+            add(
+                "ctx:open-tray-overflow",
+                tr("展开系统隐藏托盘 (Win+B)", "Open System Hidden Tray (Win+B)"),
+            )?;
+        }
+        "tray-folder" => {
+            add("ctx:open-tray-drawer", tr("打开后台托盘面板", "Open Background Tray Drawer"))?;
+            add(
+                "ctx:toggle-tray-mode",
+                tr("切换为在 Dock 平铺展开", "Switch to Expanded Tray Icons"),
+            )?;
             sep()?;
             add(
                 "ctx:open-tray-overflow",

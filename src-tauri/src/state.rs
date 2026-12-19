@@ -618,6 +618,7 @@ pub struct RuntimeState {
     pub clipboard_history_enabled: bool,
     pub dodge_occluded: bool,
     pub fullscreen_hide: bool,
+    pub dodge_exclude_apps: Vec<String>,
     pub context_menu_open: bool,
     pub settings_open: bool,
     pub power_paused: bool,

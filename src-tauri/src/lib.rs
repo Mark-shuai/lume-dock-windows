@@ -481,7 +481,10 @@ async fn cmd_show_dock_context_menu(
     shared: State<'_, Arc<SharedApp>>,
     descriptor: ContextMenuDescriptor,
 ) -> Result<ContextMenuResult, String> {
-    let win = if window.label() == "main" || window.label().starts_with("dock-mirror-") {
+    let win = if window.label() == "main"
+        || window.label() == "topbar"
+        || window.label().starts_with("dock-mirror-")
+    {
         window
     } else if let Some(main_win) = app.get_webview_window("main") {
         main_win
@@ -658,13 +661,33 @@ async fn cmd_activate_system_tray_icon(
     name: String,
     right_click: Option<bool>,
     target: Option<String>,
+    force_native_menu: Option<bool>,
 ) -> bool {
     let rc = right_click.unwrap_or(false);
+    let force_native = force_native_menu.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        win_tray_proxy::activate_system_tray_icon(&name, target.as_deref(), rc)
+        win_tray_proxy::activate_system_tray_icon(&name, target.as_deref(), rc, force_native)
     })
     .await
     .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn cmd_quit_tray_app(target: String) -> WindowActionResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let own_exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        win_windows::quit_tray_app(std::process::id(), &own_exe, &target)
+    })
+    .await
+    .unwrap_or(WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("退出后台程序任务异常".into()),
+    })
 }
 
 #[tauri::command]
@@ -1573,6 +1596,36 @@ fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabl
         }
     }
     sync_tray_checks(&shared);
+    if reveal {
+        set_all_docks_visible(&app, &shared.state, true);
+    }
+}
+
+#[tauri::command]
+fn cmd_set_dodge_exclude_apps(
+    shared: State<'_, Arc<SharedApp>>,
+    app: AppHandle,
+    apps: Vec<String>,
+) {
+    let clean: Vec<String> = apps
+        .into_iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s.len() <= 120)
+        .take(64)
+        .collect();
+    let reveal = {
+        let mut g = shared.state.lock().unwrap();
+        g.dodge_exclude_apps = clean;
+        g.dodge_occluded = false;
+        g.fullscreen_policy.update(false);
+        g.auto_hide_policy.reset();
+        for m in g.mirrors.values_mut() {
+            m.dodge_occluded = false;
+            m.fullscreen_policy.update(false);
+            m.auto_hide_policy.reset();
+        }
+        !g.auto_hide && !g.boss_hidden
+    };
     if reveal {
         set_all_docks_visible(&app, &shared.state, true);
     }
@@ -2560,6 +2613,7 @@ pub fn run() {
             cmd_switch_virtual_desktop,
             cmd_list_system_tray_icons,
             cmd_activate_system_tray_icon,
+            cmd_quit_tray_app,
             cmd_open_native_tray_overflow,
             cmd_get_system_volume,
             cmd_set_system_volume,
@@ -2607,6 +2661,7 @@ pub fn run() {
             cmd_set_layout,
             cmd_set_fullscreen_hide,
             cmd_set_dodge_window,
+            cmd_set_dodge_exclude_apps,
             cmd_set_auto_hide,
             cmd_get_displays,
             cmd_set_display_mode,

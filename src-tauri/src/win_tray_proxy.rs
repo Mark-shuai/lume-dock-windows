@@ -213,6 +213,41 @@ pub fn is_third_party_tray_button(auto_id: &str, name: &str) -> bool {
     true
 }
 
+/// Matches an accessible Windows tray icon button tooltip (which often includes multiline status
+/// text like `"QQ: Nick(12345)\r\nStatus: Online"`) against a query label and/or executable path.
+pub fn tray_button_matches_query(
+    button_name: &str,
+    query_name: &str,
+    target_exe: Option<&str>,
+) -> bool {
+    let raw = button_name.trim().to_ascii_lowercase();
+    if raw.is_empty() {
+        return false;
+    }
+    let q = query_name.trim().to_ascii_lowercase();
+    if !q.is_empty() {
+        if raw == q {
+            return true;
+        }
+        let q_base = strip_tray_status_suffix(&q);
+        let b_base = strip_tray_status_suffix(&raw);
+        if !q_base.is_empty() && (raw == q_base || b_base == q || b_base == q_base) {
+            return true;
+        }
+        if crate::win_windows::tray_button_matches_candidates(&raw, &[q.clone(), q_base.to_string()]).is_some()
+        {
+            return true;
+        }
+    }
+    if let Some(exe) = target_exe {
+        let cands = crate::win_windows::build_tray_match_candidates(exe, query_name);
+        if crate::win_windows::tray_button_matches_candidates(&raw, &cands).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Merges visible/overflow UIA tray items with zero-injection hidden tray-resident desktop apps
 /// (e.g. Heybox / WeChat / QQ minimized to tray via X), deduplicating by normalized executable path
 /// or display token while preserving native UIA coordinates whenever available.
@@ -304,10 +339,15 @@ pub fn merge_tray_proxy_items(
 
 #[cfg(windows)]
 mod platform {
-    use super::{is_third_party_tray_button, TrayProxyItem, TrayProxyListResult};
+    use super::{
+        is_third_party_tray_button, tray_button_matches_query, TrayProxyItem, TrayProxyListResult,
+    };
     use std::collections::HashSet;
     use windows::core::{Interface, PCWSTR};
     use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
@@ -319,11 +359,11 @@ mod platform {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
         KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
-        MOUSEEVENTF_RIGHTUP, MOUSEINPUT, VIRTUAL_KEY, VK_B, VK_LWIN,
+        MOUSEEVENTF_RIGHTUP, MOUSEINPUT, VIRTUAL_KEY, VK_B, VK_ESCAPE, VK_LWIN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetCursorPos, GetWindowRect, IsWindowVisible, SetCursorPos, ShowWindow,
-        SW_SHOWNA,
+        FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
+        IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindow, SW_HIDE, SW_SHOWNA,
     };
 
     fn find_window_by_class(class_name: &str) -> Option<HWND> {
@@ -581,10 +621,115 @@ mod platform {
         }
     }
 
+    fn is_rect_truly_on_screen(rc: &RECT) -> bool {
+        let w = rc.right - rc.left;
+        let h = rc.bottom - rc.top;
+        if w < 10 || h < 10 {
+            return false;
+        }
+        unsafe {
+            let mon = MonitorFromPoint(
+                POINT {
+                    x: rc.left + w / 2,
+                    y: rc.top + h / 2,
+                },
+                MONITOR_DEFAULTTONEAREST,
+            );
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+                return true;
+            }
+            let mr = mi.rcMonitor;
+            let vis_w = (rc.right.min(mr.right) - rc.left.max(mr.left)).max(0);
+            let vis_h = (rc.bottom.min(mr.bottom) - rc.top.max(mr.top)).max(0);
+            vis_w * 2 >= w && vis_h * 2 >= h
+        }
+    }
+
+    fn is_taskbar_truly_visible(tray_hwnd: HWND) -> bool {
+        unsafe {
+            if !IsWindowVisible(tray_hwnd).as_bool() {
+                return false;
+            }
+            let mut rc = RECT::default();
+            if GetWindowRect(tray_hwnd, &mut rc).is_err() {
+                return false;
+            }
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
+            if w < 24 || h < 24 {
+                return false;
+            }
+            is_rect_truly_on_screen(&rc)
+        }
+    }
+
+    fn send_escape_key() {
+        let inputs = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_ESCAPE,
+                        wScan: 0,
+                        dwFlags: KEYBD_EVENT_FLAGS(0),
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_ESCAPE,
+                        wScan: 0,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+        ];
+        unsafe {
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn detect_popup_menu_appeared(prev_fg: HWND, container_hwnd: HWND) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(220);
+        unsafe {
+            loop {
+                if let Some(menu_hwnd) = find_window_by_class("#32768") {
+                    if IsWindowVisible(menu_hwnd).as_bool() {
+                        return true;
+                    }
+                }
+                let fg = GetForegroundWindow();
+                if !fg.0.is_null() && fg != prev_fg && fg != container_hwnd {
+                    let mut cls_buf = [0u16; 128];
+                    let len = GetClassNameW(fg, &mut cls_buf);
+                    let cls = String::from_utf16_lossy(&cls_buf[..len.max(0) as usize]);
+                    if cls != "Shell_TrayWnd" && cls != "TopLevelWindowForOverflowXamlIsland" {
+                        return true;
+                    }
+                }
+                if std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+
     fn try_activate_uia_in_hwnd(
         automation: &IUIAutomation,
         hwnd: HWND,
-        needle: &str,
+        query_name: &str,
+        target_exe: Option<&str>,
         right_click: bool,
     ) -> bool {
         unsafe {
@@ -610,13 +755,13 @@ mod platform {
                     .CurrentName()
                     .map(|b| b.to_string())
                     .unwrap_or_default();
-                if name.trim().to_ascii_lowercase() != needle {
+                if !tray_button_matches_query(&name, query_name, target_exe) {
                     continue;
                 }
                 let Ok(rect) = el.CurrentBoundingRectangle() else { continue };
                 let w = rect.right - rect.left;
                 let h = rect.bottom - rect.top;
-                if w < 8 || h < 8 {
+                if w < 10 || h < 10 || !is_rect_truly_on_screen(&rect) {
                     continue;
                 }
                 let cx = rect.left + w / 2;
@@ -632,8 +777,11 @@ mod platform {
                     click_point(cx, cy, false, true);
                     return true;
                 }
+                let prev_fg = GetForegroundWindow();
+                let _ = SetForegroundWindow(hwnd);
+                std::thread::sleep(std::time::Duration::from_millis(25));
                 click_point(cx, cy, true, false);
-                return true;
+                return detect_popup_menu_appeared(prev_fg, hwnd);
             }
             false
         }
@@ -643,14 +791,17 @@ mod platform {
         target_name: &str,
         target_exe: Option<&str>,
         right_click: bool,
+        force_native_menu: bool,
     ) -> bool {
-        let needle = target_name.trim().to_ascii_lowercase();
-        if needle.is_empty() && target_exe.map(|s| s.trim().is_empty()).unwrap_or(true) {
+        let trimmed_name = target_name.trim();
+        let clean_exe = target_exe
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if trimmed_name.is_empty() && clean_exe.is_none() {
             return false;
         }
 
-        // 1) Try native UIA activation on visible taskbar or open overflow flyout first.
-        if !needle.is_empty() {
+        if right_click {
             unsafe {
                 let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
                 let uia_ok = (|| -> bool {
@@ -660,15 +811,72 @@ mod platform {
                         return false;
                     };
                     if let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") {
-                        if try_activate_uia_in_hwnd(&automation, tray_hwnd, &needle, right_click) {
+                        if is_taskbar_truly_visible(tray_hwnd)
+                            && try_activate_uia_in_hwnd(
+                                &automation,
+                                tray_hwnd,
+                                trimmed_name,
+                                clean_exe.as_deref(),
+                                true,
+                            )
+                        {
                             return true;
                         }
                     }
-                    if let Some(ov_hwnd) = find_window_by_class("TopLevelWindowForOverflowXamlIsland")
-                        .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
+                    if let Some(ov_hwnd) =
+                        find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                            .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
                     {
-                        if try_activate_uia_in_hwnd(&automation, ov_hwnd, &needle, right_click) {
+                        if try_activate_uia_in_hwnd(
+                            &automation,
+                            ov_hwnd,
+                            trimmed_name,
+                            clean_exe.as_deref(),
+                            true,
+                        ) {
                             return true;
+                        }
+                    }
+                    if force_native_menu {
+                        let tray_hwnd = find_window_by_class("Shell_TrayWnd");
+                        let was_hidden = tray_hwnd
+                            .map(|h| !IsWindowVisible(h).as_bool())
+                            .unwrap_or(false);
+                        if open_native_tray_overflow() {
+                            std::thread::sleep(std::time::Duration::from_millis(160));
+                            if let Some(ov_hwnd) =
+                                find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                                    .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
+                            {
+                                if try_activate_uia_in_hwnd(
+                                    &automation,
+                                    ov_hwnd,
+                                    trimmed_name,
+                                    clean_exe.as_deref(),
+                                    true,
+                                ) {
+                                    return true;
+                                }
+                            }
+                            if let Some(th) = tray_hwnd {
+                                if is_taskbar_truly_visible(th)
+                                    && try_activate_uia_in_hwnd(
+                                        &automation,
+                                        th,
+                                        trimmed_name,
+                                        clean_exe.as_deref(),
+                                        true,
+                                    )
+                                {
+                                    return true;
+                                }
+                            }
+                            send_escape_key();
+                            if was_hidden {
+                                if let Some(th) = tray_hwnd {
+                                    let _ = ShowWindow(th, SW_HIDE);
+                                }
+                            }
                         }
                     }
                     false
@@ -676,32 +884,18 @@ mod platform {
                 if com_ok {
                     CoUninitialize();
                 }
-                if uia_ok {
-                    return true;
-                }
+                return uia_ok;
             }
         }
 
-        // 2) For right-click on hidden-taskbar/resident entries without a visible tray button,
-        // return false so the renderer cleanly shows Lume's action menu (Reveal / Pin / Close).
-        if right_click {
-            return false;
-        }
-
-        // 3) Left-click multi-path zero-injection wake: resolves target executable and invokes
-        // Lume's 5-stage hidden-window / single-instance restore pipeline (works even when
-        // Shell_TrayWnd is completely hidden or the icon lives inside "^" overflow).
         let own_pid = std::process::id();
         let own_exe = std::env::current_exe()
             .ok()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        let mut resolved_target = target_exe
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        if resolved_target.is_none() && !needle.is_empty() {
+        let mut resolved_target = clean_exe.clone();
+        if resolved_target.is_none() && !trimmed_name.is_empty() {
             let mut candidates: Vec<(String, String)> = Vec::new();
             for r in crate::win_windows::list_hidden_tray_resident_apps(own_pid, &own_exe) {
                 if !r.exe.is_empty() {
@@ -719,13 +913,60 @@ mod platform {
                     candidates.push((a.name, a.target));
                 }
             }
-            resolved_target = super::match_tray_name_to_target(target_name, &candidates);
+            resolved_target = super::match_tray_name_to_target(trimmed_name, &candidates);
         }
 
-        if let Some(target) = resolved_target {
-            let res = crate::win_windows::reveal_hidden_app_window(own_pid, &own_exe, &target);
+        if let Some(ref target) = resolved_target {
+            let res = crate::win_windows::reveal_hidden_app_window(own_pid, &own_exe, target);
             if res.ok {
                 return true;
+            }
+        }
+
+        if !trimmed_name.is_empty() {
+            unsafe {
+                let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                let uia_ok = (|| -> bool {
+                    let Ok(automation): windows::core::Result<IUIAutomation> =
+                        CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                    else {
+                        return false;
+                    };
+                    if let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") {
+                        if is_taskbar_truly_visible(tray_hwnd)
+                            && try_activate_uia_in_hwnd(
+                                &automation,
+                                tray_hwnd,
+                                trimmed_name,
+                                resolved_target.as_deref(),
+                                false,
+                            )
+                        {
+                            return true;
+                        }
+                    }
+                    if let Some(ov_hwnd) =
+                        find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                            .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
+                    {
+                        if try_activate_uia_in_hwnd(
+                            &automation,
+                            ov_hwnd,
+                            trimmed_name,
+                            resolved_target.as_deref(),
+                            false,
+                        ) {
+                            return true;
+                        }
+                    }
+                    false
+                })();
+                if com_ok {
+                    CoUninitialize();
+                }
+                if uia_ok {
+                    return true;
+                }
             }
         }
         false
@@ -833,6 +1074,7 @@ pub fn activate_system_tray_icon(
     _target_name: &str,
     _target_exe: Option<&str>,
     _right_click: bool,
+    _force_native_menu: bool,
 ) -> bool {
     false
 }
@@ -922,5 +1164,24 @@ mod tests {
             merged[1].target.as_deref(),
             Some("C:\\Program Files\\Heybox\\heybox.exe")
         );
+    }
+
+    #[test]
+    fn tray_button_query_matcher_handles_multiline_qq_and_status_tooltips() {
+        assert!(tray_button_matches_query(
+            "QQ: 小明(123456)\r\n状态: 在线",
+            "QQ",
+            Some("C:\\Program Files\\Tencent\\QQNT\\QQ.exe")
+        ));
+        assert!(tray_button_matches_query(
+            "微信 - 2条未读",
+            "微信",
+            Some("C:\\Program Files\\Tencent\\Weixin\\Weixin.exe")
+        ));
+        assert!(!tray_button_matches_query(
+            "Steam (在线)",
+            "QQ",
+            Some("C:\\Program Files\\Tencent\\QQNT\\QQ.exe")
+        ));
     }
 }

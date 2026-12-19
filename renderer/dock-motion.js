@@ -145,22 +145,23 @@ window.createDockMotion = function createDockMotion(row) {
     });
     const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - 148) / Math.max(1, rowSpan) / 2;
     dock.style.setProperty('--glass-expansion', `${expansion.toFixed(2)}px`);
-    // Smooth edge auto-pan when hovering near the ends of a scrollable Dock (especially side Docks).
+    // Smooth edge auto-pan only when pointer is inside the inner icon strip (never near the
+    // detached side arrow buttons so clicking arrows never shifts neighbor icons under the cursor).
     if (pointer !== null && row.classList.contains('is-scrollable')) {
       const startEdge = vertical ? rect.top : rect.left;
       const endEdge = vertical ? rect.bottom : rect.right;
-      const zone = 46;
-      if (Number.isFinite(startEdge) && Number.isFinite(endEdge) && endEdge - startEdge > zone * 2) {
+      const zone = 34;
+      if (Number.isFinite(startEdge) && Number.isFinite(endEdge) && endEdge - startEdge > zone * 3) {
         const maxScroll = vertical ? (row.scrollHeight - row.clientHeight) : (row.scrollWidth - row.clientWidth);
         const curScroll = vertical ? row.scrollTop : row.scrollLeft;
         let pan = 0;
-        if (pointer < startEdge + zone && curScroll > 0) {
+        if (pointer >= startEdge && pointer < startEdge + zone && curScroll > 0) {
           pan = -((startEdge + zone - pointer) / zone);
-        } else if (pointer > endEdge - zone && curScroll < maxScroll - 1) {
+        } else if (pointer <= endEdge && pointer > endEdge - zone && curScroll < maxScroll - 1) {
           pan = (pointer - (endEdge - zone)) / zone;
         }
         if (pan !== 0) {
-          const step = pan * 340 * (elapsed / 1000);
+          const step = pan * 260 * (elapsed / 1000);
           autoScrolling = true;
           if (vertical) row.scrollTop = Math.max(0, Math.min(maxScroll, curScroll + step));
           else row.scrollLeft = Math.max(0, Math.min(maxScroll, curScroll + step));
@@ -227,12 +228,17 @@ window.createDockMotion = function createDockMotion(row) {
   let autoScrolling = false;
   row.addEventListener('scroll', () => { if (!autoScrolling) pointer = null; schedule(); syncNavigation(); }, { passive: true });
   const scrollPage = direction => {
+    pointer = null;
+    schedule();
     const vertical = isVertical();
-    const delta = direction * Math.max(120, (vertical ? row.clientHeight : row.clientWidth) - 192);
+    const delta = direction * Math.max(120, (vertical ? row.clientHeight : row.clientWidth) - 116);
     row.scrollBy({ ...(vertical ? { top: delta } : { left: delta }), behavior: reduced.matches ? 'instant' : 'smooth' });
   };
-  previous?.addEventListener('click', () => scrollPage(-1));
-  next?.addEventListener('click', () => scrollPage(1));
+  const pauseHoverOnNav = () => { pointer = null; schedule(); };
+  previous?.addEventListener('pointerenter', pauseHoverOnNav);
+  next?.addEventListener('pointerenter', pauseHoverOnNav);
+  previous?.addEventListener('click', (event) => { event.stopPropagation(); scrollPage(-1); });
+  next?.addEventListener('click', (event) => { event.stopPropagation(); scrollPage(1); });
   const handleWheel = event => {
     if (event.defaultPrevented || !row.classList.contains('is-scrollable') || event.ctrlKey || event.metaKey) return;
     const vertical = isVertical();

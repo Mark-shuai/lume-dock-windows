@@ -18,10 +18,80 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Identifies transparent desktop pets, screen overlays, click-through HUDs, or user-excluded
+/// apps that must NEVER trigger Fullscreen Auto-Hide or Smart Window Dodge.
+pub fn is_transparent_overlay_or_pet(
+    ex_style: u32,
+    layered_transparent: bool,
+    class_name: &str,
+    title: &str,
+    exe_path: &str,
+    user_excludes: &[String],
+) -> bool {
+    const EX_TRANSPARENT: u32 = 0x0000_0020;
+    if (ex_style & EX_TRANSPARENT) != 0 || layered_transparent {
+        return true;
+    }
+    let norm_exe = exe_path.replace('/', "\\").to_ascii_lowercase();
+    let base = norm_exe.rsplit('\\').next().unwrap_or("").trim();
+    let stem = base.strip_suffix(".exe").unwrap_or(base);
+    let title_low = title.trim().to_ascii_lowercase();
+    let cls_low = class_name.trim().to_ascii_lowercase();
+
+    // Known desktop pet / companion / wallpaper overlay apps (including Unity transparent pets
+    // such as CharaRoom / 角色屋 桌面伙伴 Demo, DesktopMate, VPet, Live2DViewerEX, Wallpaper Engine).
+    const BUILTIN_OVERLAY_TOKENS: &[&str] = &[
+        "desktopmate",
+        "vpet",
+        "chararoom",
+        "角色屋",
+        "桌面伙伴",
+        "桌宠",
+        "deskpet",
+        "desktoppet",
+        "mateengine",
+        "screenmate",
+        "live2dviewerex",
+        "bongocat",
+        "bongo cat",
+        "wallpaper32",
+        "wallpaper64",
+        "lively",
+        "translucenttb",
+        "rainmeter",
+        "petwidget",
+        "shimeji",
+    ];
+    for token in BUILTIN_OVERLAY_TOKENS {
+        if (!stem.is_empty() && stem.contains(token))
+            || (!title_low.is_empty() && title_low.contains(token))
+            || (!cls_low.is_empty() && cls_low.contains(token))
+        {
+            return true;
+        }
+    }
+
+    for raw in user_excludes {
+        let entry = raw.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            continue;
+        }
+        let entry_stem = entry.strip_suffix(".exe").unwrap_or(&entry);
+        if (!base.is_empty() && (base == entry || stem == entry_stem))
+            || (entry_stem.chars().count() >= 2
+                && ((!stem.is_empty() && stem.contains(entry_stem))
+                    || (!title_low.is_empty() && title_low.contains(entry_stem))))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{
         DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
     };
@@ -35,9 +105,11 @@ mod platform {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-        GWL_EXSTYLE, GWL_STYLE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes,
+        GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, GWL_EXSTYLE, GWL_STYLE,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, WS_CAPTION, WS_EX_APPWINDOW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     pub fn enumerate_displays() -> Vec<DisplayInfo> {
@@ -220,10 +292,61 @@ mod platform {
         pub occluded: bool,
     }
 
+    unsafe fn is_layered_transparent(hwnd: HWND, ex: u32) -> bool {
+        if (ex & WS_EX_TRANSPARENT.0) != 0 {
+            return true;
+        }
+        if (ex & WS_EX_LAYERED.0) == 0 {
+            return false;
+        }
+        let mut cr_key = COLORREF(0);
+        let mut alpha = 255u8;
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        if GetLayeredWindowAttributes(
+            hwnd,
+            Some(&mut cr_key),
+            Some(&mut alpha),
+            Some(&mut flags),
+        )
+        .is_err()
+        {
+            // Layered windows painted via UpdateLayeredWindow (per-pixel alpha desktop pets /
+            // Live2D / WPF overlays) make GetLayeredWindowAttributes return FALSE.
+            return true;
+        }
+        if (flags.0 & LWA_COLORKEY.0) != 0 {
+            return true;
+        }
+        (flags.0 & LWA_ALPHA.0) != 0 && alpha < 250
+    }
+
+    unsafe fn read_short_window_title(hwnd: HWND) -> String {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; (len as usize).min(128) + 2];
+        let got = GetWindowTextW(hwnd, &mut buf);
+        String::from_utf16_lossy(&buf[..got.max(0) as usize])
+    }
+
+    unsafe fn is_window_overlay_or_pet(hwnd: HWND, cls: &str, user_excludes: &[String]) -> bool {
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let layered_tp = is_layered_transparent(hwnd, ex);
+        if (ex & WS_EX_TRANSPARENT.0) != 0 || layered_tp {
+            return true;
+        }
+        let title = read_short_window_title(hwnd);
+        let exe = crate::win_windows::query_process_exe_key_for_hwnd(hwnd.0 as usize)
+            .unwrap_or_default();
+        is_transparent_overlay_or_pet(ex, layered_tp, cls, &title, &exe, user_excludes)
+    }
+
     pub fn probe_foreground_and_dodge(
         own_pid: u32,
         target_phys_pt: Point,
         dock_phys_rect: Option<RECT>,
+        user_excludes: &[String],
     ) -> ProbeOutcome {
         unsafe {
             let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -262,7 +385,9 @@ mod platform {
                                 && rc.top <= mon.top + 2
                                 && rc.right >= mon.right - 2
                                 && rc.bottom >= mon.bottom - 2;
-                            fullscreen = fg_mon == target_mon && no_caption && !maximized && covers;
+                            if fg_mon == target_mon && no_caption && !maximized && covers {
+                                fullscreen = !is_window_overlay_or_pet(fg, &cls, user_excludes);
+                            }
                         }
                     }
                 }
@@ -270,13 +395,14 @@ mod platform {
 
             let mut occluded = false;
             if let Some(dock_rc) = dock_phys_rect {
-                struct Ctx {
+                struct Ctx<'a> {
                     own_pid: u32,
                     dock_rc: RECT,
+                    user_excludes: &'a [String],
                     occluded: bool,
                 }
                 unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-                    let ctx = &mut *(lparam.0 as *mut Ctx);
+                    let ctx = &mut *(lparam.0 as *mut Ctx<'_>);
                     if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                         return BOOL(1);
                     }
@@ -289,7 +415,10 @@ mod platform {
                     if (ex & WS_EX_TOOLWINDOW.0) != 0 && (ex & WS_EX_APPWINDOW.0) == 0 {
                         return BOOL(1);
                     }
-                    if (ex & WS_EX_NOACTIVATE.0) != 0 {
+                    if (ex & WS_EX_NOACTIVATE.0) != 0 || (ex & WS_EX_TRANSPARENT.0) != 0 {
+                        return BOOL(1);
+                    }
+                    if is_layered_transparent(hwnd, ex) {
                         return BOOL(1);
                     }
                     let mut cls_buf = [0u16; 256];
@@ -306,6 +435,9 @@ mod platform {
                             && w.top < ctx.dock_rc.bottom
                             && w.bottom > ctx.dock_rc.top
                         {
+                            if is_window_overlay_or_pet(hwnd, &cls, ctx.user_excludes) {
+                                return BOOL(1);
+                            }
                             ctx.occluded = true;
                             return BOOL(0);
                         }
@@ -315,6 +447,7 @@ mod platform {
                 let mut ctx = Ctx {
                     own_pid,
                     dock_rc,
+                    user_excludes,
                     occluded: false,
                 };
                 let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
@@ -1335,9 +1468,13 @@ pub fn spawn_background_monitor(
                 if (fs_hide || dodge) && (event_triggered || last_probe.elapsed() >= fallback_interval) {
                     last_fg_seq = fg_seq;
                     last_probe = Instant::now();
-                    let (layout, current_id) = {
+                    let (layout, current_id, exclude_apps) = {
                         let g = state.lock().unwrap();
-                        (g.layout.clone(), g.current_display_id.clone())
+                        (
+                            g.layout.clone(),
+                            g.current_display_id.clone(),
+                            g.dodge_exclude_apps.clone(),
+                        )
                     };
                     if let Some(disp) = select_display(&display_mode, displays, None, current_id.as_deref()) {
                         let sf = disp.scale_factor.max(0.5);
@@ -1381,6 +1518,7 @@ pub fn spawn_background_monitor(
                             std::process::id(),
                             target_pt,
                             dodge_rect,
+                            &exclude_apps,
                         );
                         let mut need_show = false;
                         let mut need_hide = false;
@@ -1644,7 +1782,16 @@ pub fn spawn_background_monitor(
                             } else {
                                 None
                             };
-                            let outcome = platform::probe_foreground_and_dodge(std::process::id(), target_pt, dodge_rect);
+                            let m_excludes = state
+                                .lock()
+                                .map(|g| g.dodge_exclude_apps.clone())
+                                .unwrap_or_default();
+                            let outcome = platform::probe_foreground_and_dodge(
+                                std::process::id(),
+                                target_pt,
+                                dodge_rect,
+                                &m_excludes,
+                            );
                             let mut m_need_show = false;
                             let mut m_need_hide = false;
                             if let Ok(mut g) = state.lock() {
@@ -1812,4 +1959,37 @@ pub fn spawn_background_monitor(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_and_desktop_pet_filter_ignores_unity_pets_and_preserves_normal_games() {
+        // Click-through or layered transparent desktop overlays are always excluded.
+        assert!(is_transparent_overlay_or_pet(0x20, false, "UnityWndClass", "Game", "C:\\x.exe", &[]));
+        assert!(is_transparent_overlay_or_pet(0, true, "UnityWndClass", "角色屋 桌面伙伴 Demo", "C:\\CharaRoom\\CharaRoom.exe", &[]));
+        // Built-in desktop pet name / title match even if transparency flags toggle on drag.
+        assert!(is_transparent_overlay_or_pet(0, false, "UnityWndClass", "角色屋 桌面伙伴 Demo", "C:\\Steam\\App.exe", &[]));
+        assert!(is_transparent_overlay_or_pet(0, false, "UnityWndClass", "DesktopMate", "C:\\Steam\\DesktopMate.exe", &[]));
+        // User-supplied exclusion entry matches exe or title.
+        assert!(is_transparent_overlay_or_pet(
+            0,
+            false,
+            "UnityWndClass",
+            "MyCustomPet",
+            "C:\\Pets\\CustomPet.exe",
+            &["custompet.exe".into()]
+        ));
+        // Standard opaque fullscreen Unity game MUST NOT be excluded.
+        assert!(!is_transparent_overlay_or_pet(
+            0,
+            false,
+            "UnityWndClass",
+            "Hollow Knight",
+            "C:\\Steam\\hollow_knight.exe",
+            &[]
+        ));
+    }
 }
