@@ -156,6 +156,10 @@ pub fn build_context_menu(
         "tray-folder" => {
             add("ctx:open-tray-drawer", tr("打开后台托盘面板", "Open Background Tray Drawer"))?;
             add(
+                "ctx:toggle-tray-badge",
+                tr("显示 / 隐藏数量角标", "Show / Hide Count Badge"),
+            )?;
+            add(
                 "ctx:toggle-tray-mode",
                 tr("切换为在 Dock 平铺展开", "Switch to Expanded Tray Icons"),
             )?;

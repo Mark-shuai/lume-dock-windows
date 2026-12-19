@@ -388,6 +388,7 @@
     ['showRunningAppsToggle', 'Show Unpinned Running Apps', 'List open unpinned apps dynamically on the right side of the Dock'],
     ['showRemovableDrivesToggle', 'Show Removable USB Drives', 'Show plugged-in USB drives on the Dock; click to open, right-click to eject safely'],
     ['dockTrayModeSelect', 'Dock Background Tray Area', 'Show tray apps expanded on the Dock, collapsed into a single drawer button, or off; right-click to open menu, hide, or quit'],
+    ['showTrayCountBadgeToggle', 'Show Count Badge on Collapsed Tray Button', 'Off by default for a clean look without notification-like dots; also toggleable via right-click on the tray button'],
     ['windowFocusOnClickToggle', 'Click Icon to Switch Windows', 'Focus, minimize, or cycle open windows (Shift/middle-click for new window; scroll wheel on icon to cycle)'],
     ['hideOnFullscreenToggle', 'Auto-Hide in Fullscreen', 'Hide automatically in fullscreen games/videos (transparent desktop pets & overlays are excluded)'],
     ['dodgeExcludeAppsInput', 'Dodge / Fullscreen Exclusions (Pets & Overlays)', 'Auto-detects transparent pets (CharaRoom, DesktopMate, VPet); add extra exe or title names separated by commas'],

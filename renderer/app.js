@@ -35,7 +35,7 @@ const defaultSettings = {
   trashCollectedShortcuts: false,
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
-  showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, showDockTray: true, dockTrayMode: 'expanded', hiddenTrayApps: [], windowFocusOnClick: true, hideOnFullscreen: true, dodgeExcludeApps: '',
+  showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, showDockTray: true, dockTrayMode: 'expanded', showTrayCountBadge: false, hiddenTrayApps: [], windowFocusOnClick: true, hideOnFullscreen: true, dodgeExcludeApps: '',
   accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
@@ -148,6 +148,7 @@ function normalizeSettings(value) {
     ? source.dockTrayMode
     : (result.showDockTray === false ? 'off' : 'expanded');
   result.showDockTray = result.dockTrayMode !== 'off';
+  result.showTrayCountBadge = source.showTrayCountBadge === true;
   result.hiddenTrayApps = Array.isArray(source.hiddenTrayApps)
     ? [...new Set(source.hiddenTrayApps.map(v => boundedString(v, 120).toLowerCase()).filter(Boolean))].slice(0, 64)
     : [];
@@ -685,7 +686,12 @@ function syncPreferenceControls() {
     if (el) el.checked = settings[key];
   }
   const dockTrayModeSelect = document.querySelector('#dockTrayModeSelect');
-  if (dockTrayModeSelect) dockTrayModeSelect.value = settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded');
+  const currentTrayMode = settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded');
+  if (dockTrayModeSelect) dockTrayModeSelect.value = currentTrayMode;
+  const trayBadgeRow = document.querySelector('#trayCountBadgeRow');
+  const trayBadgeToggle = document.querySelector('#showTrayCountBadgeToggle');
+  if (trayBadgeRow) trayBadgeRow.hidden = currentTrayMode !== 'collapsed';
+  if (trayBadgeToggle) trayBadgeToggle.checked = settings.showTrayCountBadge === true;
   const hiddenTrayCount = Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0;
   const hiddenTrayRow = document.querySelector('#hiddenTraySummaryRow');
   const hiddenTrayText = document.querySelector('#hiddenTraySummaryText');
@@ -2883,7 +2889,7 @@ function renderDock() {
       : '后台托盘抽屉（左键展开 / 右键展开系统托盘）';
     dockTraySection = `<article class="dock-item dock-separator dock-tray-divider" role="separator" aria-label="后台托盘分隔线"><span></span></article>`
       + `<article class="dock-item dock-tray-item dock-tray-folder" data-tray-folder="1" title="${escapeHtml(tip)}">
-    <button class="dock-icon" type="button" aria-label="${escapeHtml(tip)}"><span class="dock-tray-folder-chevron" aria-hidden="true">⌃</span>${count > 0 ? `<span class="dock-tray-count-badge">${count > 99 ? '99+' : count}</span>` : ''}</button>
+    <button class="dock-icon" type="button" aria-label="${escapeHtml(tip)}"><span class="dock-tray-folder-chevron" aria-hidden="true">⌃</span>${settings.showTrayCountBadge && count > 0 ? `<span class="dock-tray-count-badge">${count > 99 ? '99+' : count}</span>` : ''}</button>
     <span class="dock-label">托盘</span>
   </article>`;
   } else if (trayMode === 'expanded' && visibleTray.length) {
@@ -3972,6 +3978,13 @@ dockRow.addEventListener('contextmenu', async event => {
   }
   else if (action === 'open-tray-drawer') {
     void openTrayProxyPopover();
+  }
+  else if (action === 'toggle-tray-badge') {
+    settings.showTrayCountBadge = !settings.showTrayCountBadge;
+    persistPreferences();
+    syncPreferenceControls();
+    renderDock();
+    showToast(settings.showTrayCountBadge ? '已开启托盘数量角标' : '已隐藏托盘数量角标');
   }
   else if (action === 'toggle-tray-mode') {
     settings.dockTrayMode = settings.dockTrayMode === 'collapsed' ? 'expanded' : 'collapsed';
@@ -5884,6 +5897,11 @@ document.querySelector('#dockTrayModeSelect')?.addEventListener('change', event 
   }
   syncRunningTimer();
 });
+document.querySelector('#showTrayCountBadgeToggle')?.addEventListener('change', event => {
+  settings.showTrayCountBadge = event.currentTarget.checked;
+  persistPreferences();
+  renderDock();
+});
 document.querySelector('#restoreHiddenTrayBtn')?.addEventListener('click', () => {
   settings.hiddenTrayApps = [];
   persistPreferences();
@@ -6096,10 +6114,10 @@ function syncSharedState(hint = null) {
   }
   if (iconsChanged) iconEditor.refresh();
   const hiddenTrayChanged = JSON.stringify(previous.hiddenTrayApps || []) !== JSON.stringify(settings.hiddenTrayApps || []);
-  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || hiddenTrayChanged || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
+  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || previous.showTrayCountBadge !== settings.showTrayCountBadge || hiddenTrayChanged || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
     syncDynamicRunningSection();
     if (previous.showRemovableDrives !== settings.showRemovableDrives) void refreshRemovableDrives(true);
-    if (previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || hiddenTrayChanged) {
+    if (previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || previous.showTrayCountBadge !== settings.showTrayCountBadge || hiddenTrayChanged) {
       if (!settings.showDockTray) { dockTrayItems = []; dockTraySignature = ''; renderDock(); }
       else { renderDock(); void refreshDockTray(true); }
     }

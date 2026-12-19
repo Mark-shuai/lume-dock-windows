@@ -526,9 +526,13 @@ app.whenReady().then(async () => {
     assert.equal(trayOrderOk, true, 'background tray strip trails behind the Dock footer');
     await js('document.querySelector(".dock-tray-item.is-hidden-resident .dock-icon").click()');
     await until(() => trayActivations.some(a => a?.name === '小黑盒' && a?.rightClick === false && a?.target === 'C:\\Program Files\\Heybox\\heybox.exe'), 'clicking Dock tray icon passes hidden resident target for wake');
-    // v0.24.3: Collapsed tray folder mode renders a single drawer trigger button with badge count.
+    // v0.24.3–v0.24.4: Collapsed tray folder mode renders cleanly with count badge off by default, and toggles live.
     await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "collapsed"; s.dispatchEvent(new Event("change")); })()');
-    await until(() => js('settings.dockTrayMode === "collapsed" && document.querySelectorAll(".dock-tray-folder").length === 1 && document.querySelector(".dock-tray-count-badge")?.textContent === "2"'), 'collapsed tray mode renders single folder button with count badge');
+    await until(() => js('settings.dockTrayMode === "collapsed" && document.querySelectorAll(".dock-tray-folder").length === 1 && !document.querySelector(".dock-tray-count-badge")'), 'collapsed tray mode hides count badge by default');
+    await prefs('document.querySelector("#showTrayCountBadgeToggle").click()');
+    await until(() => js('settings.showTrayCountBadge === true && document.querySelector(".dock-tray-count-badge")?.textContent === "2"'), 'enabling tray count badge renders live count');
+    await prefs('document.querySelector("#showTrayCountBadgeToggle").click()');
+    await until(() => js('settings.showTrayCountBadge === false && !document.querySelector(".dock-tray-count-badge")'), 'disabling tray count badge hides count cleanly');
     await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "off"; s.dispatchEvent(new Event("change")); })()');
     await until(() => js('settings.showDockTray === false && settings.dockTrayMode === "off" && document.querySelectorAll(".dock-tray-item").length === 0'), 'disabling dockTrayMode hides trailing tray strip');
     await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "expanded"; s.dispatchEvent(new Event("change")); })()');
