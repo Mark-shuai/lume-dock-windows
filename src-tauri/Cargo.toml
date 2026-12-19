@@ -4,7 +4,7 @@ version = "0.24.3"
 description = "A calm, compact Windows 11 desktop dock built with Rust and Tauri v2."
 authors = ["Lume Dock"]
 edition = "2021"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 
 [lib]
 name = "lume_dock_lib"

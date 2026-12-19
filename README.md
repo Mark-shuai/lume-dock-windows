@@ -13,7 +13,7 @@
 ![Installer 4.7 MiB](https://img.shields.io/badge/NSIS%20%E5%AE%89%E8%A3%85%E5%8C%85-~4.7%20MiB-30D158?style=flat-square)
 ![Portable 3.2 MiB](https://img.shields.io/badge/%E4%BE%BF%E6%90%BA%E7%89%88-~3.2%20MiB-30D158?style=flat-square)
 ![Zero PowerShell](https://img.shields.io/badge/PowerShell%20%E5%AD%90%E8%BF%9B%E7%A8%8B-0-6366F1?style=flat-square)
-![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
+![License PolyForm-Noncommercial-1.0.0](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-E11D48?style=flat-square)
 
 </div>
 
@@ -153,7 +153,7 @@ npm run test:drop
 │   ├── tauri-bridge.js            # Tauri v2 window.dockAPI 薄适配层
 │   ├── app.js / launcher.js       # 程序坞主逻辑、分组/堆叠/场景/设置与启动台
 │   ├── dock-motion.js             # 悬停放大与邻近让位物理动效
-│   └── assets/macos/              # 原创 MIT 矢量渲染图标资产（含空/满回收站）
+│   └── assets/macos/              # 原创矢量渲染图标资产（含空/满回收站）
 ├── main.js / preload.js           # 旧版 Electron 稳定主线入口与 IPC 回归基准
 └── tests/                         # Node 单测与 Electron GUI 自动化测试套件
 ```
@@ -161,8 +161,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.24.2）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.24.3）</strong></summary>
 
+- **`v0.24.3`（实机反馈 6 项集中修复与托盘折叠版）**：① 修复 QQ/TIM 缩进托盘后左键误重开启动程序的问题，剔除多开客户端重启动并新增原生 `Ctrl+Alt+Z` 唤醒、多行 tooltip 精准匹配与托盘双击兜底；② 修复 Dock 尾部及二级/顶栏托盘图标右键失效问题，右键统一可靠呼出原生/Lume 菜单（含呼出原软件托盘菜单、退出后台程序、从托盘区隐藏）；③ Dock 尾部托盘区升级为三档模式（平铺直显 / 折叠收纳单按钮带数量角标 / 关闭）并支持一键屏蔽老板键与杂项；④ 翻页方向键移至玻璃底座外侧独立耳翼区并提升层级，悬停时冻结邻近图标放大彻底防误触；⑤ 全屏隐藏与智能避让自动排除透明叠加层与 Unity 透明桌宠（如角色屋、DesktopMate、VPet），设置页新增自定义排除名单；⑥ 补齐 `ShellExecuteW` STA COM 初始化、KnownFolder GUID 展开与 UAC `runas` 三级兜底，并修复任务管理器等管理员窗口被 UIPI 拦截点不开的问题。
 - **`v0.24.2`（主题分享码广场直达入口版）**：在设置页「外观预设」栏与「导入主题分享码」弹窗内新增「主题广场 ↗」按钮，按需打开官方 [GitHub 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2)（内置 6 套官方精选 `LUME1:...` 桌搭分享码，方便一键复制导入与社区晒图交流），继续保持零后台联网。
 - **`v0.24.1`（顶栏不遮挡窗口 & 网易云/QQ音乐全覆盖专项版）**：精准解决两项社区高频实机反馈：① **独立顶部状态栏真正预留屏幕顶部 `32px` 工作区**：开启顶栏时通过标准 Win32 `SPI_SETWORKAREA` 自动在对应屏幕预留顶栏物理高度，并温和下移当前已最大化的 Chrome / Edge / 应用窗口，彻底告别顶栏遮挡浏览器标签页与右上角 `— □ ×` 按钮；关闭顶栏或退出程序 100% 无损恢复原工作区（持久化防崩溃残留、绝不与底部隐藏任务栏冲突）；② **双引擎零注入媒体显示与切歌全覆盖**：WinRT SMTC 改为遍历全会话优先锁定 `Playing` 音乐（不再被后台暂停的浏览器网页抢占），并新增针对网易云音乐、QQ 音乐、酷狗、酷我、汽水音乐、落雪音乐、Spotify 等桌面客户端的窗口标题 + 音频会话零注入兜底识别与全局媒体键（`VK_MEDIA_*`）切歌兜底；同步修复开启独立顶栏或主 Dock 自动隐藏时媒体不轮询的问题，切歌后 280ms 即时刷新曲目。
 - **`v0.24.0`（液态玻璃极光全新品牌图标 & Dock 尾部直显后台托盘区版）**：继续坚持零 DLL 注入、免管理员权限与 0 PowerShell 子进程，落地两项高频呼声大升级：① **全新液态玻璃极光品牌视觉体系**：重绘多分辨率 `build/icon.ico`（16–256px，小尺寸托盘专属满幅锐化）与 `build/icon.png`（极光折光棱镜 L 主图标），并同步换新 Dock 内置「深空极光九宫格启动台」与「深空极光水晶齿轮设置」图标，统一 `n=5.0` Apple Squircle 透明圆角比例；② **Dock 尾部直显后台托盘区 + 五级零注入唤起引擎**：针对小黑盒、微信、QQ、Steam、网易云等关闭窗口后缩进系统托盘/Win11 `^` 溢出区的常见软件，新增「隐藏主窗口 + 托盘常驻进程」零注入扫描，直接紧跟在 Dock 栏最右侧以紧凑玻璃微胶囊横排直显（默认开启、可自由开关，无需再点二级弹窗，支持左键一键唤起与右键原软件菜单 / Lume 快捷操作菜单）；同步强化 5 级后台唤起管线（可见托盘 UIA → 微信 `Ctrl+Alt+W` → 溢出区 → 非 Qt 隐藏窗异步恢复校验 → 单实例安全重激活），即便在**彻底隐藏原生任务栏**状态下也能稳定拉回前台。
@@ -206,7 +207,7 @@ npm run test:drop
 
 ## 支持作者
 
-Lume Dock 完全免费且开源。如果它让你的 Windows 桌面更顺手，欢迎请作者喝杯咖啡 ☕（也可在软件 **设置 → 支持作者** 中打开）：
+Lume Dock 源码公开，个人非商业使用完全免费。如果它让你的 Windows 桌面更顺手，欢迎请作者喝杯咖啡 ☕（也可在软件 **设置 → 支持作者** 中打开）：
 
 <div align="center">
 <table>
@@ -225,6 +226,11 @@ Lume Dock 完全免费且开源。如果它让你的 Windows 桌面更顺手，�
 
 ---
 
-## 开源许可
+## 许可协议
 
-本项目采用 [MIT License](./LICENSE) 开源，所有默认图标均为原创矢量渲染资产，可放心商用与二次分发。
+本项目采用 **[PolyForm Noncommercial License 1.0.0](./LICENSE)**（非商业源码公开协议），所有内置图标均为原创矢量渲染资产：
+
+- **允许（免费）**：个人在家庭或办公电脑上日常自用、学习研究、非商业二次修改，以及在保留原作者版权声明（`Required Notice`）和完整许可条款的前提下进行非商业分享。
+- **禁止（未经作者书面授权）**：任何形式的商业用途，包括但不限于**换皮/套壳售卖、闲鱼/淘宝等平台付费打包搬运、去除版权声明二次分发、商业产品集成或面向企业的商业分发**。
+- **商业授权**：如需商业使用或定制授权，请通过 GitHub Issues 联系作者。
+- *说明：本许可协议自更新之日起适用于后续全部源码与新发布版本。*

@@ -13,7 +13,7 @@
 ![Installer 4.7 MiB](https://img.shields.io/badge/NSIS%20Installer-~4.7%20MiB-30D158?style=flat-square)
 ![Portable 3.2 MiB](https://img.shields.io/badge/Portable%20ZIP-~3.2%20MiB-30D158?style=flat-square)
 ![Zero PowerShell](https://img.shields.io/badge/PowerShell%20Helpers-0-6366F1?style=flat-square)
-![License MIT](https://img.shields.io/badge/License-MIT-94A3B8?style=flat-square)
+![License PolyForm-Noncommercial-1.0.0](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0-E11D48?style=flat-square)
 
 </div>
 
@@ -61,8 +61,8 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 
 Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.24.2-x64.exe` (`~4.7 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
-- **Portable**: `Lume-Dock-Tauri-Portable-0.24.2-x64.zip` (`~3.2 MiB`, supports in-place one-click updates)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.24.3-x64.exe` (`~4.7 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.24.3-x64.zip` (`~3.2 MiB`, supports in-place one-click updates)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
 - **🎨 Theme Showcase**: Browse and share privacy-safe `LUME1:` theme codes in the official [Theme Showcase (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2).
 
@@ -72,7 +72,7 @@ Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lum
 - **WebView2 Runtime**: Use the **Installer (`.exe`)** on Windows 10 so the embedded bootstrapper installs WebView2 Runtime automatically if missing (the Portable `.zip` requires Microsoft Edge / WebView2 Runtime already installed).
 - **Graceful Fallback**: Native Mica / Acrylic window materials and DWM rounded corners on the Settings window are Windows 11-only; on Windows 10 the Settings window cleanly falls back to a solid dark/light surface while all Dock features (glass/liquid glass, auto-hide, smart dodge, live window previews, unread badges, taskbar sync, and launcher) remain available. Primary hardware QA has been run on Windows 11; please open an Issue if you hit any Windows 10-specific quirk.
 
-> **Windows SmartScreen note**: Because this open-source build is not yet code-signed with a commercial certificate, Windows may show a SmartScreen warning on first launch. Verify the SHA-256 hash, then choose **More info → Run anyway**.
+> **Windows SmartScreen note**: Because this build is not yet code-signed with a commercial certificate, Windows may show a SmartScreen warning on first launch. Verify the SHA-256 hash, then choose **More info → Run anyway**.
 
 ---
 
@@ -98,7 +98,7 @@ npm test
 
 ## Support the Author
 
-Lume Dock is completely free and open-source. If it makes your Windows desktop calmer and faster, feel free to buy the author a coffee (also accessible via **Settings → Support Author** inside the app):
+Lume Dock is source-available and completely free for personal, noncommercial use. If it makes your Windows desktop calmer and faster, feel free to buy the author a coffee (also accessible via **Settings → Support Author** inside the app):
 
 <div align="center">
 <table>
@@ -119,4 +119,9 @@ Lume Dock is completely free and open-source. If it makes your Windows desktop c
 
 ## License
 
-Released under the [MIT License](./LICENSE). All built-in Dock icons are original vector-rendered assets under MIT.
+Released under the **[PolyForm Noncommercial License 1.0.0](./LICENSE)** (`PolyForm-Noncommercial-1.0.0`). All built-in Dock icons are original vector-rendered assets covered by the same license.
+
+- **Permitted (Free)**: Personal everyday use (at home or on your personal work PC), learning, hobby modification, and noncommercial redistribution with the `Required Notice` and license terms preserved.
+- **Not Permitted Without Commercial License**: Any commercial use, including reselling, rebranding/repackaging for profit, paid redistribution, stripping copyright notices, or bundling/integrating into commercial software.
+- **Commercial Licensing**: Please open a GitHub Issue to contact the author for commercial inquiries.
+- *Note: This license applies to all source code and releases published from the date of the license update onward.*

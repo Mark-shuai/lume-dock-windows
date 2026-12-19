@@ -235,7 +235,7 @@
     ['#exportDiagnosticsButton', 'Diagnostics'],
     ['#quitButton', 'Quit Lume Dock'],
     ['#sponsorDialogTitle', 'Support Lume Dock'],
-    ['#sponsorDialogDesc', 'Lume Dock is free and open-source. If it makes your Windows desktop calmer and faster, feel free to buy the author a coffee.'],
+    ['#sponsorDialogDesc', 'Lume Dock is source-available and free for personal, noncommercial use. If it makes your Windows desktop calmer and faster, feel free to buy the author a coffee.'],
     ['#sponsorWechatHint', 'Scan with WeChat'],
     ['#sponsorAlipayHint', 'Scan with Alipay'],
     ['#sponsorDialogNote', 'Completely voluntary — all features stay free forever. Thank you!'],

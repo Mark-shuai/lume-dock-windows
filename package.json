@@ -40,7 +40,7 @@
     "productivity"
   ],
   "author": "",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "devDependencies": {
     "electron": "^44.8.0",
     "electron-builder": "^26.0.12"
