@@ -579,19 +579,14 @@ mod platform {
     }
 
     /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`,
-    /// preserving `HWND_TOPMOST` without stealing focus so resizing/edge-switching never drops behind windows.
+    /// preserving `HWND_TOPMOST` without stealing focus so resizing/edge-switching never drops
+    /// behind windows or jumps vertically for a frame before repositioning.
     pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, force_resync: bool) {
         let win_clone = win.clone();
         let _ = win.run_on_main_thread(move || {
             use windows::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
             };
-            if force_resync {
-                let _ = win_clone.set_size(tauri::PhysicalSize::new(
-                    rect.width.max(1) as u32,
-                    rect.height.max(1) as u32,
-                ));
-            }
             let Ok(raw_hwnd) = win_clone.hwnd() else {
                 return;
             };
@@ -611,19 +606,32 @@ mod platform {
                     rect.height,
                     flags,
                 );
-                if force_resync {
-                    let _ = SetWindowPos(
-                        hwnd,
-                        HWND_TOPMOST,
-                        rect.x,
-                        rect.y,
-                        rect.width,
-                        rect.height,
-                        SWP_NOACTIVATE,
-                    );
-                }
             }
             if force_resync {
+                let need_size_sync = win_clone
+                    .inner_size()
+                    .map(|s| {
+                        (s.width as i32 - rect.width).abs() > 1
+                            || (s.height as i32 - rect.height).abs() > 1
+                    })
+                    .unwrap_or(true);
+                if need_size_sync {
+                    let _ = win_clone.set_size(tauri::PhysicalSize::new(
+                        rect.width.max(1) as u32,
+                        rect.height.max(1) as u32,
+                    ));
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            rect.x,
+                            rect.y,
+                            rect.width,
+                            rect.height,
+                            SWP_NOACTIVATE,
+                        );
+                    }
+                }
                 let _ = win_clone.emit("dock:resized", true);
             }
         });
@@ -648,8 +656,10 @@ mod platform {
     }
 
     /// Quietly restores & reasserts `HWND_TOPMOST` without stealing focus when Windows `Win+D`
-    /// minimizes or pushes overlay windows behind `WorkerW` (eliminates "desktop flash / vanish").
-    pub fn reassert_topmost_no_activate(win: &WebviewWindow) {
+    /// minimizes or pushes overlay windows behind `WorkerW`. When `force` is false (periodic
+    /// safety heartbeat), skips redundant `SetWindowPos` if the window is already visible,
+    /// non-iconic, and `WS_EX_TOPMOST` to avoid triggering DWM/Chromium redraw jitter.
+    pub fn reassert_topmost_no_activate(win: &WebviewWindow, force: bool) {
         if !win.is_visible().unwrap_or(false) {
             return;
         }
@@ -660,20 +670,21 @@ mod platform {
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, ShowWindowAsync, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_EX_TOPMOST,
             };
-            if IsIconic(hwnd).as_bool() {
+            let iconic = IsIconic(hwnd).as_bool();
+            let already_topmost = (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            if !force && !iconic && already_topmost {
+                return;
+            }
+            if iconic {
                 let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
             }
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS,
-            );
+            let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+            if force || iconic {
+                flags |= SWP_SHOWWINDOW;
+            }
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
         }
     }
 
@@ -865,6 +876,9 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         let (bounds, phys_rect, sf) =
             compute_phys_bounds_for_display(&display, &layout, expanded, panel_height, popover_open);
         let dpi_changed = (prev_sf - sf).abs() > 0.01;
+        if prev_bounds == Some(phys_rect) && !dpi_changed {
+            return;
+        }
         let size_or_axis_changed = prev_bounds
             .map(|pb| {
                 (pb.width - phys_rect.width).abs() > 2
@@ -926,6 +940,9 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         guard.popover_open,
     );
     let dpi_changed = (prev_sf - sf).abs() > 0.01;
+    if prev_bounds == Some(phys_rect) && !dpi_changed {
+        return;
+    }
     let size_or_axis_changed = prev_bounds
         .map(|pb| {
             (pb.width - phys_rect.width).abs() > 2
@@ -1106,6 +1123,9 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             if let Some(tb) = app.get_webview_window("topbar") {
                 let _ = tb.destroy();
             }
+            if let Ok(mut g) = state.lock() {
+                g.top_bar_bounds_phys = None;
+            }
             crate::win_taskbar::release_top_bar_work_area(&data_dir);
             continue;
         }
@@ -1125,7 +1145,15 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
         let (dip_rect, phys_rect) =
             crate::state::compute_top_bar_rects_with_base(disp, bar_h, base_top_phys);
         if let Some(existing) = app.get_webview_window("topbar") {
-            apply_rect_to_window(&existing, dip_rect, phys_rect, true);
+            let bounds_changed = {
+                let mut g = state.lock().unwrap();
+                let changed = g.top_bar_bounds_phys != Some(phys_rect);
+                g.top_bar_bounds_phys = Some(phys_rect);
+                changed
+            };
+            if bounds_changed {
+                apply_rect_to_window(&existing, dip_rect, phys_rect, true);
+            }
             set_dock_visible(&existing, !should_hide_fs);
             continue;
         }
@@ -1148,8 +1176,14 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             let still_enabled = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false);
             if !still_enabled {
                 let _ = win.destroy();
+                if let Ok(mut g) = state.lock() {
+                    g.top_bar_bounds_phys = None;
+                }
                 crate::win_taskbar::release_top_bar_work_area(&data_dir);
                 continue;
+            }
+            if let Ok(mut g) = state.lock() {
+                g.top_bar_bounds_phys = Some(phys_rect);
             }
             apply_rect_to_window(&win, dip_rect, phys_rect, true);
             let hide_now = state
@@ -1285,6 +1319,15 @@ pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden
 
 #[cfg_attr(not(windows), allow(dead_code, unused_variables))]
 pub fn reassert_all_overlays_topmost(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    reassert_all_overlays_topmost_inner(app, state, true);
+}
+
+#[cfg_attr(not(windows), allow(dead_code, unused_variables))]
+fn reassert_all_overlays_topmost_inner(
+    app: &AppHandle,
+    state: &Arc<Mutex<RuntimeState>>,
+    force: bool,
+) {
     #[cfg(windows)]
     {
         let (dock_skip, topbar_skip, mirror_labels, top_bar_enabled) = {
@@ -1302,17 +1345,17 @@ pub fn reassert_all_overlays_topmost(app: &AppHandle, state: &Arc<Mutex<RuntimeS
         };
         if !dock_skip {
             if let Some(main_win) = app.get_webview_window("main") {
-                platform::reassert_topmost_no_activate(&main_win);
+                platform::reassert_topmost_no_activate(&main_win, force);
             }
             for label in mirror_labels {
                 if let Some(w) = app.get_webview_window(&label) {
-                    platform::reassert_topmost_no_activate(&w);
+                    platform::reassert_topmost_no_activate(&w, force);
                 }
             }
         }
         if top_bar_enabled && !topbar_skip {
             if let Some(tb) = app.get_webview_window("topbar") {
-                platform::reassert_topmost_no_activate(&tb);
+                platform::reassert_topmost_no_activate(&tb, force);
             }
         }
     }
@@ -1380,10 +1423,6 @@ pub fn spawn_background_monitor(
         let mut last_keep_awake = past;
         let mut last_displays_at = past;
         let mut last_dirty_emit = past;
-        #[cfg(windows)]
-        let mut last_thumb_prewarm = past;
-        #[cfg(windows)]
-        let mut prev_fg_hwnd: usize = 0;
         #[cfg(windows)]
         let mut last_taskbar_guard = past;
         #[cfg(windows)]
@@ -1470,30 +1509,17 @@ pub fn spawn_background_monitor(
                 let fg_changed = fg_seq != last_fg_seq;
                 let list_changed = list_seq != last_list_seq;
 
-                // Push OS-driven window list invalidations to all Dock windows (<80ms latency)
-                if list_changed && last_dirty_emit.elapsed() >= Duration::from_millis(80) {
+                // Push OS-driven window list invalidations to all Dock windows (throttled to 180ms
+                // so noisy games/emulators like LOL + MuMu cannot flood the UI thread).
+                if list_changed && last_dirty_emit.elapsed() >= Duration::from_millis(180) {
                     last_list_seq = list_seq;
                     last_dirty_emit = Instant::now();
                     let _ = app.emit("dock:windows-dirty", list_seq);
                 }
-
-                // Pre-capture crisp window snapshots on minimize start & foreground switch so
-                // hovering minimized windows in the Dock still shows their last live preview frame.
-                let min_hwnd = events.take_minimize_hwnd();
-                if min_hwnd != 0 {
-                    crate::win_windows::prewarm_window_thumbnail(min_hwnd);
-                }
-                if fg_changed && last_thumb_prewarm.elapsed() >= Duration::from_millis(700) {
-                    let cur_fg = events.fg_hwnd();
-                    if prev_fg_hwnd != 0 && prev_fg_hwnd != cur_fg {
-                        crate::win_windows::prewarm_window_thumbnail(prev_fg_hwnd);
-                    }
-                    if cur_fg != 0 {
-                        crate::win_windows::prewarm_window_thumbnail(cur_fg);
-                        prev_fg_hwnd = cur_fg;
-                    }
-                    last_thumb_prewarm = Instant::now();
-                }
+                // Drain minimize hint without running synchronous PrintWindow on the monitor thread
+                // (calling PrintWindow on DirectX/Vulkan emulators like MuMu or anti-cheat clients
+                // like LOL Vanguard can stall this thread and freeze click-through/auto-hide).
+                let _ = events.take_minimize_hwnd();
 
                 // Refresh display geometry only every 2s or when foreground changes (avoids 20Hz EnumDisplayMonitors)
                 if cached_displays.is_empty()
@@ -1670,18 +1696,21 @@ pub fn spawn_background_monitor(
                 }
 
                 // Anti-"desktop flash" Win+D guard: runs AFTER the fullscreen probe so we never
-                // reassert HWND_TOPMOST on top of a newly fullscreen Edge/game window.
-                if (fg_changed
+                // reassert HWND_TOPMOST on top of a newly fullscreen Edge/game window. Periodic
+                // heartbeats pass `force = false` and skip windows already marked WS_EX_TOPMOST.
+                let desktop_fg = fg_changed
                     && last_topmost_guard.elapsed() >= Duration::from_millis(120)
-                    && platform::is_desktop_shell_foreground())
-                    || last_topmost_guard.elapsed() >= Duration::from_millis(2500)
-                {
+                    && platform::is_desktop_shell_foreground();
+                if desktop_fg || last_topmost_guard.elapsed() >= Duration::from_millis(2500) {
                     last_topmost_guard = Instant::now();
-                    reassert_all_overlays_topmost(&app, &state);
+                    reassert_all_overlays_topmost_inner(&app, &state, desktop_fg);
                 }
 
-                // Cursor check: pixel-accurate transparent click-through + cursor display switch + auto-hide
+                // Cursor check: pixel-accurate transparent click-through + cursor display switch + auto-hide.
+                // Settings is an independent native window, so keep it from suppressing click-through
+                // on the Dock's transparent headroom while still pausing auto-hide for live preview.
                 let modal_open = expanded || ctx_open || pop_open || settings_open;
+                let click_modal_open = expanded || ctx_open || pop_open;
                 // Keep cursor-display switching active even while the floating Settings window is open
                 // so users immediately see multi-monitor cursor following take effect.
                 let cursor_switch_allowed = !expanded && !ctx_open && !pop_open && display_mode == "cursor";
@@ -1691,11 +1720,11 @@ pub fn spawn_background_monitor(
                 let inputs_changed = cursor_moved
                     || lbutton != last_lbutton
                     || hit_version != last_hit_version
-                    || modal_open != last_modal_open;
+                    || click_modal_open != last_modal_open;
                 last_cursor_phys = cursor_phys;
                 last_lbutton = lbutton;
                 last_hit_version = hit_version;
-                last_modal_open = modal_open;
+                last_modal_open = click_modal_open;
 
                 let visible = win.is_visible().unwrap_or(true);
                 let effective_auto = {
@@ -1806,7 +1835,7 @@ pub fn spawn_background_monitor(
 
                 // Pixel-accurate click-through for transparent Dock magnification headroom & margins
                 if win.is_visible().unwrap_or(false) && (inputs_changed || last_ignore_cursor.is_none()) {
-                    let desired_ignore = if modal_open {
+                    let desired_ignore = if click_modal_open {
                         false
                     } else if let Some((px, py)) = cursor_phys {
                         let currently_interactive = last_ignore_cursor == Some(false);
@@ -2007,7 +2036,8 @@ pub fn spawn_background_monitor(
                             }
                         }
                         if mwin.is_visible().unwrap_or(false) {
-                            let desired_ignore = if m_modal {
+                            let m_click_modal = m_expanded || ctx_open || m_popover;
+                            let desired_ignore = if m_click_modal {
                                 false
                             } else if let (Some((px, py)), Some(mb)) = (cursor_phys, m_bounds_phys) {
                                 should_ignore_cursor_events(

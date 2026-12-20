@@ -451,8 +451,24 @@ async fn cmd_reveal_target(target: String) -> BasicResult {
 }
 
 #[tauri::command]
-fn cmd_list_folder(target: String, options: Option<FolderStackOptions>) -> FolderStackResult {
-    list_folder_stack(&target, options)
+async fn cmd_list_folder(
+    target: String,
+    options: Option<FolderStackOptions>,
+) -> FolderStackResult {
+    tauri::async_runtime::spawn_blocking(move || list_folder_stack(&target, options))
+        .await
+        .unwrap_or(FolderStackResult {
+            ok: false,
+            not_directory: None,
+            message: Some("读取文件夹失败".into()),
+            path: None,
+            folder: None,
+            name: None,
+            sort: None,
+            total: None,
+            truncated: None,
+            items: None,
+        })
 }
 
 #[tauri::command]
@@ -621,13 +637,25 @@ async fn cmd_empty_recycle_bin(app: AppHandle) -> BasicResult {
 }
 
 #[tauri::command]
-fn cmd_scan_desktop() -> ScanDesktopResult {
-    scan_desktop()
+async fn cmd_scan_desktop() -> ScanDesktopResult {
+    tauri::async_runtime::spawn_blocking(scan_desktop)
+        .await
+        .unwrap_or(ScanDesktopResult {
+            items: Vec::new(),
+            warnings: Vec::new(),
+            error: Some("扫描桌面失败".into()),
+        })
 }
 
 #[tauri::command]
-fn cmd_scan_taskbar_pinned() -> ScanDesktopResult {
-    win_apps::scan_taskbar_pinned()
+async fn cmd_scan_taskbar_pinned() -> ScanDesktopResult {
+    tauri::async_runtime::spawn_blocking(win_apps::scan_taskbar_pinned)
+        .await
+        .unwrap_or(ScanDesktopResult {
+            items: Vec::new(),
+            warnings: Vec::new(),
+            error: Some("扫描任务栏失败".into()),
+        })
 }
 
 #[tauri::command]
@@ -1036,10 +1064,16 @@ struct ListAppsOptions {
 }
 
 #[tauri::command]
-fn cmd_list_apps(options: Option<ListAppsOptions>) -> ListAppsResult {
+async fn cmd_list_apps(options: Option<ListAppsOptions>) -> ListAppsResult {
     let refresh = options.as_ref().and_then(|o| o.refresh).unwrap_or(false);
     let extra = options.and_then(|o| o.targets).unwrap_or_default();
-    list_apps(&extra, refresh)
+    tauri::async_runtime::spawn_blocking(move || list_apps(&extra, refresh))
+        .await
+        .unwrap_or(ListAppsResult {
+            items: Vec::new(),
+            warnings: Vec::new(),
+            identities: Vec::new(),
+        })
 }
 
 #[derive(Debug, Serialize)]
@@ -1681,17 +1715,34 @@ async fn cmd_set_display_mode(
 }
 
 #[tauri::command]
-fn cmd_get_running_targets(targets: Vec<String>) -> RunningTargetsResult {
-    get_running_targets(&targets)
+async fn cmd_get_running_targets(targets: Vec<String>) -> RunningTargetsResult {
+    tauri::async_runtime::spawn_blocking(move || get_running_targets(&targets))
+        .await
+        .unwrap_or(RunningTargetsResult {
+            targets: Vec::new(),
+            resolved: std::collections::HashMap::new(),
+            supported: false,
+            error: Some("检测运行状态异常".into()),
+        })
 }
 
 #[tauri::command]
-fn cmd_list_windows(shared: State<'_, Arc<SharedApp>>) -> WindowListResult {
-    let own_exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let (flashing_hwnds, flashing_exes) = shared.events.snapshot_flashing();
-    list_windows_with_attention(std::process::id(), &own_exe, &flashing_hwnds, &flashing_exes)
+async fn cmd_list_windows(app: AppHandle) -> WindowListResult {
+    let events = app.state::<Arc<SharedApp>>().events.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let own_exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let (flashing_hwnds, flashing_exes) = events.snapshot_flashing();
+        list_windows_with_attention(std::process::id(), &own_exe, &flashing_hwnds, &flashing_exes)
+    })
+    .await
+    .unwrap_or(WindowListResult {
+        windows: Vec::new(),
+        attention_exes: Vec::new(),
+        supported: false,
+        error: Some("枚举窗口列表异常".into()),
+    })
 }
 
 #[tauri::command]

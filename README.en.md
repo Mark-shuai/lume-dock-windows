@@ -61,8 +61,8 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 
 Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.24.5-x64.exe` (`~4.7 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
-- **Portable**: `Lume-Dock-Tauri-Portable-0.24.5-x64.zip` (`~3.2 MiB`, supports in-place one-click updates)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.24.6-x64.exe` (`~4.7 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.24.6-x64.zip` (`~3.2 MiB`, supports in-place one-click updates)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
 - **🎨 Theme Showcase**: Browse and share privacy-safe `LUME1:` theme codes in the official [Theme Showcase (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2).
 

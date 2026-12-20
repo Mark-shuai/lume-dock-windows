@@ -94,6 +94,10 @@ pub fn match_tray_name_to_target(
         &["powertoys"]
     } else if full_norm.contains("oneDrive") || full_norm.contains("onedrive") {
         &["onedrive"]
+    } else if full_norm.contains("米哈游") || full_norm.contains("hoyoplay") || base_norm == "hyp" {
+        &["hyp", "hoyoplay", "米哈游启动器", "mihoyo"]
+    } else if full_norm.contains("wegame") {
+        &["wegame"]
     } else {
         &[]
     };
@@ -520,7 +524,19 @@ mod platform {
         }
     }
 
+    static TRAY_LIST_CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(std::time::Instant, TrayProxyListResult)>>,
+    > = std::sync::OnceLock::new();
+
     pub fn list_system_tray_icons() -> TrayProxyListResult {
+        let cache = TRAY_LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(guard) = cache.lock() {
+            if let Some((at, ref res)) = *guard {
+                if at.elapsed() < std::time::Duration::from_millis(650) {
+                    return res.clone();
+                }
+            }
+        }
         let own_pid = std::process::id();
         let own_exe = std::env::current_exe()
             .ok()
@@ -614,11 +630,15 @@ mod platform {
             }
         }
 
-        TrayProxyListResult {
+        let res = TrayProxyListResult {
             supported: true,
             items,
             has_overflow,
+        };
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((std::time::Instant::now(), res.clone()));
         }
+        res
     }
 
     fn is_rect_truly_on_screen(rc: &RECT) -> bool {
@@ -917,10 +937,22 @@ mod platform {
         }
 
         if let Some(ref target) = resolved_target {
-            let res = crate::win_windows::reveal_hidden_app_window(own_pid, &own_exe, target);
-            if res.ok {
+            let hint = if trimmed_name.is_empty() {
+                None
+            } else {
+                Some(trimmed_name)
+            };
+            let res = crate::win_windows::reveal_hidden_app_window_with_hint(
+                own_pid,
+                &own_exe,
+                target,
+                hint,
+            );
+            // Never swallow non-activating "tray_hint" notices as silent success.
+            if res.ok && res.action.as_deref() != Some("tray_hint") {
                 return true;
             }
+            return false;
         }
 
         if !trimmed_name.is_empty() {
@@ -958,6 +990,36 @@ mod platform {
                         ) {
                             return true;
                         }
+                    }
+                    let tray_hwnd = find_window_by_class("Shell_TrayWnd");
+                    let was_hidden = tray_hwnd
+                        .map(|h| !IsWindowVisible(h).as_bool())
+                        .unwrap_or(false);
+                    if open_native_tray_overflow() {
+                        std::thread::sleep(std::time::Duration::from_millis(160));
+                        let found = if let Some(ov_hwnd) =
+                            find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                                .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
+                        {
+                            try_activate_uia_in_hwnd(
+                                &automation,
+                                ov_hwnd,
+                                trimmed_name,
+                                resolved_target.as_deref(),
+                                false,
+                            )
+                        } else {
+                            false
+                        };
+                        if !found {
+                            send_escape_key();
+                        }
+                        if was_hidden {
+                            if let Some(th) = tray_hwnd {
+                                let _ = ShowWindow(th, SW_HIDE);
+                            }
+                        }
+                        return found;
                     }
                     false
                 })();

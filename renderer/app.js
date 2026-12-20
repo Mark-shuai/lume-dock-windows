@@ -1273,24 +1273,27 @@ async function refreshDockTray(force = false) {
 }
 let windowsDirtyTimer = null;
 let lastDirtyRunningAt = 0;
+let lastDirtyTrayAt = 0;
 if (!isSettingsWindow && typeof window.dockAPI?.onWindowsDirty === 'function') {
   window.dockAPI.onWindowsDirty(() => {
     clearTimeout(windowsDirtyTimer);
     windowsDirtyTimer = setTimeout(() => {
       windowsDirtyTimer = null;
       if (canRefreshWindows()) void refreshOpenWindows();
-      if (canRefreshRunning() && Date.now() - lastDirtyRunningAt >= 1500) {
+      if (canRefreshRunning() && Date.now() - lastDirtyRunningAt >= 1800) {
         lastDirtyRunningAt = Date.now();
         void refreshRunningIndicators();
       }
       if (settings.showDockTray && window.dockAPI?.listSystemTrayIcons && isForegroundActive()) {
         clearTimeout(dockTrayDirtyTimer);
+        const waitMs = Math.max(450, 1200 - (Date.now() - lastDirtyTrayAt));
         dockTrayDirtyTimer = setTimeout(() => {
           dockTrayDirtyTimer = null;
+          lastDirtyTrayAt = Date.now();
           void refreshDockTray();
-        }, 320);
+        }, waitMs);
       }
-    }, 55);
+    }, 110);
   });
 }
 const glassControls = [

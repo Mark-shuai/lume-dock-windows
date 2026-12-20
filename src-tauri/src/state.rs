@@ -635,6 +635,7 @@ pub struct RuntimeState {
     pub settings_dark: bool,
     pub settings_phys_bounds: Option<(i32, i32, u32, u32)>,
     pub dock_bounds_phys: Option<Rect>,
+    pub top_bar_bounds_phys: Option<Rect>,
     pub dock_scale_factor: f64,
     pub hit_rects_phys: Vec<Rect>,
     pub hit_rects_version: u64,

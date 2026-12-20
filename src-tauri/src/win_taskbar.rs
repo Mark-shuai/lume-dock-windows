@@ -27,18 +27,44 @@ pub fn compute_expanded_work_area(
     work: WorkAreaRect,
     taskbar: WorkAreaRect,
 ) -> Option<WorkAreaRect> {
+    compute_expanded_work_area_with_top_reserve(monitor, work, taskbar, None)
+}
+
+/// Computes the expanded monitor work area when a taskbar sitting along one edge of `monitor`
+/// is hidden, strictly ignoring degenerate hidden taskbar rects (e.g. `0x0`) and never clearing
+/// a top edge owned by Lume Dock's own standalone Top Status Bar reservation (`reserved_top_bar_top`).
+pub fn compute_expanded_work_area_with_top_reserve(
+    monitor: WorkAreaRect,
+    work: WorkAreaRect,
+    taskbar: WorkAreaRect,
+    reserved_top_bar_top: Option<i32>,
+) -> Option<WorkAreaRect> {
+    let tb_w = taskbar.right - taskbar.left;
+    let tb_h = taskbar.bottom - taskbar.top;
+    // Reject collapsed/empty hidden taskbar rectangles (e.g. 0x0 on Win11) so they never falsely
+    // match the monitor's top edge and fight our standalone Top Status Bar reservation.
+    if tb_w < 64 && tb_h < 64 {
+        return None;
+    }
+    if tb_w <= 0 || tb_h <= 0 {
+        return None;
+    }
     let mut next = work;
     let bottom_gap = monitor.bottom - work.bottom;
     let top_gap = work.top - monitor.top;
     let left_gap = work.left - monitor.left;
     let right_gap = monitor.right - work.right;
+    let top_owned_by_topbar = reserved_top_bar_top
+        .map(|rt| (work.top - rt).abs() <= 8)
+        .unwrap_or(false);
 
     if (16..=180).contains(&bottom_gap)
         && taskbar.bottom >= monitor.bottom - 8
         && taskbar.top >= work.bottom - 16
     {
         next.bottom = monitor.bottom;
-    } else if (16..=180).contains(&top_gap)
+    } else if !top_owned_by_topbar
+        && (16..=180).contains(&top_gap)
         && taskbar.top <= monitor.top + 8
         && taskbar.bottom <= work.top + 16
     {
@@ -86,7 +112,9 @@ pub fn compute_top_bar_reserved_work_area(
     let same_monitor = existing.filter(|e| e.monitor == monitor);
     let base_top = if let Some(prev) = same_monitor {
         let expected_top = prev.base_top + prev.reserved_height;
-        if current_work.top == expected_top {
+        if current_work.top == expected_top
+            || (current_work.top >= prev.base_top && current_work.top <= expected_top + 8)
+        {
             prev.base_top
         } else if current_work.top >= monitor.top && current_work.top <= monitor.top + 180 {
             current_work.top
@@ -287,8 +315,8 @@ pub fn plan_mode_transition(
 #[cfg(windows)]
 mod platform {
     use super::{
-        compute_expanded_work_area, compute_top_bar_reserved_work_area,
-        compute_top_bar_restored_work_area, TopBarReserveRecord, WorkAreaRect,
+        compute_expanded_work_area_with_top_reserve, compute_top_bar_reserved_work_area,
+        compute_top_bar_restored_work_area, TopBarReserveRecord, WorkAreaRect, TOPBAR_RESERVE_LOCK,
     };
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT};
@@ -304,10 +332,10 @@ mod platform {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, IsZoomed, SetWindowPos,
-        ShowWindow, SystemParametersInfoW, GWL_STYLE, SPIF_SENDCHANGE, SPI_SETWORKAREA,
-        SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
-        SW_SHOWNOACTIVATE, WS_CAPTION,
+        GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible, IsZoomed,
+        SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_STYLE, SPIF_SENDCHANGE,
+        SPI_SETWORKAREA, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+        SW_HIDE, SW_SHOWNOACTIVATE, WS_CAPTION,
     };
 
     fn shell_tray_hwnd() -> Option<HWND> {
@@ -436,10 +464,18 @@ mod platform {
                 if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
                     continue;
                 }
-                if compute_expanded_work_area(
-                    to_work_rect(mi.rcMonitor),
+                let mon = to_work_rect(mi.rcMonitor);
+                let reserved_top = TOPBAR_RESERVE_LOCK
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .filter(|rec| rec.monitor == mon)
+                    .map(|rec| rec.base_top + rec.reserved_height);
+                if compute_expanded_work_area_with_top_reserve(
+                    mon,
                     to_work_rect(mi.rcWork),
                     to_work_rect(tb_rc),
+                    reserved_top,
                 )
                 .is_some()
                 {
@@ -472,7 +508,15 @@ mod platform {
                 let mon = to_work_rect(mi.rcMonitor);
                 let work = to_work_rect(mi.rcWork);
                 let tb = to_work_rect(tb_rc);
-                if let Some(expanded) = compute_expanded_work_area(mon, work, tb) {
+                let reserved_top = TOPBAR_RESERVE_LOCK
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .filter(|rec| rec.monitor == mon)
+                    .map(|rec| rec.base_top + rec.reserved_height);
+                if let Some(expanded) =
+                    compute_expanded_work_area_with_top_reserve(mon, work, tb, reserved_top)
+                {
                     if !saved_originals.iter().any(|w| rect_center_inside(*w, mon)) {
                         saved_originals.push(work);
                     }
@@ -637,7 +681,10 @@ mod platform {
 
         unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let ctx = &*(lparam.0 as *const NudgeCtx);
-            if !IsWindowVisible(hwnd).as_bool() || !IsZoomed(hwnd).as_bool() {
+            if !IsWindowVisible(hwnd).as_bool()
+                || !IsZoomed(hwnd).as_bool()
+                || IsHungAppWindow(hwnd).as_bool()
+            {
                 return BOOL(1);
             }
             let mut pid = 0u32;
@@ -669,7 +716,9 @@ mod platform {
             let needs_shift = if expanding_up {
                 (rc.top - ctx.old_top).abs() <= 14
             } else {
-                rc.top < ctx.new_work.top - 2
+                // Skip maximized windows already seated cleanly under the reserved top bar
+                // (carrying normal ~8px invisible DWM border above new_work.top).
+                rc.top < ctx.new_work.top - 12
             };
             if !needs_shift {
                 return BOOL(1);
@@ -1145,6 +1194,19 @@ mod tests {
         assert_eq!(
             compute_expanded_work_area(mon, work, tb_shifted),
             Some(WorkAreaRect { left: 0, top: 32, right: 1920, bottom: 1080 })
+        );
+        // Degenerate 0x0 hidden taskbar rect MUST NOT clear a 40px standalone Top Bar reservation.
+        let work_topbar = WorkAreaRect { left: 0, top: 40, right: 1920, bottom: 1080 };
+        let tb_zero = WorkAreaRect { left: 0, top: 0, right: 0, bottom: 0 };
+        assert_eq!(
+            compute_expanded_work_area_with_top_reserve(mon, work_topbar, tb_zero, Some(40)),
+            None
+        );
+        // Even a top-positioned taskbar rect MUST NOT clear an active Top Bar reservation.
+        let tb_top = WorkAreaRect { left: 0, top: 0, right: 1920, bottom: 40 };
+        assert_eq!(
+            compute_expanded_work_area_with_top_reserve(mon, work_topbar, tb_top, Some(40)),
+            None
         );
     }
 

@@ -613,6 +613,39 @@ pub fn is_qq_executable(exe_key: &str) -> bool {
     matches!(base, "qq.exe" | "qqsclauncher.exe" | "qqsc.exe" | "tim.exe")
 }
 
+/// Identifies heavy GPU / Android emulator / kernel anti-cheat executables where cross-process
+/// `PrintWindow` can stall or deadlock the calling thread for seconds.
+pub fn is_unsafe_thumbnail_target(exe_key: &str) -> bool {
+    let norm = executable_key(exe_key);
+    if norm.is_empty() {
+        return false;
+    }
+    let base = exe_basename(&norm);
+    const UNSAFE_TOKENS: &[&str] = &[
+        "mumu",
+        "nemudisplay",
+        "nemuheadless",
+        "nemuplayer",
+        "leagueclient",
+        "league of legends",
+        "riotclient",
+        "vanguard",
+        "vgtray",
+        "valorant",
+        "bluestacks",
+        "hd-player",
+        "ldplayer",
+        "dnplayer",
+        "nox.exe",
+        "noxvmhandle",
+        "memu",
+        "wegame",
+        "tgp_daemon",
+        "anticheat",
+    ];
+    UNSAFE_TOKENS.iter().any(|t| base.contains(t) || norm.contains(t))
+}
+
 /// Returns true for Windows built-in or third-party single-instance diagnostic/admin tools that
 /// run elevated (High IL) and cleanly bring their existing window to the foreground when invoked
 /// again through `ShellExecuteW` if UIPI blocks medium-IL `SetForegroundWindow`.
@@ -721,7 +754,15 @@ pub fn build_tray_match_candidates(exe_key: &str, hidden_title: &str) -> Vec<Str
         "epicgameslauncher.exe" => &["epic games", "epic"],
         "battle.net.exe" => &["战网", "battle.net"],
         "kook.exe" => &["kook", "开黑啦"],
-        _ => &[],
+        "hyp.exe" | "hoyoplay.exe" => &["米哈游启动器", "hoyoplay", "米哈游", "hyp"],
+        "wegame.exe" => &["wegame"],
+        _ => {
+            if norm_exe.contains("hoyoplay") || norm_exe.contains("mihoyo") {
+                &["米哈游启动器", "hoyoplay", "米哈游"]
+            } else {
+                &[]
+            }
+        }
     };
     for &alias in aliases {
         push_unique(alias);
@@ -829,7 +870,15 @@ pub fn known_tray_resident_app_name(exe_key: &str) -> Option<&'static str> {
         "everything.exe" => Some("Everything"),
         "motrix.exe" => Some("Motrix"),
         "qbittorrent.exe" => Some("qBittorrent"),
-        _ => None,
+        "hyp.exe" | "hoyoplay.exe" => Some("米哈游启动器"),
+        "wegame.exe" => Some("WeGame"),
+        _ => {
+            if norm.contains("hoyoplay") || (norm.contains("mihoyo") && exe_basename(&norm) == "launcher.exe") {
+                Some("米哈游启动器")
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -965,8 +1014,14 @@ pub fn supports_single_instance_tray_reopen(exe_key: &str) -> bool {
         "notepad++.exe",
         "vlc.exe",
         "wt.exe",
+        // HoYoPlay / miHoYo launcher runs UAC-elevated; re-executing spawns a fresh UAC prompt every time.
+        "hyp.exe",
+        "hoyoplay.exe",
     ];
     if MULTI_INSTANCE_DENY.contains(&base) {
+        return false;
+    }
+    if norm.contains("hoyoplay") || norm.contains("mihoyo") {
         return false;
     }
     if known_tray_resident_app_name(&norm).is_some() {
@@ -1183,7 +1238,7 @@ mod platform {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, IsWindowEnabled, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
         KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-        VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN,
+        VIRTUAL_KEY, VK_B, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN,
         VK_SHIFT, VK_TAB,
     };
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
@@ -1192,14 +1247,14 @@ mod platform {
         AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, FindWindowW,
         GetClassNameW, GetCursorPos, GetForegroundWindow, GetLastActivePopup, GetWindow,
         GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetCursorPos,
-        SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE,
-        GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST, SC_CLOSE, SC_RESTORE,
-        SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL,
-        WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_SYSMENU,
-        WS_THICKFRAME,
+        GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
+        PostMessageW, SendMessageTimeoutW, SetCursorPos, SetForegroundWindow, SetWindowPos,
+        ShowWindow, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST,
+        HWND_TOPMOST, SC_CLOSE, SC_RESTORE, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE,
+        SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL, WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE, WM_NULL,
+        WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
@@ -2165,111 +2220,263 @@ mod platform {
         }
     }
 
-    /// Opens the Windows 11/10 hidden-icon overflow flyout, clicks the matching app tray icon,
-    /// restores the cursor immediately, and verifies the target app's main window became visible.
-    fn try_wake_overflow_tray_uia(
+    /// Checks whether any running process matching `target_exe` is running elevated (High IL / Admin).
+    fn is_any_matching_process_elevated(own_pid: u32, target_exe: &str) -> bool {
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return false;
+            };
+            let mut pe = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut elevated = false;
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    let pid = pe.th32ProcessID;
+                    if pid > 4 && pid != own_pid {
+                        let p = query_process_path(pid);
+                        if !p.is_empty() && exe_matches_target(&p, target_exe) && is_process_elevated(pid) {
+                            elevated = true;
+                            break;
+                        }
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+            elevated
+        }
+    }
+
+    fn send_win_b_key() {
+        let make_key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [
+            make_key(VK_LWIN, false),
+            make_key(VK_B, false),
+            make_key(VK_B, true),
+            make_key(VK_LWIN, true),
+        ];
+        unsafe {
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn invoke_overflow_chevron_uia(automation: &IUIAutomation, tray_hwnd: HWND) -> bool {
+        unsafe {
+            let Ok(root) = automation.ElementFromHandle(tray_hwnd) else {
+                return false;
+            };
+            let Ok(cond) = automation.CreateTrueCondition() else {
+                return false;
+            };
+            let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return false;
+            };
+            let len = arr.Length().unwrap_or(0).min(400);
+            for i in 0..len {
+                let Ok(el) = arr.GetElement(i) else { continue };
+                if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
+                    continue;
+                }
+                let auto_id = el.CurrentAutomationId().map(|b| b.to_string()).unwrap_or_default();
+                let name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                if !is_overflow_chevron_button(&auto_id, &name) {
+                    continue;
+                }
+                if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
+                    if let Ok(inv) = unk.cast::<IUIAutomationInvokePattern>() {
+                        if inv.Invoke().is_ok() {
+                            return true;
+                        }
+                    }
+                }
+                if let Ok(rect) = el.CurrentBoundingRectangle() {
+                    let w = rect.right - rect.left;
+                    let h = rect.bottom - rect.top;
+                    if w >= 12 && h >= 12 {
+                        click_screen_point_and_restore_cursor(
+                            rect.left + w / 2,
+                            rect.top + h / 2,
+                            false,
+                            None,
+                        );
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    /// Universal native tray / overflow wake that works across ALL 3 Windows taskbar modes
+    /// (normal visible, Windows auto-hide collapsed to 2px, AND Lume full-hide):
+    /// 1) Momentarily reveals `Shell_TrayWnd` without activating if full-hidden;
+    /// 2) Opens the Win11/Win10 overflow flyout via UIA chevron Invoke (works even when auto-hidden!)
+    ///    or `Win+B` fallback;
+    /// 3) Scans overflow (and `Shell_TrayWnd` if it was hidden) for the matching icon, then verifies
+    ///    visibility after UIA Invoke -> real left click -> real left double-click (QQ / Steam / HYP);
+    /// 4) Always closes overflow (`Escape`), restores cursor, and re-hides `Shell_TrayWnd` if hidden.
+    fn try_wake_overflow_via_shell(
         own_pid: u32,
         own_exe: &str,
         target_exe: &str,
         candidates: &[String],
         chevron_pos: Option<(i32, i32)>,
     ) -> Option<HWND> {
-        let (chev_x, chev_y) = chevron_pos?;
         if candidates.is_empty() {
             return None;
         }
+        let tray_hwnd = find_window_by_class("Shell_TrayWnd");
         unsafe {
             let mut orig = POINT::default();
             let saved = GetCursorPos(&mut orig).is_ok().then_some(orig);
-            click_screen_point_and_restore_cursor(chev_x, chev_y, false, None);
-            std::thread::sleep(std::time::Duration::from_millis(120));
-
-            let overflow_hwnd = find_window_by_class("TopLevelWindowForOverflowXamlIsland")
-                .or_else(|| find_window_by_class("NotifyIconOverflowWindow"));
-            let Some(ov_hwnd) = overflow_hwnd else {
-                if let Some(pt) = saved {
-                    let _ = SetCursorPos(pt.x, pt.y);
+            let was_hidden = tray_hwnd
+                .map(|h| !IsWindowVisible(h).as_bool())
+                .unwrap_or(false);
+            if was_hidden {
+                if let Some(th) = tray_hwnd {
+                    let _ = ShowWindow(th, SW_SHOWNA);
+                    std::thread::sleep(std::time::Duration::from_millis(75));
                 }
-                return None;
-            };
+            }
 
             let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let matched = (|| -> Option<(i32, i32, bool)> {
+            let woke = (|| -> Option<HWND> {
                 let automation: IUIAutomation =
                     CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
-                let (m, _) = scan_tray_container_uia(&automation, ov_hwnd, candidates, false);
-                m
+
+                let try_click_match = |matched: (i32, i32, bool)| -> Option<HWND> {
+                    let (cx, cy, invoked) = matched;
+                    if invoked {
+                        if let Some(w) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 160) {
+                            return Some(w);
+                        }
+                    }
+                    click_screen_point_and_restore_cursor(cx, cy, false, None);
+                    if let Some(w) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 220) {
+                        return Some(w);
+                    }
+                    // Classic QQ / QQNT / Steam / elevated launchers often require a real double-click.
+                    click_screen_point_and_restore_cursor(cx, cy, true, None);
+                    wait_for_visible_app_window(own_pid, own_exe, target_exe, 280)
+                };
+
+                // If taskbar was hidden (full-hide), first check if the icon sits directly on Shell_TrayWnd.
+                if was_hidden {
+                    if let Some(th) = tray_hwnd {
+                        let (matched_vis, _) = scan_tray_container_uia(&automation, th, candidates, true);
+                        if let Some(m) = matched_vis {
+                            if let Some(w) = try_click_match(m) {
+                                return Some(w);
+                            }
+                        }
+                    }
+                }
+
+                let find_visible_overflow = || -> Option<HWND> {
+                    find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                        .filter(|h| IsWindowVisible(*h).as_bool())
+                        .or_else(|| {
+                            find_window_by_class("NotifyIconOverflowWindow")
+                                .filter(|h| IsWindowVisible(*h).as_bool())
+                        })
+                };
+
+                // Ensure the Windows overflow tray popup is open.
+                let mut overflow_hwnd = find_visible_overflow();
+                let mut opened_overflow = false;
+                if overflow_hwnd.is_none() {
+                    let triggered = if let Some((chev_x, chev_y)) = chevron_pos {
+                        click_screen_point_and_restore_cursor(chev_x, chev_y, false, None);
+                        true
+                    } else if let Some(th) = tray_hwnd {
+                        invoke_overflow_chevron_uia(&automation, th)
+                    } else {
+                        false
+                    };
+                    if !triggered {
+                        send_win_b_key();
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                        if let Some(th) = tray_hwnd {
+                            let _ = invoke_overflow_chevron_uia(&automation, th);
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(145));
+                    overflow_hwnd = find_visible_overflow();
+                    opened_overflow = overflow_hwnd.is_some();
+                }
+
+                if let Some(ov_hwnd) = overflow_hwnd {
+                    let (matched_ov, _) = scan_tray_container_uia(&automation, ov_hwnd, candidates, false);
+                    if let Some(m) = matched_ov {
+                        if let Some(w) = try_click_match(m) {
+                            return Some(w);
+                        }
+                    }
+                    if opened_overflow {
+                        send_escape_key();
+                    }
+                } else if !was_hidden {
+                    // Auto-hidden taskbar may have popped up after Win+B; scan Shell_TrayWnd directly.
+                    if let Some(th) = tray_hwnd {
+                        if is_taskbar_truly_visible(th) {
+                            let (matched_vis, _) =
+                                scan_tray_container_uia(&automation, th, candidates, true);
+                            if let Some(m) = matched_vis {
+                                if let Some(w) = try_click_match(m) {
+                                    return Some(w);
+                                }
+                            }
+                        }
+                    }
+                }
+                None
             })();
+
             if com_ok {
                 CoUninitialize();
             }
-
-            if let Some((cx, cy, invoked)) = matched {
-                if invoked {
-                    if let Some(pt) = saved {
-                        let _ = SetCursorPos(pt.x, pt.y);
-                    }
-                    if let Some(woke) =
-                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 160)
-                    {
-                        return Some(woke);
-                    }
+            if was_hidden {
+                if let Some(th) = tray_hwnd {
+                    let _ = ShowWindow(th, SW_HIDE);
                 }
-                click_screen_point_and_restore_cursor(cx, cy, false, saved);
-                if let Some(woke) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 240) {
-                    return Some(woke);
-                }
-                click_screen_point_and_restore_cursor(cx, cy, true, saved);
-                if let Some(woke) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 260) {
-                    return Some(woke);
-                }
-                send_escape_key();
-                None
-            } else {
-                send_escape_key();
-                if let Some(pt) = saved {
-                    let _ = SetCursorPos(pt.x, pt.y);
-                }
-                None
             }
-        }
-    }
-
-    /// Last-resort tray UIA wake when `Shell_TrayWnd` was fully hidden by Lume's full-hide mode:
-    /// momentarily reveals `Shell_TrayWnd` without activating, clicks the matching app icon (or
-    /// overflow flyout icon), and immediately hides `Shell_TrayWnd` back.
-    fn try_wake_via_momentary_taskbar_uia(
-        own_pid: u32,
-        own_exe: &str,
-        target_exe: &str,
-        candidates: &[String],
-    ) -> Option<HWND> {
-        if candidates.is_empty() {
-            return None;
-        }
-        let tray_hwnd = find_window_by_class("Shell_TrayWnd")?;
-        unsafe {
-            if IsWindowVisible(tray_hwnd).as_bool() {
-                return None;
+            if let Some(pt) = saved {
+                let _ = SetCursorPos(pt.x, pt.y);
             }
-            let _ = ShowWindow(tray_hwnd, SW_SHOWNA);
-            std::thread::sleep(std::time::Duration::from_millis(75));
-            let (woke_vis, chev) =
-                try_wake_visible_tray_uia(own_pid, own_exe, target_exe, candidates);
-            let woke = woke_vis.or_else(|| {
-                try_wake_overflow_tray_uia(own_pid, own_exe, target_exe, candidates, chev)
-            });
-            let _ = ShowWindow(tray_hwnd, SW_HIDE);
             woke
         }
     }
 
-    /// Finds and restores a tray-hidden main window for an already-running desktop application
-    /// (e.g. WeChat 4.x Qt / WeChat 3.x / QQ / NetEase Music minimized to system tray via X).
-    /// Prefers the application's own native wake paths (UIA tray icon click, WeChat Ctrl+Alt+W,
-    /// overflow tray click) and NEVER force-shows Qt/WeChat HWNDs with raw `ShowWindow` (which
-    /// leaves Qt's internal state hidden and freezes the old frame).
     pub fn reveal_hidden_app_window(own_pid: u32, own_exe: &str, raw_target: &str) -> WindowActionResult {
+        reveal_hidden_app_window_with_hint(own_pid, own_exe, raw_target, None)
+    }
+
+    /// Finds and restores a tray-hidden main window for an already-running desktop application
+    /// (e.g. WeChat 4.x Qt / QQ / HoYoPlay / Steam / Clash minimized to system tray via X).
+    /// Prefers the application's own native wake paths (visible/overflow UIA tray click, WeChat
+    /// Ctrl+Alt+W, QQ Ctrl+Alt+Z), NEVER force-shows Qt/WeChat HWNDs with raw `ShowWindow`, and
+    /// NEVER re-executes elevated (High IL) launchers via `ShellExecuteW` (preventing repeated UAC prompts).
+    pub fn reveal_hidden_app_window_with_hint(
+        own_pid: u32,
+        own_exe: &str,
+        raw_target: &str,
+        tray_label_hint: Option<&str>,
+    ) -> WindowActionResult {
         let trimmed = raw_target.trim();
         if trimmed.is_empty() {
             return WindowActionResult {
@@ -2433,10 +2640,18 @@ mod platform {
 
         let hidden_title = ctx.best.as_ref().map(|(_, _, _, t)| t.as_str()).unwrap_or("");
         let hidden_cls = ctx.best.as_ref().map(|(_, _, c, _)| c.as_str()).unwrap_or("");
-        let candidates = build_tray_match_candidates(&target_exe, hidden_title);
+        let mut candidates = build_tray_match_candidates(&target_exe, hidden_title);
+        if let Some(hint) = tray_label_hint.map(str::trim).filter(|s| !s.is_empty()) {
+            let hint_low = hint.to_ascii_lowercase();
+            if !candidates.contains(&hint_low) {
+                candidates.insert(0, hint_low);
+            }
+        }
+        let target_is_elevated = is_any_matching_process_elevated(own_pid, &target_exe);
+        let target_base = exe_basename(&target_exe);
 
         // Path 1: Click the app's own visible notification area icon via UIA (zero flicker;
-        // skipped automatically when native taskbar is fully hidden).
+        // skipped automatically when native taskbar is auto-hidden or fully hidden).
         let (woke_visible, chevron_pos) =
             try_wake_visible_tray_uia(own_pid, own_exe, &target_exe, &candidates);
         if woke_visible.is_some() {
@@ -2473,9 +2688,39 @@ mod platform {
             };
         }
 
-        // Path 3: Expand the Windows 11/10 overflow tray chevron and click the matching app icon
-        // (only when Shell_TrayWnd was visible and yielded a valid chevron coordinate).
-        if try_wake_overflow_tray_uia(own_pid, own_exe, &target_exe, &candidates, chevron_pos)
+        // Path 3: Fast non-blocking Win32 reveal for standard non-Qt / non-elevated apps
+        // (keeps Clash, PotPlayer, etc. instant at <50ms without touching the overflow popup).
+        if !target_is_elevated
+            && !is_qq_executable(&target_exe)
+            && target_base != "steam.exe"
+        {
+            if let Some((_, best_hwnd, _, _)) = ctx.best {
+                if !is_qt_or_wechat_tray_app(&target_exe, hidden_cls) {
+                    unsafe {
+                        reveal_hwnd_async(best_hwnd);
+                    }
+                    if let Some(woke) =
+                        wait_for_visible_app_window(own_pid, own_exe, &target_exe, 160)
+                    {
+                        unsafe {
+                            focus_hwnd(woke);
+                        }
+                        return WindowActionResult {
+                            ok: true,
+                            action: Some("revealed".into()),
+                            closed: None,
+                            total: None,
+                            message: None,
+                        };
+                    }
+                }
+            }
+        }
+
+        // Path 4: Universal native tray / overflow UIA click (works across normal, auto-hide, AND
+        // full-hide taskbar modes!). Wakes QQ / TIM / elevated HoYoPlay (zero UAC!) / Steam / WeChat
+        // through explorer.exe's real tray icon via UIA Invoke -> single-click -> double-click.
+        if try_wake_overflow_via_shell(own_pid, own_exe, &target_exe, &candidates, chevron_pos)
             .is_some()
         {
             return WindowActionResult {
@@ -2487,52 +2732,10 @@ mod platform {
             };
         }
 
-        // Path 4: Classic Win32 async reveal ONLY for non-Qt / non-WeChat apps, verified for
-        // real visibility so Electron/CEF helper shells (e.g. Heybox / QQNT) fall through cleanly.
-        if let Some((_, best_hwnd, _, _)) = ctx.best {
-            if !is_qt_or_wechat_tray_app(&target_exe, hidden_cls) {
-                unsafe {
-                    reveal_hwnd_async(best_hwnd);
-                }
-                if let Some(woke) =
-                    wait_for_visible_app_window(own_pid, own_exe, &target_exe, 180)
-                {
-                    unsafe {
-                        focus_hwnd(woke);
-                    }
-                    return WindowActionResult {
-                        ok: true,
-                        action: Some("revealed".into()),
-                        closed: None,
-                        total: None,
-                        message: None,
-                    };
-                }
-            }
-        }
-
-        // Path 4.5: When Shell_TrayWnd was completely hidden (full-hide taskbar mode) and the app
-        // cannot safely re-activate via single-instance relaunch (e.g. QQ / TIM / WeChat with
-        // custom hotkey), momentarily unhide Shell_TrayWnd without activating to click its native
-        // tray icon and immediately hide Shell_TrayWnd again.
-        if !supports_single_instance_tray_reopen(&target_exe)
-            && try_wake_via_momentary_taskbar_uia(own_pid, own_exe, &target_exe, &candidates)
-                .is_some()
-        {
-            return WindowActionResult {
-                ok: true,
-                action: Some("revealed".into()),
-                closed: None,
-                total: None,
-                message: None,
-            };
-        }
-
         // Path 5: Zero-injection single-instance re-activation via ShellExecuteW("open").
-        // Modern single-instance tray-resident apps (Heybox, Steam, NetEase Music, Discord,
-        // Clash, Feishu, DingTalk, etc.) honor their single-instance lock and cleanly restore +
-        // focus their main window. Multi-instance apps like QQ / TIM are explicitly excluded above.
-        if supports_single_instance_tray_reopen(&target_exe) {
+        // Strictly skipped for multi-instance apps (QQ / TIM) and elevated/admin launchers
+        // (e.g. HoYoPlay HYP.exe) so waking an already-running admin launcher NEVER pops UAC.
+        if !target_is_elevated && supports_single_instance_tray_reopen(&target_exe) {
             let reopen_target = if trimmed.to_ascii_lowercase().ends_with(".lnk")
                 && Path::new(trimmed).exists()
             {
@@ -2573,7 +2776,7 @@ mod platform {
 
         if is_wechat_executable(&target_exe) {
             return WindowActionResult {
-                ok: true,
+                ok: false,
                 action: Some("tray_hint".into()),
                 closed: None,
                 total: None,
@@ -2582,11 +2785,20 @@ mod platform {
         }
         if is_qq_executable(&target_exe) {
             return WindowActionResult {
-                ok: true,
+                ok: false,
                 action: Some("tray_hint".into()),
                 closed: None,
                 total: None,
                 message: Some("QQ 已在后台托盘运行，可右键点「呼出原软件托盘菜单」或按 Ctrl+Alt+Z 唤起".into()),
+            };
+        }
+        if target_is_elevated {
+            return WindowActionResult {
+                ok: false,
+                action: Some("tray_hint".into()),
+                closed: None,
+                total: None,
+                message: Some("该程序以管理员权限常驻托盘，已跳过重开以防弹 UAC，可右键呼出原软件托盘菜单".into()),
             };
         }
 
@@ -3148,6 +3360,7 @@ mod platform {
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
     }
 
+    #[allow(dead_code)]
     pub fn prewarm_window_thumbnail(hwnd_raw: usize) {
         if hwnd_raw == 0 {
             return;
@@ -3192,6 +3405,34 @@ mod platform {
         if !is_visible || is_iconic {
             return None;
         }
+        // Guard against hung windows, Android emulators (MuMu/LDPlayer), and anti-cheat game
+        // clients (LOL/Vanguard) where cross-process PrintWindow stalls the calling thread.
+        let safe_to_print = unsafe {
+            if IsHungAppWindow(hwnd).as_bool() {
+                false
+            } else {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                let exe = query_process_path(pid);
+                if is_unsafe_thumbnail_target(&exe) {
+                    false
+                } else {
+                    SendMessageTimeoutW(
+                        hwnd,
+                        WM_NULL,
+                        WPARAM(0),
+                        LPARAM(0),
+                        SMTO_ABORTIFHUNG,
+                        90,
+                        None,
+                    )
+                    .0 != 0
+                }
+            }
+        };
+        if !safe_to_print {
+            return None;
+        }
 
         let pixels_and_dims: Option<(u32, u32, Vec<u8>)> = unsafe {
             let mut rect = RECT::default();
@@ -3226,10 +3467,9 @@ mod platform {
                 return None;
             }
             let old_src = SelectObject(src_dc, HGDIOBJ(src_bmp.0));
-            let mut printed = PrintWindow(hwnd, src_dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
-            if !printed {
-                printed = PrintWindow(hwnd, src_dc, PRINT_WINDOW_FLAGS(0)).as_bool();
-            }
+            // Only use PW_RENDERFULLCONTENT (DWM composition capture); NEVER fall back to
+            // PrintWindow(..., 0) which sends blocking cross-process WM_PRINT to foreign UI threads.
+            let printed = PrintWindow(hwnd, src_dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
 
             let mut captured = None;
             if printed {
@@ -3778,8 +4018,8 @@ pub use platform::{
     get_running_targets, list_hidden_tray_resident_apps, list_running_process_paths, list_windows,
     list_windows_with_attention, minimize_other_windows, minimize_window,
     prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app, resolve_lnk_app_id,
-    resolve_lnk_details, reveal_hidden_app_window, snap_window, tile_windows,
-    toggle_window_topmost,
+    resolve_lnk_details, reveal_hidden_app_window, reveal_hidden_app_window_with_hint, snap_window,
+    tile_windows, toggle_window_topmost,
 };
 
 #[cfg(not(windows))]
@@ -3945,6 +4185,17 @@ pub fn switch_virtual_desktop(_direction: i32) -> bool {
 
 #[cfg(not(windows))]
 pub fn reveal_hidden_app_window(_own_pid: u32, _own_exe: &str, _raw_target: &str) -> WindowActionResult {
+    reveal_hidden_app_window_with_hint(_own_pid, _own_exe, _raw_target, None)
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn reveal_hidden_app_window_with_hint(
+    _own_pid: u32,
+    _own_exe: &str,
+    _raw_target: &str,
+    _tray_label_hint: Option<&str>,
+) -> WindowActionResult {
     WindowActionResult {
         ok: false,
         action: None,
@@ -4243,6 +4494,18 @@ mod tests {
         assert!(!supports_single_instance_tray_reopen(
             "C:\\Users\\demo\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
         ));
+        // HoYoPlay / miHoYo launcher runs UAC-elevated -> must never fall back to ShellExecuteW reopen.
+        assert!(!supports_single_instance_tray_reopen("D:\\HoYoPlay\\HYP.exe"));
+        assert_eq!(
+            known_tray_resident_app_name("D:\\HoYoPlay\\HYP.exe"),
+            Some("米哈游启动器")
+        );
+        let hyp_cands = build_tray_match_candidates("D:\\HoYoPlay\\HYP.exe", "");
+        assert!(tray_button_matches_candidates("米哈游启动器", &hyp_cands).is_some());
+        // Heavy GPU / Android emulator / anti-cheat clients must be excluded from PrintWindow.
+        assert!(is_unsafe_thumbnail_target("C:\\Program Files\\Netease\\MuMuPlayer-12.0\\shell\\MuMuPlayer.exe"));
+        assert!(is_unsafe_thumbnail_target("D:\\WeGameApps\\英雄联盟\\LeagueClient\\LeagueClientUx.exe"));
+        assert!(!is_unsafe_thumbnail_target("C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"));
     }
 
     #[test]
