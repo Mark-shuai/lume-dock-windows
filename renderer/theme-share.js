@@ -18,6 +18,10 @@
     ['clickSound', 'cs'],
     ['iconShape', 'ish'],
     ['hoverEffect', 'he'],
+    ['magnifyRange', 'mr'],
+    ['hoverSpeed', 'hs'],
+    ['hoverLift', 'hl'],
+    ['hoverSpring', 'hsp'],
     ['accentColor', 'ac'],
     ['iconSize', 'is'],
     ['iconGap', 'ig'],
@@ -54,6 +58,9 @@
     iconGap: [0, 20],
     dockWidth: [40, 100],
     magnifyScale: [120, 200],
+    magnifyRange: [60, 160],
+    hoverSpeed: [50, 180],
+    hoverLift: [0, 22],
     dockBottomGap: [0, 32],
     glassRadius: [8, 40],
     glassOpacity: [0, 75],
@@ -72,18 +79,18 @@
 
   const ENUMS = {
     theme: new Set(['system', 'light', 'dark']),
-    glassStyle: new Set(['classic', 'liquid']),
+    glassStyle: new Set(['classic', 'acrylic', 'liquid']),
     glassTexture: new Set(['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom']),
     clickEffect: new Set(['bounce', 'ripple', 'jelly', 'glow', 'off']),
     clickSound: new Set(['off', 'bubble', 'wood', 'click']),
     iconShape: new Set(['original', 'squircle', 'circle']),
-    hoverEffect: new Set(['magnify', 'lift', 'glow', 'none']),
+    hoverEffect: new Set(['magnify', 'magnify-bounce', 'lift', 'swing', 'pulse', 'glow', 'none']),
     dockPosition: new Set(['bottom', 'top', 'left', 'right']),
     launcherMode: new Set(['panel', 'fullscreen']),
     launcherGridMode: new Set(['auto', 'custom']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'topBar', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIcons']);
 
   function toBase64Url(text) {
     if (typeof Buffer !== 'undefined') {

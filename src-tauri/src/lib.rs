@@ -2331,6 +2331,26 @@ async fn cmd_set_taskbar_mode(
 }
 
 #[tauri::command]
+async fn cmd_set_taskbar_appearance(
+    app: AppHandle,
+    mode: String,
+    dark: bool,
+) -> Result<win_taskbar::TaskbarAppearanceResult, String> {
+    let norm = win_taskbar::normalize_taskbar_appearance(&mode);
+    let state = app.state::<Arc<SharedApp>>().state.clone();
+    if let Ok(mut g) = state.lock() {
+        g.taskbar_appearance = norm.to_string();
+        g.taskbar_appearance_dark = dark;
+    }
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        win_taskbar::set_taskbar_appearance(norm, dark)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(res)
+}
+
+#[tauri::command]
 fn cmd_detect_legacy_config(app: AppHandle) -> win_migration::LegacyDetectResult {
     win_migration::detect_legacy(&app_data_dir(&app))
 }
@@ -2739,6 +2759,7 @@ pub fn run() {
             cmd_taskbar_status,
             cmd_set_taskbar_auto_hide,
             cmd_set_taskbar_mode,
+            cmd_set_taskbar_appearance,
             cmd_detect_legacy_config,
             cmd_migrate_legacy_config,
             cmd_quit,

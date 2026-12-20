@@ -186,6 +186,16 @@ pub struct TaskbarStatus {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskbarAppearanceResult {
+    pub supported: bool,
+    pub mode: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
 pub fn normalize_taskbar_mode(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
         "auto-hide" | "autohide" | "auto" => "auto-hide",
@@ -194,8 +204,33 @@ pub fn normalize_taskbar_mode(raw: &str) -> &'static str {
     }
 }
 
+pub fn normalize_taskbar_appearance(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "acrylic" => "acrylic",
+        "blur" => "blur",
+        "clear" | "transparent" => "clear",
+        _ => "default",
+    }
+}
+
+/// Returns `(accent_state, accent_flags, gradient_color_abgr)` for Win32
+/// `SetWindowCompositionAttribute(WCA_ACCENT_POLICY)` without DLL injection.
+pub fn taskbar_accent_policy_params(mode: &str, dark: bool) -> (u32, u32, u32) {
+    match normalize_taskbar_appearance(mode) {
+        // ACCENT_ENABLE_ACRYLICBLURBEHIND (4), tint in 0xAABBGGRR
+        "acrylic" => (4, 2, if dark { 0xB826201C } else { 0xCCF8F5F2 }),
+        // ACCENT_ENABLE_BLURBEHIND (3)
+        "blur" => (3, 2, if dark { 0x7A241E1A } else { 0x99F6F3F0 }),
+        // ACCENT_ENABLE_TRANSPARENTGRADIENT (2), alpha=1 keeps hit-testing alive
+        "clear" => (2, 2, 0x01000000),
+        // ACCENT_DISABLED (0): restore native Windows taskbar surface
+        _ => (0, 0, 0),
+    }
+}
+
 static RESTORE_LOCK: Mutex<Option<TaskbarRestoreState>> = Mutex::new(None);
 static TOPBAR_RESERVE_LOCK: Mutex<Option<TopBarReserveRecord>> = Mutex::new(None);
+static TASKBAR_APPEARANCE_LOCK: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
 fn state_file_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("taskbar-state.json")
@@ -316,13 +351,17 @@ pub fn plan_mode_transition(
 mod platform {
     use super::{
         compute_expanded_work_area_with_top_reserve, compute_top_bar_reserved_work_area,
-        compute_top_bar_restored_work_area, TopBarReserveRecord, WorkAreaRect, TOPBAR_RESERVE_LOCK,
+        compute_top_bar_restored_work_area, normalize_taskbar_appearance,
+        taskbar_accent_policy_params, TopBarReserveRecord, WorkAreaRect, TOPBAR_RESERVE_LOCK,
     };
-    use windows::core::{PCWSTR, PWSTR};
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+    use windows::core::{PCSTR, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
@@ -783,6 +822,71 @@ mod platform {
             }
         }
     }
+
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        pv_data: *mut c_void,
+        cb_data: usize,
+    }
+
+    const WCA_ACCENT_POLICY: u32 = 19;
+    type SetWcaFn = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> BOOL;
+
+    fn resolve_set_window_composition_attribute() -> Option<SetWcaFn> {
+        static CACHE: OnceLock<Option<SetWcaFn>> = OnceLock::new();
+        *CACHE.get_or_init(|| unsafe {
+            let user32: Vec<u16> = "user32.dll".encode_utf16().chain(Some(0)).collect();
+            let hmod = GetModuleHandleW(PCWSTR(user32.as_ptr())).ok()?;
+            let proc = GetProcAddress(hmod, PCSTR(b"SetWindowCompositionAttribute\0".as_ptr()))?;
+            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, SetWcaFn>(proc))
+        })
+    }
+
+    pub fn apply_taskbar_appearance(raw_mode: &str, dark: bool) -> bool {
+        let Some(set_wca) = resolve_set_window_composition_attribute() else {
+            return false;
+        };
+        let mode = normalize_taskbar_appearance(raw_mode);
+        let hwnds = all_taskbar_hwnds();
+        if hwnds.is_empty() {
+            return false;
+        }
+        let (accent_state, accent_flags, gradient_color) =
+            taskbar_accent_policy_params(mode, dark);
+        let mut applied_any = false;
+        unsafe {
+            for hwnd in hwnds {
+                // Skip non-default styling on fully hidden taskbars; always allow "default" restore.
+                if mode != "default" && !IsWindowVisible(hwnd).as_bool() {
+                    continue;
+                }
+                let mut policy = AccentPolicy {
+                    accent_state,
+                    accent_flags,
+                    gradient_color,
+                    animation_id: 0,
+                };
+                let mut data = WindowCompositionAttribData {
+                    attrib: WCA_ACCENT_POLICY,
+                    pv_data: (&mut policy as *mut AccentPolicy).cast::<c_void>(),
+                    cb_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                if set_wca(hwnd, &mut data).as_bool() {
+                    applied_any = true;
+                }
+            }
+        }
+        applied_any
+    }
 }
 
 #[cfg(not(windows))]
@@ -806,6 +910,10 @@ mod platform {
     pub fn restore_saved_work_areas(_saved_originals: &[WorkAreaRect]) {}
     #[allow(dead_code)]
     pub fn enforce_full_hide(_saved_originals: &mut Vec<WorkAreaRect>) -> bool {
+        false
+    }
+    #[allow(dead_code)]
+    pub fn apply_taskbar_appearance(_mode: &str, _dark: bool) -> bool {
         false
     }
 }
@@ -1049,12 +1157,67 @@ pub fn release_top_bar_work_area(app_data_dir: &Path) {
     }
 }
 
-/// Restores the user's original Windows taskbar visibility, auto-hide setting & work area
+/// Applies zero-injection Acrylic / Blur / Clear material to the native Windows taskbar via
+/// Win32 `SetWindowCompositionAttribute`, and cleanly restores native appearance when `"default"`.
+pub fn set_taskbar_appearance(raw_mode: &str, dark: bool) -> TaskbarAppearanceResult {
+    let mode = normalize_taskbar_appearance(raw_mode);
+    if !cfg!(windows) {
+        return TaskbarAppearanceResult {
+            supported: false,
+            mode: mode.to_string(),
+            ok: true,
+            message: Some("仅在 Windows 环境下支持原生任务栏材质调节".into()),
+        };
+    }
+    if let Ok(mut guard) = TASKBAR_APPEARANCE_LOCK.lock() {
+        if mode == "default" {
+            *guard = None;
+        } else {
+            *guard = Some((mode.to_string(), dark));
+        }
+    }
+    let applied = platform::apply_taskbar_appearance(mode, dark);
+    TaskbarAppearanceResult {
+        supported: true,
+        mode: mode.to_string(),
+        ok: applied || mode == "default",
+        message: if applied || mode == "default" {
+            None
+        } else {
+            Some("未能更新系统任务栏材质（可能任务栏当前处于彻底隐藏状态）".into())
+        },
+    }
+}
+
+/// Periodically re-applies the active taskbar material when Explorer resets it (e.g. after Start
+/// menu close or window maximize). No-op when mode is `"default"`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn enforce_taskbar_appearance_if_needed() {
+    if !cfg!(windows) {
+        return;
+    }
+    let active = TASKBAR_APPEARANCE_LOCK
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    if let Some((mode, dark)) = active {
+        if mode != "default" {
+            let _ = platform::apply_taskbar_appearance(&mode, dark);
+        }
+    }
+}
+
+/// Restores the user's original Windows taskbar visibility, appearance, auto-hide setting & work area
 /// if Lume Dock had taken them over. Called during clean app shutdown and when turning sync off.
 pub fn restore_if_taken_over(app_data_dir: &Path) {
     release_top_bar_work_area(app_data_dir);
     if !cfg!(windows) {
         return;
+    }
+    if let Ok(mut appearance) = TASKBAR_APPEARANCE_LOCK.lock() {
+        if appearance.take().is_some() {
+            let _ = platform::apply_taskbar_appearance("default", true);
+        }
     }
     let mut guard = match RESTORE_LOCK.lock() {
         Ok(g) => g,
@@ -1240,5 +1403,31 @@ mod tests {
             compute_top_bar_restored_work_area(next_tb.unwrap(), rec_tb),
             Some(top_tb_work)
         );
+    }
+
+    #[test]
+    fn taskbar_appearance_normalizer_and_accent_params_stay_strict() {
+        assert_eq!(normalize_taskbar_appearance("acrylic"), "acrylic");
+        assert_eq!(normalize_taskbar_appearance("BLUR"), "blur");
+        assert_eq!(normalize_taskbar_appearance("transparent"), "clear");
+        assert_eq!(normalize_taskbar_appearance("clear"), "clear");
+        assert_eq!(normalize_taskbar_appearance("bogus"), "default");
+
+        let (st_def, fl_def, col_def) = taskbar_accent_policy_params("default", true);
+        assert_eq!((st_def, fl_def, col_def), (0, 0, 0));
+
+        let (st_acr_d, fl_acr_d, col_acr_d) = taskbar_accent_policy_params("acrylic", true);
+        let (st_acr_l, fl_acr_l, col_acr_l) = taskbar_accent_policy_params("acrylic", false);
+        assert_eq!(st_acr_d, 4);
+        assert_eq!(st_acr_l, 4);
+        assert_eq!(fl_acr_d, 2);
+        assert_eq!(fl_acr_l, 2);
+        assert_ne!(col_acr_d, col_acr_l);
+
+        let (st_blur, _, _) = taskbar_accent_policy_params("blur", true);
+        assert_eq!(st_blur, 3);
+        let (st_clr, _, col_clr) = taskbar_accent_policy_params("clear", true);
+        assert_eq!(st_clr, 2);
+        assert_eq!(col_clr, 0x01000000);
     }
 }

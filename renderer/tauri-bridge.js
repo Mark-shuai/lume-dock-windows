@@ -139,6 +139,7 @@
     taskbarStatus: () => invoke('cmd_taskbar_status'),
     setTaskbarAutoHide: (enabled) => invoke('cmd_set_taskbar_auto_hide', { enabled: enabled === true }),
     setTaskbarMode: (mode) => invoke('cmd_set_taskbar_mode', { mode: String(mode || 'off') }),
+    setTaskbarAppearance: (mode, dark) => invoke('cmd_set_taskbar_appearance', { mode: String(mode || 'default'), dark: dark !== false }),
     detectLegacyConfig: () => invoke('cmd_detect_legacy_config'),
     migrateLegacyConfig: () => invoke('cmd_migrate_legacy_config'),
     getSystemVolume: () => invoke('cmd_get_system_volume'),

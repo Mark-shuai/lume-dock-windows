@@ -417,6 +417,15 @@
                 <option value="full-hide">彻底隐藏（防贴边冲突）</option>
               </select>
             </label>
+            <label class="setting-row theme-setting" id="taskbarAppearanceRow">
+              <span><strong>Windows 原生任务栏材质</strong><small id="taskbarAppearanceHint">零注入为系统任务栏实时开启 Win11 亚克力磨砂、高斯模糊或全透明效果（关闭或退出自动无损恢复）</small></span>
+              <select id="taskbarAppearanceSelect" aria-label="Windows 原生任务栏材质">
+                <option value="default">系统默认（不干预）</option>
+                <option value="acrylic">亚克力磨砂（Acrylic）</option>
+                <option value="blur">柔和高斯模糊（Blur）</option>
+                <option value="clear">极简全透明（Clear）</option>
+              </select>
+            </label>
             <label class="setting-row">
               <span><strong>启动时运行</strong><small>登录 Windows 后自动打开</small></span>
               <input class="switch" id="launchToggle" type="checkbox" checked />
@@ -426,14 +435,30 @@
               <input class="switch" id="magnifyToggle" type="checkbox" checked />
             </label>
             <label class="setting-row theme-setting">
-              <span><strong>悬停特效风格</strong><small>选择波浪放大、轻柔上浮、主题微光高亮或关闭</small></span>
+              <span><strong>悬停特效风格</strong><small>支持 7 种触碰图标动画：波浪、弹跳波浪、上浮、摇摆、呼吸、微光或关闭</small></span>
               <select id="hoverEffectSelect" aria-label="悬停特效风格">
                 <option value="magnify">波浪放大（经典 macOS）</option>
+                <option value="magnify-bounce">弹跳波浪放大（弹性物理）</option>
                 <option value="lift">轻柔上浮（不挤压邻居）</option>
+                <option value="swing">轻盈摇摆（俏皮律动）</option>
+                <option value="pulse">柔光呼吸（柔和脉动）</option>
                 <option value="glow">主题微光高亮</option>
                 <option value="none">关闭悬停特效</option>
               </select>
             </label>
+            <div class="material-section" id="hoverMotionSection" aria-labelledby="hoverMotionTitle">
+              <div class="section-heading">
+                <p class="section-title" id="hoverMotionTitle">触碰动画调节</p>
+                <button class="text-button" id="resetHoverMotion" type="button">恢复默认</button>
+              </div>
+              <label class="range-row"><span>波浪范围 <output id="magnifyRangeValue">100%</output></span><input id="magnifyRange" type="range" min="60" max="160" step="5" /></label>
+              <label class="range-row"><span>响应速度 <output id="hoverSpeedValue">100%</output></span><input id="hoverSpeed" type="range" min="50" max="180" step="10" /></label>
+              <label class="range-row"><span>悬停上浮 <output id="hoverLiftValue">0px</output></span><input id="hoverLift" type="range" min="0" max="22" step="1" /></label>
+              <label class="setting-row">
+                <span><strong>弹性回弹物理</strong><small>悬停放大与抬起时加入自然弹簧过冲与丝滑阻尼手感</small></span>
+                <input class="switch" id="hoverSpringToggle" type="checkbox" />
+              </label>
+            </div>
             <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>在屏幕顶部独立显示 macOS 风格状态栏并自动预留顶部 32px 工作区（绝不遮挡最大化窗口标签页与关闭按钮），全屏自动隐藏、退出无损恢复</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
             <label class="setting-row"><span><strong>启用动态实时图标</strong><small>日历图标实时显示当天星期与日期，时钟图标实时走针，音乐唱片播放时优雅旋转</small></span><input class="switch" id="dynamicIconsToggle" type="checkbox" checked /></label>
             <label class="setting-row"><span><strong>Dock 空白处滚轮切换虚拟桌面</strong><small>在程序坞空白处滚动滚轮快速切换 Windows 多个虚拟桌面（Ctrl+Win+←/→）</small></span><input class="switch" id="wheelSwitchDesktopToggle" type="checkbox" /></label>
@@ -586,6 +611,8 @@
                 <button class="preset-card" type="button" data-preset="macos-dark" aria-pressed="true"><span class="preset-swatch swatch-dark" aria-hidden="true"></span><span>默认深灰</span></button>
                 <button class="preset-card" type="button" data-preset="macos-light" aria-pressed="false"><span class="preset-swatch swatch-light" aria-hidden="true"></span><span>银灰浅色</span></button>
                 <button class="preset-card" type="button" data-preset="liquid-glass" aria-pressed="false"><span class="preset-swatch swatch-liquid" aria-hidden="true"></span><span>液态玻璃</span></button>
+                <button class="preset-card" type="button" data-preset="win11-acrylic" aria-pressed="false"><span class="preset-swatch swatch-acrylic" aria-hidden="true"></span><span>Win11 亚克力</span></button>
+                <button class="preset-card" type="button" data-preset="acrylic-dark" aria-pressed="false"><span class="preset-swatch swatch-acrylic-dark" aria-hidden="true"></span><span>深邃亚克力</span></button>
                 <button class="preset-card" type="button" data-preset="aurora-glass" aria-pressed="false"><span class="preset-swatch swatch-aurora" aria-hidden="true"></span><span>极光液态</span></button>
                 <button class="preset-card" type="button" data-preset="crisp-contrast" aria-pressed="false"><span class="preset-swatch swatch-contrast" aria-hidden="true"></span><span>沉稳高对比</span></button>
                 <button class="preset-card" type="button" data-preset="floating-reflection" aria-pressed="false"><span class="preset-swatch swatch-floating" aria-hidden="true"></span><span>浮空倒影</span></button>
@@ -639,8 +666,12 @@
                 </select>
               </label>
               <label class="setting-row">
-                <span><strong>液态折射高光质感</strong><small>开启高透双层镜面折光边缘与悬停水滴微光，适配浅色/深色壁纸</small></span>
-                <input class="switch" id="liquidGlassToggle" type="checkbox" />
+                <span><strong>玻璃底座材质风格</strong><small>切换经典毛玻璃、Win11 亚克力细颗粒磨砂或高透液态折光玻璃（同时作用于顶部栏与浮层）</small></span>
+                <select id="glassStyleSelect" aria-label="玻璃底座材质风格">
+                  <option value="classic">经典毛玻璃</option>
+                  <option value="acrylic">Win11 亚克力磨砂</option>
+                  <option value="liquid">液态折射玻璃</option>
+                </select>
               </label>
               <label class="setting-row">
                 <span><strong>底座渐变与纹理槽</strong><small>0KB 纯光影纹理，为毛玻璃底座叠加极光、霓虹、纸感或自定义双色渐变</small></span>

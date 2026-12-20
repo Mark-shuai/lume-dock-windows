@@ -4,6 +4,7 @@ window.createDockMotion = function createDockMotion(row) {
   let pointer = null;
   let cells = [];
   let scales = [];
+  let velocities = [];
   let offsets = [];
   let lastTime = null;
   let overflowFrame = null;
@@ -16,6 +17,10 @@ window.createDockMotion = function createDockMotion(row) {
   let nativeVisible = true;
   let visible = !document.hidden;
   let maxScale = 1.62;
+  let rangePct = 100;
+  let speedPct = 100;
+  let liftPx = 0;
+  let spring = false;
   const dock = row.closest('.dock');
   const previous = document.getElementById('dockScrollPrev');
   const next = document.getElementById('dockScrollNext');
@@ -42,9 +47,10 @@ window.createDockMotion = function createDockMotion(row) {
       dock.style.height = '';
       dock.style.setProperty('--glass-expansion', '0px');
       cells.forEach((cell, index) => {
-        scales[index] = 1; offsets[index] = 0;
+        scales[index] = 1; velocities[index] = 0; offsets[index] = 0;
         cell.style.setProperty('--dock-scale', '1');
         cell.style.setProperty('--dock-shift', '0px');
+        cell.style.setProperty('--dock-lift', '0px');
         cell.style.setProperty('--icon-rise', '0px');
       });
     }
@@ -89,7 +95,8 @@ window.createDockMotion = function createDockMotion(row) {
   }
   function measure() {
     const vertical = isVertical();
-    radius = parseFloat(getComputedStyle(row).getPropertyValue('--icon-size')) * 1.484375 || 95;
+    const baseRadius = parseFloat(getComputedStyle(row).getPropertyValue('--icon-size')) * 1.484375 || 95;
+    radius = Math.max(40, baseRadius * (rangePct / 100));
     rowSpan = vertical ? row.clientHeight : row.clientWidth;
     metrics = cells.map(cell => ({
       center: vertical ? (cell.offsetTop + cell.offsetHeight / 2) : (cell.offsetLeft + cell.offsetWidth / 2),
@@ -116,7 +123,12 @@ window.createDockMotion = function createDockMotion(row) {
     const canMove = enabled();
     const elapsed = lastTime === null ? 1000 / 60 : Math.min(100, time - lastTime);
     lastTime = time;
-    const easing = canMove ? 1 - Math.pow(.78, elapsed / (1000 / 60)) : 1;
+    const speedFactor = speedPct / 100;
+    const baseDecay = Math.pow(.78, speedFactor);
+    const easing = canMove ? 1 - Math.pow(baseDecay, elapsed / (1000 / 60)) : 1;
+    const dt = Math.min(0.032, elapsed / 1000);
+    const stiffness = 240 * speedFactor * speedFactor;
+    const damping = 2 * 0.64 * Math.sqrt(stiffness);
     const rect = row.getBoundingClientRect();
     const center = pointer === null ? null : (vertical ? (pointer - rect.top + row.scrollTop) : (pointer - rect.left + row.scrollLeft));
     let total = 0;
@@ -128,20 +140,38 @@ window.createDockMotion = function createDockMotion(row) {
     }
     let prefix = 0;
     let settling = false;
+    const liftDenom = Math.max(0.2, maxScale - 1);
     cells.forEach((cell, index) => {
       const targetOffset = prefix + extra[index] / 2 - total / 2;
       prefix += extra[index];
-      scales[index] += (wanted[index] - scales[index]) * easing;
-      offsets[index] += (targetOffset - offsets[index]) * easing;
-      if (Math.abs(wanted[index] - scales[index]) <= .001 && Math.abs(targetOffset - offsets[index]) <= .05) {
-        scales[index] = wanted[index];
-        offsets[index] = targetOffset;
+      if (canMove && spring) {
+        const vel = (velocities[index] || 0) + ((wanted[index] - scales[index]) * stiffness - (velocities[index] || 0) * damping) * dt;
+        velocities[index] = vel;
+        scales[index] = Math.max(0.92, scales[index] + vel * dt);
+        offsets[index] += (targetOffset - offsets[index]) * easing;
+        if (Math.abs(wanted[index] - scales[index]) <= .001 && Math.abs(vel) <= .002 && Math.abs(targetOffset - offsets[index]) <= .05) {
+          scales[index] = wanted[index];
+          velocities[index] = 0;
+          offsets[index] = targetOffset;
+        } else {
+          settling = true;
+        }
       } else {
-        settling = true;
+        velocities[index] = 0;
+        scales[index] += (wanted[index] - scales[index]) * easing;
+        offsets[index] += (targetOffset - offsets[index]) * easing;
+        if (Math.abs(wanted[index] - scales[index]) <= .001 && Math.abs(targetOffset - offsets[index]) <= .05) {
+          scales[index] = wanted[index];
+          offsets[index] = targetOffset;
+        } else {
+          settling = true;
+        }
       }
+      const lift = liftPx > 0 ? Math.max(0, (scales[index] - 1) / liftDenom) * liftPx : 0;
       cell.style.setProperty('--dock-scale', scales[index].toFixed(4));
       cell.style.setProperty('--dock-shift', `${offsets[index].toFixed(2)}px`);
-      cell.style.setProperty('--icon-rise', `${((scales[index] - 1) * metrics[index].cross).toFixed(2)}px`);
+      cell.style.setProperty('--dock-lift', `${lift.toFixed(2)}px`);
+      cell.style.setProperty('--icon-rise', `${(Math.max(0, scales[index] - 1) * metrics[index].cross + lift).toFixed(2)}px`);
     });
     const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - 148) / Math.max(1, rowSpan) / 2;
     dock.style.setProperty('--glass-expansion', `${expansion.toFixed(2)}px`);
@@ -183,9 +213,10 @@ window.createDockMotion = function createDockMotion(row) {
     if (overflowFrame !== null) cancelAnimationFrame(overflowFrame);
     frame = overflowFrame = lastTime = pointer = null;
     cells.forEach((cell, index) => {
-      scales[index] = 1; offsets[index] = 0;
+      scales[index] = 1; velocities[index] = 0; offsets[index] = 0;
       cell.style.setProperty('--dock-scale', '1');
       cell.style.setProperty('--dock-shift', '0px');
+      cell.style.setProperty('--dock-lift', '0px');
       cell.style.setProperty('--icon-rise', '0px');
     });
     dock.style.setProperty('--glass-expansion', '0px');
@@ -266,6 +297,27 @@ window.createDockMotion = function createDockMotion(row) {
       maxScale = Math.max(1.2, Math.min(2.0, num));
       schedule();
     },
+    setMotionOptions(opts = {}) {
+      if (!opts || typeof opts !== 'object') return;
+      if (Number.isFinite(Number(opts.maxScale))) {
+        maxScale = Math.max(1.2, Math.min(2.0, Number(opts.maxScale)));
+      }
+      if (Number.isFinite(Number(opts.rangePct))) {
+        const nextRange = Math.max(60, Math.min(160, Number(opts.rangePct)));
+        if (nextRange !== rangePct) { rangePct = nextRange; metricsDirty = true; }
+      }
+      if (Number.isFinite(Number(opts.speedPct))) {
+        speedPct = Math.max(50, Math.min(180, Number(opts.speedPct)));
+      }
+      if (Number.isFinite(Number(opts.liftPx))) {
+        liftPx = Math.max(0, Math.min(22, Number(opts.liftPx)));
+      }
+      if (typeof opts.spring === 'boolean') {
+        spring = opts.spring;
+        if (!spring) velocities.fill(0);
+      }
+      schedule();
+    },
     refresh({ preservePointer = false } = {}) {
       if (frame) cancelAnimationFrame(frame);
       frame = null;
@@ -275,9 +327,11 @@ window.createDockMotion = function createDockMotion(row) {
       const nextCells = [...row.querySelectorAll('.dock-item')];
       const sameLength = keepHover && nextCells.length === cells.length;
       const prevScales = scales;
+      const prevVelocities = velocities;
       const prevOffsets = offsets;
       cells = nextCells;
       scales = sameLength ? prevScales.slice() : cells.map(() => 1);
+      velocities = sameLength ? prevVelocities.slice() : cells.map(() => 0);
       offsets = sameLength ? prevOffsets.slice() : cells.map(() => 0);
       wanted = new Array(cells.length);
       extra = new Array(cells.length);

@@ -28,7 +28,7 @@ const colorMap = {
 const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
-  autoHide: false, dodgeWindow: false, hideTaskbar: false, taskbarMode: 'off', launch: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
+  autoHide: false, dodgeWindow: false, hideTaskbar: false, taskbarMode: 'off', taskbarAppearance: 'default', launch: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
   language: 'zh-CN',
   nativeBackdrop: 'mica', folderStackView: 'grid',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space', bossKey: '', slotShortcutMode: 'off',
@@ -39,7 +39,8 @@ const defaultSettings = {
   accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
-  hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, clickEffect: 'bounce', clickSound: 'off', iconShape: 'original', hoverEffect: 'magnify',
+  hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, clickEffect: 'bounce', clickSound: 'off', iconShape: 'original',
+  hoverEffect: 'magnify', magnifyRange: 100, hoverSpeed: 100, hoverLift: 0, hoverSpring: false,
   topBar: false, dynamicIcons: true, wheelSwitchDesktop: false,
   showWeather: false, weatherCity: '', weatherUnit: 'c',
   clipboardHistory: false, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', autoProfileSwitch: false,
@@ -156,12 +157,15 @@ function normalizeSettings(value) {
     ? source.dodgeExcludeApps.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 1000)
     : '';
   result.theme = allowedThemes.has(source.theme) ? source.theme : defaultSettings.theme;
-  result.glassStyle = source.glassStyle === 'liquid' ? 'liquid' : 'classic';
+  result.glassStyle = ['classic', 'acrylic', 'liquid'].includes(source.glassStyle) ? source.glassStyle : 'classic';
   result.language = ['zh-CN', 'en-US', 'system'].includes(source.language) ? source.language : defaultSettings.language;
   result.taskbarMode = ['off', 'auto-hide', 'full-hide'].includes(source.taskbarMode)
     ? source.taskbarMode
     : (result.hideTaskbar ? 'auto-hide' : 'off');
   result.hideTaskbar = result.taskbarMode !== 'off';
+  result.taskbarAppearance = ['default', 'acrylic', 'blur', 'clear'].includes(source.taskbarAppearance)
+    ? source.taskbarAppearance
+    : 'default';
   result.nativeBackdrop = ['mica', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
   result.folderStackView = source.folderStackView === 'list' ? 'list' : 'grid';
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
@@ -207,13 +211,14 @@ function normalizeSettings(value) {
   result.clickEffect = ['bounce', 'ripple', 'jelly', 'glow', 'off'].includes(source.clickEffect) ? source.clickEffect : defaultSettings.clickEffect;
   result.clickSound = ['off', 'bubble', 'wood', 'click'].includes(source.clickSound) ? source.clickSound : defaultSettings.clickSound;
   result.iconShape = ['original', 'squircle', 'circle'].includes(source.iconShape) ? source.iconShape : defaultSettings.iconShape;
-  result.hoverEffect = ['magnify', 'lift', 'glow', 'none'].includes(source.hoverEffect)
+  result.hoverEffect = ['magnify', 'magnify-bounce', 'lift', 'swing', 'pulse', 'glow', 'none'].includes(source.hoverEffect)
     ? source.hoverEffect
     : (result.magnify ? 'magnify' : 'none');
-  result.magnify = result.hoverEffect === 'magnify';
+  result.magnify = result.hoverEffect === 'magnify' || result.hoverEffect === 'magnify-bounce';
+  result.hoverSpring = source.hoverSpring === true;
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
-  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 0, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['iconGap', 0, 20], ['reflectionOpacity', 10, 80], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['dockBottomGap', 0, 32], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
+  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 0, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['iconGap', 0, 20], ['reflectionOpacity', 10, 80], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 32], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
     const number = Number(source[key]);
     result[key] = Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : defaultSettings[key];
   }
@@ -367,6 +372,8 @@ const legacyMigrationMeta = document.querySelector('#legacyMigrationMeta');
 const migrateLegacyButton = document.querySelector('#migrateLegacyButton');
 const taskbarModeSelect = document.querySelector('#taskbarModeSelect');
 const hideTaskbarHint = document.querySelector('#hideTaskbarHint');
+const taskbarAppearanceSelect = document.querySelector('#taskbarAppearanceSelect');
+const taskbarAppearanceHint = document.querySelector('#taskbarAppearanceHint');
 const welcomeTaskbarTip = document.querySelector('#welcomeTaskbarTip');
 const welcomeTaskbarText = document.querySelector('#welcomeTaskbarText');
 const dockIconCache = new Map();
@@ -548,7 +555,17 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   const rgb = settings.accentColor.slice(1).match(/../g).map(n => parseInt(n, 16) / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
   root.setProperty('--on-primary', rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > .179 ? '#111111' : '#ffffff');
   window.lumeDynamicIconsEnabled = settings.dynamicIcons !== false;
-  document.documentElement.dataset.hoverEffect = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
+  const effHover = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
+  const useWave = effHover === 'magnify' || effHover === 'magnify-bounce';
+  const useSpring = settings.hoverSpring === true || effHover === 'magnify-bounce';
+  const hoverSpeedPct = Math.max(50, Math.min(180, Number(settings.hoverSpeed) || 100));
+  const hoverLiftPx = Math.max(0, Math.min(22, Number(settings.hoverLift) || 0));
+  document.documentElement.dataset.hoverEffect = effHover;
+  document.documentElement.dataset.hoverSpring = useSpring ? 'on' : 'off';
+  root.setProperty('--hover-lift', `${hoverLiftPx}px`);
+  root.setProperty('--hover-duration', `${Math.round((180 * 100) / hoverSpeedPct)}ms`);
+  root.setProperty('--hover-ease', useSpring ? 'cubic-bezier(.34, 1.56, .64, 1)' : 'cubic-bezier(.16, 1, .3, 1)');
+  document.body.classList.toggle('no-magnify', !useWave);
   document.documentElement.dataset.iconShape = settings.iconShape || 'original';
   document.documentElement.dataset.glassTexture = settings.glassTexture || 'none';
   root.setProperty('--dock-grad-start', settings.dockGradStart || '#38BDF8');
@@ -556,7 +573,19 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   root.setProperty('--dock-grad-angle', `${Number.isFinite(settings.dockGradAngle) ? settings.dockGradAngle : 135}deg`);
   document.documentElement.dataset.topBar = settings.topBar ? 'on' : 'off';
   if (!isSettingsWindow && !isTopBarWindow) document.body.dataset.dockPosition = settings.dockPosition;
-  if (typeof dockMotion !== 'undefined') dockMotion.setMaxScale?.(settings.magnifyScale / 100);
+  if (typeof dockMotion !== 'undefined') {
+    if (typeof dockMotion.setMotionOptions === 'function') {
+      dockMotion.setMotionOptions({
+        maxScale: settings.magnifyScale / 100,
+        rangePct: settings.magnifyRange,
+        speedPct: hoverSpeedPct,
+        liftPx: hoverLiftPx,
+        spring: useSpring,
+      });
+    } else {
+      dockMotion.setMaxScale?.(settings.magnifyScale / 100);
+    }
+  }
   const fsPart = isSettingsWindow ? 'keep' : (launcherFullscreenActive ? '1' : '0');
   const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${settings.launcherWidth}|${fsPart}`;
   if (!isTopBarWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
@@ -571,6 +600,8 @@ const APPEARANCE_PRESETS = {
   'macos-dark': { label: '默认深灰', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
   'macos-light': { label: '银灰浅色', theme: 'light', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 46, glassBlur: 32, glassHighlight: 82, glassShadow: 18 },
   'liquid-glass': { label: '液态玻璃', theme: 'system', glassStyle: 'liquid', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#64D2FF', glassRadius: 28, glassOpacity: 20, glassBlur: 38, glassHighlight: 90, glassShadow: 16 },
+  'win11-acrylic': { label: 'Win11 亚克力', theme: 'light', glassStyle: 'acrylic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 20, glassOpacity: 44, glassBlur: 32, glassHighlight: 72, glassShadow: 18 },
+  'acrylic-dark': { label: '深邃亚克力', theme: 'dark', glassStyle: 'acrylic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#64D2FF', glassRadius: 20, glassOpacity: 44, glassBlur: 32, glassHighlight: 58, glassShadow: 28 },
   'aurora-glass': { label: '极光液态', theme: 'dark', glassStyle: 'liquid', glassTexture: 'aurora', hideDockBackground: false, iconReflection: false, accentColor: '#BF5AF2', glassRadius: 28, glassOpacity: 24, glassBlur: 40, glassHighlight: 88, glassShadow: 22 },
   'crisp-contrast': { label: '沉稳高对比', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 16, glassOpacity: 62, glassBlur: 14, glassHighlight: 42, glassShadow: 36 },
   'floating-reflection': { label: '浮空倒影', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: true, iconReflection: true, accentColor: '#64D2FF', glassRadius: 22, glassOpacity: 0, glassBlur: 0, glassHighlight: 0, glassShadow: 0 },
@@ -661,7 +692,7 @@ function updateLauncherGridSummary() {
     : `当前屏幕 ${preview.aspectLabel} · ${settings.launcherGridMode === 'auto' ? '自动' : '自定义'} ${preview.cols}×${preview.rows} 网格（每页 ${preview.pageSize} 个）`;
 }
 function syncPreferenceControls() {
-  for (const [id, unit] of [['iconSize', 'px'], ['iconGap', 'px'], ['reflectionOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
+  for (const [id, unit] of [['iconSize', 'px'], ['iconGap', 'px'], ['reflectionOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
     const input = document.querySelector(`#${id}`);
     const out = document.querySelector(`#${id}Value`);
     if (input) input.value = settings[id];
@@ -682,7 +713,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -748,13 +779,16 @@ function syncPreferenceControls() {
   if (bossKeySelect) bossKeySelect.value = settings.bossKey || '';
   const hoverEffectSelect = document.querySelector('#hoverEffectSelect');
   if (hoverEffectSelect) hoverEffectSelect.value = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
+  const hoverMotionSection = document.querySelector('#hoverMotionSection');
+  if (hoverMotionSection) hoverMotionSection.classList.toggle('is-dimmed', settings.hoverEffect === 'none');
   const reflectionOpacityRow = document.querySelector('#reflectionOpacityRow');
   if (reflectionOpacityRow) reflectionOpacityRow.hidden = settings.iconReflection !== true;
   const glassSliderGroup = document.querySelector('#glassSliderGroup');
   if (glassSliderGroup) glassSliderGroup.classList.toggle('is-dimmed', settings.hideDockBackground === true);
   if (taskbarModeSelect) taskbarModeSelect.value = settings.taskbarMode || 'off';
-  const liquidToggle = document.querySelector('#liquidGlassToggle');
-  if (liquidToggle) liquidToggle.checked = settings.glassStyle === 'liquid';
+  if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = settings.taskbarAppearance || 'default';
+  const glassStyleSelect = document.querySelector('#glassStyleSelect');
+  if (glassStyleSelect) glassStyleSelect.value = ['classic', 'acrylic', 'liquid'].includes(settings.glassStyle) ? settings.glassStyle : 'classic';
   if (dockPositionSelect) dockPositionSelect.value = settings.dockPosition;
   if (languageSelect) languageSelect.value = settings.language;
   if (nativeBackdropSelect) nativeBackdropSelect.value = settings.nativeBackdrop;
@@ -1306,7 +1340,7 @@ const glassControls = [
 
 function applyGlassSettings() {
   const shell = document.querySelector('.dock-shell');
-  document.documentElement.dataset.glassStyle = settings.glassStyle === 'liquid' ? 'liquid' : 'classic';
+  document.documentElement.dataset.glassStyle = ['classic', 'acrylic', 'liquid'].includes(settings.glassStyle) ? settings.glassStyle : 'classic';
   document.documentElement.dataset.dockBg = settings.hideDockBackground ? 'none' : 'glass';
   document.documentElement.dataset.iconReflection = settings.iconReflection ? 'on' : 'off';
   document.documentElement.dataset.clickEffect = settings.clickEffect || 'bounce';
@@ -1347,8 +1381,9 @@ glassControls.forEach(([id, outputId, unit]) => {
     persistPreferences();
   });
 });
-document.querySelector('#liquidGlassToggle')?.addEventListener('change', (event) => {
-  settings.glassStyle = event.currentTarget.checked ? 'liquid' : 'classic';
+document.querySelector('#glassStyleSelect')?.addEventListener('change', (event) => {
+  const next = ['classic', 'acrylic', 'liquid'].includes(event.currentTarget.value) ? event.currentTarget.value : 'classic';
+  settings.glassStyle = next;
   applyGlassSettings();
   syncPresetButtons();
   persistPreferences();
@@ -1381,6 +1416,9 @@ function applyTheme() {
   const theme = settings.theme === 'system' ? (systemTheme?.matches ? 'light' : 'dark') : settings.theme;
   document.documentElement.dataset.theme = theme;
   applyNativeBackdrop(theme === 'dark');
+  if (!isSettingsWindow && !isTopBarWindow && !isMirrorDock && settings.taskbarAppearance && settings.taskbarAppearance !== 'default') {
+    void window.dockAPI?.setTaskbarAppearance?.(settings.taskbarAppearance, theme === 'dark');
+  }
 }
 
 function applyNativeBackdrop(dark = document.documentElement.dataset.theme !== 'light') {
@@ -2364,6 +2402,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   void window.dockAPI?.setDodgeExcludeApps?.(parseDodgeExcludeList(settings.dodgeExcludeApps));
   if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
   else void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
+  void window.dockAPI?.setTaskbarAppearance?.(settings.taskbarAppearance || 'default', document.documentElement.dataset.theme !== 'light');
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   void window.dockAPI?.setMediaEnabled?.(Boolean(settings.mediaBar));
   void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
@@ -5087,10 +5126,11 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
     if (key === 'launch') await window.dockAPI?.setLoginItem?.(toggle.checked);
     if (key === 'autoHide') await window.dockAPI?.setAutoHide?.(toggle.checked);
     if (key === 'magnify') {
-      settings.hoverEffect = toggle.checked ? 'magnify' : (settings.hoverEffect === 'magnify' ? 'none' : settings.hoverEffect);
-      document.documentElement.dataset.hoverEffect = settings.hoverEffect;
-      document.body.classList.toggle('no-magnify', settings.hoverEffect !== 'magnify');
+      const isWave = settings.hoverEffect === 'magnify' || settings.hoverEffect === 'magnify-bounce';
+      settings.hoverEffect = toggle.checked ? (isWave ? settings.hoverEffect : 'magnify') : (isWave ? 'none' : settings.hoverEffect);
+      applyDockPreferences();
       syncPreferenceControls();
+      persistPreferences();
       dockMotion.reset();
     }
     if (key === 'systemInfo') {
@@ -5445,23 +5485,44 @@ window.dockReady = (async () => {
 // is controlled by Electron. Sync it once when the renderer is ready.
 if (!isSettingsWindow && !isMirrorDock) void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
 
-for (const id of ['iconSize', 'iconGap', 'reflectionOpacity', 'dockWidth', 'magnifyScale', 'dockBottomGap']) {
+for (const id of ['iconSize', 'iconGap', 'reflectionOpacity', 'dockWidth', 'magnifyScale', 'magnifyRange', 'hoverSpeed', 'hoverLift', 'dockBottomGap']) {
   document.querySelector(`#${id}`)?.addEventListener('input', event => {
     settings[id] = Number(event.currentTarget.value);
     syncPreferenceControls(); applyGlassSettings(); applyDockPreferences(); persistPreferences(); dockMotion.refresh();
   });
 }
 document.querySelector('#hoverEffectSelect')?.addEventListener('change', event => {
-  const next = ['magnify', 'lift', 'glow', 'none'].includes(event.currentTarget.value) ? event.currentTarget.value : 'magnify';
+  const next = ['magnify', 'magnify-bounce', 'lift', 'swing', 'pulse', 'glow', 'none'].includes(event.currentTarget.value) ? event.currentTarget.value : 'magnify';
   settings.hoverEffect = next;
-  settings.magnify = next === 'magnify';
+  settings.magnify = next === 'magnify' || next === 'magnify-bounce';
   const magToggle = document.querySelector('#magnifyToggle');
   if (magToggle) magToggle.checked = settings.magnify;
-  document.body.classList.toggle('no-magnify', !settings.magnify);
   applyDockPreferences();
   syncPreferenceControls();
   persistPreferences();
   dockMotion.reset();
+});
+document.querySelector('#hoverSpringToggle')?.addEventListener('change', event => {
+  settings.hoverSpring = event.currentTarget.checked;
+  applyDockPreferences();
+  syncPreferenceControls();
+  persistPreferences();
+  dockMotion.reset();
+});
+document.querySelector('#resetHoverMotion')?.addEventListener('click', () => {
+  settings.hoverEffect = defaultSettings.hoverEffect;
+  settings.magnify = defaultSettings.magnify;
+  settings.magnifyRange = defaultSettings.magnifyRange;
+  settings.hoverSpeed = defaultSettings.hoverSpeed;
+  settings.hoverLift = defaultSettings.hoverLift;
+  settings.hoverSpring = defaultSettings.hoverSpring;
+  const magToggle = document.querySelector('#magnifyToggle');
+  if (magToggle) magToggle.checked = settings.magnify;
+  applyDockPreferences();
+  syncPreferenceControls();
+  persistPreferences();
+  dockMotion.refresh();
+  showToast('已恢复默认触碰动画设置');
 });
 document.querySelector('#topBarToggle')?.addEventListener('change', event => {
   settings.topBar = event.currentTarget.checked;
@@ -5822,23 +5883,70 @@ document.querySelector('#resetAllCustomIconsBtn')?.addEventListener('click', () 
   }
 });
 async function loadTaskbarStatus() {
-  if (!taskbarModeSelect) return;
+  if (!taskbarModeSelect && !taskbarAppearanceSelect) return;
   if (!window.dockAPI?.taskbarStatus) {
-    taskbarModeSelect.disabled = true;
+    if (taskbarModeSelect) taskbarModeSelect.disabled = true;
     if (hideTaskbarHint) hideTaskbarHint.textContent = '仅在 Windows Tauri 精简版中支持系统任务栏联动';
+    if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = true;
+    if (taskbarAppearanceHint) taskbarAppearanceHint.textContent = '仅在 Windows Tauri 精简版中支持原生任务栏亚克力材质';
     return;
   }
   try {
     const st = await window.dockAPI.taskbarStatus();
-    taskbarModeSelect.disabled = !st?.supported;
-    taskbarModeSelect.value = settings.taskbarMode || 'off';
+    if (taskbarModeSelect) {
+      taskbarModeSelect.disabled = !st?.supported;
+      taskbarModeSelect.value = settings.taskbarMode || 'off';
+    }
     if (hideTaskbarHint && !st?.supported) {
       hideTaskbarHint.textContent = st?.message || '仅在 Windows 环境下支持系统任务栏联动';
     }
+    if (taskbarAppearanceSelect) {
+      taskbarAppearanceSelect.disabled = !st?.supported || typeof window.dockAPI?.setTaskbarAppearance !== 'function';
+      taskbarAppearanceSelect.value = settings.taskbarAppearance || 'default';
+    }
+    if (taskbarAppearanceHint && !st?.supported) {
+      taskbarAppearanceHint.textContent = '仅在 Windows 环境下支持原生任务栏亚克力材质';
+    }
   } catch {
-    taskbarModeSelect.disabled = false;
+    if (taskbarModeSelect) taskbarModeSelect.disabled = false;
+    if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = false;
   }
 }
+async function applyTaskbarAppearancePreference(desiredMode) {
+  const prevMode = settings.taskbarAppearance || 'default';
+  const nextMode = ['default', 'acrylic', 'blur', 'clear'].includes(desiredMode) ? desiredMode : 'default';
+  settings.taskbarAppearance = nextMode;
+  if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = nextMode;
+  persistPreferences();
+  if (typeof window.dockAPI?.setTaskbarAppearance !== 'function') return;
+  if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = true;
+  try {
+    const dark = document.documentElement.dataset.theme !== 'light';
+    const res = await window.dockAPI.setTaskbarAppearance(nextMode, dark);
+    if (!res?.ok) {
+      settings.taskbarAppearance = prevMode;
+      if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = prevMode;
+      persistPreferences();
+      showToast(res?.message || '设置原生任务栏材质失败');
+    } else if (res.supported) {
+      const labels = {
+        default: '已恢复 Windows 原生任务栏默认材质',
+        acrylic: '已为 Windows 任务栏开启亚克力磨砂（退出软件自动恢复）',
+        blur: '已为 Windows 任务栏开启柔和高斯模糊（退出软件自动恢复）',
+        clear: '已为 Windows 任务栏开启极简全透明（退出软件自动恢复）',
+      };
+      showToast(labels[nextMode] || labels.default);
+    }
+  } catch {
+    settings.taskbarAppearance = prevMode;
+    if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = prevMode;
+    persistPreferences();
+    showToast('设置原生任务栏材质失败');
+  } finally {
+    if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = false;
+  }
+}
+taskbarAppearanceSelect?.addEventListener('change', () => void applyTaskbarAppearancePreference(taskbarAppearanceSelect.value));
 async function applyTaskbarModePreference(desiredMode) {
   const prevMode = settings.taskbarMode || 'off';
   const nextMode = ['off', 'auto-hide', 'full-hide'].includes(desiredMode) ? desiredMode : 'off';
@@ -6013,6 +6121,9 @@ if (!isSettingsWindow && !isTopBarWindow && !isMirrorDock) {
   void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
   if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
   else void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
+  if (settings.taskbarAppearance && settings.taskbarAppearance !== 'default') {
+    void window.dockAPI?.setTaskbarAppearance?.(settings.taskbarAppearance, document.documentElement.dataset.theme !== 'light');
+  }
   void window.dockAPI?.setDisplayMode?.(settings.displayMode);
   if (typeof window.dockAPI?.queryRecycleBin === 'function') {
     void refreshRecycleBinState(true);
@@ -6162,6 +6273,9 @@ function syncSharedState(hint = null) {
       if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
       else void window.dockAPI?.setTaskbarAutoHide?.(settings.taskbarMode !== 'off');
     }
+    if (previous.taskbarAppearance !== settings.taskbarAppearance) {
+      void window.dockAPI?.setTaskbarAppearance?.(settings.taskbarAppearance || 'default', document.documentElement.dataset.theme !== 'light');
+    }
     if (previous.autoHide !== settings.autoHide) void window.dockAPI?.setAutoHide?.(settings.autoHide);
     if (previous.displayMode !== settings.displayMode) void window.dockAPI?.setDisplayMode?.(settings.displayMode);
     if (previous.mediaBar !== settings.mediaBar) { renderMediaBar(); void window.dockAPI?.setMediaEnabled?.(settings.mediaBar); }
@@ -6175,7 +6289,7 @@ function syncSharedState(hint = null) {
     window.lumeDynamicIconsEnabled = settings.dynamicIcons !== false;
     renderDock();
   }
-  if (previous.iconSize !== settings.iconSize || previous.iconGap !== settings.iconGap || previous.magnify !== settings.magnify || previous.hoverEffect !== settings.hoverEffect || previous.magnifyScale !== settings.magnifyScale || previous.dockPosition !== settings.dockPosition) {
+  if (previous.iconSize !== settings.iconSize || previous.iconGap !== settings.iconGap || previous.magnify !== settings.magnify || previous.hoverEffect !== settings.hoverEffect || previous.magnifyScale !== settings.magnifyScale || previous.magnifyRange !== settings.magnifyRange || previous.hoverSpeed !== settings.hoverSpeed || previous.hoverLift !== settings.hoverLift || previous.hoverSpring !== settings.hoverSpring || previous.dockPosition !== settings.dockPosition) {
     dockMotion.reset();
     dockMotion.refresh();
     if (previous.dockPosition !== settings.dockPosition && !isSettingsWindow && !isTopBarWindow) {

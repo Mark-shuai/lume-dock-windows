@@ -5,7 +5,7 @@ const { encodeThemeCode, decodeThemeCode } = require('../renderer/theme-share.js
 test('theme-share encodes and decodes visual/motion preferences while stripping all private paths and lyrics', () => {
   const input = {
     theme: 'dark',
-    glassStyle: 'classic',
+    glassStyle: 'acrylic',
     glassTexture: 'custom',
     dockGradStart: '#38bdf8',
     dockGradEnd: '#a855f7',
@@ -16,7 +16,11 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     clickEffect: 'ripple',
     clickSound: 'bubble',
     iconShape: 'squircle',
-    hoverEffect: 'lift',
+    hoverEffect: 'magnify-bounce',
+    magnifyRange: 135,
+    hoverSpeed: 140,
+    hoverLift: 12,
+    hoverSpring: true,
     accentColor: '#64d2ff',
     iconSize: 48,
     iconGap: 8,
@@ -38,6 +42,7 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
 
   const decoded = decodeThemeCode(`  ${code.slice(0, 20)}\n${code.slice(20)}  `);
   assert.equal(decoded.ok, true);
+  assert.equal(decoded.patch.glassStyle, 'acrylic');
   assert.equal(decoded.patch.glassTexture, 'custom');
   assert.equal(decoded.patch.dockGradStart, '#38BDF8');
   assert.equal(decoded.patch.dockGradEnd, '#A855F7');
@@ -49,7 +54,11 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.clickEffect, 'ripple');
   assert.equal(decoded.patch.clickSound, 'bubble');
   assert.equal(decoded.patch.iconShape, 'squircle');
-  assert.equal(decoded.patch.hoverEffect, 'lift');
+  assert.equal(decoded.patch.hoverEffect, 'magnify-bounce');
+  assert.equal(decoded.patch.magnifyRange, 135);
+  assert.equal(decoded.patch.hoverSpeed, 140);
+  assert.equal(decoded.patch.hoverLift, 12);
+  assert.equal(decoded.patch.hoverSpring, true);
   assert.equal(decoded.patch.accentColor, '#64D2FF');
   assert.equal(decoded.patch.iconGap, 8);
   assert.equal(decoded.patch.dockPosition, 'top');

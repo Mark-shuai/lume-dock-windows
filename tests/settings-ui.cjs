@@ -392,8 +392,19 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector(\'[data-accent="#0A84FF"]\').click()');
     await until(() => js('settings.accentColor === "#0A84FF"'), 'accent restored after eyedropper');
 
-    // v0.20.0: 10 desk-setup presets, Dock gradient texture slot, custom bookmarks & local file search in Launcher.
-    assert.equal(await prefs('document.querySelectorAll("[data-preset]").length'), 10, '10 appearance presets rendered');
+    // v0.20.0 + v0.25.0: 12 desk-setup presets (including Fluent Acrylic), deep hover motion tuning, and taskbar acrylic selector.
+    assert.equal(await prefs('document.querySelectorAll("[data-preset]").length'), 12, '12 appearance presets rendered');
+    await prefs('document.querySelector(\'[data-preset="win11-acrylic"]\').click()');
+    await until(() => js('settings.glassStyle === "acrylic" && document.documentElement.dataset.glassStyle === "acrylic" && document.documentElement.dataset.theme === "light"'), 'win11-acrylic preset syncs Fluent Acrylic material live');
+    await prefs('(() => { const sel=document.querySelector("#hoverEffectSelect"); sel.value="magnify-bounce"; sel.dispatchEvent(new Event("change",{bubbles:true})); const r=document.querySelector("#magnifyRange"); r.value="135"; r.dispatchEvent(new Event("input",{bubbles:true})); const sp=document.querySelector("#hoverSpeed"); sp.value="140"; sp.dispatchEvent(new Event("input",{bubbles:true})); const lf=document.querySelector("#hoverLift"); lf.value="10"; lf.dispatchEvent(new Event("input",{bubbles:true})); })()');
+    await until(() => js('settings.hoverEffect === "magnify-bounce" && settings.magnifyRange === 135 && settings.hoverSpeed === 140 && settings.hoverLift === 10 && document.documentElement.dataset.hoverSpring === "on"'), 'deep hover motion tuning syncs live to Dock');
+    await prefs('document.querySelector("#resetHoverMotion").click()');
+    await until(() => js('settings.hoverEffect === "magnify" && settings.magnifyRange === 100 && settings.hoverSpeed === 100 && settings.hoverLift === 0 && settings.hoverSpring === false'), 'reset hover motion restores defaults cleanly');
+    assert.deepEqual(
+      await prefs('[...document.querySelectorAll("#taskbarAppearanceSelect option")].map(o => o.value)'),
+      ['default', 'acrylic', 'blur', 'clear'],
+      'native taskbar appearance selector exposes default, acrylic, blur, clear',
+    );
     await prefs('document.querySelector(\'[data-preset="cyber-neon"]\').click()');
     await until(() => js('settings.glassTexture === "cyber" && document.documentElement.dataset.glassTexture === "cyber" && settings.accentColor === "#FF375F"'), 'cyber-neon preset syncs texture and accent live');
     await prefs('(() => { const sel=document.querySelector("#glassTextureSelect"); sel.value="custom"; sel.dispatchEvent(new Event("change",{bubbles:true})); const s=document.querySelector("#dockGradStart"); s.value="#10b981"; s.dispatchEvent(new Event("input",{bubbles:true})); })()');
