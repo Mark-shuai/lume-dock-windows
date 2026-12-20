@@ -488,10 +488,11 @@ function reportHitRectsNow() {
       const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
       const padX = vertical ? 14 : 20;
       const padY = vertical ? 20 : 14;
+      const reflectPadBottom = (!vertical && settings.dockPosition !== 'top' && settings.iconReflection) ? 14 : 0;
       const clipL = Math.max(rowBox.left - 12, minL - padX);
       const clipT = Math.max(rowBox.top - 12, minT - padY);
       const clipR = Math.min(rowBox.right + 12, maxR + padX);
-      const clipB = Math.min(rowBox.bottom + 12, maxB + padY);
+      const clipB = Math.min(rowBox.bottom + 12 + reflectPadBottom, maxB + padY + reflectPadBottom);
       pushRect(clipL, clipT, clipR, clipB);
     }
   }
@@ -1324,6 +1325,10 @@ function applyGlassSettings() {
     '--launcher-blur': `${Math.max(0, Math.min(48, Number.isFinite(Number(settings.launcherBlur)) ? Number(settings.launcherBlur) : 36))}px`,
   };
   Object.entries(values).forEach(([name, value]) => shell.style.setProperty(name, value));
+  if (!isSettingsWindow && !isTopBarWindow) {
+    scheduleReportHitRects();
+    requestAnimationFrame(() => scheduleReportHitRects());
+  }
 }
 
 glassControls.forEach(([id, outputId, unit]) => {
@@ -2926,7 +2931,7 @@ function renderDock() {
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
   </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>` + dockTraySection;
-  dockMotion.refresh();
+  dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
   paintRunningIndicators();
   hydrateDockIcons();
   scheduleReportHitRects();
@@ -5953,18 +5958,28 @@ function syncActivityState() {
   if (!active) { clearDockRowFocus(); resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
   if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); void refreshRecycleBinState(false); }
 }
-window.dockAPI?.onVisibilityChanged?.(visible => { nativeVisible = visible; syncActivityState(); });
+window.dockAPI?.onVisibilityChanged?.(visible => {
+  if (nativeVisible === visible) return;
+  nativeVisible = visible;
+  syncActivityState();
+});
 window.dockAPI?.onResized?.(() => {
   if (isSettingsWindow || isTopBarWindow) return;
-  dockMotion.reset();
-  dockMotion.refresh();
+  const keepHover = Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.());
+  if (!keepHover) dockMotion.reset();
+  dockMotion.refresh({ preservePointer: keepHover });
   scheduleReportHitRects();
-  requestAnimationFrame(() => { dockMotion.refresh(); scheduleReportHitRects(); });
+  requestAnimationFrame(() => {
+    dockMotion.refresh({
+      preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
+    });
+    scheduleReportHitRects();
+  });
 });
 window.addEventListener('blur', () => {
   if (isSettingsWindow || isTopBarWindow) return;
   clearDockRowFocus();
-  dockMotion.reset();
+  if (!dockRow?.matches?.(':hover') && !windowPopoverState && !dockMotion.hasPointer?.()) dockMotion.reset();
 });
 window.dockAPI?.onPowerStateChanged?.(paused => {
   if (powerPaused === paused) return;
@@ -5978,7 +5993,11 @@ document.addEventListener('visibilitychange', () => {
 });
 new MutationObserver(syncRunningTimer).observe(document.querySelector('#launcherPanel'), {attributes: true, attributeFilter: ['hidden']});
 window.addEventListener('resize', () => {
-  if (!isSettingsWindow && !isTopBarWindow) dockMotion.refresh();
+  if (!isSettingsWindow && !isTopBarWindow) {
+    dockMotion.refresh({
+      preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
+    });
+  }
   scheduleReportHitRects();
 });
 dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
@@ -6160,6 +6179,10 @@ function syncSharedState(hint = null) {
       requestAnimationFrame(() => { dockMotion.refresh(); scheduleReportHitRects(); });
       setTimeout(() => { dockMotion.refresh(); scheduleReportHitRects(); }, 140);
     }
+  } else if ((previous.hideDockBackground !== settings.hideDockBackground || previous.iconReflection !== settings.iconReflection) && !isSettingsWindow && !isTopBarWindow) {
+    dockMotion.refresh({ preservePointer: true });
+    scheduleReportHitRects();
+    setTimeout(() => scheduleReportHitRects(), 80);
   }
   statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
 }

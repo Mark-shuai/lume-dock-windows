@@ -1004,6 +1004,9 @@ async fn cmd_set_top_bar(
     {
         let mut g = shared.state.lock().unwrap();
         g.top_bar_enabled = enabled;
+        if !enabled {
+            g.top_bar_fullscreen_policy.update(false);
+        }
     }
     let app_c = app.clone();
     let state_c = shared.state.clone();

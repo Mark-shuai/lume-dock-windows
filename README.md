@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.24.2`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.24.5`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.24.2-x64.exe`（`~4.7 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.24.2-x64.zip`（`~3.2 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.24.5-x64.exe`（`~4.7 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.24.5-x64.zip`（`~3.2 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -161,8 +161,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.24.4）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.24.5）</strong></summary>
 
+- **`v0.24.5`（浮空倒影悬停稳定 & 顶栏适配 Edge 全屏修复版）**：精准解决两项实机交互冲突：① **根治开启设置 + 浮空倒影风格下悬停图标「弹起后自动缩回」**：修复悬停弹出预览卡引起窗口高度变化、后台状态刷新及设置页常驻时误清空 `dockMotion` 指针导致的图标瞬间回缩；同步在切换浮空/倒影样式时立即重算物理点击穿透包围盒，并扩展悬停期间的倒影与外侧放大防抖缓冲带，悬停放大全程丝滑不抖；② **彻底消除独立顶部极简状态栏与 Microsoft Edge 全屏冲突**：重构全屏几何判定（兼容 Edge/Chromium F11 与网页视频全屏在保留 `WS_CAPTION`/`WS_MAXIMIZE` 时的贴边铺满检测，且绝不误判普通最大化窗口），为独立顶栏拆分独立全屏避让状态机与 `220ms` 轻量全屏探测（抢在 `2.5s` 置顶保活前立即隐藏顶栏，不再被后台设置窗或置顶守卫强拉回前台），并保护全屏 Edge 窗口不被工作区避让误下移。
 - **`v0.24.4`（折叠托盘角标可控 & PolyForm 非商用协议版）**：折叠收纳托盘按钮 `⌃` 右上角程序数量角标改为**默认隐藏**（不再误看成消息红点，彻底治愈强迫症），同时在设置页与托盘按钮右键菜单均提供「显示 / 隐藏数量角标」一键切换；同步正式启用 `PolyForm Noncommercial License 1.0.0` 非商业源码公开协议。
 - **`v0.24.3`（实机反馈 6 项集中修复与托盘折叠版）**：① 修复 QQ/TIM 缩进托盘后左键误重开启动程序的问题，剔除多开客户端重启动并新增原生 `Ctrl+Alt+Z` 唤醒、多行 tooltip 精准匹配与托盘双击兜底；② 修复 Dock 尾部及二级/顶栏托盘图标右键失效问题，右键统一可靠呼出原生/Lume 菜单（含呼出原软件托盘菜单、退出后台程序、从托盘区隐藏）；③ Dock 尾部托盘区升级为三档模式（平铺直显 / 折叠收纳单按钮带数量角标 / 关闭）并支持一键屏蔽老板键与杂项；④ 翻页方向键移至玻璃底座外侧独立耳翼区并提升层级，悬停时冻结邻近图标放大彻底防误触；⑤ 全屏隐藏与智能避让自动排除透明叠加层与 Unity 透明桌宠（如角色屋、DesktopMate、VPet），设置页新增自定义排除名单；⑥ 补齐 `ShellExecuteW` STA COM 初始化、KnownFolder GUID 展开与 UAC `runas` 三级兜底，并修复任务管理器等管理员窗口被 UIPI 拦截点不开的问题。
 - **`v0.24.2`（主题分享码广场直达入口版）**：在设置页「外观预设」栏与「导入主题分享码」弹窗内新增「主题广场 ↗」按钮，按需打开官方 [GitHub 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2)（内置 6 套官方精选 `LUME1:...` 桌搭分享码，方便一键复制导入与社区晒图交流），继续保持零后台联网。

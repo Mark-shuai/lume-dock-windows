@@ -303,10 +303,11 @@ mod platform {
         SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowRect,
-        GetWindowThreadProcessId, IsWindowVisible, IsZoomed, SetWindowPos, ShowWindow,
-        SystemParametersInfoW, SPIF_SENDCHANGE, SPI_SETWORKAREA, SWP_ASYNCWINDOWPOS,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
+        EnumWindows, FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowLongW,
+        GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, IsZoomed, SetWindowPos,
+        ShowWindow, SystemParametersInfoW, GWL_STYLE, SPIF_SENDCHANGE, SPI_SETWORKAREA,
+        SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
+        SW_SHOWNOACTIVATE, WS_CAPTION,
     };
 
     fn shell_tray_hwnd() -> Option<HWND> {
@@ -650,6 +651,18 @@ mod platform {
             }
             let w_rect = to_work_rect(rc);
             if !rect_center_inside(w_rect, ctx.mon) {
+                return BOOL(1);
+            }
+            // Never push borderless fullscreen or Edge/Chrome F11 fullscreen windows down.
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let no_caption = (style & WS_CAPTION.0) == 0;
+            let flush_fullscreen = rc.left >= ctx.mon.left - 2
+                && rc.top >= ctx.mon.top - 2
+                && rc.left <= ctx.mon.left + 2
+                && rc.top <= ctx.mon.top + 2
+                && rc.right >= ctx.mon.right - 2
+                && rc.bottom >= ctx.mon.bottom - 2;
+            if no_caption || flush_fullscreen {
                 return BOOL(1);
             }
             let expanding_up = ctx.new_work.top < ctx.old_top;

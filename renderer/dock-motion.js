@@ -266,19 +266,25 @@ window.createDockMotion = function createDockMotion(row) {
       maxScale = Math.max(1.2, Math.min(2.0, num));
       schedule();
     },
-    refresh() {
+    refresh({ preservePointer = false } = {}) {
       if (frame) cancelAnimationFrame(frame);
       frame = null;
       lastTime = null;
-      pointer = null;
-      cells = [...row.querySelectorAll('.dock-item')];
-      scales = cells.map(() => 1);
-      offsets = cells.map(() => 0);
+      const keepHover = preservePointer && pointer !== null && isVertical() === lastVertical;
+      if (!keepHover) pointer = null;
+      const nextCells = [...row.querySelectorAll('.dock-item')];
+      const sameLength = keepHover && nextCells.length === cells.length;
+      const prevScales = scales;
+      const prevOffsets = offsets;
+      cells = nextCells;
+      scales = sameLength ? prevScales.slice() : cells.map(() => 1);
+      offsets = sameLength ? prevOffsets.slice() : cells.map(() => 0);
       wanted = new Array(cells.length);
       extra = new Array(cells.length);
       syncOverflow();
       schedule();
     },
+    hasPointer() { return pointer !== null; },
     reset() { pointer = null; schedule(); },
   };
 };

@@ -394,10 +394,10 @@ pub fn should_ignore_cursor_events(
 
     let (pad_left, pad_top, pad_right, pad_bottom) = if currently_interactive {
         match layout.position {
-            DockPosition::Bottom => (sp(18), sp(52), sp(18), sp(12)),
-            DockPosition::Top => (sp(18), sp(12), sp(18), sp(52)),
-            DockPosition::Left => (sp(12), sp(18), sp(52), sp(18)),
-            DockPosition::Right => (sp(52), sp(18), sp(12), sp(18)),
+            DockPosition::Bottom => (sp(44), sp(56), sp(44), sp(24)),
+            DockPosition::Top => (sp(44), sp(16), sp(44), sp(56)),
+            DockPosition::Left => (sp(16), sp(44), sp(56), sp(44)),
+            DockPosition::Right => (sp(56), sp(44), sp(16), sp(44)),
         }
     } else if dragging_lbutton {
         (sp(16), sp(20), sp(16), sp(16))
@@ -629,6 +629,7 @@ pub struct RuntimeState {
     pub slot_shortcut_mode: String,
     pub auto_hide_policy: AutoHidePolicy,
     pub fullscreen_policy: FullscreenPolicy,
+    pub top_bar_fullscreen_policy: FullscreenPolicy,
     pub recent_errors: VecDeque<RuntimeErrorEntry>,
     pub settings_backdrop: String,
     pub settings_dark: bool,
