@@ -1,5 +1,6 @@
 use crate::state::{
-    compute_dock_bounds, select_display, DisplayInfo, DisplaySnapshot, Rect, RuntimeState,
+    compute_dock_bounds, select_display, AutoHidePolicy, DisplayInfo, DisplaySnapshot, Rect,
+    RuntimeState,
 };
 #[cfg(windows)]
 use crate::state::{
@@ -11,6 +12,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
 
 #[cfg_attr(not(windows), allow(dead_code))]
+/// How long the pointer must rest on the hidden screen edge before the dock peeks out.
+const IMMERSIVE_PEEK_DWELL_MS: u64 = 120;
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -65,6 +69,28 @@ pub fn is_fullscreen_window_geometry(
         || (work_rc.x - mon_rc.x) >= 16
         || ((mon_rc.x + mon_rc.width) - (work_rc.x + work_rc.width)) >= 16;
     work_has_inset && flush_to_monitor
+}
+
+/// Detects a maximized foreground window that fills the display work area. On Windows this is
+/// the everyday "fullscreen" look for browsers/apps (especially when the native taskbar sits on
+/// top as a menu bar), so the Dock auto-hides to its docked screen edge like macOS fullscreen.
+pub fn is_maximized_covering_work_area(
+    _win_rc: Rect,
+    vis_rc: Rect,
+    mon_rc: Rect,
+    work_rc: Rect,
+    is_zoomed: bool,
+) -> bool {
+    if !is_zoomed {
+        return false;
+    }
+    let covers_work = vis_rc.x <= work_rc.x + 2
+        && vis_rc.y <= work_rc.y + 2
+        && vis_rc.x + vis_rc.width >= work_rc.x + work_rc.width - 2
+        && vis_rc.y + vis_rc.height >= work_rc.y + work_rc.height - 2;
+    let covers_mon_x = vis_rc.x <= mon_rc.x + 2
+        && vis_rc.x + vis_rc.width >= mon_rc.x + mon_rc.width - 2;
+    covers_work && covers_mon_x
 }
 
 /// Identifies transparent desktop pets, screen overlays, click-through HUDs, or user-excluded
@@ -141,6 +167,11 @@ pub fn is_transparent_overlay_or_pet(
 mod platform {
     use super::*;
     use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, POINT, RECT};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+    pub fn remember_main_thread() {
+        MAIN_THREAD_ID.store(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }, Ordering::SeqCst);
+    }
     use windows::Win32::Graphics::Dwm::{
         DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
     };
@@ -339,6 +370,8 @@ mod platform {
         pub own: bool,
         pub fullscreen: bool,
         pub occluded: bool,
+        /// Maximized (or fullscreen) foreground window covering the target display work area.
+        pub covering: bool,
     }
 
     unsafe fn is_layered_transparent(hwnd: HWND, ex: u32) -> bool {
@@ -404,6 +437,7 @@ mod platform {
             let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let mut own = false;
             let mut fullscreen = false;
+            let mut covering = false;
             let fg = GetForegroundWindow();
             let target_mon = MonitorFromPoint(
                 POINT {
@@ -440,17 +474,32 @@ mod platform {
                                 width: r.right - r.left,
                                 height: r.bottom - r.top,
                             };
-                            if fg_mon == target_mon
-                                && is_fullscreen_window_geometry(
-                                    to_rect(rc),
-                                    to_rect(vis),
-                                    to_rect(mon),
-                                    to_rect(work),
+                            if fg_mon == target_mon {
+                                let win_rect = to_rect(rc);
+                                let vis_rect = to_rect(vis);
+                                let mon_rect = to_rect(mon);
+                                let work_rect = to_rect(work);
+                                let fs_geom = is_fullscreen_window_geometry(
+                                    win_rect,
+                                    vis_rect,
+                                    mon_rect,
+                                    work_rect,
                                     style,
                                     maximized,
-                                )
-                            {
-                                fullscreen = !is_window_overlay_or_pet(fg, &cls, user_excludes);
+                                );
+                                let cover_geom = is_maximized_covering_work_area(
+                                    win_rect,
+                                    vis_rect,
+                                    mon_rect,
+                                    work_rect,
+                                    maximized,
+                                );
+                                if (fs_geom || cover_geom)
+                                    && !is_window_overlay_or_pet(fg, &cls, user_excludes)
+                                {
+                                    fullscreen = fs_geom;
+                                    covering = fs_geom || cover_geom;
+                                }
                             }
                         }
                     }
@@ -528,6 +577,7 @@ mod platform {
                 own,
                 fullscreen,
                 occluded,
+                covering,
             }
         }
     }
@@ -588,8 +638,7 @@ mod platform {
     /// so Windows DWM never blits the previous bottom-anchored Dock frame upward onto the new
     /// window origin (which caused visible vertical jumping on popover expand/collapse).
     pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, force_resync: bool) {
-        let win_clone = win.clone();
-        let _ = win.run_on_main_thread(move || {
+        fn apply(win_clone: WebviewWindow, rect: Rect, force_resync: bool) {
             use windows::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOCOPYBITS,
             };
@@ -640,7 +689,27 @@ mod platform {
                 }
                 let _ = win_clone.emit("dock:resized", true);
             }
-        });
+        }
+        // Tauri sync commands run on the WebView UI thread; resize inline there so the
+        // invoke only resolves after SetWindowPos has actually been applied (an async
+        // run_on_main_thread hop let the renderer reveal panels before the window grew,
+        // exposing a black WebView2 band for a frame).
+        let current = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        if MAIN_THREAD_ID.load(Ordering::SeqCst) == current {
+            apply(win.clone(), rect, force_resync);
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let win_clone = win.clone();
+        if win
+            .run_on_main_thread(move || {
+                apply(win_clone, rect, force_resync);
+                let _ = tx.send(());
+            })
+            .is_ok()
+        {
+            let _ = rx.recv_timeout(Duration::from_millis(600));
+        }
     }
 
     /// Returns true when the Windows desktop shell (`Progman` / `WorkerW` / `SHELLDLL_DefView`)
@@ -988,7 +1057,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
     let displays = enumerate_all_displays(app);
     let (mode, layout, should_show) = {
         let g = state.lock().unwrap();
-        let show = !g.is_effective_auto_hide() && !g.fullscreen_policy.should_hide();
+        let show = !g.is_effective_auto_hide() && !g.dock_immersive.should_hide();
         (g.display_mode.clone(), g.layout.clone(), show)
     };
 
@@ -1045,6 +1114,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
                     display_id: disp.id.clone(),
                     panel_height: 600,
                     dock_scale_factor: disp.scale_factor.max(0.5),
+                    peek_policy: AutoHidePolicy::screen_peek(),
                     ..Default::default()
                 });
         }
@@ -1312,7 +1382,7 @@ pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden
         if !hidden {
             g.auto_hide_policy.reset();
         }
-        let show = !hidden && !g.fullscreen_policy.should_hide() && !g.is_effective_auto_hide();
+        let show = !hidden && !g.dock_immersive.should_hide() && !g.is_effective_auto_hide();
         let show_tb = !hidden
             && g.top_bar_enabled
             && !g.top_bar_fullscreen_policy.should_hide()
@@ -1350,7 +1420,7 @@ fn reassert_all_overlays_topmost_inner(
     {
         let (dock_skip, topbar_skip, mirror_labels, top_bar_enabled) = {
             let g = state.lock().unwrap();
-            let dock_skip = g.boss_hidden || g.fullscreen_policy.should_hide();
+            let dock_skip = g.boss_hidden || g.dock_immersive.should_hide();
             let topbar_skip = g.boss_hidden
                 || g.top_bar_fullscreen_policy.should_hide()
                 || g.fullscreen_policy.should_hide();
@@ -1377,6 +1447,11 @@ fn reassert_all_overlays_topmost_inner(
             }
         }
     }
+}
+
+pub fn remember_main_thread() {
+    #[cfg(windows)]
+    platform::remember_main_thread();
 }
 
 pub fn set_click_through(win: &WebviewWindow, ignore: bool) -> bool {
@@ -1677,22 +1752,45 @@ pub fn spawn_background_monitor(
                                     g.top_bar_fullscreen_policy.update(false);
                                 }
                                 if fs_hide {
-                                    let was_hidden = g.fullscreen_policy.should_hide();
+                                    let covers = outcome.fullscreen || outcome.covering;
+                                    let was_active = g.dock_immersive.is_active();
                                     g.fullscreen_policy.update(outcome.fullscreen);
-                                    if g.fullscreen_policy.should_hide() {
-                                        need_hide = true;
-                                    } else if was_hidden {
+                                    g.dock_immersive.update(covers);
+                                    if covers {
+                                        let modal_busy = expanded || ctx_open || pop_open || g.settings_open;
+                                        if modal_busy {
+                                            // Never yank the Dock away while a launcher/stack/menu is open.
+                                            g.dock_immersive.reveal();
+                                        } else if !was_active {
+                                            // Entering fullscreen/maximized: hide toward the docked edge
+                                            // and wait for the pointer to rest on that edge to peek out.
+                                            g.dock_peek_policy.reset();
+                                            if !g.dock_immersive.is_revealed() {
+                                                need_hide = true;
+                                            }
+                                        } else if !g.dock_immersive.is_revealed() && main_vis_now {
+                                            need_hide = true;
+                                        }
+                                    } else if was_active {
+                                        g.dock_peek_policy.reset();
                                         g.auto_hide_policy.reset();
-                                        need_show = true;
+                                        if !g.is_effective_auto_hide() {
+                                            need_show = true;
+                                        }
                                     }
+                                } else {
+                                    g.dock_immersive.update(false);
+                                    g.dock_peek_policy.reset();
                                 }
                             } else if settings_open {
                                 // Only force-reveal for Settings preview while our own window is
                                 // actually in the foreground (never cover an external fullscreen Edge/game),
                                 // and only call set_dock_visible when actually hidden to avoid spamming events.
-                                let was_hidden = g.fullscreen_policy.should_hide();
+                                let was_hidden = g.dock_immersive.should_hide();
                                 let tb_was_hidden = g.top_bar_fullscreen_policy.should_hide();
                                 g.fullscreen_policy.update(false);
+                                g.dock_immersive.update(false);
+                                g.dock_peek_policy.reset();
                                 g.top_bar_fullscreen_policy.update(false);
                                 if was_hidden || !main_vis_now {
                                     need_show = true;
@@ -1705,7 +1803,7 @@ pub fn spawn_background_monitor(
                                 g.dodge_occluded = outcome.occluded;
                                 if !g.dodge_occluded
                                     && !g.auto_hide
-                                    && !g.fullscreen_policy.should_hide()
+                                    && !g.dock_immersive.should_hide()
                                     && !expanded
                                     && !settings_open
                                 {
@@ -1762,17 +1860,18 @@ pub fn spawn_background_monitor(
                 last_modal_open = click_modal_open;
 
                 let visible = win.is_visible().unwrap_or(true);
-                let effective_auto = {
+                let (immersive_active, immersive_hidden, effective_auto) = {
                     let g = state.lock().unwrap();
-                    if !modal_open && g.fullscreen_policy.should_hide() {
-                        if visible {
-                            set_dock_visible(&win, false);
-                            last_ignore_cursor = None;
-                        }
-                        continue;
-                    }
-                    g.is_effective_auto_hide()
+                    (
+                        g.dock_immersive.is_active(),
+                        g.dock_immersive.should_hide(),
+                        g.is_effective_auto_hide(),
+                    )
                 };
+                if !modal_open && immersive_hidden && visible {
+                    set_dock_visible(&win, false);
+                    last_ignore_cursor = None;
+                }
 
                 // Multi-monitor cursor follow uses physical coordinates directly so mixed-DPI
                 // displays whose DIP ranges overlap never misroute or bounce.
@@ -1806,7 +1905,7 @@ pub fn spawn_background_monitor(
                                 let g = state.lock().unwrap();
                                 (!g.is_effective_auto_hide()
                                     || g.is_settings_preview_active(now_ms()))
-                                    && !g.fullscreen_policy.should_hide()
+                                    && !g.dock_immersive.should_hide()
                             };
                             if should_show_now && !win.is_visible().unwrap_or(true) {
                                 set_dock_visible(&win, true);
@@ -1815,7 +1914,64 @@ pub fn spawn_background_monitor(
                     }
                 }
 
-                if !modal_open && effective_auto {
+                if !modal_open && immersive_active {
+                    // macOS-style fullscreen Dock: stay tucked off the docked screen edge,
+                    // peek out when the pointer rests on that edge, and tuck away again once it leaves.
+                    if let Some(cursor) = platform::cursor_dip_point(displays) {
+                        let cur_vis = win.is_visible().unwrap_or(true);
+                        let desired = {
+                            let mut g = state.lock().unwrap();
+                            let disp = cursor_phys
+                                .and_then(|(px, py)| {
+                                    select_display_by_phys(
+                                        &g.display_mode,
+                                        displays,
+                                        Some(Point { x: px, y: py }),
+                                        g.current_display_id.as_deref(),
+                                    )
+                                })
+                                .or_else(|| {
+                                    select_display(
+                                        &g.display_mode,
+                                        displays,
+                                        Some(cursor),
+                                        g.current_display_id.as_deref(),
+                                    )
+                                })
+                                .cloned();
+                            if let Some(d) = disp {
+                                let bounds = compute_dock_bounds(
+                                    d.work_area,
+                                    &g.layout,
+                                    false,
+                                    g.panel_height,
+                                    false,
+                                );
+                                let pos = g.layout.position;
+                                let want = g.dock_peek_policy.update_screen_edge(
+                                    cursor,
+                                    bounds,
+                                    d.bounds,
+                                    d.work_area,
+                                    cur_vis,
+                                    now_ms(),
+                                    pos,
+                                    IMMERSIVE_PEEK_DWELL_MS,
+                                );
+                                g.dock_immersive.set_revealed(want);
+                                want
+                            } else {
+                                cur_vis
+                            }
+                        };
+                        if desired != cur_vis {
+                            set_dock_visible(&win, desired);
+                            if !desired {
+                                last_ignore_cursor = None;
+                            }
+                        }
+                    }
+                } else if !modal_open && effective_auto {
                     if let Some(cursor) = platform::cursor_dip_point(displays) {
                         let cur_vis = win.is_visible().unwrap_or(true);
                         let desired = {
@@ -1978,19 +2134,35 @@ pub fn spawn_background_monitor(
                             let mut m_need_hide = false;
                             let m_vis_now = mwin.is_visible().unwrap_or(true);
                             if let Ok(mut g) = state.lock() {
+                                let app_settings_open = g.settings_open;
                                 if let Some(m) = g.mirrors.get_mut(&mlabel) {
                                     if fs_hide && !outcome.own {
-                                        let was_h = m.fullscreen_policy.should_hide();
-                                        m.fullscreen_policy.update(outcome.fullscreen);
-                                        if m.fullscreen_policy.should_hide() {
-                                            m_need_hide = true;
-                                        } else if was_h {
+                                        let covers = outcome.fullscreen || outcome.covering;
+                                        let was_active = m.fullscreen_policy.is_active();
+                                        m.fullscreen_policy.update(covers);
+                                        if covers {
+                                            let modal_busy = m_expanded || m_popover || app_settings_open;
+                                            if modal_busy {
+                                                m.fullscreen_policy.reveal();
+                                            } else if !was_active {
+                                                m.peek_policy.reset();
+                                                if !m.fullscreen_policy.is_revealed() {
+                                                    m_need_hide = true;
+                                                }
+                                            } else if !m.fullscreen_policy.is_revealed() && m_vis_now {
+                                                m_need_hide = true;
+                                            }
+                                        } else if was_active {
+                                            m.peek_policy.reset();
                                             m.auto_hide_policy.reset();
-                                            m_need_show = true;
+                                            if !m_auto_hide_global {
+                                                m_need_show = true;
+                                            }
                                         }
                                     } else if outcome.own && settings_open {
                                         let was_h = m.fullscreen_policy.should_hide();
                                         m.fullscreen_policy.update(false);
+                                        m.peek_policy.reset();
                                         if was_h || !m_vis_now {
                                             m_need_show = true;
                                         }
@@ -2021,24 +2193,56 @@ pub fn spawn_background_monitor(
                             }
                         }
 
-                        let (m_fs_hide, m_eff_auto) = {
+                        let (m_fs_active, m_fs_hidden, m_eff_auto) = {
                             let g = state.lock().unwrap();
                             if let Some(m) = g.mirrors.get(&mlabel) {
                                 (
+                                    m.fullscreen_policy.is_active(),
                                     m.fullscreen_policy.should_hide(),
                                     g.auto_hide || (g.dodge_window && m.dodge_occluded),
                                 )
                             } else {
-                                (false, false)
+                                (false, false, false)
                             }
                         };
-                        if !m_modal && m_fs_hide {
-                            if mwin.is_visible().unwrap_or(true) {
+                        if !m_modal && m_fs_active {
+                            if let Some(cur_dip) = cursor_dip {
+                                let cur_vis = mwin.is_visible().unwrap_or(true);
+                                let desired = {
+                                    let mut g = state.lock().unwrap();
+                                    let pos = g.layout.position;
+                                    let bounds = compute_dock_bounds(disp.work_area, &g.layout, false, 600, false);
+                                    if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                        let want = m.peek_policy.update_screen_edge(
+                                            cur_dip,
+                                            bounds,
+                                            disp.bounds,
+                                            disp.work_area,
+                                            cur_vis,
+                                            now_ms(),
+                                            pos,
+                                            IMMERSIVE_PEEK_DWELL_MS,
+                                        );
+                                        m.fullscreen_policy.set_revealed(want);
+                                        want
+                                    } else {
+                                        cur_vis
+                                    }
+                                };
+                                if desired != cur_vis {
+                                    set_dock_visible(&mwin, desired);
+                                    if !desired {
+                                        if let Ok(mut g) = state.lock() {
+                                            if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                                m.last_ignore_cursor = None;
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if m_fs_hidden && mwin.is_visible().unwrap_or(true) {
                                 set_dock_visible(&mwin, false);
                             }
-                            continue;
-                        }
-                        if !m_modal && m_eff_auto {
+                        } else if !m_modal && m_eff_auto {
                             if let Some(cur_dip) = cursor_dip {
                                 let cur_vis = mwin.is_visible().unwrap_or(true);
                                 let desired = {
@@ -2232,5 +2436,31 @@ mod tests {
         //    still carries the -8px DWM resize frame overflow -> NOT fullscreen.
         let edge_max_full_win = Rect { x: -8, y: -8, width: 1936, height: 1096 };
         assert!(!is_fullscreen_window_geometry(edge_max_full_win, mon, mon, work_full, ws_caption, true));
+    }
+
+    #[test]
+    fn maximized_work_area_cover_is_detected_for_dock_autohide() {
+        let mon = Rect { x: 0, y: 0, width: 2048, height: 1152 };
+        // Native Windows taskbar along the top: work area starts at y=48.
+        let work = Rect { x: 0, y: 48, width: 2048, height: 1104 };
+        let max_vis = work;
+        // DWM visual rect is the work area while GetWindowRect keeps the off-screen resize frame.
+        let max_win = Rect { x: -7, y: 41, width: 2062, height: 1118 };
+        assert!(is_maximized_covering_work_area(max_win, max_vis, mon, work, true));
+        // Restored or snapped windows never trigger the fullscreen behaviour.
+        let small = Rect { x: 100, y: 100, width: 1200, height: 800 };
+        assert!(!is_maximized_covering_work_area(small, small, mon, work, false));
+        assert!(!is_maximized_covering_work_area(max_win, max_vis, mon, work, false));
+        // Maximized window with a bottom taskbar.
+        let work_bottom = Rect { x: 0, y: 0, width: 1920, height: 1040 };
+        assert!(is_maximized_covering_work_area(
+            Rect { x: -8, y: -8, width: 1936, height: 1056 },
+            work_bottom,
+            Rect { x: 0, y: 0, width: 1920, height: 1080 },
+            work_bottom,
+            true
+        ));
+        // A non-maximized window that merely matches the monitor is not "maximized".
+        assert!(!is_maximized_covering_work_area(mon, mon, mon, mon, false));
     }
 }

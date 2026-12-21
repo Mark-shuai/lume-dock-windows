@@ -68,7 +68,7 @@ ipcMain.handle('dock:context-menu', (_event, descriptor) => {
   return { action: chosen };
 });
 
-setTimeout(() => { console.error('Windows UI test timed out'); app.exit(1); }, 35000).unref();
+setTimeout(() => { console.error('Windows UI test timed out'); app.exit(1); }, 45000).unref();
 
 app.whenReady().then(async () => {
   const win = BrowserWindow.getAllWindows()[0];
@@ -104,9 +104,26 @@ app.whenReady().then(async () => {
     await pause(60);
     assert.deepEqual(windowActions.at(-1), { action: 'activate', hwnd: '2001' });
 
-    // 4. Hovering running pinned icon opens window switcher popover after hover delay
+    // 4. Hover preview is off by default; dwell mode needs a 3 s rest and moves dismiss it.
+    const setPreviewMode = (value) => js(`(() => { const sel = document.querySelector('#windowPreviewSelect'); sel.value = ${JSON.stringify(value)}; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const hoverIcon = () => js(`(() => { const el = document.querySelector('.dock-item[data-id="vscode"]'); el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: 10, clientY: 10 })); })()`);
+    assert.equal(await js(`settings.windowPreview`), 'off', 'window hover preview defaults to off');
+    await hoverIcon();
+    await pause(600);
+    assert.equal(await js(`document.querySelector('#windowPopover').hidden`), true, 'hovering does nothing while hover preview is off');
+    await setPreviewMode('dwell');
+    await hoverIcon();
+    await pause(900);
+    assert.equal(await js(`document.querySelector('#windowPopover').hidden`), true, 'dwell preview waits for a full 3 s rest');
+    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-row').length === 2`, 'window popover opens with 2 rows after 3 s dwell');
+    await js(`(() => { const el = document.querySelector('.dock-item[data-id="vscode"]'); el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 70, clientY: 10 })); })()`);
+    await until(`document.querySelector('#windowPopover').hidden`, 'dwell preview closes as soon as the pointer moves along the dock');
+    await pause(340);
+    await setPreviewMode('off');
+    await setPreviewMode('fast');
+    // Fast hover mode keeps the legacy ~0.26 s preview for users who opt in.
     const collapsedBounds = win.getBounds();
-    await js(`(() => { const el = document.querySelector('.dock-item[data-id="vscode"]'); el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); })()`);
+    await hoverIcon();
     await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-row').length === 2`, 'window popover opens with 2 rows');
     const expandedBounds = win.getBounds();
     assert.ok(expandedBounds.height > collapsedBounds.height, 'popover expands window height upward');
@@ -123,6 +140,7 @@ app.whenReady().then(async () => {
     await until(`document.querySelector('#windowPopover').hidden`, 'popover closes on Escape');
     await pause(80);
     assert.ok(Math.abs(win.getBounds().height - collapsedBounds.height) <= 2, 'window height restores after closing popover');
+    await setPreviewMode('off');
 
     // 5. Right-clicking dynamic running app and choosing pin-running pins it and removes it from dynamic section
     let seenDescriptor = null;

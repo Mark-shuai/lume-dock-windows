@@ -42,6 +42,7 @@ const defaultSettings = {
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
   hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, clickEffect: 'bounce', clickSound: 'off', iconShape: 'original',
   hoverEffect: 'magnify', magnifyRange: 100, hoverSpeed: 100, hoverLift: 0, hoverSpring: false,
+  windowPreview: 'off',
   topBar: false, dynamicIcons: true, wheelSwitchDesktop: false,
   showWeather: false, weatherCity: '', weatherUnit: 'c',
   clipboardHistory: false, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', autoProfileSwitch: false,
@@ -142,6 +143,77 @@ function hasPinnedTarget(target, list = items) {
   return Boolean(key) && flattenPinnedApps(list).some(entry => entry.target && targetKey(entry.target) === key);
 }
 
+// --- Duplicate program guard -------------------------------------------------
+// A desktop shortcut and the matching runnable .exe resolve to the same program;
+// pinned entries like that must show up once on the Dock (e.g. two Edge icons).
+let pinnedIdentityKeys = new Map();
+
+async function programIdentityIndex(targets) {
+  const unique = [...new Set((targets || []).map(t => String(t || '').trim()).filter(Boolean))];
+  const map = new Map();
+  if (!unique.length || !window.dockAPI?.listApps) return map;
+  try {
+    const res = await window.dockAPI.listApps({ targets: unique });
+    for (const rec of res?.identities || []) {
+      const keys = (Array.isArray(rec.identity) ? rec.identity : [rec.identity])
+        .filter(k => typeof k === 'string' && /^(?:exe|app):/.test(k));
+      if (keys.length) map.set(targetKey(rec.source), keys);
+    }
+  } catch {}
+  return map;
+}
+
+function identityKeysForPinned(target) {
+  const keys = pinnedIdentityKeys.get(targetKey(target));
+  return keys && keys.size ? keys : null;
+}
+
+function findEquivalentPinnedItem(target, list = flattenPinnedApps(items)) {
+  const ownKey = targetKey(target);
+  const keys = identityKeysForPinned(target);
+  if (!keys) return null;
+  return list.find(entry => {
+    if (!entry?.target || targetKey(entry.target) === ownKey) return false;
+    const other = identityKeysForPinned(entry.target);
+    if (!other) return false;
+    for (const k of keys) if (other.has(k)) return true;
+    return false;
+  }) || null;
+}
+
+async function refreshPinnedIdentityKeys() {
+  const pinned = flattenPinnedApps(items).filter(entry => entry?.target);
+  const index = await programIdentityIndex(pinned.map(entry => entry.target));
+  pinnedIdentityKeys = new Map([...index].map(([k, keys]) => [k, new Set(keys)]));
+  return pinnedIdentityKeys;
+}
+
+async function dedupePinnedPrograms() {
+  const pinned = flattenPinnedApps(items).filter(entry => entry?.target);
+  const index = await programIdentityIndex(pinned.map(entry => entry.target));
+  const toKeySets = () => new Map([...index].map(([k, keys]) => [k, new Set(keys)]));
+  pinnedIdentityKeys = toKeySets();
+  if (pinned.length < 2) return 0;
+  const seen = new Map();
+  const dropIds = new Set();
+  for (const entry of pinned) {
+    const keys = index.get(targetKey(entry.target)) || [];
+    const conflict = keys.find(k => seen.has(k));
+    if (conflict) { dropIds.add(entry.id); continue; }
+    for (const k of keys) seen.set(k, entry.id);
+  }
+  if (!dropIds.size) return 0;
+  const nextItems = items
+    .filter(entry => !dropIds.has(entry.id))
+    .map(entry => entry.type === 'group' ? { ...entry, children: (entry.children || []).filter(child => !dropIds.has(child.id)) } : entry);
+  if (!commitItems(nextItems)) return 0;
+  pinnedIdentityKeys = toKeySets();
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  return dropIds.size;
+}
+
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
@@ -217,6 +289,7 @@ function normalizeSettings(value) {
     : (result.magnify ? 'magnify' : 'none');
   result.magnify = result.hoverEffect === 'magnify' || result.hoverEffect === 'magnify-bounce';
   result.hoverSpring = source.hoverSpring === true;
+  result.windowPreview = ['off', 'dwell', 'fast'].includes(source.windowPreview) ? source.windowPreview : 'off';
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
   for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 0, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['iconGap', 0, 20], ['reflectionOpacity', 10, 80], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 32], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
@@ -483,6 +556,10 @@ const windowPopoverFocus = document.querySelector('#windowPopoverFocus');
 let windowPopoverState = null;
 let windowPopoverOpenTimer = null;
 let windowPopoverCloseTimer = null;
+let hoverPopoverArticle = null;
+let hoverPopoverPoint = null;
+let popoverAnchor = null;
+let popoverOpenedByHover = false;
 let windowThumbGeneration = 0;
 const windowThumbCache = new Map();
 let hitRectsFrame = null;
@@ -564,6 +641,7 @@ function persistPreferences() {
 }
 let lastAppliedLayoutKey = '';
 let launcherFullscreenActive = false;
+let launcherOpenState = false;
 function applyDockPreferences({ forceLayout = false } = {}) {
   const root = document.documentElement.style;
   root.setProperty('--icon-size', `${settings.iconSize}px`);
@@ -607,12 +685,12 @@ function applyDockPreferences({ forceLayout = false } = {}) {
     }
   }
   const fsPart = isSettingsWindow ? 'keep' : (launcherFullscreenActive ? '1' : '0');
-  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${settings.launcherWidth}|${fsPart}`;
+  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}`;
   if (isSettingsWindow && lastAppliedLayoutKey === '' && forceLayout) {
     lastAppliedLayoutKey = layoutKey;
   } else if (!isTopBarWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
     lastAppliedLayoutKey = layoutKey;
-    const payload = { iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition, launcherWidth: settings.launcherWidth };
+    const payload = { iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition, launcherWidth: settings.launcherWidth, launcherOpen: launcherOpenState };
     if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
     void window.dockAPI?.setLayout?.(payload);
   }
@@ -801,6 +879,8 @@ function syncPreferenceControls() {
   if (bossKeySelect) bossKeySelect.value = settings.bossKey || '';
   const hoverEffectSelect = document.querySelector('#hoverEffectSelect');
   if (hoverEffectSelect) hoverEffectSelect.value = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
+  const windowPreviewSelect = document.querySelector('#windowPreviewSelect');
+  if (windowPreviewSelect) windowPreviewSelect.value = windowPreviewMode();
   const hoverMotionSection = document.querySelector('#hoverMotionSection');
   if (hoverMotionSection) hoverMotionSection.classList.toggle('is-dimmed', settings.hoverEffect === 'none');
   const reflectionOpacityRow = document.querySelector('#reflectionOpacityRow');
@@ -3283,6 +3363,11 @@ function pinRunningApp(group) {
     showToast(`${group.appName} 已固定在程序坞中`);
     return false;
   }
+  const pinTwin = findEquivalentPinnedItem(group.exe);
+  if (pinTwin) {
+    showToast(`${group.appName} 已固定在程序坞中（${pinTwin.name}）`);
+    return false;
+  }
   const nextDismissed = new Set(dismissedTargets);
   nextDismissed.delete(targetKey(group.exe));
   const added = {
@@ -3568,6 +3653,8 @@ function openWindowPopover(ctx) {
 }
 
 function closeWindowPopover({ notify = true, immediate = false } = {}) {
+  popoverOpenedByHover = false;
+  popoverAnchor = null;
   popoverOpenSeq++;
   windowThumbGeneration++;
   clearTimeout(windowPopoverOpenTimer);
@@ -3620,35 +3707,107 @@ function scheduleCloseWindowPopover(delay = 180) {
   windowPopoverCloseTimer = setTimeout(() => closeWindowPopover(), delay);
 }
 
+function windowPreviewMode() {
+  return ['off', 'dwell', 'fast'].includes(settings.windowPreview) ? settings.windowPreview : 'off';
+}
+
+function cancelPendingWindowPopover() {
+  clearTimeout(windowPopoverOpenTimer);
+  windowPopoverOpenTimer = null;
+}
+
+// `off` (default): hovering never pops anything — a click launches/switches directly.
+// `dwell`: only a cursor resting still on one icon for 3 s opens the preview; moving along
+// the dock dismisses it again. `fast`: legacy ~0.26 s hover preview.
+function armWindowPopover(article) {
+  cancelPendingWindowPopover();
+  const mode = windowPreviewMode();
+  if (mode === 'off' || !article) return;
+  windowPopoverOpenTimer = setTimeout(() => {
+    windowPopoverOpenTimer = null;
+    if (!article.isConnected) return;
+    const fresh = getArticleWindowContext(article);
+    if (!fresh) return;
+    popoverOpenedByHover = mode === 'dwell';
+    popoverAnchor = hoverPopoverPoint ? { ...hoverPopoverPoint } : null;
+    openWindowPopover(fresh);
+    if (!windowPopoverState) {
+      popoverOpenedByHover = false;
+      popoverAnchor = null;
+    }
+  }, mode === 'dwell' ? 3000 : 260);
+}
+
 dockRow.addEventListener('pointerover', (event) => {
   if (event.pointerType === 'touch' || isSettingsWindow || draggingDockId || contextMenuPending) return;
   const article = event.target.closest('.dock-item[data-id], .dock-running-item[data-running-exe]');
   if (!article) return;
+  hoverPopoverArticle = article;
+  hoverPopoverPoint = { x: event.clientX, y: event.clientY };
+  const mode = windowPreviewMode();
+  if (mode === 'off') {
+    cancelPendingWindowPopover();
+    if (windowPopoverState) closeWindowPopover();
+    return;
+  }
   const ctx = getArticleWindowContext(article);
   if (!ctx) {
     if (windowPopoverState) scheduleCloseWindowPopover(180);
-    else { clearTimeout(windowPopoverOpenTimer); windowPopoverOpenTimer = null; }
+    else cancelPendingWindowPopover();
     return;
   }
   clearTimeout(windowPopoverCloseTimer);
   windowPopoverCloseTimer = null;
   if (windowPopoverState) {
-    if (windowPopoverState.exeKey !== ctx.exeKey) openWindowPopover(ctx);
-    else positionWindowPopover(article);
+    if (windowPopoverState.exeKey === ctx.exeKey) {
+      if (mode !== 'dwell') positionWindowPopover(article);
+      return;
+    }
+    if (mode === 'dwell') {
+      closeWindowPopover();
+      armWindowPopover(article);
+    } else {
+      openWindowPopover(ctx);
+    }
     return;
   }
-  clearTimeout(windowPopoverOpenTimer);
-  windowPopoverOpenTimer = setTimeout(() => {
-    windowPopoverOpenTimer = null;
-    if (!article.isConnected) return;
-    const fresh = getArticleWindowContext(article);
-    if (fresh) openWindowPopover(fresh);
-  }, 260);
+  armWindowPopover(article);
 });
 dockRow.addEventListener('pointerleave', () => {
-  clearTimeout(windowPopoverOpenTimer);
-  windowPopoverOpenTimer = null;
+  hoverPopoverArticle = null;
+  cancelPendingWindowPopover();
   if (windowPopoverState) scheduleCloseWindowPopover(200);
+});
+
+// Dwell mode only: moving the cursor along the dock dismisses the preview immediately,
+// and every move while it is still pending restarts the 3 s countdown.
+window.addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'touch' || isSettingsWindow) return;
+  if (windowPreviewMode() !== 'dwell') return;
+  if (windowPopover && !windowPopover.hidden && windowPopover.contains(event.target)) {
+    hoverPopoverPoint = { x: event.clientX, y: event.clientY };
+    return;
+  }
+  const article = event.target.closest?.('.dock-item[data-id], .dock-running-item[data-running-exe]') || null;
+  if (windowPopoverState) {
+    if (!popoverOpenedByHover || !dockRow.contains(event.target)) return;
+    const anchor = popoverAnchor || hoverPopoverPoint;
+    if (anchor && Math.hypot(event.clientX - anchor.x, event.clientY - anchor.y) <= 8) return;
+    closeWindowPopover();
+    hoverPopoverPoint = { x: event.clientX, y: event.clientY };
+    if (article) {
+      hoverPopoverArticle = article;
+      armWindowPopover(article);
+    }
+    return;
+  }
+  if (!windowPopoverOpenTimer) return;
+  if (!article || article !== hoverPopoverArticle) {
+    if (!article) cancelPendingWindowPopover();
+    return;
+  }
+  hoverPopoverPoint = { x: event.clientX, y: event.clientY };
+  armWindowPopover(article);
 });
 windowPopover?.addEventListener('pointerenter', () => {
   clearTimeout(windowPopoverCloseTimer);
@@ -4470,10 +4629,23 @@ function renderFolderStack(result) {
   void hydrateFolderStackIcons(folderStackGeneration);
 }
 
+// Keeps a floating panel invisible while the transparent native window grows, so the
+// freshly exposed WebView2 area never shows a black frame before it is painted.
+let floatingRevealSeq = 0;
+function revealAfterDockResize(panel, isValid) {
+  const seq = ++floatingRevealSeq;
+  const paintTwice = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 24))));
+  Promise.resolve(window.dockAPI?.setHeight?.(480)).catch(() => {}).then(paintTwice).then(() => {
+    if (seq !== floatingRevealSeq || !panel || !isValid()) return;
+    panel.classList.remove('is-preparing');
+  });
+}
 function closeFolderStack({ restoreHeight = true } = {}) {
   if (!folderStackPanel || folderStackPanel.hidden) return;
+  floatingRevealSeq++;
   folderStackGeneration++;
   folderStackState = null;
+  folderStackPanel.classList.remove('is-preparing');
   folderStackPanel.hidden = true;
   folderStackGrid?.replaceChildren();
   if (restoreHeight && !isSettingsWindow && !launcher.isOpen() && !settingsPanel.classList.contains('is-open')) {
@@ -4509,9 +4681,10 @@ function openFolderStack(item, initialResult) {
     trail: [],
     sort: initialResult.sort === 'name' ? 'name' : 'recent',
   };
+  folderStackPanel.classList.add('is-preparing');
   folderStackPanel.hidden = false;
-  window.dockAPI?.setHeight?.(480);
   renderFolderStack(initialResult);
+  revealAfterDockResize(folderStackPanel, () => Boolean(folderStackState) && !folderStackPanel.hidden);
 }
 
 folderStackGrid?.addEventListener('click', async (event) => {
@@ -4947,14 +5120,17 @@ function openGroupPopover(groupId) {
   closeFolderStack({ restoreHeight: false });
   launcher.close(false);
   groupPopoverState = { groupId };
+  groupPopover.classList.add('is-preparing');
   groupPopover.hidden = false;
-  window.dockAPI?.setHeight?.(480);
   renderGroupPopover();
+  revealAfterDockResize(groupPopover, () => Boolean(groupPopoverState) && !groupPopover.hidden);
 }
 
 function closeGroupPopover({ restoreHeight = true } = {}) {
   if (!groupPopover || groupPopover.hidden) return;
+  floatingRevealSeq++;
   groupPopoverState = null;
+  groupPopover.classList.remove('is-preparing');
   groupPopover.hidden = true;
   groupPopoverGrid?.replaceChildren();
   if (restoreHeight && !isSettingsWindow && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden)) {
@@ -5590,7 +5766,7 @@ desktopImportSelectNone?.addEventListener('click', () => {
   desktopImportState.selected.clear();
   renderDesktopImportList();
 });
-desktopImportForm?.addEventListener('submit', (event) => {
+desktopImportForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const state = desktopImportState;
   if (state.loading) return;
@@ -5609,10 +5785,19 @@ desktopImportForm?.addEventListener('submit', (event) => {
   const added = [];
   let skippedPinned = 0;
   let skippedLimit = 0;
+  const queue = state.items.filter(entry => state.selected.has(entry.key) && !pinnedKeys.has(entry.key));
+  const identityTargets = [...new Set([...flattenPinnedApps(items).map(entry => entry.target), ...queue.map(entry => entry.target)].filter(Boolean))];
+  const identities = await programIdentityIndex(identityTargets);
+  if (desktopImportState !== state || !desktopImportDialog?.open) return;
+  const takenKeys = new Set();
+  for (const existing of flattenPinnedApps(items)) for (const k of identities.get(targetKey(existing.target)) || []) takenKeys.add(k);
   for (const entry of state.items) {
     if (!state.selected.has(entry.key)) continue;
     if (pinnedKeys.has(entry.key)) { skippedPinned++; continue; }
+    const keys = identities.get(targetKey(entry.target)) || [];
+    if (keys.some(k => takenKeys.has(k))) { skippedPinned++; continue; }
     if (added.length >= remaining) { skippedLimit++; continue; }
+    for (const k of keys) takenKeys.add(k);
     pinnedKeys.add(entry.key);
     nextDismissed.delete(entry.key);
     nextHidden.delete(entry.key);
@@ -5631,6 +5816,7 @@ desktopImportForm?.addEventListener('submit', (event) => {
     if (desktopImportError) desktopImportError.textContent = '保存失败，请检查存储空间后重试';
     return;
   }
+  void refreshPinnedIdentityKeys();
   renderDock();
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   if (launcher.isOpen()) launcher.render({ preserveScroll: true });
@@ -5700,6 +5886,12 @@ const launcher = window.createLauncher({
     else if (act === 'open-color-picker') void openScreenColorPicker();
     else if (act === 'open-focus-hub') void openFocusHubFlyout('pomo');
   },
+  onLauncherVisibility: (active) => {
+    launcherOpenState = active === true;
+    if (isSettingsWindow) return;
+    lastAppliedLayoutKey = '';
+    applyDockPreferences({ forceLayout: true });
+  },
   onFullscreenChange: async (active) => {
     const next = active === true;
     launcherFullscreenActive = next;
@@ -5712,6 +5904,7 @@ const launcher = window.createLauncher({
         position: settings.dockPosition,
         launcherWidth: settings.launcherWidth,
         launcherFullscreen: next,
+        launcherOpen: launcherOpenState,
       });
     }
   },
@@ -5731,12 +5924,18 @@ const launcher = window.createLauncher({
   openDesktopImport: () => void openDesktopImportDialog(),
   addPinned: (item) => {
     if (hasPinnedTarget(item.target)) return false;
+    const addTwin = findEquivalentPinnedItem(item.target);
+    if (addTwin) {
+      showToast(`“${item.name}”与已固定的“${addTwin.name}”是同一个程序，无需重复固定`);
+      return false;
+    }
     try { customIconStore.link(item); } catch (error) { showToast(error.message); return false; }
     const added = { ...item, id: `pinned-${Date.now()}-${Math.random().toString(16).slice(2)}`, color: 'blue', glyph: item.name.slice(0, 1), pinned: true };
     const nextDismissed = new Set(dismissedTargets);
     nextDismissed.delete(targetKey(item.target));
     if (!commitItems([...items, added], nextDismissed)) return false;
     renderDock();
+    void refreshPinnedIdentityKeys();
     showToast(`已固定 ${item.name}`);
     return true;
   },
@@ -5752,6 +5951,7 @@ const launcher = window.createLauncher({
       .map(entry => entry.type === 'group' ? { ...entry, children: (entry.children || []).filter(c => !aliases.has(targetKey(c.target))) } : entry);
     if (!commitItems(nextItems, nextDismissed)) return false;
     renderDock();
+    void refreshPinnedIdentityKeys();
     if (groupPopoverState) renderGroupPopover();
     showToast(`已取消固定 ${item.name}，仍可在全部应用中找到`);
     return true;
@@ -5882,6 +6082,25 @@ async function importTaskbarPinned({ automatic = false } = {}) {
         pinned: true,
       });
     }
+    if (fresh.length) {
+      // Drop candidates that resolve to the same program as an existing pin
+      // (e.g. Edge desktop shortcut vs msedge.exe) so the Dock never shows twins.
+      const identityTargets = [...new Set([...flattenPinnedApps(items).map(entry => entry.target), ...fresh.map(entry => entry.target)].filter(Boolean))];
+      const identities = await programIdentityIndex(identityTargets);
+      if (identities.size) {
+        const taken = new Set();
+        for (const entry of flattenPinnedApps(items)) for (const k of identities.get(targetKey(entry.target)) || []) taken.add(k);
+        const deduped = [];
+        for (const candidate of fresh) {
+          const keys = identities.get(targetKey(candidate.target)) || [];
+          if (keys.some(k => taken.has(k))) continue;
+          for (const k of keys) taken.add(k);
+          deduped.push(candidate);
+        }
+        fresh.length = 0;
+        fresh.push(...deduped);
+      }
+    }
     if (!fresh.length) {
       if (!automatic) showToast('任务栏中的常用图标已在程序坞里');
       return 0;
@@ -5891,6 +6110,7 @@ async function importTaskbarPinned({ automatic = false } = {}) {
     if (!toAdd.length) return 0;
     if (commitItems([...items, ...toAdd])) {
       renderDock();
+      void refreshPinnedIdentityKeys();
       if (settingsPanel.classList.contains('is-open')) renderManageList();
       if (!automatic) showToast(`已导入 ${toAdd.length} 个任务栏固定应用`);
       return toAdd.length;
@@ -5959,6 +6179,7 @@ window.dockReady = (async () => {
     } else {
       await scanDesktop({ automatic: true });
     }
+    if (!isMirrorDock) setTimeout(() => { void dedupePinnedPrograms(); }, 1600);
     await loadIntegrationStatus();
     await receiveDesktopImports();
   }
@@ -5983,6 +6204,16 @@ document.querySelector('#hoverEffectSelect')?.addEventListener('change', event =
   syncPreferenceControls();
   persistPreferences();
   dockMotion.reset();
+});
+document.querySelector('#windowPreviewSelect')?.addEventListener('change', event => {
+  const next = ['off', 'dwell', 'fast'].includes(event.currentTarget.value) ? event.currentTarget.value : 'off';
+  settings.windowPreview = next;
+  if (next === 'off') {
+    cancelPendingWindowPopover();
+    if (windowPopoverState) closeWindowPopover();
+  }
+  syncPreferenceControls();
+  persistPreferences();
 });
 document.querySelector('#hoverSpringToggle')?.addEventListener('change', event => {
   settings.hoverSpring = event.currentTarget.checked;
@@ -6990,7 +7221,9 @@ async function refreshTrayProxyList() {
         ? (activeLocale() === 'en-US' ? 'Hide Muted' : '收起已隐藏')
         : (activeLocale() === 'en-US' ? `Hidden (${hiddenEntries.length})` : `显示已隐藏 (${hiddenEntries.length})`);
     }
+    const hadItems = trayProxyList.children.length > 0;
     trayProxyList.replaceChildren();
+    if (!hadItems) trayProxyList.scrollTop = 0;
     if (!list.length) {
       if (trayProxyEmpty) trayProxyEmpty.hidden = false;
       return;
@@ -7038,6 +7271,7 @@ async function refreshTrayProxyList() {
 
 async function openTrayProxyPopover() {
   if (!(await openStatusFlyout(trayProxyPopover, 310))) return;
+  if (trayProxyList) trayProxyList.scrollTop = 0;
   await refreshTrayProxyList();
 }
 

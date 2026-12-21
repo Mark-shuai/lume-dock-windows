@@ -22,21 +22,11 @@ window.createDockMotion = function createDockMotion(row) {
   let liftPx = 0;
   let spring = false;
   const dock = row.closest('.dock');
-  const previous = document.getElementById('dockScrollPrev');
-  const next = document.getElementById('dockScrollNext');
   function isVertical() {
     const pos = document.body?.dataset?.dockPosition;
     return pos === 'left' || pos === 'right';
   }
   let lastVertical = isVertical();
-  function syncNavigation() {
-    const scrollable = row.classList.contains('is-scrollable');
-    const vertical = isVertical();
-    const pos = vertical ? row.scrollTop : row.scrollLeft;
-    const maxPos = vertical ? (row.scrollHeight - row.clientHeight) : (row.scrollWidth - row.clientWidth);
-    if (previous) { previous.hidden = !scrollable; previous.disabled = pos <= 1; }
-    if (next) { next.hidden = !scrollable; next.disabled = pos >= maxPos - 1; }
-  }
   function syncOverflow() {
     const vertical = isVertical();
     if (vertical !== lastVertical) {
@@ -91,7 +81,6 @@ window.createDockMotion = function createDockMotion(row) {
       }
     }
     metricsDirty = true;
-    syncNavigation();
   }
   function measure() {
     const vertical = isVertical();
@@ -175,8 +164,7 @@ window.createDockMotion = function createDockMotion(row) {
     });
     const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - 148) / Math.max(1, rowSpan) / 2;
     dock.style.setProperty('--glass-expansion', `${expansion.toFixed(2)}px`);
-    // Smooth edge auto-pan only when pointer is inside the inner icon strip (never near the
-    // detached side arrow buttons so clicking arrows never shifts neighbor icons under the cursor).
+    // Smooth edge auto-pan while hovering near either end of a scrollable strip.
     if (pointer !== null && row.classList.contains('is-scrollable')) {
       const startEdge = vertical ? rect.top : rect.left;
       const endEdge = vertical ? rect.bottom : rect.right;
@@ -196,7 +184,6 @@ window.createDockMotion = function createDockMotion(row) {
           if (vertical) row.scrollTop = Math.max(0, Math.min(maxScroll, curScroll + step));
           else row.scrollLeft = Math.max(0, Math.min(maxScroll, curScroll + step));
           autoScrolling = false;
-          syncNavigation();
           settling = true;
         }
       }
@@ -248,7 +235,6 @@ window.createDockMotion = function createDockMotion(row) {
           if (row.scrollLeft > start) row.scrollLeft = start;
           else if (row.scrollLeft < end) row.scrollLeft = end;
         }
-        syncNavigation();
       }
       const rect = cell.getBoundingClientRect();
       pointer = vertical ? (rect.top + rect.height / 2) : (rect.left + rect.width / 2);
@@ -257,33 +243,19 @@ window.createDockMotion = function createDockMotion(row) {
   });
   row.addEventListener('focusout', () => { pointer = null; schedule(); });
   let autoScrolling = false;
-  row.addEventListener('scroll', () => { if (!autoScrolling) pointer = null; schedule(); syncNavigation(); }, { passive: true });
-  const scrollPage = direction => {
-    pointer = null;
-    schedule();
-    const vertical = isVertical();
-    const delta = direction * Math.max(120, (vertical ? row.clientHeight : row.clientWidth) - 116);
-    row.scrollBy({ ...(vertical ? { top: delta } : { left: delta }), behavior: reduced.matches ? 'instant' : 'smooth' });
-  };
-  const pauseHoverOnNav = () => { pointer = null; schedule(); };
-  previous?.addEventListener('pointerenter', pauseHoverOnNav);
-  next?.addEventListener('pointerenter', pauseHoverOnNav);
-  previous?.addEventListener('click', (event) => { event.stopPropagation(); scrollPage(-1); });
-  next?.addEventListener('click', (event) => { event.stopPropagation(); scrollPage(1); });
+  row.addEventListener('scroll', () => { if (!autoScrolling) pointer = null; schedule(); }, { passive: true });
   const handleWheel = event => {
     if (event.defaultPrevented || !row.classList.contains('is-scrollable') || event.ctrlKey || event.metaKey) return;
     const vertical = isVertical();
     if (vertical) {
       const multiplier = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? row.clientHeight : 1;
       row.scrollTop += event.deltaY * multiplier;
-      syncNavigation();
       event.preventDefault();
       return;
     }
     if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
     const multiplier = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? row.clientWidth : 1;
     row.scrollLeft += event.deltaY * multiplier;
-    syncNavigation();
     event.preventDefault();
   };
   row.addEventListener('wheel', handleWheel, { passive: false });

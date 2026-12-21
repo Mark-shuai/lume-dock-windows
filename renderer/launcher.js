@@ -5,7 +5,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   getOpenWindows = () => [], refreshOpenWindowsForLauncher = null, focusWindowHwnd = null,
   isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
-  onToggleMode = null, onFullscreenChange = null,
+  onToggleMode = null, onFullscreenChange = null, onLauncherVisibility = null,
   openDesktopImport = null, getHiddenKeys = null, hideEntry = null, restoreEntry = null }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
@@ -761,6 +761,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     syncModeHeaderButton();
     document.querySelector('#dock').inert = true;
     document.querySelector('#settingsPanel').inert = true;
+    try { await onLauncherVisibility?.(true); } catch {}
     try { await onFullscreenChange?.(fs); } catch {}
     const targetHeight = fs ? 900 : Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
     try { await window.dockAPI?.setHeight?.(targetHeight); }
@@ -787,6 +788,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
 
   function close(restore = true) {
     panel.hidden = true;
+    try { onLauncherVisibility?.(false); } catch {}
     panel.classList.remove('is-fullscreen');
     currentPage = 0;
     totalPages = 1;

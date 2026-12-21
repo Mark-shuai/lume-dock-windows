@@ -79,8 +79,6 @@
           <span class="status-copy" id="statusCopy">已固定 7 个应用</span>
         </div>
         <div class="dock-row" id="dockRow" aria-label="固定应用"></div>
-        <button class="dock-scroll dock-scroll-prev" id="dockScrollPrev" type="button" aria-label="向左查看程序坞应用" title="向左滚动" hidden>‹</button>
-        <button class="dock-scroll dock-scroll-next" id="dockScrollNext" type="button" aria-label="向右查看程序坞应用" title="向右滚动" hidden>›</button>
         <div class="drop-hint" id="dropHint" role="status" aria-live="polite" hidden>释放以添加到程序坞</div>
       </section>
 
@@ -448,6 +446,14 @@
                 <option value="none">关闭悬停特效</option>
               </select>
             </label>
+            <label class="setting-row theme-setting">
+              <span><strong>悬停窗口预览</strong><small>鼠标停在运行中的应用图标上弹出窗口缩略图；默认关闭，滑动鼠标时直接点图标即可切换</small></span>
+              <select id="windowPreviewSelect" aria-label="悬停窗口预览">
+                <option value="off">关闭（默认）</option>
+                <option value="dwell">停留 3 秒后显示</option>
+                <option value="fast">悬停即显示（约 0.3 秒）</option>
+              </select>
+            </label>
             <div class="material-section" id="hoverMotionSection" aria-labelledby="hoverMotionTitle">
               <div class="section-heading">
                 <p class="section-title" id="hoverMotionTitle">触碰动画调节</p>
@@ -485,7 +491,7 @@
               <button class="text-button" id="restoreHiddenTrayBtn" type="button">恢复全部</button>
             </div>
             <label class="setting-row"><span><strong>点击已运行图标切换窗口</strong><small>优先聚焦、最小化或轮换已有窗口；按住 Shift 或中键可新建窗口，图标上滚轮可快速切窗</small></span><input class="switch" id="windowFocusOnClickToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>当前停靠屏幕游戏或视频全屏时避让，默认开启（已自动排除透明桌宠与叠加层）</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
+            <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>游戏、视频或最大化窗口铺满屏幕时自动收起到停靠边缘，鼠标停在屏幕边缘即滑出、移开自动隐藏（已排除透明桌宠与叠加层）</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
             <label class="setting-row theme-setting">
               <span><strong>避让 / 全屏排除名单（桌宠与挂件）</strong><small>自动识别透明桌宠（如角色屋、DesktopMate、VPet）；若仍有特定桌宠触发隐藏，填进程名或标题（逗号分隔）</small></span>
               <input class="text-input dodge-exclude-input" id="dodgeExcludeAppsInput" type="text" placeholder="如：CharaRoom.exe, 桌面伙伴" />
@@ -567,7 +573,7 @@
             </div>
             <div class="wallpaper-palette" id="wallpaperPaletteRow" hidden aria-label="壁纸推荐配色"></div></div>
             <div class="setting-row theme-setting">
-              <span><strong>外观主题</strong><small>浅色、深色，或跟随 Windows 外观</small></span>
+              <span><strong>外观主题</strong><small>浅色、深色，或跟随系统外观</small></span>
               <div class="theme-control-group">
                 <select id="themeSelect" aria-label="外观主题">
                   <option value="system">跟随系统</option>
@@ -586,7 +592,7 @@
               </select>
             </label>
             <label class="setting-row theme-setting">
-              <span><strong>设置窗口原生材质</strong><small>Windows 11 下启用原生云母（Mica）或亚克力背景</small></span>
+              <span><strong>设置窗口原生材质</strong><small>Win11 原生云母（Mica）或亚克力背景</small></span>
               <select id="nativeBackdropSelect" aria-label="设置窗口原生材质">
                 <option value="mica">云母 (Mica)</option>
                 <option value="acrylic">亚克力 (Acrylic)</option>

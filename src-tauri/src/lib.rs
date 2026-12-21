@@ -228,6 +228,8 @@ fn show_dock_window(app: &AppHandle, shared: &SharedApp, focus: bool) {
     }
     if let Ok(mut g) = shared.state.lock() {
         g.fullscreen_policy.reveal();
+        g.dock_immersive.reveal();
+        g.dock_peek_policy.reset();
         g.auto_hide_policy.reset();
     }
     if let Some(win) = app.get_webview_window("main") {
@@ -1515,7 +1517,7 @@ fn cmd_set_height(
         apply_dock_bounds(&win, &shared.state, &app);
         let (should_reveal, should_focus) = {
             let g = shared.state.lock().unwrap();
-            let reveal = !g.fullscreen_policy.should_hide() && !win.is_visible().unwrap_or(true);
+            let reveal = !g.dock_immersive.should_hide() && !win.is_visible().unwrap_or(true);
             (reveal, g.expanded)
         };
         if should_focus {
@@ -1623,6 +1625,9 @@ fn cmd_set_layout(
         if clean.launcher_fullscreen.is_none() {
             clean.launcher_fullscreen = g.layout.launcher_fullscreen;
         }
+        if clean.launcher_open.is_none() {
+            clean.launcher_open = g.layout.launcher_open;
+        }
         let diff = g.layout != clean;
         g.layout = clean.clone();
         diff
@@ -1642,8 +1647,11 @@ fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, en
         g.fullscreen_hide = enabled;
         if !enabled {
             g.fullscreen_policy.update(false);
+            g.dock_immersive.update(false);
+            g.dock_peek_policy.reset();
             for m in g.mirrors.values_mut() {
                 m.fullscreen_policy.update(false);
+                m.peek_policy.reset();
             }
             reveal = !g.is_effective_auto_hide();
         }
@@ -1666,7 +1674,7 @@ fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabl
                 m.dodge_occluded = false;
                 m.auto_hide_policy.reset();
             }
-            reveal = !g.auto_hide && !g.fullscreen_policy.should_hide();
+            reveal = !g.auto_hide && !g.dock_immersive.should_hide();
         }
     }
     sync_tray_checks(&shared);
@@ -1692,10 +1700,13 @@ fn cmd_set_dodge_exclude_apps(
         g.dodge_exclude_apps = clean;
         g.dodge_occluded = false;
         g.fullscreen_policy.update(false);
+        g.dock_immersive.update(false);
+        g.dock_peek_policy.reset();
         g.auto_hide_policy.reset();
         for m in g.mirrors.values_mut() {
             m.dodge_occluded = false;
             m.fullscreen_policy.update(false);
+            m.peek_policy.reset();
             m.auto_hide_policy.reset();
         }
         !g.auto_hide && !g.boss_hidden
@@ -1714,7 +1725,7 @@ fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled:
         for m in g.mirrors.values_mut() {
             m.auto_hide_policy.reset();
         }
-        (g.settings_open || !g.is_effective_auto_hide()) && !g.fullscreen_policy.should_hide()
+        (g.settings_open || !g.is_effective_auto_hide()) && !g.dock_immersive.should_hide()
     };
     sync_tray_checks(&shared);
     if reveal {
@@ -2499,7 +2510,7 @@ pub fn run() {
                             g.dodge_occluded = false;
                             g.auto_hide_policy.reset();
                         }
-                        let rev = !g.dodge_window && !g.auto_hide && !g.fullscreen_policy.should_hide();
+                        let rev = !g.dodge_window && !g.auto_hide && !g.dock_immersive.should_hide();
                         (g.dodge_window, rev)
                     };
                     sync_tray_checks(&shared_menu);
@@ -2589,6 +2600,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            win_monitor::remember_main_thread();
             win_updater::cleanup_old_portable_backup();
             let handle = app.handle().clone();
             if std::env::args().any(|a| a == "--quit") {

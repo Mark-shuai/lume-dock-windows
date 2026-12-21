@@ -58,35 +58,36 @@ app.whenReady().then(async()=>{
   dock.webContents.debugger.attach('1.3');
   await dock.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
   await until('document.hasFocus()');
-  // A crowded shelf must clip inside its glass and remain navigable at each size.
+  // A crowded shelf: no arrow buttons, wheel scrolls, and the glass pill / scrollport
+  // grow together with the magnified edge icons instead of clipping them.
   await js('commitItems([...items,...Array.from({length:60},(_,i)=>({id:"many-"+i,name:"Many "+i,target:"C:/Many/"+i+".exe"}))]);renderDock()');
   for(const size of [40,64,72]){
    await js(`settings.iconSize=${size};applyDockPreferences();dockMotion.refresh()`);await pause(200);
    dock.setBounds({width:720});await pause(250);
    assert.equal(await js('dockRow.classList.contains("is-scrollable")'),true);
-   assert.equal(await js('document.querySelector("#dockScrollNext").hidden'),false);
-   const moved=await js('dockRow.scrollLeft=0;dockRow.dispatchEvent(new WheelEvent("wheel",{deltaY:150,bubbles:true,cancelable:true}));dockRow.scrollLeft');assert.ok(moved>0);
-   await js('dockRow.scrollLeft=0;document.querySelector("#dockScrollNext").click()');await pause(700);assert.ok(await js('dockRow.scrollLeft>0'));
-   await js('dockRow.scrollLeft=100000');await pause(100);assert.equal(await js('document.querySelector("#dockScrollNext").disabled'),true);
-   await js('document.querySelector("#dockScrollPrev").click()');await pause(700);assert.equal(await js('document.querySelector("#dockScrollNext").disabled'),false);
+   assert.equal(await js('document.querySelectorAll(".dock-scroll").length'),0,'no standalone arrow buttons');
+   const moved=await js('dockRow.scrollLeft=0;dockRow.dispatchEvent(new WheelEvent("wheel",{deltaY:150,bubbles:true,cancelable:true}));dockRow.scrollLeft');assert.ok(moved>0,'wheel scrolls the crowded shelf');
+   await js('dockRow.scrollLeft=0');await pause(140);
    for(const which of ['first','last']){
-    await js(`document.activeElement.blur();document.querySelectorAll('.dock-icon')[${which==='first'?'0':"document.querySelectorAll('.dock-icon').length-1"}].focus({preventScroll:true})`);await pause(650);
-    const b=await js(`(()=>{const icon=document.activeElement.querySelector('img').getBoundingClientRect(),r=dockRow.getBoundingClientRect(),d=document.querySelector('.dock').getBoundingClientRect();return {left:icon.left,right:icon.right,clipLeft:r.left,clipRight:r.right,glassLeft:d.left+74,glassRight:d.right-74}})()`);
-    assert.ok(b.left>=b.clipLeft-.5&&b.right<=b.clipRight+.5,JSON.stringify(b));assert.ok(b.clipLeft>=b.glassLeft-.5&&b.clipRight<=b.glassRight+.5,JSON.stringify(b));
+    await js(`document.activeElement.blur();document.querySelectorAll('.dock-icon')[${which==='first'?'0':"document.querySelectorAll('.dock-icon').length-1"}].focus({preventScroll:true})`);await pause(700);
+    const b=await js(`(()=>{const img=document.activeElement.querySelector('img').getBoundingClientRect(),r=dockRow.getBoundingClientRect(),d=document.querySelector('.dock').getBoundingClientRect(),exp=parseFloat(getComputedStyle(document.querySelector('.dock')).getPropertyValue('--glass-expansion'))||0;return {left:img.left,right:img.right,top:img.top,bottom:img.bottom,clipLeft:r.left,clipRight:r.right,glassLeft:d.left+74-exp,glassRight:d.right-74+exp}})()`);
+    assert.ok(b.left>=b.glassLeft-.5&&b.right<=b.glassRight+.5,JSON.stringify(b));
    }
   }
   await js('document.activeElement.blur();dockMotion.reset()');await pause(500);
   fs.writeFileSync(path.join(__dirname,'../docs/dock-overflow-0.12.4.png'),(await dock.capturePage()).toPNG());
   await dock.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await js('dockRow.scrollLeft=0');await pause(100);
-  await js('document.querySelector("#dockScrollNext").click()');
-  assert.ok(await js('dockRow.scrollLeft>0'),'reduced motion uses immediate paging');
+  const wheelOnly=await js('dockRow.dispatchEvent(new WheelEvent("wheel",{deltaY:150,bubbles:true,cancelable:true}));dockRow.scrollLeft');
+  assert.ok(wheelOnly>0,'wheel scroll also works with reduced motion');
   const backup=await js('JSON.stringify(items)');
-  await js('commitItems(items.slice(0,3));renderDock()');await pause(100);
+  const prevShowRunning=await js('settings.showRunningApps');
+  // Hide dynamic running apps so only the 3 pinned cells remain on the shelf.
+  await js('settings.showRunningApps=false;commitItems(items.slice(0,3));renderDock()');await pause(140);
   assert.equal(await js('dockRow.classList.contains("is-scrollable")'),false);
-  assert.equal(await js('document.getElementById("dockScrollPrev").hidden&&document.getElementById("dockScrollNext").hidden'),true);
-  await js(`commitItems(${backup});renderDock()`);
+  assert.equal(await js('document.querySelectorAll(".dock-scroll").length'),0,'no arrows in any layout');
+  await js(`settings.showRunningApps=${Boolean(prevShowRunning)};commitItems(${backup});renderDock()`);
   const count=await js('items.length');await reload();assert.equal(await js('items.length'),count);
-  console.log('Library UI passed: scans catalog only, reversible stars, failure rollback, unpin retention, reload, precise legacy migration, floating sync, export, crowded shelf clipping/buttons/wheel/focus at 40/64/72px.');app.exit(0);
+  console.log('Library UI passed: scans catalog only, reversible stars, failure rollback, unpin retention, reload, precise legacy migration, floating sync, export, crowded shelf glass-tracking clip/wheel/focus at 40/64/72px.');app.exit(0);
  }catch(error){console.error(error);app.exit(1);}
 });

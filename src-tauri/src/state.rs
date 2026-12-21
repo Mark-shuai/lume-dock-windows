@@ -30,6 +30,10 @@ pub struct DockLayout {
     pub launcher_width: Option<i32>,
     #[serde(default)]
     pub launcher_fullscreen: Option<bool>,
+    /// True only while the in-Dock launcher panel is open; folder/group/editor panels
+    /// expand at the regular Dock width so opening them never reflows the Dock strip.
+    #[serde(default)]
+    pub launcher_open: Option<bool>,
 }
 
 impl Default for DockLayout {
@@ -41,6 +45,7 @@ impl Default for DockLayout {
             position: DockPosition::Bottom,
             launcher_width: None,
             launcher_fullscreen: None,
+            launcher_open: None,
         }
     }
 }
@@ -54,6 +59,7 @@ impl DockLayout {
             position: self.position,
             launcher_width: self.launcher_width.map(|w| w.clamp(45, 96)),
             launcher_fullscreen: self.launcher_fullscreen,
+            launcher_open: self.launcher_open,
         }
     }
 
@@ -255,7 +261,11 @@ pub fn compute_dock_bounds(
     let shelf_width = ((width as f64 * layout.dock_width as f64 / 100.0).round() as i32)
         .clamp(min_shelf, max_shelf);
     let max_win_width = (width - 16).max(120);
-    let dock_width = if expanded {
+    // Only the launcher panel borrows the configured launcher width. Folder stacks, app groups
+    // and in-dock dialogs expand vertically at the collapsed Dock width: changing width on open
+    // reflowed (and visibly flickered) the Dock strip while the native window grew.
+    let collapsed_width = (shelf_width + DOCK_SIDE_GUTTER * 2).min(max_win_width);
+    let dock_width = if expanded && layout.launcher_open == Some(true) {
         if let Some(lw) = layout.launcher_width {
             let min_launcher = 560.min(max_win_width);
             ((width as f64 * lw.clamp(45, 96) as f64 / 100.0).round() as i32)
@@ -265,12 +275,12 @@ pub fn compute_dock_bounds(
             (inner_width + DOCK_SIDE_GUTTER * 2).min(max_win_width)
         }
     } else {
-        (shelf_width + DOCK_SIDE_GUTTER * 2).min(max_win_width)
+        collapsed_width
     };
     let base_height = if expanded {
         panel_height.clamp(300, 920)
     } else if is_popover {
-        (layout.collapsed_height() + 210).max(380)
+        (layout.collapsed_height() + 300).max(480)
     } else {
         layout.collapsed_height()
     };
@@ -444,6 +454,7 @@ pub struct AutoHidePolicy {
     pub side_slop: i32,
     away_since: Option<u64>,
     hold_until: u64,
+    edge_since: Option<u64>,
 }
 
 impl Default for AutoHidePolicy {
@@ -455,14 +466,86 @@ impl Default for AutoHidePolicy {
             side_slop: 12,
             away_since: None,
             hold_until: 0,
+            edge_since: None,
         }
     }
 }
 
 impl AutoHidePolicy {
+    /// macOS-style fullscreen peek timing: short dwell at the hidden screen edge before
+    /// revealing, and a quick hide once the pointer leaves the dock or its edge band.
+    pub fn screen_peek() -> Self {
+        Self {
+            hide_delay_ms: 420,
+            reveal_hold_ms: 420,
+            edge_size: 4,
+            side_slop: 14,
+            away_since: None,
+            hold_until: 0,
+            edge_since: None,
+        }
+    }
+
     pub fn reset(&mut self) {
         self.away_since = None;
         self.hold_until = 0;
+        self.edge_since = None;
+    }
+
+    /// Fullscreen / maximized-window variant of `update`: the reveal strip spans the entire
+    /// docked screen edge (bottom/left/right/top) instead of only the dock's own span, and the
+    /// pointer must rest on that edge briefly before the dock peeks back out.
+    pub fn update_screen_edge(
+        &mut self,
+        cursor: Point,
+        bounds: Rect,
+        display: Rect,
+        work_area: Rect,
+        visible: bool,
+        now_ms: u64,
+        position: DockPosition,
+        dwell_ms: u64,
+    ) -> bool {
+        let on_display = cursor.x >= display.x
+            && cursor.x < display.x + display.width
+            && cursor.y >= display.y
+            && cursor.y < display.y + display.height;
+        let edge = self.edge_size;
+        let at_edge = on_display
+            && match position {
+                DockPosition::Left => cursor.x <= work_area.x + edge,
+                DockPosition::Right => cursor.x >= work_area.x + work_area.width - edge,
+                DockPosition::Top => cursor.y <= work_area.y + edge,
+                DockPosition::Bottom => cursor.y >= work_area.y + work_area.height - edge,
+            };
+        let retained = visible
+            && on_display
+            && cursor.x >= bounds.x - self.side_slop
+            && cursor.x < bounds.x + bounds.width + self.side_slop
+            && cursor.y >= bounds.y - self.side_slop
+            && cursor.y < bounds.y + bounds.height + self.side_slop;
+
+        if !visible {
+            if !at_edge {
+                self.edge_since = None;
+                self.away_since = None;
+                return false;
+            }
+            let since = *self.edge_since.get_or_insert(now_ms);
+            if now_ms.saturating_sub(since) < dwell_ms {
+                return false;
+            }
+            self.hold_until = now_ms.saturating_add(self.reveal_hold_ms);
+            self.away_since = None;
+            return true;
+        }
+        self.edge_since = None;
+        if at_edge || retained {
+            self.away_since = None;
+            return true;
+        }
+        let away = *self.away_since.get_or_insert(now_ms);
+        now_ms < self.hold_until || now_ms.saturating_sub(away) < self.hide_delay_ms
     }
 
     pub fn update(
@@ -554,25 +637,37 @@ impl AutoHidePolicy {
 #[derive(Debug, Default, Clone)]
 pub struct FullscreenPolicy {
     active: bool,
-    exempt: bool,
+    revealed: bool,
 }
 
 impl FullscreenPolicy {
     pub fn update(&mut self, active: bool) {
         self.active = active;
         if !active {
-            self.exempt = false;
+            self.revealed = false;
         }
     }
 
     pub fn reveal(&mut self) {
         if self.active {
-            self.exempt = true;
+            self.revealed = true;
         }
     }
 
+    pub fn set_revealed(&mut self, revealed: bool) {
+        self.revealed = self.active && revealed;
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn is_revealed(&self) -> bool {
+        self.active && self.revealed
+    }
+
     pub fn should_hide(&self) -> bool {
-        self.active && !self.exempt
+        self.active && !self.revealed
     }
 }
 
@@ -596,7 +691,9 @@ pub struct MirrorDockRuntime {
     pub hit_rects_version: u64,
     pub auto_hide_policy: AutoHidePolicy,
     pub dodge_occluded: bool,
+    /// Fullscreen / maximized-window dock hiding (macOS-style edge peek).
     pub fullscreen_policy: FullscreenPolicy,
+    pub peek_policy: AutoHidePolicy,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub last_ignore_cursor: Option<bool>,
 }
@@ -633,6 +730,9 @@ pub struct RuntimeState {
     pub slot_shortcut_mode: String,
     pub auto_hide_policy: AutoHidePolicy,
     pub fullscreen_policy: FullscreenPolicy,
+    /// Dock-only immersive hiding for maximized windows (does not hide the top bar).
+    pub dock_immersive: FullscreenPolicy,
+    pub dock_peek_policy: AutoHidePolicy,
     pub top_bar_fullscreen_policy: FullscreenPolicy,
     pub recent_errors: VecDeque<RuntimeErrorEntry>,
     pub settings_backdrop: String,
@@ -661,6 +761,7 @@ impl RuntimeState {
             settings_backdrop: "mica".to_string(),
             settings_dark: true,
             dock_scale_factor: 1.0,
+            dock_peek_policy: AutoHidePolicy::screen_peek(),
             ..Default::default()
         }
     }
@@ -879,14 +980,23 @@ mod tests {
         assert!(wb.width > 3000 && wb.width <= ultrawide.width - 16);
 
         // Custom launcher width & height scale cleanly and clamp to display work area.
-        let compact_launcher = DockLayout { launcher_width: Some(50), ..Default::default() };
+        let compact_launcher = DockLayout { launcher_width: Some(50), launcher_open: Some(true), ..Default::default() };
         let cl = compute_dock_bounds(wa, &compact_launcher, true, 520, false);
         assert_eq!(cl.width, 960);
         assert_eq!(cl.height, 520);
-        let tall_launcher = DockLayout { launcher_width: Some(90), ..Default::default() };
+        let tall_launcher = DockLayout { launcher_width: Some(90), launcher_open: Some(true), ..Default::default() };
         let tl = compute_dock_bounds(wa, &tall_launcher, true, 900, false);
         assert_eq!(tl.width, 1728);
         assert_eq!(tl.height, 900);
+
+        // Folder/group popovers keep the collapsed Dock width even though the launcher width is configured.
+        let popover_layout = DockLayout { dock_width: 56, launcher_width: Some(68), ..Default::default() };
+        let base_bounds = compute_dock_bounds(wa, &popover_layout, false, 480, false);
+        let stack_bounds = compute_dock_bounds(wa, &popover_layout, true, 480, false);
+        assert_eq!(stack_bounds.width, base_bounds.width);
+        assert_eq!(stack_bounds.x, base_bounds.x);
+        assert!(stack_bounds.height > base_bounds.height);
+        assert_eq!(stack_bounds.y + stack_bounds.height, base_bounds.y + base_bounds.height);
 
         // Fullscreen Launchpad fills the entire display work area when expanded,
         // while leaving the collapsed Dock untouched.
@@ -936,6 +1046,60 @@ mod tests {
         assert_eq!(on_sec.map(|d| d.id.as_str()), Some("2"));
         let on_pri = select_display_by_phys("cursor", &displays, Some(Point { x: 1500, y: 500 }), Some("2"));
         assert_eq!(on_pri.map(|d| d.id.as_str()), Some("1"));
+    }
+
+    #[test]
+    fn fullscreen_screen_edge_peek_dwells_and_hides_after_leaving() {
+        let mut p = AutoHidePolicy::screen_peek();
+        let display = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        // Native taskbar on top: work area sits below it; the hidden edge is the work-area bottom.
+        let wa = Rect { x: 0, y: 40, width: 1920, height: 1040 };
+        let bounds = Rect { x: 400, y: 884, width: 1120, height: 188 };
+
+        // Anywhere on the display away from the edge keeps the dock hidden.
+        assert!(!p.update_screen_edge(Point { x: 700, y: 600 }, bounds, display, wa, false, 1000, DockPosition::Bottom, 120));
+        // Touching the bottom edge must rest there briefly before peeking.
+        assert!(!p.update_screen_edge(Point { x: 100, y: 1079 }, bounds, display, wa, false, 1100, DockPosition::Bottom, 120));
+        assert!(!p.update_screen_edge(Point { x: 100, y: 1079 }, bounds, display, wa, false, 1200, DockPosition::Bottom, 120));
+        assert!(p.update_screen_edge(Point { x: 100, y: 1079 }, bounds, display, wa, false, 1220, DockPosition::Bottom, 120));
+        // Moving away from the edge briefly is forgiven, then it tucks away again.
+        assert!(p.update_screen_edge(Point { x: 700, y: 600 }, bounds, display, wa, true, 1300, DockPosition::Bottom, 120));
+        assert!(p.update_screen_edge(Point { x: 700, y: 600 }, bounds, display, wa, true, 1650, DockPosition::Bottom, 120));
+        assert!(!p.update_screen_edge(Point { x: 700, y: 600 }, bounds, display, wa, true, 1750, DockPosition::Bottom, 120));
+        // Moving the pointer onto the revealed Dock keeps it out.
+        assert!(p.update_screen_edge(Point { x: 800, y: 950 }, bounds, display, wa, true, 2000, DockPosition::Bottom, 120));
+        // Leaving the Dock hides it after the delay.
+        assert!(p.update_screen_edge(Point { x: 800, y: 500 }, bounds, display, wa, true, 2100, DockPosition::Bottom, 120));
+        assert!(!p.update_screen_edge(Point { x: 800, y: 500 }, bounds, display, wa, true, 2600, DockPosition::Bottom, 120));
+
+        // Left-docked layout reveals from the left screen edge anywhere along its height.
+        let mut left = AutoHidePolicy::screen_peek();
+        let left_bounds = Rect { x: 8, y: 300, width: 188, height: 640 };
+        assert!(!left.update_screen_edge(Point { x: 0, y: 120 }, left_bounds, display, display, false, 0, DockPosition::Left, 120));
+        assert!(left.update_screen_edge(Point { x: 1, y: 120 }, left_bounds, display, display, false, 150, DockPosition::Left, 120));
+        assert!(left.update_screen_edge(Point { x: 80, y: 500 }, left_bounds, display, display, true, 400, DockPosition::Left, 120));
+        assert!(left.update_screen_edge(Point { x: 900, y: 500 }, left_bounds, display, display, true, 1000, DockPosition::Left, 120));
+        assert!(!left.update_screen_edge(Point { x: 900, y: 500 }, left_bounds, display, display, true, 1500, DockPosition::Left, 120));
+    }
+
+    #[test]
+    fn fullscreen_policy_tracks_active_and_revealed_states() {
+        let mut p = FullscreenPolicy::default();
+        assert!(!p.is_active());
+        assert!(!p.should_hide());
+        p.update(true);
+        assert!(p.is_active());
+        assert!(p.should_hide());
+        p.set_revealed(true);
+        assert!(!p.should_hide());
+        // Re-entering active state keeps the peek, leaving clears it.
+        p.update(true);
+        assert!(p.is_revealed());
+        p.update(false);
+        assert!(!p.is_active());
+        assert!(!p.is_revealed());
+        p.update(true);
+        assert!(p.should_hide(), "a fresh fullscreen entry starts tucked away");
     }
 
     #[test]
