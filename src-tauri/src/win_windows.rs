@@ -1469,7 +1469,10 @@ mod platform {
             if ctx.results.len() >= 120 {
                 return BOOL(0);
             }
-            if !IsWindowVisible(hwnd).as_bool() || !ctx.seen.insert(hwnd.0 as isize) {
+            if !IsWindowVisible(hwnd).as_bool()
+                || IsHungAppWindow(hwnd).as_bool()
+                || !ctx.seen.insert(hwnd.0 as isize)
+            {
                 return BOOL(1);
             }
             let mut pid = 0u32;
@@ -3767,6 +3770,16 @@ mod platform {
     /// Completely independent of `Shell_TrayWnd` visibility and Windows 11 `"^"` overflow folding.
     pub fn list_hidden_tray_resident_apps(own_pid: u32, own_exe: &str) -> Vec<HiddenTrayApp> {
         let visible = list_windows(own_pid, own_exe);
+        let running_procs: Vec<String> = running_process_paths().into_iter().collect();
+        list_hidden_tray_resident_apps_with_snapshot(own_pid, own_exe, &visible, &running_procs)
+    }
+
+    pub fn list_hidden_tray_resident_apps_with_snapshot(
+        own_pid: u32,
+        own_exe: &str,
+        visible: &WindowListResult,
+        running_procs: &[String],
+    ) -> Vec<HiddenTrayApp> {
         let mut visible_exes: HashSet<String> = HashSet::new();
         let mut visible_roots: HashSet<String> = HashSet::new();
         for w in &visible.windows {
@@ -3789,7 +3802,10 @@ mod platform {
 
         unsafe extern "system" fn enum_hidden_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let ctx = &mut *(lparam.0 as *mut HiddenCtx);
-            if IsWindowVisible(hwnd).as_bool() || !IsWindowEnabled(hwnd).as_bool() {
+            if IsWindowVisible(hwnd).as_bool()
+                || !IsWindowEnabled(hwnd).as_bool()
+                || IsHungAppWindow(hwnd).as_bool()
+            {
                 return BOOL(1);
             }
             let mut pid = 0u32;
@@ -3910,29 +3926,29 @@ mod platform {
 
         // Also capture well-known tray-resident apps that destroy their main HWND completely
         // while keeping their tray process alive (e.g. WeChat 4.x Qt / Heybox / Clash / Steam).
-        for proc_path in running_process_paths() {
-            if ctx.visible_exes.contains(&proc_path) {
+        for proc_path in running_procs {
+            if ctx.visible_exes.contains(proc_path) {
                 continue;
             }
-            if let Some(root) = app_install_dir_prefix(&proc_path) {
+            if let Some(root) = app_install_dir_prefix(proc_path) {
                 if ctx.visible_roots.contains(&root) {
                     continue;
                 }
             }
-            let Some(known_name) = known_tray_resident_app_name(&proc_path) else {
+            let Some(known_name) = known_tray_resident_app_name(proc_path) else {
                 continue;
             };
-            if is_noise_executable(&proc_path, "", own_exe) {
+            if is_noise_executable(proc_path, "", own_exe) {
                 continue;
             }
-            let dedup_key = app_install_dir_prefix(&proc_path).unwrap_or_else(|| proc_path.clone());
+            let dedup_key = app_install_dir_prefix(proc_path).unwrap_or_else(|| proc_path.clone());
             ctx.best_by_key.entry(dedup_key).or_insert_with(|| {
                 (
                     1,
                     HiddenTrayApp {
                         name: known_name.to_string(),
                         exe: proc_path.clone(),
-                        exe_key: proc_path,
+                        exe_key: proc_path.clone(),
                         hwnd: None,
                     },
                 )
@@ -3960,6 +3976,9 @@ mod platform {
 
         unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let ctx = &mut *(lparam.0 as *mut MusicCtx);
+            if IsHungAppWindow(hwnd).as_bool() {
+                return BOOL(1);
+            }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid == 0 || pid == ctx.own_pid {
@@ -4015,7 +4034,8 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     activate_window, capture_window_thumbnail, close_window, find_music_player_window_track,
-    get_running_targets, list_hidden_tray_resident_apps, list_running_process_paths, list_windows,
+    get_running_targets, list_hidden_tray_resident_apps,
+    list_hidden_tray_resident_apps_with_snapshot, list_running_process_paths, list_windows,
     list_windows_with_attention, minimize_other_windows, minimize_window,
     prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app, resolve_lnk_app_id,
     resolve_lnk_details, reveal_hidden_app_window, reveal_hidden_app_window_with_hint, snap_window,

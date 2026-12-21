@@ -74,10 +74,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.25.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.25.1`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.25.0-x64.exe`（`~4.7 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.25.0-x64.zip`（`~3.2 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.25.1-x64.exe`（`~4.7 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.25.1-x64.zip`（`~3.2 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -161,8 +161,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.25.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.25.1）</strong></summary>
 
+- **`v0.25.1`（Edge 最大化防跳动 & 游戏/模拟器卡死及 Dock 上下跳动根治版）**：针对社区实机复测中仍残留的两项底层 Win32/WebView2 疑难杂症彻底排雷：① **根治打开程序坞设置后 Edge 最大化页面鬼畜跳动**：`nudge_maximized_windows_for_work_area` 严格跳过 Chromium/Edge (`Chrome_WidgetWin_*`) 窗口并移除破坏最大化帧计算的 `SWP_FRAMECHANGED`，为隐藏任务栏工作区扩充加入 PerMonitorV2 DPI 上下文与防振荡退避守卫（`WorkAreaExpandGuard`，彻底杜绝 `350ms` 循环广播 `SPI_SETWORKAREA`），同步引入基于焦点/操作宽限期的 `is_settings_preview_active`（切回最大化 Edge 后后台设置窗不再强占置顶/干扰避让），并移除点击穿透切换中的非客户区 `SWP_FRAMECHANGED` 闪烁与设置窗冗余 `setLayout` / `DwmSetWindowAttribute` 触发；② **根治同时打开 LOL 客户端 + MuMu 模拟器卡死及关闭后图标卡顿与 Dock 上下跳动**：将阻塞监控线程的 WinRT SMTC / `audiosrv` 媒体轮询迁出为独立异步单飞任务（并跳过空闲僵尸会话），将仍在主 UI 线程同步执行的 `cmd_get_icon` / `cmd_get_battery` 迁至 `spawn_blocking`，为 UIA 系统托盘扫描加入单飞锁与 `2.2s` 缓存并消除其内部双倍冗余 `EnumWindows` / `Toolhelp32` 枚举与 JS `dockIconCache` 重复回源；为窗口尺寸变化补齐 `SWP_NOCOPYBITS`（彻底防止 Windows DWM 将旧 `188px` Dock 画面向上错位拷贝 `210px` 造成肉眼可见的上下跳动）并新增 `260ms` 预览窗防抖缩回缓冲。
 - **`v0.25.0`（深度触碰动画自定义 & 全域 Win11 亚克力磨砂材质版）**：响应社区高自由度定制呼声，一次落地两大桌面手感与视觉升级：① **7 种图标触碰动画 + 独立物理微调区**：悬停特效扩展至 **7 种风格**（经典波浪放大 / 弹跳波浪放大 / 轻柔上浮 / 轻盈摇摆 / 柔光呼吸 / 主题微光高亮 / 关闭），并在设置页新增「触碰动画调节」面板，实时调节**波浪范围（60%–160%）**、**响应速度（50%–180%）**、**悬停上浮高度（0–22px）**与**二阶弹性回弹物理**开关，全部自动同步至 `LUME1:` 主题分享码；② **双域亚克力磨砂覆盖（零 DLL 注入、退出 100% 无损恢复）**：程序坞玻璃材质升级为三档（经典毛玻璃 / **Win11 亚克力磨砂** / 液态折射玻璃，含 0KB 细腻颗粒噪点纹理与统一顶栏/浮层/启动台材质，并新增「Win11 亚克力」「深邃亚克力」两套一键预设）；同时新增 **Windows 原生任务栏材质**独立选项，通过标准 Win32 `SetWindowCompositionAttribute` 零注入直接为系统任务栏叠加**亚克力磨砂（Acrylic）/ 高斯模糊（Blur）/ 极简全透明（Clear）**，自动随系统深浅色切换并在关闭或退出软件时 100% 恢复原生任务栏。
 - **`v0.24.6`（QQ/米哈游托盘唤醒 & Edge 防跳动 & 游戏/模拟器防卡死专项版）**：集中根治两批社区一线实机反馈：① **彻底修复 QQ 左键无反应与米哈游启动器 (`HYP.exe`) 反复弹 UAC**：修复失败提示 `tray_hint` 被误吞为静默成功的问题，统一系统托盘 / Win11 隐藏溢出区唤醒管线（在正常、系统自动隐藏、彻底隐藏三种任务栏模式下均可自动呼出溢出区并依次尝试 UIA Invoke / 单击 / 双击唤醒 QQ、TIM、Steam 与高权限程序），同时自动识别管理员高权限常驻进程（如米哈游启动器）直接走系统托盘无 UAC 唤醒并禁止回退 `ShellExecuteW` 重开；② **消除开启设置 + 顶栏后 Edge 最大化页面鬼畜跳动与 Dock 纵向跳动**：拦截隐藏任务栏退化矩形（`0×0`）误清独立顶栏顶部工作区导致的 350ms 往复拉扯，改为先 `SetWindowPos` 原子移动缩放再按需同步尺寸、位置未变时跳过重绘，2.5s 置顶守卫仅在丢失 `WS_EX_TOPMOST` 或最小化时介入，并让独立设置窗不再屏蔽 Dock 透明留白区点击穿透；③ **根治同时打开英雄联盟客户端 + MuMu 模拟器导致的 Dock 卡死与关闭后图标卡顿**：移除后台监控线程同步 `PrintWindow` 预热并在按需截图中增加 `IsHungAppWindow` + `90ms SendMessageTimeoutW` 探活与重 GPU 模拟器/反作弊进程跳过（取消阻塞型 `WM_PRINT` 回退），同时将 `cmd_list_windows`、`cmd_get_running_targets`、`cmd_list_apps` 等全部 Win32 枚举命令迁出主 UI 线程改为异步 `spawn_blocking`，并为 `dock:windows-dirty` 与 UIA 托盘扫描加入防风暴节流缓存。
 - **`v0.24.5`（浮空倒影悬停稳定 & 顶栏适配 Edge 全屏修复版）**：精准解决两项实机交互冲突：① **根治开启设置 + 浮空倒影风格下悬停图标「弹起后自动缩回」**：修复悬停弹出预览卡引起窗口高度变化、后台状态刷新及设置页常驻时误清空 `dockMotion` 指针导致的图标瞬间回缩；同步在切换浮空/倒影样式时立即重算物理点击穿透包围盒，并扩展悬停期间的倒影与外侧放大防抖缓冲带，悬停放大全程丝滑不抖；② **彻底消除独立顶部极简状态栏与 Microsoft Edge 全屏冲突**：重构全屏几何判定（兼容 Edge/Chromium F11 与网页视频全屏在保留 `WS_CAPTION`/`WS_MAXIMIZE` 时的贴边铺满检测，且绝不误判普通最大化窗口），为独立顶栏拆分独立全屏避让状态机与 `220ms` 轻量全屏探测（抢在 `2.5s` 置顶保活前立即隐藏顶栏，不再被后台设置窗或置顶守卫强拉回前台），并保护全屏 Edge 窗口不被工作区避让误下移。

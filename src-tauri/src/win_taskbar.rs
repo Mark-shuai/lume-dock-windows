@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkAreaRect {
     pub left: i32,
@@ -163,6 +163,88 @@ pub fn compute_top_bar_restored_work_area(
     None
 }
 
+/// Decides whether an already-maximized external window should be nudged after Lume Dock
+/// adjusts `rcWork` for the standalone Top Bar.
+/// Strictly skips Chromium / Microsoft Edge / Electron (`Chrome_WidgetWin_*`) windows because
+/// calling raw `SetWindowPos` on `IsZoomed` Chromium frames corrupts `WM_NCCALCSIZE` vs
+/// `WM_GETMINMAXINFO` and causes the maximized page to oscillate/jitter; Chromium already handles
+/// `SPI_SETWORKAREA | SPIF_SENDCHANGE` natively.
+pub fn should_nudge_maximized_window(
+    class_name: &str,
+    style: u32,
+    rc: WorkAreaRect,
+    mon: WorkAreaRect,
+    old_top: i32,
+    new_work_top: i32,
+) -> bool {
+    const WS_CAPTION_BITS: u32 = 0x00C0_0000;
+    let cls_low = class_name.trim().to_ascii_lowercase();
+    if cls_low.starts_with("chrome_widgetwin") {
+        return false;
+    }
+    let no_caption = (style & WS_CAPTION_BITS) == 0;
+    let flush_fullscreen = rc.left >= mon.left - 2
+        && rc.top >= mon.top - 2
+        && rc.left <= mon.left + 2
+        && rc.top <= mon.top + 2
+        && rc.right >= mon.right - 2
+        && rc.bottom >= mon.bottom - 2;
+    if no_caption || flush_fullscreen {
+        return false;
+    }
+    let expanding_up = new_work_top < old_top;
+    if expanding_up {
+        (rc.top - old_top).abs() <= 14
+    } else {
+        rc.top < new_work_top - 12
+    }
+}
+
+/// Anti-oscillation backoff guard for `enforce_full_hide`'s `SPI_SETWORKAREA` loop.
+/// Prevents 350ms `SPI_SETWORKAREA | SPIF_SENDCHANGE` storms (which make maximized Edge/Chrome
+/// windows bounce continuously) whenever Explorer rejects or immediately reverts `rcWork`.
+#[derive(Debug, Default, Clone)]
+pub struct WorkAreaExpandGuard {
+    monitors: std::collections::HashMap<WorkAreaRect, (u64, u64, u32)>,
+}
+
+impl WorkAreaExpandGuard {
+    pub fn reset(&mut self) {
+        self.monitors.clear();
+    }
+
+    pub fn can_attempt(&self, mon: WorkAreaRect, now_ms: u64) -> bool {
+        let Some(&(last_attempt_ms, _last_success_ms, failures)) = self.monitors.get(&mon) else {
+            return true;
+        };
+        let cooldown = match failures {
+            0 => 350,
+            1 => 4_000,
+            2 => 15_000,
+            _ => return false,
+        };
+        now_ms.saturating_sub(last_attempt_ms) >= cooldown
+    }
+
+    pub fn record(&mut self, mon: WorkAreaRect, now_ms: u64, verified_changed: bool) {
+        let entry = self.monitors.entry(mon).or_insert((0, 0, 0));
+        let prev_success = entry.1;
+        entry.0 = now_ms;
+        if verified_changed {
+            // If Explorer forced us to re-expand the exact same monitor within 5s, treat as
+            // oscillation bounce and back off so maximized apps never jitter every 350ms.
+            if prev_success > 0 && now_ms.saturating_sub(prev_success) < 5_000 {
+                entry.2 = entry.2.saturating_add(1);
+            } else {
+                entry.2 = 0;
+            }
+            entry.1 = now_ms;
+        } else {
+            entry.2 = entry.2.saturating_add(1);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskbarRestoreState {
@@ -231,6 +313,17 @@ pub fn taskbar_accent_policy_params(mode: &str, dark: bool) -> (u32, u32, u32) {
 static RESTORE_LOCK: Mutex<Option<TaskbarRestoreState>> = Mutex::new(None);
 static TOPBAR_RESERVE_LOCK: Mutex<Option<TopBarReserveRecord>> = Mutex::new(None);
 static TASKBAR_APPEARANCE_LOCK: Mutex<Option<(String, bool)>> = Mutex::new(None);
+#[cfg_attr(not(windows), allow(dead_code))]
+static WORK_AREA_GUARD: std::sync::OnceLock<Mutex<WorkAreaExpandGuard>> = std::sync::OnceLock::new();
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn reset_work_area_guard() {
+    if let Some(lock) = WORK_AREA_GUARD.get() {
+        if let Ok(mut g) = lock.lock() {
+            g.reset();
+        }
+    }
+}
 
 fn state_file_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("taskbar-state.json")
@@ -352,10 +445,11 @@ mod platform {
     use super::{
         compute_expanded_work_area_with_top_reserve, compute_top_bar_reserved_work_area,
         compute_top_bar_restored_work_area, normalize_taskbar_appearance,
-        taskbar_accent_policy_params, TopBarReserveRecord, WorkAreaRect, TOPBAR_RESERVE_LOCK,
+        should_nudge_maximized_window, taskbar_accent_policy_params, TopBarReserveRecord,
+        WorkAreaExpandGuard, WorkAreaRect, TOPBAR_RESERVE_LOCK, WORK_AREA_GUARD,
     };
     use std::ffi::c_void;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
     use windows::core::{PCSTR, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
@@ -366,16 +460,30 @@ mod platform {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    use windows::Win32::UI::HiDpi::{
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
     use windows::Win32::UI::Shell::{
         SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowLongW,
-        GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible, IsZoomed,
-        SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_STYLE, SPIF_SENDCHANGE,
-        SPI_SETWORKAREA, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-        SW_HIDE, SW_SHOWNOACTIVATE, WS_CAPTION,
+        EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow,
+        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible,
+        IsZoomed, SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_STYLE, SPIF_SENDCHANGE,
+        SPI_SETWORKAREA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
+        SW_SHOWNOACTIVATE,
     };
+
+    fn with_per_monitor_dpi<T, F: FnOnce() -> T>(f: F) -> T {
+        unsafe {
+            let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let out = f();
+            if !prev.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev);
+            }
+            out
+        }
+    }
 
     fn shell_tray_hwnd() -> Option<HWND> {
         let wide: Vec<u16> = "Shell_TrayWnd".encode_utf16().chain(Some(0)).collect();
@@ -529,56 +637,77 @@ mod platform {
     /// via `SPI_SETWORKAREA | SPIF_SENDCHANGE`, so maximized browsers/apps truly reach the
     /// physical screen bottom. Records each monitor's original `rcWork` before mutating.
     pub fn expand_work_areas_for_hidden_taskbars(saved_originals: &mut Vec<WorkAreaRect>) -> bool {
-        let mut changed = false;
-        unsafe {
-            for hwnd in all_taskbar_hwnds() {
-                let mut tb_rc = RECT::default();
-                if GetWindowRect(hwnd, &mut tb_rc).is_err() {
-                    continue;
-                }
-                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                let mut mi = MONITORINFO {
-                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
-                    continue;
-                }
-                let mon = to_work_rect(mi.rcMonitor);
-                let work = to_work_rect(mi.rcWork);
-                let tb = to_work_rect(tb_rc);
-                let reserved_top = TOPBAR_RESERVE_LOCK
-                    .lock()
-                    .ok()
-                    .and_then(|g| *g)
-                    .filter(|rec| rec.monitor == mon)
-                    .map(|rec| rec.base_top + rec.reserved_height);
-                if let Some(expanded) =
-                    compute_expanded_work_area_with_top_reserve(mon, work, tb, reserved_top)
-                {
-                    if !saved_originals.iter().any(|w| rect_center_inside(*w, mon)) {
-                        saved_originals.push(work);
+        with_per_monitor_dpi(|| {
+            let now_ms = crate::win_monitor::now_ms();
+            let guard_lock = WORK_AREA_GUARD.get_or_init(|| Mutex::new(WorkAreaExpandGuard::default()));
+            let mut changed = false;
+            unsafe {
+                for hwnd in all_taskbar_hwnds() {
+                    let mut tb_rc = RECT::default();
+                    if GetWindowRect(hwnd, &mut tb_rc).is_err() {
+                        continue;
                     }
-                    let mut rc = RECT {
-                        left: expanded.left,
-                        top: expanded.top,
-                        right: expanded.right,
-                        bottom: expanded.bottom,
+                    let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    let mut mi = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
                     };
-                    if SystemParametersInfoW(
-                        SPI_SETWORKAREA,
-                        0,
-                        Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
-                        SPIF_SENDCHANGE,
-                    )
-                    .is_ok()
+                    if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                        continue;
+                    }
+                    let mon = to_work_rect(mi.rcMonitor);
+                    let work = to_work_rect(mi.rcWork);
+                    let tb = to_work_rect(tb_rc);
+                    let reserved_top = TOPBAR_RESERVE_LOCK
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g)
+                        .filter(|rec| rec.monitor == mon)
+                        .map(|rec| rec.base_top + rec.reserved_height);
+                    if let Some(expanded) =
+                        compute_expanded_work_area_with_top_reserve(mon, work, tb, reserved_top)
                     {
-                        changed = true;
+                        let allowed = guard_lock
+                            .lock()
+                            .map(|g| g.can_attempt(mon, now_ms))
+                            .unwrap_or(true);
+                        if !allowed {
+                            continue;
+                        }
+                        if !saved_originals.iter().any(|w| rect_center_inside(*w, mon)) {
+                            saved_originals.push(work);
+                        }
+                        let mut rc = RECT {
+                            left: expanded.left,
+                            top: expanded.top,
+                            right: expanded.right,
+                            bottom: expanded.bottom,
+                        };
+                        let api_ok = SystemParametersInfoW(
+                            SPI_SETWORKAREA,
+                            0,
+                            Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
+                            SPIF_SENDCHANGE,
+                        )
+                        .is_ok();
+                        let mut after_mi = MONITORINFO {
+                            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                            ..Default::default()
+                        };
+                        let verified = api_ok
+                            && GetMonitorInfoW(hmon, &mut after_mi).as_bool()
+                            && to_work_rect(after_mi.rcWork) != work;
+                        if let Ok(mut g) = guard_lock.lock() {
+                            g.record(mon, now_ms, verified);
+                        }
+                        if verified {
+                            changed = true;
+                        }
                     }
                 }
             }
-        }
-        changed
+            changed
+        })
     }
 
     pub fn restore_saved_work_areas(saved_originals: &[WorkAreaRect]) {
@@ -666,7 +795,7 @@ mod platform {
     }
 
     fn query_monitor_work_area(monitor: WorkAreaRect) -> Option<(WorkAreaRect, WorkAreaRect)> {
-        unsafe {
+        with_per_monitor_dpi(|| unsafe {
             let mon_rc = RECT {
                 left: monitor.left,
                 top: monitor.top,
@@ -682,30 +811,32 @@ mod platform {
                 return None;
             }
             Some((to_work_rect(mi.rcMonitor), to_work_rect(mi.rcWork)))
-        }
+        })
     }
 
     fn apply_work_area_rect(rect: WorkAreaRect) -> bool {
-        let mut rc = RECT {
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.bottom,
-        };
-        unsafe {
-            SystemParametersInfoW(
-                SPI_SETWORKAREA,
-                0,
-                Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
-                SPIF_SENDCHANGE,
-            )
-            .is_ok()
-        }
+        with_per_monitor_dpi(|| {
+            let mut rc = RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+            };
+            unsafe {
+                SystemParametersInfoW(
+                    SPI_SETWORKAREA,
+                    0,
+                    Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
+                    SPIF_SENDCHANGE,
+                )
+                .is_ok()
+            }
+        })
     }
 
-    /// Gently re-anchors already-maximized windows on `monitor` (e.g. Chrome / Edge with custom
-    /// titlebars) so their tabs and minimize/maximize/close buttons immediately move below
-    /// `new_work.top` without flicker or breaking maximized window chrome.
+    /// Gently re-anchors already-maximized non-Chromium windows on `monitor` when `rcWork.top`
+    /// changes. Skips Chromium / Microsoft Edge (`Chrome_WidgetWin_*`) and avoids `SWP_FRAMECHANGED`
+    /// so custom-frame browsers never enter maximized-frame oscillation.
     fn nudge_maximized_windows_for_work_area(
         monitor: WorkAreaRect,
         old_top: i32,
@@ -739,27 +870,18 @@ mod platform {
             if !rect_center_inside(w_rect, ctx.mon) {
                 return BOOL(1);
             }
-            // Never push borderless fullscreen or Edge/Chrome F11 fullscreen windows down.
+            let mut cls_buf = [0u16; 128];
+            let cls_len = GetClassNameW(hwnd, &mut cls_buf);
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len.max(0) as usize]);
             let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-            let no_caption = (style & WS_CAPTION.0) == 0;
-            let flush_fullscreen = rc.left >= ctx.mon.left - 2
-                && rc.top >= ctx.mon.top - 2
-                && rc.left <= ctx.mon.left + 2
-                && rc.top <= ctx.mon.top + 2
-                && rc.right >= ctx.mon.right - 2
-                && rc.bottom >= ctx.mon.bottom - 2;
-            if no_caption || flush_fullscreen {
-                return BOOL(1);
-            }
-            let expanding_up = ctx.new_work.top < ctx.old_top;
-            let needs_shift = if expanding_up {
-                (rc.top - ctx.old_top).abs() <= 14
-            } else {
-                // Skip maximized windows already seated cleanly under the reserved top bar
-                // (carrying normal ~8px invisible DWM border above new_work.top).
-                rc.top < ctx.new_work.top - 12
-            };
-            if !needs_shift {
+            if !should_nudge_maximized_window(
+                &cls,
+                style,
+                w_rect,
+                ctx.mon,
+                ctx.old_top,
+                ctx.new_work.top,
+            ) {
                 return BOOL(1);
             }
             let pad_x = (ctx.new_work.left - rc.left).clamp(0, 14);
@@ -775,20 +897,22 @@ mod platform {
                 target_y,
                 target_w,
                 target_h,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
             );
             BOOL(1)
         }
 
-        let ctx = NudgeCtx {
-            own_pid: std::process::id(),
-            mon: monitor,
-            old_top,
-            new_work,
-        };
-        unsafe {
-            let _ = EnumWindows(Some(cb), LPARAM(&ctx as *const NudgeCtx as isize));
-        }
+        with_per_monitor_dpi(|| {
+            let ctx = NudgeCtx {
+                own_pid: std::process::id(),
+                mon: monitor,
+                old_top,
+                new_work,
+            };
+            unsafe {
+                let _ = EnumWindows(Some(cb), LPARAM(&ctx as *const NudgeCtx as isize));
+            }
+        });
     }
 
     pub fn apply_top_bar_reserve(
@@ -967,6 +1091,7 @@ pub fn set_taskbar_auto_hide(app_data_dir: &Path, desired_hide: bool) -> Taskbar
 }
 
 pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
+    reset_work_area_guard();
     if !cfg!(windows) {
         return get_status(app_data_dir);
     }
@@ -1429,5 +1554,32 @@ mod tests {
         let (st_clr, _, col_clr) = taskbar_accent_policy_params("clear", true);
         assert_eq!(st_clr, 2);
         assert_eq!(col_clr, 0x01000000);
+    }
+
+    #[test]
+    fn nudge_filter_skips_chromium_edge_and_guard_stops_workarea_oscillation() {
+        let mon = WorkAreaRect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let max_rc = WorkAreaRect { left: -8, top: -8, right: 1928, bottom: 1040 };
+        let ws_caption = 0x00C0_0000u32;
+        assert!(!should_nudge_maximized_window("Chrome_WidgetWin_1", ws_caption, max_rc, mon, 0, 40));
+        assert!(!should_nudge_maximized_window("Chrome_WidgetWin_0", ws_caption, max_rc, mon, 0, 40));
+        assert!(should_nudge_maximized_window("CabinetWClass", ws_caption, max_rc, mon, 0, 40));
+        assert!(!should_nudge_maximized_window("CabinetWClass", 0, mon, mon, 0, 40));
+
+        let mut g = WorkAreaExpandGuard::default();
+        assert!(g.can_attempt(mon, 1000));
+        g.record(mon, 1000, true);
+        assert!(g.can_attempt(mon, 1500));
+        // Explorer snaps rcWork back within 5s -> treated as bounce -> 4s backoff!
+        g.record(mon, 1500, true);
+        assert!(!g.can_attempt(mon, 2000));
+        assert!(g.can_attempt(mon, 5600));
+        // Repeated failures halt the loop until manual reset.
+        g.record(mon, 5600, false);
+        assert!(!g.can_attempt(mon, 10_000));
+        g.record(mon, 21_000, false);
+        assert!(!g.can_attempt(mon, 999_999));
+        g.reset();
+        assert!(g.can_attempt(mon, 1_000_000));
     }
 }

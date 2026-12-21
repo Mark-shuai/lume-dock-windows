@@ -588,7 +588,9 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   }
   const fsPart = isSettingsWindow ? 'keep' : (launcherFullscreenActive ? '1' : '0');
   const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${settings.launcherWidth}|${fsPart}`;
-  if (!isTopBarWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
+  if (isSettingsWindow && lastAppliedLayoutKey === '' && forceLayout) {
+    lastAppliedLayoutKey = layoutKey;
+  } else if (!isTopBarWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
     lastAppliedLayoutKey = layoutKey;
     const payload = { iconSize: settings.iconSize, dockWidth: settings.dockWidth, bottomGap: settings.dockBottomGap, position: settings.dockPosition, launcherWidth: settings.launcherWidth };
     if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
@@ -1195,7 +1197,7 @@ function syncRunningTimer() {
   }
   if (!isSettingsWindow && settings.showDockTray && window.dockAPI?.listSystemTrayIcons && isForegroundActive()) {
     void refreshDockTray();
-    dockTrayTimer = setInterval(() => void refreshDockTray(), 4500);
+    dockTrayTimer = setInterval(() => void refreshDockTray(), 6000);
   } else if (!settings.showDockTray && dockTrayItems.length) {
     dockTrayItems = [];
     dockTraySignature = '';
@@ -1306,6 +1308,7 @@ async function refreshDockTray(force = false) {
   finally { dockTrayPending = false; }
 }
 let windowsDirtyTimer = null;
+let lastDirtyWindowsAt = 0;
 let lastDirtyRunningAt = 0;
 let lastDirtyTrayAt = 0;
 if (!isSettingsWindow && typeof window.dockAPI?.onWindowsDirty === 'function') {
@@ -1313,21 +1316,25 @@ if (!isSettingsWindow && typeof window.dockAPI?.onWindowsDirty === 'function') {
     clearTimeout(windowsDirtyTimer);
     windowsDirtyTimer = setTimeout(() => {
       windowsDirtyTimer = null;
-      if (canRefreshWindows()) void refreshOpenWindows();
-      if (canRefreshRunning() && Date.now() - lastDirtyRunningAt >= 1800) {
-        lastDirtyRunningAt = Date.now();
+      const now = Date.now();
+      if (canRefreshWindows() && now - lastDirtyWindowsAt >= 420) {
+        lastDirtyWindowsAt = now;
+        void refreshOpenWindows();
+      }
+      if (canRefreshRunning() && now - lastDirtyRunningAt >= 2400) {
+        lastDirtyRunningAt = now;
         void refreshRunningIndicators();
       }
       if (settings.showDockTray && window.dockAPI?.listSystemTrayIcons && isForegroundActive()) {
         clearTimeout(dockTrayDirtyTimer);
-        const waitMs = Math.max(450, 1200 - (Date.now() - lastDirtyTrayAt));
+        const waitMs = Math.max(700, 2800 - (now - lastDirtyTrayAt));
         dockTrayDirtyTimer = setTimeout(() => {
           dockTrayDirtyTimer = null;
           lastDirtyTrayAt = Date.now();
           void refreshDockTray();
         }, waitMs);
       }
-    }, 110);
+    }, 240);
   });
 }
 const glassControls = [
@@ -1421,12 +1428,16 @@ function applyTheme() {
   }
 }
 
+let lastAppliedBackdropKey = '';
 function applyNativeBackdrop(dark = document.documentElement.dataset.theme !== 'light') {
   if (!window.dockAPI?.setWindowBackdrop) {
     document.body.classList.remove('has-native-backdrop');
     return;
   }
   const mode = settings.nativeBackdrop || 'mica';
+  const key = `${mode}|${dark ? '1' : '0'}`;
+  if (!isSettingsWindow && lastAppliedBackdropKey === key) return;
+  lastAppliedBackdropKey = key;
   void window.dockAPI.setWindowBackdrop(mode, dark).then((applied) => {
     document.body.classList.toggle('has-native-backdrop', Boolean(applied) && isSettingsWindow && mode !== 'none');
   }).catch(() => {
@@ -3154,7 +3165,7 @@ function hydrateDockIcons() {
       });
       return;
     }
-    if (!item.target || window.dockIcons.preferred(item)) { article.dataset.iconLoaded = 'true'; return; }
+    if (!item.target || window.dockIcons.preferred(item) || dockIconCache.has(targetKey(item.target))) { article.dataset.iconLoaded = 'true'; return; }
     window.dockAPI.getIcon(item.target).then((icon) => {
       if (generation !== iconRequestGeneration || powerPaused || !icon) return;
       rememberDockIcon(item.target, icon);
@@ -3484,19 +3495,24 @@ function renderWindowPopover(group) {
 }
 
 let popoverOpenSeq = 0;
+let popoverShrinkTimer = null;
+let nativePopoverExpanded = false;
 
 function openWindowPopover(ctx) {
   if (!windowPopover || !ctx?.group?.windows?.length) return;
   if (isSettingsWindow || !document.querySelector('#launcherPanel').hidden || (folderStackPanel && !folderStackPanel.hidden) || (groupPopover && !groupPopover.hidden) || contextMenuPending || draggingDockId) return;
   clearTimeout(windowPopoverOpenTimer);
   clearTimeout(windowPopoverCloseTimer);
+  clearTimeout(popoverShrinkTimer);
+  popoverShrinkTimer = null;
   const seq = ++popoverOpenSeq;
   const wasOpen = Boolean(windowPopoverState);
   windowPopoverState = { exeKey: ctx.exeKey, name: ctx.name, target: ctx.target, itemId: ctx.item?.id || null };
   document.body.classList.add('has-window-popover');
-  if (!wasOpen) {
+  if (!wasOpen && !nativePopoverExpanded) {
     // Keep opacity 0 while the native Dock window expands to popover height so the
     // preview never renders a clipped frame or jumps during SetWindowPos.
+    nativePopoverExpanded = true;
     windowPopover.classList.add('is-preparing');
     windowPopover.hidden = false;
     renderWindowPopover(ctx.group);
@@ -3518,21 +3534,50 @@ function openWindowPopover(ctx) {
   positionWindowPopover(ctx.article);
 }
 
-function closeWindowPopover({ notify = true } = {}) {
+function closeWindowPopover({ notify = true, immediate = false } = {}) {
   popoverOpenSeq++;
   windowThumbGeneration++;
   clearTimeout(windowPopoverOpenTimer);
   clearTimeout(windowPopoverCloseTimer);
   windowPopoverOpenTimer = null;
   windowPopoverCloseTimer = null;
-  if (!windowPopoverState && (!windowPopover || windowPopover.hidden)) return;
+  if (!windowPopoverState && (!windowPopover || windowPopover.hidden)) {
+    if (immediate && notify && nativePopoverExpanded) {
+      clearTimeout(popoverShrinkTimer);
+      popoverShrinkTimer = null;
+      nativePopoverExpanded = false;
+      void window.dockAPI?.setPopoverOpen?.(false);
+    }
+    return;
+  }
   windowPopoverState = null;
   document.body.classList.remove('has-window-popover');
   if (windowPopover) {
     windowPopover.classList.remove('is-preparing');
     windowPopover.hidden = true;
   }
-  if (notify) void window.dockAPI?.setPopoverOpen?.(false);
+  if (!notify) {
+    clearTimeout(popoverShrinkTimer);
+    popoverShrinkTimer = null;
+    nativePopoverExpanded = false;
+    return;
+  }
+  if (immediate) {
+    clearTimeout(popoverShrinkTimer);
+    popoverShrinkTimer = null;
+    nativePopoverExpanded = false;
+    void window.dockAPI?.setPopoverOpen?.(false);
+    return;
+  }
+  // Grace window before shrinking the native HWND so sweeping across running icons never
+  // thrashes 188px <-> 398px window height or visibly bounces the Dock.
+  clearTimeout(popoverShrinkTimer);
+  popoverShrinkTimer = setTimeout(() => {
+    popoverShrinkTimer = null;
+    if (windowPopoverState || !nativePopoverExpanded) return;
+    nativePopoverExpanded = false;
+    void window.dockAPI?.setPopoverOpen?.(false);
+  }, 260);
 }
 
 function scheduleCloseWindowPopover(delay = 180) {
@@ -3791,8 +3836,8 @@ dockRow.addEventListener('click', event => {
     button.blur();
     dockMotion.reset();
   }
-  if (button.id === 'appsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); void launcher.open(); }
-  else if (button.id === 'settingsButton') { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); openSettings(); }
+  if (button.id === 'appsButton') { closeWindowPopover({ notify: false }); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); void launcher.open(); }
+  else if (button.id === 'settingsButton') { closeWindowPopover({ notify: false }); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); openSettings(); }
   else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
   else {
     const article = button.closest('.dock-item');
@@ -4862,7 +4907,7 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
 }
 
 function openSettings() {
-  closeWindowPopover();
+  closeWindowPopover({ notify: false });
   closeFolderStack({ restoreHeight: false });
   closeGroupPopover({ restoreHeight: false });
   if (!isSettingsWindow && window.dockAPI?.openSettings) {
@@ -5246,7 +5291,7 @@ const launcher = window.createLauncher({
   },
   refreshLibrary: () => scanDesktop({ automatic: true }),
   editIcon: item => void iconEditor.open(item),
-  notify: showToast, beforeOpen: () => { closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: () => openAddDialog(null), openSettings,
+  notify: showToast, beforeOpen: () => { closeWindowPopover({ notify: false }); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: () => openAddDialog(null), openSettings,
   restoreDock: () => { void window.dockAPI?.setHeight?.(collapsedHeight()); syncRunningTimer(); },
   addPinned: (item) => {
     if (hasPinnedTarget(item.target)) return false;
@@ -6066,7 +6111,7 @@ function syncActivityState() {
   syncRunningTimer();
   syncSystemInfoTimers();
   renderLyrics();
-  if (!active) { clearDockRowFocus(); resetDropHint(); clearLaunchAnimations(); closeWindowPopover(); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
+  if (!active) { clearDockRowFocus(); resetDropHint(); clearLaunchAnimations(); closeWindowPopover({ immediate: true }); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
   if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); void refreshRecycleBinState(false); }
 }
 window.dockAPI?.onVisibilityChanged?.(visible => {
@@ -6313,7 +6358,7 @@ document.addEventListener('keydown', event => {
   }
   if (windowPopover && !windowPopover.hidden) {
     event.preventDefault();
-    closeWindowPopover();
+    closeWindowPopover({ immediate: true });
     return;
   }
   if (groupPopover && !groupPopover.hidden) {
@@ -7277,56 +7322,63 @@ if (isTopBarWindow) {
   }
   document.querySelector('#tbSettingsBtn')?.addEventListener('click', () => void window.dockAPI?.openSettings?.());
 
+  let topBarTelemetryPending = false;
   const refreshTopBarTelemetry = async () => {
-    updateSystemTime();
-    if (tbThemeBtn) tbThemeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
-    const tbLyrics = document.querySelector('#tbLyricsBtn');
-    if (tbLyrics) {
-      const lines = lyricsLines();
-      const showLyr = Boolean(settings.lyricsBar && lines.length);
-      tbLyrics.hidden = !showLyr;
-      if (showLyr) tbLyrics.textContent = `♪ ${lines[lyricsIndex % lines.length]}`;
+    if (topBarTelemetryPending) return;
+    topBarTelemetryPending = true;
+    try {
+      updateSystemTime();
+      if (tbThemeBtn) tbThemeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';
+      const tbLyrics = document.querySelector('#tbLyricsBtn');
+      if (tbLyrics) {
+        const lines = lyricsLines();
+        const showLyr = Boolean(settings.lyricsBar && lines.length);
+        tbLyrics.hidden = !showLyr;
+        if (showLyr) tbLyrics.textContent = `♪ ${lines[lyricsIndex % lines.length]}`;
+      }
+      try {
+        const winRes = await window.dockAPI?.listWindows?.();
+        const activeWin = Array.isArray(winRes?.windows) ? winRes.windows.find(w => w.active) : null;
+        const appEl = document.querySelector('#tbActiveApp');
+        if (appEl) {
+          const isEn = activeLocale() === 'en-US';
+          appEl.textContent = activeWin?.appName || (isEn ? 'Desktop' : '桌面');
+        }
+      } catch {}
+      try {
+        const bat = await window.dockAPI?.getBattery?.();
+        const batEl = document.querySelector('#tbBatteryChip');
+        if (batEl) {
+          if (bat && Number.isFinite(bat.percent)) {
+            batEl.hidden = false;
+            batEl.textContent = `${bat.charging ? '⚡' : ''}${Math.round(bat.percent)}%`;
+          } else {
+            batEl.hidden = true;
+          }
+        }
+      } catch {}
+      void refreshSystemVolumeUI();
+      try {
+        const tbMon = document.querySelector('#tbSysMonBtn');
+        if (tbMon && window.dockAPI?.getSystemMonitor) {
+          if (settings.showSystemMonitor) {
+            const snap = await window.dockAPI.getSystemMonitor();
+            if (snap?.supported) {
+              recordPerfSample(snap);
+              tbMon.hidden = false;
+              tbMon.textContent = `↓${formatCompactRate(snap.netDownBps)} ↑${formatCompactRate(snap.netUpBps)} · CPU ${Math.round(snap.cpuPercent || 0)}%`;
+            } else tbMon.hidden = true;
+          } else {
+            tbMon.hidden = true;
+          }
+        }
+      } catch {}
+    } finally {
+      topBarTelemetryPending = false;
     }
-    try {
-      const winRes = await window.dockAPI?.listWindows?.();
-      const activeWin = Array.isArray(winRes?.windows) ? winRes.windows.find(w => w.active) : null;
-      const appEl = document.querySelector('#tbActiveApp');
-      if (appEl) {
-        const isEn = activeLocale() === 'en-US';
-        appEl.textContent = activeWin?.appName || (isEn ? 'Desktop' : '桌面');
-      }
-    } catch {}
-    try {
-      const bat = await window.dockAPI?.getBattery?.();
-      const batEl = document.querySelector('#tbBatteryChip');
-      if (batEl) {
-        if (bat && Number.isFinite(bat.percent)) {
-          batEl.hidden = false;
-          batEl.textContent = `${bat.charging ? '⚡' : ''}${Math.round(bat.percent)}%`;
-        } else {
-          batEl.hidden = true;
-        }
-      }
-    } catch {}
-    void refreshSystemVolumeUI();
-    try {
-      const tbMon = document.querySelector('#tbSysMonBtn');
-      if (tbMon && window.dockAPI?.getSystemMonitor) {
-        if (settings.showSystemMonitor) {
-          const snap = await window.dockAPI.getSystemMonitor();
-          if (snap?.supported) {
-            recordPerfSample(snap);
-            tbMon.hidden = false;
-            tbMon.textContent = `↓${formatCompactRate(snap.netDownBps)} ↑${formatCompactRate(snap.netUpBps)} · CPU ${Math.round(snap.cpuPercent || 0)}%`;
-          } else tbMon.hidden = true;
-        } else {
-          tbMon.hidden = true;
-        }
-      }
-    } catch {}
   };
   void refreshTopBarTelemetry();
-  setInterval(() => { if (!document.hidden && !powerPaused) void refreshTopBarTelemetry(); }, 2000);
+  setInterval(() => { if (!document.hidden && !powerPaused) void refreshTopBarTelemetry(); }, 2500);
 }
 // === v0.23.0: Optional Minimal Weather Capsule (Default OFF, Zero Background Traffic) ===
 function formatWeatherTemp(tempC) {

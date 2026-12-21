@@ -527,16 +527,64 @@ mod platform {
     static TRAY_LIST_CACHE: std::sync::OnceLock<
         std::sync::Mutex<Option<(std::time::Instant, TrayProxyListResult)>>,
     > = std::sync::OnceLock::new();
+    static TRAY_SCAN_IN_FLIGHT: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static APP_CANDIDATES_CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(std::time::Instant, Vec<(String, String)>)>>,
+    > = std::sync::OnceLock::new();
 
-    pub fn list_system_tray_icons() -> TrayProxyListResult {
-        let cache = TRAY_LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-        if let Ok(guard) = cache.lock() {
-            if let Some((at, ref res)) = *guard {
-                if at.elapsed() < std::time::Duration::from_millis(650) {
-                    return res.clone();
+    fn cached_installed_app_candidates() -> Vec<(String, String)> {
+        let cache = APP_CANDIDATES_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(g) = cache.lock() {
+            if let Some((at, ref list)) = *g {
+                if at.elapsed() < std::time::Duration::from_secs(45) {
+                    return list.clone();
                 }
             }
         }
+        let app_res = crate::win_apps::list_apps(&[], false);
+        let list: Vec<(String, String)> = app_res
+            .items
+            .into_iter()
+            .filter(|a| !a.target.is_empty())
+            .map(|a| (a.name, a.target))
+            .collect();
+        if let Ok(mut g) = cache.lock() {
+            *g = Some((std::time::Instant::now(), list.clone()));
+        }
+        list
+    }
+
+    pub fn list_system_tray_icons() -> TrayProxyListResult {
+        use std::sync::atomic::Ordering;
+        let cache = TRAY_LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        let cached_now = cache.lock().ok().and_then(|g| g.clone());
+        if let Some((at, ref res)) = cached_now {
+            if at.elapsed() < std::time::Duration::from_millis(2200) {
+                return res.clone();
+            }
+        }
+        // Strict single-flight guard: if a UIA / EnumWindows tray scan is already running under
+        // heavy game/emulator load (e.g. LOL + MuMu), return the cached snapshot immediately
+        // instead of piling up concurrent COM threads on Tokio's blocking pool.
+        if TRAY_SCAN_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return cached_now.map(|(_, r)| r).unwrap_or(TrayProxyListResult {
+                supported: true,
+                items: Vec::new(),
+                has_overflow: false,
+            });
+        }
+        struct InFlightGuard;
+        impl Drop for InFlightGuard {
+            fn drop(&mut self) {
+                TRAY_SCAN_IN_FLIGHT.store(false, Ordering::SeqCst);
+            }
+        }
+        let _in_flight = InFlightGuard;
+
         let own_pid = std::process::id();
         let own_exe = std::env::current_exe()
             .ok()
@@ -586,9 +634,16 @@ mod platform {
             }
         }
 
-        // Discover hidden tray-resident desktop apps directly (works even when Shell_TrayWnd is
-        // completely hidden or Windows 11 folded the icon into the "^" overflow flyout).
-        let resident_apps = crate::win_windows::list_hidden_tray_resident_apps(own_pid, &own_exe);
+        // Compute visible windows and running process paths ONCE and share across resident scan +
+        // UIA matching (previously invoked EnumWindows and Toolhelp32 redundantly multiple times).
+        let win_res = crate::win_windows::list_windows(own_pid, &own_exe);
+        let running_procs = crate::win_windows::list_running_process_paths();
+        let resident_apps = crate::win_windows::list_hidden_tray_resident_apps_with_snapshot(
+            own_pid,
+            &own_exe,
+            &win_res,
+            &running_procs,
+        );
 
         if !uia_items.is_empty() {
             let mut candidates: Vec<(String, String)> = Vec::new();
@@ -597,23 +652,17 @@ mod platform {
                     candidates.push((r.name.clone(), r.exe.clone()));
                 }
             }
-            let win_res = crate::win_windows::list_windows(own_pid, &own_exe);
-            for w in win_res.windows {
+            for w in &win_res.windows {
                 if !w.exe.is_empty() {
-                    candidates.push((w.app_name, w.exe));
+                    candidates.push((w.app_name.clone(), w.exe.clone()));
                 }
             }
-            for proc_path in crate::win_windows::list_running_process_paths() {
-                if let Some(known) = crate::win_windows::known_tray_resident_app_name(&proc_path) {
-                    candidates.push((known.to_string(), proc_path));
+            for proc_path in &running_procs {
+                if let Some(known) = crate::win_windows::known_tray_resident_app_name(proc_path) {
+                    candidates.push((known.to_string(), proc_path.clone()));
                 }
             }
-            let app_res = crate::win_apps::list_apps(&[], false);
-            for a in app_res.items {
-                if !a.target.is_empty() {
-                    candidates.push((a.name, a.target));
-                }
-            }
+            candidates.extend(cached_installed_app_candidates());
             for item in &mut uia_items {
                 if let Some(target) = super::match_tray_name_to_target(&item.name, &candidates) {
                     item.target = Some(target);

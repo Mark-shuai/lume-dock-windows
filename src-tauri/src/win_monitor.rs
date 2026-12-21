@@ -156,9 +156,9 @@ mod platform {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes,
         GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, GWL_EXSTYLE, GWL_STYLE,
-        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY, WS_EX_APPWINDOW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
+        GWL_EXSTYLE, GWL_STYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY,
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     pub fn enumerate_displays() -> Vec<DisplayInfo> {
@@ -380,6 +380,9 @@ mod platform {
     }
 
     unsafe fn is_window_overlay_or_pet(hwnd: HWND, cls: &str, user_excludes: &[String]) -> bool {
+        if IsHungAppWindow(hwnd).as_bool() {
+            return false;
+        }
         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         let layered_tp = is_layered_transparent(hwnd, ex);
         if (ex & WS_EX_TRANSPARENT.0) != 0 || layered_tp {
@@ -464,7 +467,10 @@ mod platform {
                 }
                 unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
                     let ctx = &mut *(lparam.0 as *mut Ctx<'_>);
-                    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                    if !IsWindowVisible(hwnd).as_bool()
+                        || IsIconic(hwnd).as_bool()
+                        || IsHungAppWindow(hwnd).as_bool()
+                    {
                         return BOOL(1);
                     }
                     let mut pid = 0u32;
@@ -542,12 +548,12 @@ mod platform {
     }
 
     /// Toggles only `WS_EX_TRANSPARENT | WS_EX_LAYERED` on `GWL_EXSTYLE` directly
-    /// without invoking tao's `apply_diff()` (which rewrites `GWL_STYLE` and calls
-    /// `ShowWindow(SW_SHOW)` / `SW_HIDE`, causing P0-1 disappearance or focus steal).
+    /// without invoking tao's `apply_diff()` or `SWP_FRAMECHANGED` (avoiding DWM frame teardown
+    /// over maximized Chromium/Edge windows while keeping click-through instantaneous).
     pub fn set_click_through_exstyle(win: &WebviewWindow, ignore: bool) -> bool {
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowLongW, SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+            SetWindowLongW, SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_TRANSPARENT,
         };
         let Ok(raw_hwnd) = win.hwnd() else {
             return false;
@@ -570,8 +576,7 @@ mod platform {
                         | SWP_NOZORDER
                         | SWP_NOMOVE
                         | SWP_NOSIZE
-                        | SWP_NOACTIVATE
-                        | SWP_FRAMECHANGED,
+                        | SWP_NOACTIVATE,
                 );
             }
         }
@@ -579,20 +584,21 @@ mod platform {
     }
 
     /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`,
-    /// preserving `HWND_TOPMOST` without stealing focus so resizing/edge-switching never drops
-    /// behind windows or jumps vertically for a frame before repositioning.
+    /// preserving `HWND_TOPMOST` without stealing focus. Uses `SWP_NOCOPYBITS` whenever resizing
+    /// so Windows DWM never blits the previous bottom-anchored Dock frame upward onto the new
+    /// window origin (which caused visible vertical jumping on popover expand/collapse).
     pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, force_resync: bool) {
         let win_clone = win.clone();
         let _ = win.run_on_main_thread(move || {
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOCOPYBITS,
             };
             let Ok(raw_hwnd) = win_clone.hwnd() else {
                 return;
             };
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             let flags = if force_resync {
-                SWP_NOACTIVATE | SWP_FRAMECHANGED
+                SWP_NOACTIVATE | SWP_NOCOPYBITS
             } else {
                 SWP_NOACTIVATE
             };
@@ -628,7 +634,7 @@ mod platform {
                             rect.y,
                             rect.width,
                             rect.height,
-                            SWP_NOACTIVATE,
+                            SWP_NOACTIVATE | SWP_NOCOPYBITS,
                         );
                     }
                 }
@@ -1111,7 +1117,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 g.display_mode.clone(),
                 g.current_display_id.clone(),
                 g.top_bar_fullscreen_policy.should_hide()
-                    || (g.fullscreen_policy.should_hide() && !g.settings_open),
+                    || (g.fullscreen_policy.should_hide() && !g.is_settings_preview_active(now_ms())),
                 g.top_bar_height.clamp(32, 520),
             )
         };
@@ -1190,7 +1196,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 .lock()
                 .map(|g| {
                     g.top_bar_fullscreen_policy.should_hide()
-                        || (g.fullscreen_policy.should_hide() && !g.settings_open)
+                        || (g.fullscreen_policy.should_hide() && !g.is_settings_preview_active(now_ms()))
                 })
                 .unwrap_or(false);
             if !hide_now {
@@ -1437,6 +1443,11 @@ pub fn spawn_background_monitor(
         let mut last_hit_version: u64 = u64::MAX;
         let mut last_modal_open: bool = false;
         let mut last_ignore_cursor: Option<bool> = None;
+        #[cfg(windows)]
+        let last_media_state = Arc::new(Mutex::new(crate::win_shell::MediaState::default()));
+        #[cfg(windows)]
+        let media_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(not(windows))]
         let mut last_media_state = crate::win_shell::MediaState::default();
         loop {
             std::thread::sleep(Duration::from_millis(45));
@@ -1445,6 +1456,7 @@ pub fn spawn_background_monitor(
             };
             #[cfg(windows)]
             let win = _win;
+            let loop_now_ms = now_ms();
             let (
                 paused,
                 boss_hidden,
@@ -1471,7 +1483,7 @@ pub fn spawn_background_monitor(
                     g.expanded,
                     g.context_menu_open,
                     g.popover_open,
-                    g.settings_open,
+                    g.is_settings_preview_active(loop_now_ms),
                     g.auto_hide,
                     g.dodge_window,
                     g.fullscreen_hide,
@@ -1780,7 +1792,8 @@ pub fn spawn_background_monitor(
                             apply_dock_bounds(&win, &state, &app);
                             let should_show_now = {
                                 let g = state.lock().unwrap();
-                                (!g.is_effective_auto_hide() || g.settings_open)
+                                (!g.is_effective_auto_hide()
+                                    || g.is_settings_preview_active(now_ms()))
                                     && !g.fullscreen_policy.should_hide()
                             };
                             if should_show_now && !win.is_visible().unwrap_or(true) {
@@ -2075,18 +2088,47 @@ pub fn spawn_background_monitor(
                     }
                 }
 
-                // Live SMTC + desktop player media bar polling: runs whenever mediaBar or the
-                // standalone top status bar is active (even while main Dock is auto-hidden).
+                // Live SMTC + desktop player media bar polling: dispatched asynchronously via
+                // single-flight `spawn_blocking` so stalled WinRT SMTC / audiosrv COM RPCs under
+                // heavy games/emulators (e.g. LOL + MuMu) can NEVER freeze the monitor thread,
+                // click-through, or auto-hide.
                 if (media_enabled || top_bar_enabled)
                     && !expanded
                     && (win.is_visible().unwrap_or(false) || top_bar_enabled)
                     && last_media.elapsed() >= Duration::from_secs(2)
                 {
+                    use std::sync::atomic::Ordering;
                     last_media = Instant::now();
-                    let next = crate::win_shell::query_media_state();
-                    if next != last_media_state {
-                        last_media_state = next.clone();
-                        let _ = app.emit("dock:media-state", next);
+                    if media_in_flight
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                    {
+                        let app_m = app.clone();
+                        let last_m = last_media_state.clone();
+                        let flag_m = media_in_flight.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            struct MediaGuard(Arc<std::sync::atomic::AtomicBool>);
+                            impl Drop for MediaGuard {
+                                fn drop(&mut self) {
+                                    self.0.store(false, Ordering::SeqCst);
+                                }
+                            }
+                            let _guard = MediaGuard(flag_m);
+                            let next = crate::win_shell::query_media_state();
+                            let changed = if let Ok(mut prev) = last_m.lock() {
+                                if *prev != next {
+                                    *prev = next.clone();
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if changed {
+                                let _ = app_m.emit("dock:media-state", next);
+                            }
+                        });
                     }
                 }
             }

@@ -255,6 +255,8 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
         {
             let mut g = shared.state.lock().unwrap();
             g.settings_open = true;
+            g.settings_focused = true;
+            g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(3000);
             g.auto_hide_policy.reset();
             for m in g.mirrors.values_mut() {
                 m.auto_hide_policy.reset();
@@ -280,6 +282,8 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
         {
             let mut g = shared.state.lock().unwrap();
             g.settings_open = true;
+            g.settings_focused = true;
+            g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(3000);
             g.auto_hide_policy.reset();
             for m in g.mirrors.values_mut() {
                 m.auto_hide_policy.reset();
@@ -295,6 +299,8 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     let (saved_bounds, backdrop, dark) = {
         let mut g = shared.state.lock().unwrap();
         g.settings_open = true;
+        g.settings_focused = true;
+        g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(3000);
         g.auto_hide_policy.reset();
         for m in g.mirrors.values_mut() {
             m.auto_hide_policy.reset();
@@ -326,6 +332,8 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
             let msg = e.to_string();
             if let Ok(mut g) = shared.state.lock() {
                 g.settings_open = false;
+                g.settings_focused = false;
+                g.settings_preview_until_ms = 0;
                 g.record_error("settings:build", &redact_text(&msg));
             }
             return Err(msg);
@@ -348,9 +356,19 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
                 }
             }
         }
-        tauri::WindowEvent::Destroyed => {
+        tauri::WindowEvent::Focused(focused) => {
+            if let Ok(mut g) = state_arc.lock() {
+                g.settings_focused = *focused;
+                if *focused {
+                    g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(1500);
+                }
+            }
+        }
+        tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
             if let Ok(mut g) = state_arc.lock() {
                 g.settings_open = false;
+                g.settings_focused = false;
+                g.settings_preview_until_ms = 0;
                 g.auto_hide_policy.reset();
                 for m in g.mirrors.values_mut() {
                     m.auto_hide_policy.reset();
@@ -402,13 +420,22 @@ struct SharedStateSyncPayload {
 fn cmd_notify_shared_state(
     app: AppHandle,
     window: WebviewWindow,
+    shared: State<'_, Arc<SharedApp>>,
     settings_json: Option<String>,
 ) {
+    let label = window.label().to_string();
+    if label == "settings" {
+        if let Ok(mut g) = shared.state.lock() {
+            if g.settings_open {
+                g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(2500);
+            }
+        }
+    }
     let safe_json = settings_json.filter(|s| !s.is_empty() && s.len() <= 64 * 1024);
     let _ = app.emit(
         "dock:state-sync",
         SharedStateSyncPayload {
-            source: window.label().to_string(),
+            source: label,
             settings_json: safe_json,
         },
     );
@@ -1132,8 +1159,11 @@ async fn cmd_pick_target(app: AppHandle, kind: String) -> PickTargetResult {
 }
 
 #[tauri::command]
-fn cmd_get_icon(target: String) -> Option<String> {
-    get_icon_cached(&target)
+async fn cmd_get_icon(target: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || get_icon_cached(&target))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[derive(Debug, Serialize)]
@@ -1419,8 +1449,11 @@ fn cmd_report_runtime_error(shared: State<'_, Arc<SharedApp>>, source: String, m
 }
 
 #[tauri::command]
-fn cmd_get_battery() -> Option<BatteryState> {
-    get_battery()
+async fn cmd_get_battery() -> Option<BatteryState> {
+    tauri::async_runtime::spawn_blocking(get_battery)
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
@@ -1585,15 +1618,19 @@ fn cmd_set_layout(
     layout: DockLayout,
 ) -> DockLayout {
     let mut clean = layout.sanitize();
-    {
+    let changed = {
         let mut g = shared.state.lock().unwrap();
         if clean.launcher_fullscreen.is_none() {
             clean.launcher_fullscreen = g.layout.launcher_fullscreen;
         }
+        let diff = g.layout != clean;
         g.layout = clean.clone();
+        diff
+    };
+    if changed {
+        sync_tray_checks(&shared);
+        apply_all_dock_bounds(&app, &shared.state);
     }
-    sync_tray_checks(&shared);
-    apply_all_dock_bounds(&app, &shared.state);
     clean
 }
 

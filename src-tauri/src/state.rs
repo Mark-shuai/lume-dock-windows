@@ -19,7 +19,7 @@ impl Default for DockPosition {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockLayout {
     pub icon_size: i32,
@@ -623,6 +623,8 @@ pub struct RuntimeState {
     pub dodge_exclude_apps: Vec<String>,
     pub context_menu_open: bool,
     pub settings_open: bool,
+    pub settings_focused: bool,
+    pub settings_preview_until_ms: u64,
     pub power_paused: bool,
     pub media_enabled: bool,
     pub display_mode: String,
@@ -665,6 +667,14 @@ impl RuntimeState {
 
     pub fn is_effective_auto_hide(&self) -> bool {
         self.auto_hide || (self.dodge_window && self.dodge_occluded)
+    }
+
+    /// True only while the Settings window is actively focused or the user just modified a
+    /// setting (live preview grace). Once the user switches to a maximized browser/game,
+    /// Settings in the background must NOT hold Dock/Top Bar forced open over that window.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn is_settings_preview_active(&self, now_ms: u64) -> bool {
+        self.settings_open && (self.settings_focused || now_ms < self.settings_preview_until_ms)
     }
 
     pub fn record_error(&mut self, source: &str, message: &str) {
@@ -1067,5 +1077,22 @@ mod tests {
         assert_eq!(dip3.height, 460);
         assert_eq!(phys3.y, 0);
         assert_eq!(phys3.height, 575);
+    }
+
+    #[test]
+    fn settings_preview_yields_when_unfocused_and_idle() {
+        let mut st = RuntimeState::new();
+        assert!(!st.is_settings_preview_active(1000));
+        st.settings_open = true;
+        st.settings_focused = true;
+        assert!(st.is_settings_preview_active(1000));
+        // User switches to maximized Edge while Settings stays open in background.
+        st.settings_focused = false;
+        st.settings_preview_until_ms = 3500;
+        assert!(st.is_settings_preview_active(2000), "brief live preview grace");
+        assert!(!st.is_settings_preview_active(3500), "yields once grace expires");
+        st.settings_open = false;
+        st.settings_focused = true;
+        assert!(!st.is_settings_preview_active(1000));
     }
 }

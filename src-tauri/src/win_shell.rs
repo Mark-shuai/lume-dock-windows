@@ -777,6 +777,15 @@ mod platform {
             })
             .unwrap_or("Idle")
             .to_string();
+        if status != "Playing" && status != "Paused" {
+            return MediaState {
+                available: true,
+                active: false,
+                title: String::new(),
+                artist: String::new(),
+                status,
+            };
+        }
         let (title, artist) = session
             .TryGetMediaPropertiesAsync()
             .ok()
@@ -790,7 +799,7 @@ mod platform {
                 )
             })
             .unwrap_or_default();
-        let active = !title.is_empty() && (status == "Playing" || status == "Paused");
+        let active = !title.is_empty();
         MediaState {
             available: true,
             active,
