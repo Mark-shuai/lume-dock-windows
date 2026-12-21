@@ -193,8 +193,10 @@ body.is-reordering-manage, body.is-reordering-manage * { cursor: grabbing !impor
 .settings-window.has-native-backdrop { background: transparent; }
 .settings-window .dock, .settings-window .launcher-panel, .settings-window .folder-stack { display: none !important; }
 .settings-window .settings-panel { visibility: visible; opacity: 1; transform: none; pointer-events: auto; inset: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; background: var(--bg); padding: 24px; transition: none; }
-.settings-window.has-native-backdrop .settings-panel { background: rgb(28 29 34 / .62); }
-:root[data-theme="light"] .settings-window.has-native-backdrop .settings-panel { background: rgb(247 248 251 / .68); }
+/* Translucent settings backdrop stays high-opacity: when DWM Mica/Acrylic cannot be composited
+   (remote/virtual displays, transparency fallbacks) a low alpha would wash the dark theme out to grey. */
+.settings-window.has-native-backdrop .settings-panel { background: rgb(26 27 31 / .9); }
+:root[data-theme="light"] .settings-window.has-native-backdrop .settings-panel { background: rgb(247 248 251 / .93); }
 .profile-section { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .profile-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .profile-pill { padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in oklch, var(--surface-strong) 82%, transparent); color: var(--ink); font-size: 12px; font-weight: 600; cursor: pointer; transition: background .14s ease, border-color .14s ease; }
