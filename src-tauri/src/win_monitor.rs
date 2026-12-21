@@ -1066,6 +1066,12 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
             .resizable(false)
             .visible(false);
         if let Ok(win) = builder.build() {
+            let win_for_dismiss = win.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(false) = event {
+                    let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
+                }
+            });
             {
                 let mut g = state.lock().unwrap();
                 if let Some(m) = g.mirrors.get_mut(&label) {
@@ -1178,6 +1184,12 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
         .resizable(false)
         .visible(false);
         if let Ok(win) = builder.build() {
+            let win_for_dismiss = win.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(false) = event {
+                    let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
+                }
+            });
             // Re-check enabled flag in case user turned it off while WebView2 was initializing.
             let still_enabled = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false);
             if !still_enabled {

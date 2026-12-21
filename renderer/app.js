@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'lume-dock-items-v1';
 const SETTINGS_KEY = 'lume-dock-settings-v1';
 const DISMISSED_KEY = 'lume-dock-dismissed-v1';
+const HIDDEN_KEY = 'lume-dock-hidden-v1';
 const RECENT_KEY = 'lume-dock-recent-v1';
 const LIBRARY_KEY = 'lume-dock-library-v1';
 const PROFILES_KEY = 'lume-dock-profiles-v1';
@@ -270,6 +271,8 @@ let items = normalizeItems(readJSON(STORAGE_KEY, defaults), defaults, true);
 let settings = normalizeSettings(readJSON(SETTINGS_KEY, defaultSettings));
 const storedDismissedTargets = readJSON(DISMISSED_KEY, []);
 let dismissedTargets = new Set(Array.isArray(storedDismissedTargets) ? storedDismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500) : []);
+const storedHiddenTargets = readJSON(HIDDEN_KEY, []);
+let hiddenTargets = new Set(Array.isArray(storedHiddenTargets) ? storedHiddenTargets.map(safeTarget).map(targetKey).filter(Boolean).slice(0, 500) : []);
 let recentItems = normalizeRecent(readJSON(RECENT_KEY, []));
 let libraryItems = normalizeItems(readJSON(LIBRARY_KEY, []), [], false, 2000);
 function normalizeProfiles(raw, activeFallbackItems) {
@@ -299,7 +302,7 @@ let profileState = normalizeProfiles(readJSON(PROFILES_KEY, null), items);
 let savedSettings = { ...settings };
 const savedState = new Map([
   [STORAGE_KEY, JSON.stringify(items)], [SETTINGS_KEY, JSON.stringify(settings)],
-  [DISMISSED_KEY, JSON.stringify([...dismissedTargets].slice(0, 500))], [RECENT_KEY, JSON.stringify(recentItems)],
+  [DISMISSED_KEY, JSON.stringify([...dismissedTargets].slice(0, 500))], [HIDDEN_KEY, JSON.stringify([...hiddenTargets].slice(0, 500))], [RECENT_KEY, JSON.stringify(recentItems)],
   [LIBRARY_KEY, JSON.stringify(libraryItems)],
   [PROFILES_KEY, JSON.stringify(profileState)],
 ]);
@@ -365,7 +368,24 @@ const groupForm = document.querySelector('#groupForm');
 const groupDialogTitle = document.querySelector('#groupDialogTitle');
 const groupNameInput = document.querySelector('#groupNameInput');
 const groupError = document.querySelector('#groupError');
-let groupDialogState = { mode: 'create', groupId: null, initialItemId: null };
+const groupSelectedCount = document.querySelector('#groupSelectedCount');
+const groupMemberSearch = document.querySelector('#groupMemberSearch');
+const groupMemberList = document.querySelector('#groupMemberList');
+const groupMemberEmpty = document.querySelector('#groupMemberEmpty');
+const desktopImportDialog = document.querySelector('#desktopImportDialog');
+const desktopImportForm = document.querySelector('#desktopImportForm');
+const desktopImportHint = document.querySelector('#desktopImportHint');
+const desktopImportSearch = document.querySelector('#desktopImportSearch');
+const desktopImportSelectAll = document.querySelector('#desktopImportSelectAll');
+const desktopImportSelectNone = document.querySelector('#desktopImportSelectNone');
+const desktopImportList = document.querySelector('#desktopImportList');
+const desktopImportEmpty = document.querySelector('#desktopImportEmpty');
+const desktopImportError = document.querySelector('#desktopImportError');
+const desktopImportCount = document.querySelector('#desktopImportCount');
+const desktopImportSubmit = document.querySelector('#desktopImportSubmit');
+const GROUP_MEMBER_LIMIT = 32;
+let groupDialogState = { mode: 'create', groupId: null, initialItemId: null, selected: new Map(), members: [] };
+let desktopImportState = { items: [], selected: new Set(), loading: false, failed: false };
 let addDialogGroupId = null;
 const legacyMigrationBanner = document.querySelector('#legacyMigrationBanner');
 const legacyMigrationMeta = document.querySelector('#legacyMigrationMeta');
@@ -1915,6 +1935,15 @@ function writeSharedState(updates, { replaceItems = false } = {}) {
         dismissedTargets = new Set([...merged].slice(0, 500));
         value = JSON.stringify([...dismissedTargets]);
       }
+      if (key === HIDDEN_KEY) {
+        const base = new Set(JSON.parse(savedState.get(key) || '[]'));
+        const current = readJSON(key, []);
+        const merged = new Set(Array.isArray(current) ? current.map(targetKey).filter(Boolean) : []);
+        for (const target of base) if (!hiddenTargets.has(target)) merged.delete(target);
+        for (const target of hiddenTargets) if (!base.has(target)) merged.add(target);
+        hiddenTargets = new Set([...merged].slice(0, 500));
+        value = JSON.stringify([...hiddenTargets]);
+      }
       const previous = localStorage.getItem(key);
       localStorage.setItem(key, value);
       written.push([key, previous, value]);
@@ -1952,6 +1981,7 @@ function save() {
   const result = writeSharedState([
     [STORAGE_KEY, JSON.stringify(items)], [SETTINGS_KEY, JSON.stringify(settings)],
     [DISMISSED_KEY, JSON.stringify([...dismissedTargets].slice(0, 500))],
+    [HIDDEN_KEY, JSON.stringify([...hiddenTargets].slice(0, 500))],
     [RECENT_KEY, JSON.stringify(recentItems.slice(0, 20))],
     [LIBRARY_KEY, JSON.stringify(libraryItems)],
     [PROFILES_KEY, JSON.stringify(profileState)],
@@ -1979,15 +2009,16 @@ function recordRecent(item) {
   if (!powerPaused) runningLaunchTimer = setTimeout(() => void refreshRunningIndicators(true), 1500);
 }
 
-function commitItems(nextItems, nextDismissed = dismissedTargets) {
-  const previous = { items, dismissedTargets, libraryItems, profileState };
+function commitItems(nextItems, nextDismissed = dismissedTargets, nextHidden = hiddenTargets) {
+  const previous = { items, dismissedTargets, hiddenTargets, libraryItems, profileState };
   const keptIds = new Set(flattenPinnedApps(nextItems).map(item => item.id));
   // Removing a fixed entry must retain a searchable entry in All Apps.
   libraryItems = normalizeItems([...flattenPinnedApps(items).filter(item => item.target && !keptIds.has(item.id)), ...libraryItems], [], false, 2000);
   items = nextItems;
   dismissedTargets = nextDismissed;
+  hiddenTargets = nextHidden;
   if (save()) return true;
-  ({ items, dismissedTargets, libraryItems, profileState } = previous);
+  ({ items, dismissedTargets, hiddenTargets, libraryItems, profileState } = previous);
   return false;
 }
 
@@ -2264,6 +2295,7 @@ function exportPayload() {
     libraryItems,
     customIcons: customIconStore.export(),
     dismissedTargets: [...dismissedTargets],
+    hiddenTargets: [...hiddenTargets],
     quickNotes: exportedNotes,
   };
 }
@@ -2346,12 +2378,13 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
       fresh.push(item);
     }
   }
-  const previous = { items, settings, recentItems, dismissedTargets, libraryItems, profileState };
+  const previous = { items, settings, recentItems, dismissedTargets, hiddenTargets, libraryItems, profileState };
   const previousIcons = localStorage.getItem(window.customIcons.STORAGE_KEY);
   const previousNotes = localStorage.getItem('lume-dock-quick-notes-v1');
   items = [...items, ...fresh].slice(0, 500);
   if (data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) settings = normalizeSettings({ ...settings, ...data.settings });
   if (Array.isArray(data?.dismissedTargets)) dismissedTargets = new Set(data.dismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500));
+  if (Array.isArray(data?.hiddenTargets)) hiddenTargets = new Set(data.hiddenTargets.map(safeTarget).map(targetKey).filter(Boolean).slice(0, 500));
   if (Array.isArray(data?.recentItems)) recentItems = normalizeRecent(data.recentItems);
   if (Array.isArray(data?.libraryItems)) libraryItems = normalizeItems([...libraryItems, ...data.libraryItems], [], false, 2000);
   if (data?.profiles) profileState = normalizeProfiles(data.profiles, items);
@@ -2372,7 +2405,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
     }
     if (!save()) throw new Error('本地配置保存失败');
   } catch (failure) {
-    ({ items, settings, recentItems, dismissedTargets, libraryItems, profileState } = previous);
+    ({ items, settings, recentItems, dismissedTargets, hiddenTargets, libraryItems, profileState } = previous);
     if (customIconsWritten) {
       if (previousIcons === null) localStorage.removeItem(window.customIcons.STORAGE_KEY);
       else localStorage.setItem(window.customIcons.STORAGE_KEY, previousIcons);
@@ -4545,63 +4578,252 @@ const groupPopoverGrid = document.querySelector('#groupPopoverGrid');
 const groupPopoverEmpty = document.querySelector('#groupPopoverEmpty');
 let groupPopoverState = null;
 
+function makeGroupMember(entry) {
+  if (!entry) return null;
+  const target = safeTarget(entry.target);
+  const name = boundedString(entry.name || targetName(target), 40);
+  if (!target || !name) return null;
+  const draft = {
+    id: boundedString(entry.id, 120) || `group-child-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    name,
+    target,
+    glyph: boundedString(entry.glyph || name, 4),
+    color: allowedColors.has(entry.color) ? entry.color : 'blue',
+    pinned: true,
+  };
+  if (entry.iconVersion === 2 && typeof entry.icon === 'string' && entry.icon.length <= 128 * 1024 && /^data:image\/png;base64,[a-z\d+/=]+$/i.test(entry.icon)) {
+    draft.icon = entry.icon;
+    draft.iconVersion = 2;
+  }
+  if (typeof entry.collectedFrom === 'string' && safeTarget(entry.collectedFrom)) draft.collectedFrom = safeTarget(entry.collectedFrom);
+  return draft;
+}
+
+function groupMemberCandidates() {
+  const byKey = new Map();
+  const add = (entry, meta = {}) => {
+    const draft = makeGroupMember(entry);
+    if (!draft) return;
+    const key = targetKey(draft.target);
+    if (hiddenTargets.has(key)) return;
+    if (byKey.has(key)) {
+      if (meta.pinned) byKey.get(key).pinned = true;
+      return;
+    }
+    byKey.set(key, { ...draft, key, pinned: meta.pinned ?? hasPinnedTarget(draft.target), kind: meta.kind === 'apps' || entry.kind === 'apps' ? 'apps' : 'shortcuts' });
+  };
+  let entries = [];
+  try { entries = launcher?.getEntries?.() || []; } catch {}
+  for (const entry of entries) if (!entry.hidden) add(entry, { kind: entry.kind });
+  for (const entry of flattenPinnedApps(items)) add(entry, { pinned: true });
+  for (const entry of libraryItems) add(entry);
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+function hydrateGroupMemberIcons() {
+  if (!groupMemberList || powerPaused || !window.dockAPI?.getIcon) return;
+  const listRect = groupMemberList.getBoundingClientRect();
+  if (!listRect.height) return;
+  const byKey = new Map((groupDialogState.members || []).map(member => [member.key, member]));
+  for (const row of groupMemberList.querySelectorAll('.group-member:not([data-icon-requested])')) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom < listRect.top - 48 || rect.top > listRect.bottom + 48) continue;
+    row.dataset.iconRequested = '1';
+    const member = byKey.get(row.dataset.key);
+    if (!member || window.dockIcons.preferred(member) || dockIconCache.has(member.key)) continue;
+    void window.dockAPI.getIcon(member.target).then((icon) => {
+      if (!icon) return;
+      rememberDockIcon(member.target, icon);
+      const img = groupMemberList.querySelector(`.group-member[data-key="${CSS.escape(member.key)}"] .group-member-art img`);
+      if (img) img.src = icon;
+    }).catch(() => {});
+  }
+}
+
+function renderGroupMemberList() {
+  if (!groupMemberList) return;
+  const state = groupDialogState;
+  const query = (groupMemberSearch?.value || '').trim().toLowerCase();
+  const list = (state.members || []).filter((member) => !query || member.name.toLowerCase().includes(query) || member.target.toLowerCase().includes(query));
+  if (groupSelectedCount) groupSelectedCount.textContent = `已选 ${state.selected.size} 个`;
+  if (groupMemberEmpty) {
+    groupMemberEmpty.hidden = list.length > 0;
+    groupMemberEmpty.textContent = state.members.length ? '没有匹配的应用或快捷方式' : '暂无可加入分组的应用或快捷方式，可先到启动台刷新列表';
+  }
+  groupMemberList.innerHTML = list.map((member) => {
+    const selected = state.selected.has(member.key);
+    const icon = window.dockIcons.preferred(member) || dockIconCache.get(member.key) || window.dockIcons.fallback(member);
+    const tag = member.pinned ? '已固定' : member.kind === 'apps' ? '应用' : '快捷方式';
+    return `<label class="group-member${selected ? ' is-selected' : ''}" data-key="${escapeHtml(member.key)}"><input type="checkbox" ${selected ? 'checked' : ''} /><span class="group-member-art"><img src="${escapeHtml(icon)}" alt="" draggable="false" /></span><span class="group-member-name" title="${escapeHtml(member.name)}">${escapeHtml(member.name)}</span><span class="group-member-tag">${tag}</span></label>`;
+  }).join('');
+  hydrateGroupMemberIcons();
+}
+
 function openGroupDialog({ mode = 'create', groupId = null, initialItemId = null } = {}) {
   if (!groupDialog) return;
-  groupDialogState = { mode, groupId, initialItemId };
   const existing = groupId ? items.find(entry => entry.id === groupId && entry.type === 'group') : null;
-  groupDialogTitle.textContent = mode === 'rename' ? '重命名应用分组' : initialItemId ? '新建分组并移入' : '新建应用分组';
+  if (mode === 'rename' && !existing) return;
+  const selected = new Map();
+  if (existing) {
+    for (const child of existing.children || []) {
+      const draft = makeGroupMember(child);
+      if (draft) selected.set(targetKey(draft.target), draft);
+    }
+  }
+  const sourceItem = !existing && initialItemId ? flattenPinnedApps(items).find(entry => entry.id === initialItemId) || null : null;
+  if (sourceItem) {
+    const draft = makeGroupMember(sourceItem);
+    if (draft) selected.set(targetKey(draft.target), draft);
+  }
+  const members = groupMemberCandidates();
+  const known = new Set(members.map(member => member.key));
+  for (const [key, draft] of selected) {
+    if (known.has(key)) continue;
+    members.push({ ...draft, key, pinned: false, kind: 'apps' });
+    known.add(key);
+  }
+  members.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  groupDialogState = { mode, groupId, initialItemId, selected, members };
+  groupDialogTitle.textContent = mode === 'rename' ? '编辑应用分组' : initialItemId ? '新建分组并移入' : '新建应用分组';
   groupNameInput.value = mode === 'rename' && existing ? existing.name : '';
   groupError.textContent = '';
+  if (groupMemberSearch) groupMemberSearch.value = '';
   if (!isSettingsWindow && !launcher.isOpen() && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden)) {
-    window.dockAPI?.setHeight?.(480);
+    window.dockAPI?.setHeight?.(520);
   }
   groupDialog.showModal();
+  renderGroupMemberList();
   groupNameInput.focus();
   if (mode === 'rename') groupNameInput.select();
 }
 
 groupDialog?.addEventListener('close', () => {
+  groupDialogState = { mode: 'create', groupId: null, initialItemId: null, selected: new Map(), members: [] };
   if (!isSettingsWindow && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden)) {
     window.dockAPI?.setHeight?.(collapsedHeight());
   }
 });
+groupMemberSearch?.addEventListener('input', () => renderGroupMemberList());
+groupMemberList?.addEventListener('scroll', () => hydrateGroupMemberIcons(), { passive: true });
+groupMemberList?.addEventListener('change', (event) => {
+  const input = event.target.closest('input[type="checkbox"]');
+  const row = input?.closest('.group-member');
+  if (!row) return;
+  const key = row.dataset.key;
+  const member = (groupDialogState.members || []).find(entry => entry.key === key);
+  if (!member) return;
+  if (input.checked) {
+    if (!groupDialogState.selected.has(key) && groupDialogState.selected.size >= GROUP_MEMBER_LIMIT) {
+      input.checked = false;
+      groupError.textContent = `每个分组最多容纳 ${GROUP_MEMBER_LIMIT} 个应用`;
+      showToast(`每个分组最多容纳 ${GROUP_MEMBER_LIMIT} 个应用`);
+      return;
+    }
+    groupDialogState.selected.set(key, makeGroupMember(member));
+  } else {
+    groupDialogState.selected.delete(key);
+  }
+  groupError.textContent = '';
+  row.classList.toggle('is-selected', input.checked);
+  if (groupSelectedCount) groupSelectedCount.textContent = `已选 ${groupDialogState.selected.size} 个`;
+});
 
-function createGroup(name, initialItemId = null) {
+function finalizeGroupMembers(drafts, excludeGroupId = null) {
+  const keys = new Set(drafts.map(draft => targetKey(draft.target)).filter(Boolean));
+  const usedIds = new Set();
+  for (const entry of items) {
+    if (entry.id === excludeGroupId) continue;
+    if (entry.type === 'group') {
+      for (const child of entry.children || []) if (!keys.has(targetKey(child.target))) usedIds.add(child.id);
+    } else if (entry.type !== 'separator' && !keys.has(targetKey(entry.target))) {
+      usedIds.add(entry.id);
+    }
+  }
+  const children = [];
+  const seenTargets = new Set();
+  for (const draft of drafts) {
+    const member = makeGroupMember(draft);
+    if (!member) continue;
+    const key = targetKey(member.target);
+    if (seenTargets.has(key)) continue;
+    seenTargets.add(key);
+    let id = boundedString(member.id, 120);
+    if (!id || usedIds.has(id)) id = `group-child-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    usedIds.add(id);
+    children.push({ ...member, id });
+    if (children.length >= GROUP_MEMBER_LIMIT) break;
+  }
+  return { keys: seenTargets, children };
+}
+
+function detachGroupMemberTargets(nextItems, keys, exceptGroupId = null) {
+  return nextItems
+    .filter(entry => entry.type === 'separator' || entry.type === 'group' || !keys.has(targetKey(entry.target)))
+    .map(entry => {
+      if (entry.type !== 'group') return entry;
+      if (exceptGroupId && entry.id === exceptGroupId) return entry;
+      const children = (entry.children || []).filter(child => !keys.has(targetKey(child.target)));
+      return children.length === (entry.children || []).length ? entry : { ...entry, children };
+    });
+}
+
+function createGroup(name, initialItemId = null, members = null) {
   const cleanName = boundedString(name, 24);
   if (!cleanName) return null;
-  const sourceItem = initialItemId ? items.find(entry => entry.id === initialItemId && entry.type !== 'separator' && entry.type !== 'group') : null;
+  const sourceItem = initialItemId ? flattenPinnedApps(items).find(entry => entry.id === initialItemId) || null : null;
   const groupId = `group-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  const newGroup = {
-    id: groupId,
-    type: 'group',
-    name: cleanName,
-    children: sourceItem ? [{ ...sourceItem }] : [],
+  const draftMap = new Map();
+  const pushDraft = (entry) => {
+    const draft = makeGroupMember(entry);
+    if (!draft) return;
+    const key = targetKey(draft.target);
+    if (!draftMap.has(key)) draftMap.set(key, draft);
   };
-  let nextItems;
-  if (sourceItem) {
-    nextItems = items.map(entry => entry.id === sourceItem.id ? newGroup : entry);
-  } else {
-    if (items.length >= 500) { showToast('最多可保存 500 个入口'); return null; }
-    nextItems = [...items, newGroup];
-  }
+  if (sourceItem) pushDraft(sourceItem);
+  if (members !== null) for (const member of members) pushDraft(member);
+  const { keys, children } = finalizeGroupMembers([...draftMap.values()], groupId);
+  const newGroup = { id: groupId, type: 'group', name: cleanName, children };
+  const sourceTopLevel = Boolean(sourceItem) && items.some(entry => entry.id === sourceItem.id && entry.type !== 'group' && entry.type !== 'separator');
+  if (!sourceTopLevel && items.length >= 500) { showToast('最多可保存 500 个入口'); return null; }
+  let nextItems = sourceTopLevel ? items.map(entry => entry.id === sourceItem.id ? newGroup : entry) : [...items, newGroup];
+  nextItems = detachGroupMemberTargets(nextItems, keys, groupId);
   if (!commitItems(nextItems)) return null;
   renderDock();
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   if (launcher.isOpen()) launcher.render({ preserveScroll: true });
-  showToast(sourceItem ? `已创建分组“${cleanName}”并移入 ${sourceItem.name}` : `已创建分组“${cleanName}”`);
+  showToast(sourceItem && children.length <= 1 ? `已创建分组“${cleanName}”并移入 ${sourceItem.name}` : children.length ? `已创建分组“${cleanName}”，包含 ${children.length} 个成员` : `已创建分组“${cleanName}”`);
   return newGroup;
 }
 
-function renameGroup(groupId, nextName) {
+function renameGroup(groupId, nextName, members = null) {
   const cleanName = boundedString(nextName, 24);
   if (!cleanName) return false;
   const target = items.find(entry => entry.id === groupId && entry.type === 'group');
   if (!target) return false;
-  if (!commitItems(items.map(entry => entry.id === groupId ? { ...entry, name: cleanName } : entry))) return false;
+  let updated = { ...target, name: cleanName };
+  let keys = null;
+  if (members !== null) {
+    const drafts = [];
+    const seen = new Set();
+    for (const member of members) {
+      const draft = makeGroupMember(member);
+      if (!draft) continue;
+      const key = targetKey(draft.target);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      drafts.push(draft);
+    }
+    const finalized = finalizeGroupMembers(drafts, groupId);
+    keys = finalized.keys;
+    updated = { ...updated, children: finalized.children };
+  }
+  let nextItems = items.map(entry => entry.id === groupId ? updated : entry);
+  if (keys) nextItems = detachGroupMemberTargets(nextItems, keys, groupId);
+  if (!commitItems(nextItems)) return false;
   renderDock();
   if (settingsPanel.classList.contains('is-open')) renderManageList();
   if (groupPopoverState?.groupId === groupId) renderGroupPopover();
-  showToast(`分组已重命名为“${cleanName}”`);
+  showToast(members !== null ? `分组“${cleanName}”已更新，共 ${(updated.children || []).length} 个成员` : `分组已重命名为“${cleanName}”`);
   return true;
 }
 
@@ -4806,11 +5028,12 @@ groupForm?.addEventListener('submit', (event) => {
   event.preventDefault();
   const name = boundedString(groupNameInput.value, 24);
   if (!name) { groupError.textContent = '请输入分组名称'; return; }
+  const members = [...groupDialogState.selected.values()];
   if (groupDialogState.mode === 'rename' && groupDialogState.groupId) {
-    if (renameGroup(groupDialogState.groupId, name)) groupDialog.close();
+    if (renameGroup(groupDialogState.groupId, name, members)) groupDialog.close();
     return;
   }
-  if (createGroup(name, groupDialogState.initialItemId)) groupDialog.close();
+  if (createGroup(name, groupDialogState.initialItemId, members)) groupDialog.close();
 });
 
 async function openItem(id, { direct = false, forceNew = false } = {}) {
@@ -5227,6 +5450,215 @@ async function hydrateDefaultTargets() {
   renderDock();
 }
 
+// v0.25.2: Hide/restore entries in All Apps, quick import of desktop shortcuts, dismiss floating overlays
+function launcherEntryKeys(item) {
+  if (!item?.target) return [];
+  return [...new Set([targetKey(item.target), ...(Array.isArray(item.aliases) ? item.aliases.map(targetKey) : [])].filter(Boolean))];
+}
+
+function hideLauncherEntry(item) {
+  const keys = launcherEntryKeys(item);
+  if (!keys.length) return false;
+  const keySet = new Set(keys);
+  const nextHidden = new Set(hiddenTargets);
+  for (const key of keys) nextHidden.add(key);
+  const hasPinned = flattenPinnedApps(items).some(entry => entry.target && keySet.has(targetKey(entry.target)));
+  let nextItems = items;
+  if (hasPinned) {
+    nextItems = items
+      .filter(entry => entry.type === 'separator' || entry.type === 'group' || !keySet.has(targetKey(entry.target)))
+      .map(entry => entry.type === 'group' ? { ...entry, children: (entry.children || []).filter(child => !keySet.has(targetKey(child.target))) } : entry);
+  }
+  if (!commitItems(nextItems, dismissedTargets, nextHidden)) return false;
+  renderDock();
+  if (groupPopoverState) renderGroupPopover();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  showToast(`已从列表移除 ${item.name}，可在“已隐藏”中恢复`);
+  return true;
+}
+
+function restoreLauncherEntry(item) {
+  const keys = launcherEntryKeys(item);
+  if (!keys.length) return false;
+  const nextHidden = new Set(hiddenTargets);
+  let changed = false;
+  for (const key of keys) if (nextHidden.delete(key)) changed = true;
+  if (!changed) return true;
+  if (!commitItems(items, dismissedTargets, nextHidden)) return false;
+  showToast(`已恢复 ${item.name}`);
+  return true;
+}
+
+function desktopImportPinnedKeys() {
+  return new Set(flattenPinnedApps(items).map(entry => entry.target ? targetKey(entry.target) : '').filter(Boolean));
+}
+
+function syncDesktopImportControls() {
+  const state = desktopImportState;
+  if (desktopImportCount) desktopImportCount.textContent = `已选 ${state.selected.size} 个`;
+  if (desktopImportSubmit) desktopImportSubmit.disabled = state.loading || state.selected.size === 0;
+  if (desktopImportSelectNone) desktopImportSelectNone.disabled = state.loading || state.selected.size === 0;
+  if (desktopImportSelectAll) {
+    const pinnedKeys = desktopImportPinnedKeys();
+    const selectable = state.items.some(entry => !pinnedKeys.has(entry.key));
+    desktopImportSelectAll.disabled = state.loading || !selectable;
+  }
+}
+
+function renderDesktopImportList() {
+  if (!desktopImportList) return;
+  const state = desktopImportState;
+  const query = (desktopImportSearch?.value || '').trim().toLowerCase();
+  const list = state.items.filter(entry => !query || entry.name.toLowerCase().includes(query) || entry.target.toLowerCase().includes(query));
+  const pinnedKeys = desktopImportPinnedKeys();
+  if (desktopImportEmpty) {
+    desktopImportEmpty.hidden = state.loading || list.length > 0;
+    desktopImportEmpty.textContent = state.failed ? '读取桌面快捷方式失败，请稍后重试' : state.items.length ? '没有匹配的快捷方式' : '桌面上没有可导入的快捷方式';
+  }
+  desktopImportList.innerHTML = state.loading ? '' : list.map((entry) => {
+    const isPinned = pinnedKeys.has(entry.key);
+    const checked = !isPinned && state.selected.has(entry.key);
+    const icon = window.dockIcons.preferred(entry) || window.dockIcons.fallback(entry);
+    const tag = isPinned ? '已固定' : hiddenTargets.has(entry.key) ? '已隐藏' : '桌面快捷方式';
+    return `<label class="import-item${isPinned ? ' is-disabled' : ''}${checked ? ' is-selected' : ''}" data-key="${escapeHtml(entry.key)}"><input type="checkbox" ${checked ? 'checked' : ''} ${isPinned ? 'disabled' : ''} /><span class="import-item-art"><img src="${escapeHtml(icon)}" alt="" draggable="false" /></span><span class="import-item-name" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span><span class="import-item-tag${isPinned ? ' is-pinned' : ''}">${tag}</span></label>`;
+  }).join('');
+  syncDesktopImportControls();
+}
+
+async function openDesktopImportDialog() {
+  if (!desktopImportDialog) return;
+  if (!window.dockAPI?.scanDesktop) { showToast('请在程序坞应用中读取桌面快捷方式'); return; }
+  desktopImportState = { items: [], selected: new Set(), loading: true, failed: false };
+  if (desktopImportSearch) desktopImportSearch.value = '';
+  if (desktopImportError) desktopImportError.textContent = '';
+  if (desktopImportHint) desktopImportHint.textContent = '正在读取桌面上的快捷方式…';
+  if (!desktopImportDialog.open) desktopImportDialog.showModal();
+  renderDesktopImportList();
+  try {
+    const result = await window.dockAPI.scanDesktop();
+    const seen = new Set();
+    const entries = [];
+    for (const raw of result?.items || []) {
+      const target = safeTarget(raw?.target);
+      if (!target) continue;
+      const key = targetKey(target);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const name = boundedString(raw?.name || targetName(target), 40) || targetName(target);
+      entries.push({ key, name, target, glyph: boundedString(raw?.glyph || name, 4), color: allowedColors.has(raw?.color) ? raw.color : 'blue' });
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    desktopImportState = { items: entries, selected: new Set(), loading: false, failed: false };
+    if (desktopImportHint) desktopImportHint.textContent = entries.length
+      ? `桌面共 ${entries.length} 个快捷方式，勾选后一键固定到程序坞${result?.warnings?.length ? '（部分桌面未能读取）' : ''}。`
+      : '没有在桌面上找到快捷方式。';
+  } catch (error) {
+    try { window.dockAPI?.reportRuntimeError?.('import-desktop-dialog', error?.message || String(error)); } catch {}
+    desktopImportState = { items: [], selected: new Set(), loading: false, failed: true };
+    if (desktopImportHint) desktopImportHint.textContent = '读取桌面快捷方式失败，可关闭后重试。';
+  }
+  if (!desktopImportDialog.open) return;
+  renderDesktopImportList();
+}
+
+desktopImportDialog?.addEventListener('close', () => {
+  desktopImportState = { items: [], selected: new Set(), loading: false, failed: false };
+  if (desktopImportError) desktopImportError.textContent = '';
+});
+desktopImportSearch?.addEventListener('input', () => renderDesktopImportList());
+desktopImportList?.addEventListener('change', (event) => {
+  const input = event.target.closest('input[type="checkbox"]');
+  const row = input?.closest('.import-item');
+  if (!row || input.disabled) return;
+  if (input.checked) desktopImportState.selected.add(row.dataset.key);
+  else desktopImportState.selected.delete(row.dataset.key);
+  if (desktopImportError) desktopImportError.textContent = '';
+  row.classList.toggle('is-selected', input.checked);
+  syncDesktopImportControls();
+});
+desktopImportSelectAll?.addEventListener('click', () => {
+  const query = (desktopImportSearch?.value || '').trim().toLowerCase();
+  const pinnedKeys = desktopImportPinnedKeys();
+  for (const entry of desktopImportState.items) {
+    if (pinnedKeys.has(entry.key)) continue;
+    if (query && !entry.name.toLowerCase().includes(query) && !entry.target.toLowerCase().includes(query)) continue;
+    desktopImportState.selected.add(entry.key);
+  }
+  renderDesktopImportList();
+});
+desktopImportSelectNone?.addEventListener('click', () => {
+  desktopImportState.selected.clear();
+  renderDesktopImportList();
+});
+desktopImportForm?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const state = desktopImportState;
+  if (state.loading) return;
+  if (!state.selected.size) {
+    if (desktopImportError) desktopImportError.textContent = '请先勾选要导入的快捷方式';
+    return;
+  }
+  const pinnedKeys = desktopImportPinnedKeys();
+  const remaining = Math.max(0, 500 - items.length);
+  if (remaining === 0) {
+    if (desktopImportError) desktopImportError.textContent = '程序坞已满（最多 500 个入口），请先移除一些入口';
+    return;
+  }
+  const nextDismissed = new Set(dismissedTargets);
+  const nextHidden = new Set(hiddenTargets);
+  const added = [];
+  let skippedPinned = 0;
+  let skippedLimit = 0;
+  for (const entry of state.items) {
+    if (!state.selected.has(entry.key)) continue;
+    if (pinnedKeys.has(entry.key)) { skippedPinned++; continue; }
+    if (added.length >= remaining) { skippedLimit++; continue; }
+    pinnedKeys.add(entry.key);
+    nextDismissed.delete(entry.key);
+    nextHidden.delete(entry.key);
+    const name = boundedString(entry.name, 40) || targetName(entry.target);
+    added.push({
+      id: `imported-desktop-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      name, target: entry.target, glyph: boundedString(entry.glyph || name, 4),
+      color: allowedColors.has(entry.color) ? entry.color : 'blue', pinned: true, collectedFrom: entry.target,
+    });
+  }
+  if (!added.length) {
+    if (desktopImportError) desktopImportError.textContent = skippedLimit ? '程序坞已满（最多 500 个入口），请先移除一些入口' : '所选快捷方式已在程序坞中';
+    return;
+  }
+  if (!commitItems([...items, ...added], nextDismissed, nextHidden)) {
+    if (desktopImportError) desktopImportError.textContent = '保存失败，请检查存储空间后重试';
+    return;
+  }
+  renderDock();
+  if (settingsPanel.classList.contains('is-open')) renderManageList();
+  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
+  desktopImportDialog.close();
+  showToast(`已导入 ${added.length} 个桌面快捷方式到程序坞${skippedLimit ? `，${skippedLimit} 个因程序坞已满未导入` : ''}${skippedPinned ? `，${skippedPinned} 个已固定` : ''}`);
+});
+
+function dismissFloatingSurfaces() {
+  if (isSettingsWindow) return false;
+  if (document.querySelector('dialog[open]')) return false;
+  const hadFlyout = hasOpenStatusFlyout();
+  const hadLauncher = !isTopBarWindow && launcher.isOpen();
+  const hadFolder = !isTopBarWindow && Boolean(folderStackPanel && !folderStackPanel.hidden);
+  const hadGroup = !isTopBarWindow && Boolean(groupPopover && !groupPopover.hidden);
+  const hadWindowPopover = !isTopBarWindow && Boolean(windowPopover && !windowPopover.hidden);
+  if (!hadLauncher && !hadFolder && !hadGroup && !hadWindowPopover && !hadFlyout) return false;
+  if (hadLauncher) launcher.close(false);
+  if (!isTopBarWindow) closeWindowPopover({ notify: false });
+  if (hadFolder) closeFolderStack({ restoreHeight: false });
+  if (hadGroup) closeGroupPopover({ restoreHeight: false });
+  if (hadFlyout) closeAllStatusFlyouts({ restoreWindow: true });
+  if (!isTopBarWindow && !settingsPanel.classList.contains('is-open')) {
+    void window.dockAPI?.setHeight?.(collapsedHeight());
+    syncRunningTimer();
+  }
+  return true;
+}
+
 const launcher = window.createLauncher({
   getPinned: () => flattenPinnedApps(items), getLibrary: () => libraryItems, getRecent: () => recentItems, recordRecent, keyForTarget: targetKey, escape: escapeHtml,
   getLauncherHeight: () => settings.launcherHeight,
@@ -5293,6 +5725,10 @@ const launcher = window.createLauncher({
   editIcon: item => void iconEditor.open(item),
   notify: showToast, beforeOpen: () => { closeWindowPopover({ notify: false }); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); if (!isSettingsWindow) closeSettings(); }, openAdd: () => openAddDialog(null), openSettings,
   restoreDock: () => { void window.dockAPI?.setHeight?.(collapsedHeight()); syncRunningTimer(); },
+  getHiddenKeys: () => hiddenTargets,
+  hideEntry: hideLauncherEntry,
+  restoreEntry: restoreLauncherEntry,
+  openDesktopImport: () => void openDesktopImportDialog(),
   addPinned: (item) => {
     if (hasPinnedTarget(item.target)) return false;
     try { customIconStore.link(item); } catch (error) { showToast(error.message); return false; }
@@ -5321,6 +5757,7 @@ const launcher = window.createLauncher({
     return true;
   },
 });
+window.dockAPI?.onDismissFloating?.(() => { dismissFloatingSurfaces(); });
 const iconEditor = window.createIconEditor({
   store: customIconStore, notify: showToast,
   changed: () => { renderDock(); if (settingsPanel.classList.contains('is-open')) renderManageList(); if (launcher.isOpen()) launcher.render({ preserveScroll: true }); },
@@ -6237,6 +6674,12 @@ function syncSharedState(hint = null) {
   const incomingDismissed = readJSON(DISMISSED_KEY, []);
   dismissedTargets = new Set(Array.isArray(incomingDismissed) ? incomingDismissed.map(safeTarget).filter(Boolean).slice(0, 500) : []);
   savedState.set(DISMISSED_KEY, JSON.stringify([...dismissedTargets]));
+  const incomingHidden = readJSON(HIDDEN_KEY, []);
+  const nextHiddenSet = new Set(Array.isArray(incomingHidden) ? incomingHidden.map(safeTarget).map(targetKey).filter(Boolean).slice(0, 500) : []);
+  const hiddenJSON = JSON.stringify([...nextHiddenSet]);
+  const hiddenChanged = hiddenJSON !== savedState.get(HIDDEN_KEY);
+  if (hiddenChanged) hiddenTargets = nextHiddenSet;
+  savedState.set(HIDDEN_KEY, hiddenJSON);
   const incomingRecent = normalizeRecent(readJSON(RECENT_KEY, []));
   const recentJSON = JSON.stringify(incomingRecent);
   const recentChanged = recentJSON !== savedState.get(RECENT_KEY);
@@ -6288,7 +6731,7 @@ function syncSharedState(hint = null) {
       || previous.launcherGridRows !== settings.launcherGridRows
       || previous.launcherIconScale !== settings.launcherIconScale;
     if (previous.launcherHeight !== settings.launcherHeight || modeChanged) void launcher.syncSize?.();
-    if (itemsChanged || libraryChanged || recentChanged || iconsChanged || modeChanged || gridChanged) launcher.render({ preserveScroll: true });
+    if (itemsChanged || libraryChanged || recentChanged || iconsChanged || hiddenChanged || modeChanged || gridChanged) launcher.render({ preserveScroll: true });
   }
   if (iconsChanged) iconEditor.refresh();
   const hiddenTrayChanged = JSON.stringify(previous.hiddenTrayApps || []) !== JSON.stringify(settings.hiddenTrayApps || []);

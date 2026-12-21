@@ -49,9 +49,13 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 - **Native Windows Taskbar Auto-Hide Sync**: Optionally hides the native Windows taskbar while Lume Dock runs and automatically restores your exact prior taskbar setting when disabled or on app exit.
 - **Virtual App Groups, Folder Stacks & Dock Profiles**:
   - Group apps into **2×2 mini-tile folders** on the Dock with inherited running dots, drag-to-group, right-click "Move to Group", and instant ungrouping.
+  - The create/edit group dialog now includes a **searchable multi-select member picker** with a live selected count and a 32-member cap, so you can add or remove many apps at once.
   - Browse pinned local folders in **Grid or List view** with async native file icons and subfolder drill-down.
   - Switch between up to **6 independent Dock Profiles** (Work / Dev / Gaming / Daily) from Settings or the right-click Settings menu.
 - **Fast App Launcher (`Ctrl + Alt + Space`)**: Discovers Start Menu, registered desktop apps, and UWP `AppsFolder` apps with camel-case/initials search, Chinese pinyin search, built-in safe math calculator, quick Windows commands, and URL launching.
+  - **Quick Import from Desktop**: A launcher toolbar dialog lists every desktop `.lnk` / `.url` shortcut with search, select-all/clear, disabled already-pinned rows, and one-click batch pinning.
+  - **Hide & Restore Entries**: Any app or shortcut can be removed from the list with `✕` (also unpinning it if pinned) and restored later from the **Hidden** filter, persisted across reloads and synced with shared state.
+  - **Click Blank Space to Dismiss**: Clicking blank desktop space or another app (window focus loss, broadcast as `dock:dismiss-floating`) or the transparent panel margin closes the floating launcher, folder stack, group popover and window preview overlays, while open modal dialogs are respected.
 - **Customizable Glass & Native Win11 Materials**: Independent floating Settings window with live Dock preview, Win11 Mica / Acrylic backdrops, Light / Dark / System themes, 4 presets, custom PNG/JPG/ICO icons, dynamic empty/full Recycle Bin (`SHQueryRecycleBinW`), optional SMTC media bar, and strict local CSP.
 - **Clean Uninstall & Privacy**: Local-only storage with zero telemetry (update check runs only when clicked via native WinHTTP); NSIS post-uninstall hook cleanly removes startup and desktop context-menu registry entries.
 

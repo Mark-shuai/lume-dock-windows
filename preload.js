@@ -104,6 +104,11 @@ contextBridge.exposeInMainWorld('dockAPI', {
     ipcRenderer.on('desktop-imports-changed', listener);
     return () => ipcRenderer.removeListener('desktop-imports-changed', listener);
   },
+  onDismissFloating: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('dock:dismiss-floating', listener);
+    return () => ipcRenderer.removeListener('dock:dismiss-floating', listener);
+  },
   setTopBar: (enabled) => ipcRenderer.invoke('dock:set-top-bar', enabled === true),
   setTopBarHeight: (height) => ipcRenderer.invoke('dock:set-top-bar-height', Number(height) || 32),
   openLauncherFromBar: () => ipcRenderer.invoke('dock:open-launcher'),

@@ -5,7 +5,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   getOpenWindows = () => [], refreshOpenWindowsForLauncher = null, focusWindowHwnd = null,
   isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
-  onToggleMode = null, onFullscreenChange = null }) {
+  onToggleMode = null, onFullscreenChange = null,
+  openDesktopImport = null, getHiddenKeys = null, hideEntry = null, restoreEntry = null }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
   const grid = document.querySelector('#appGrid');
@@ -139,10 +140,13 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   function getEntryIndex() {
     const pinned = getPinned().filter(item => item.type !== 'separator');
     const library = getLibrary(), recent = getRecent();
+    const hiddenKeys = getHiddenKeys?.() || null;
+    const hiddenSignature = hiddenKeys ? [...hiddenKeys].sort().join('\n') : '';
     const unchanged = (before, current) => before.length === current.length && before.every((item, index) => item === current[index]);
     // Entry records are replaced on edits. Compare membership as well, so an
     // in-place append/reorder cannot leave stale pins or search results.
     if (entryIndex && entryIndex.catalog === catalog && entryIndex.identities === identities &&
+      entryIndex.hiddenSignature === hiddenSignature &&
       unchanged(entryIndex.pinned, pinned) && unchanged(entryIndex.library, library) && unchanged(entryIndex.recent, recent)) return entryIndex;
     const entries = [...catalog];
     for (const list of [library, recent]) for (const item of list) {
@@ -159,8 +163,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     const merged = window.appIdentity.mergeEntries(entries.filter(item => item.collectedFrom || !collectedSources.has(keyForTarget(item.target))), identities);
     merged.sort((a, b) => nameOrder.compare(a.name, b.name));
     const counts = { apps: 0, shortcuts: 0 };
+    let hiddenCount = 0;
     for (const item of merged) {
-      counts[item.kind]++;
+      item.hidden = Boolean(hiddenKeys && item.target && [item.target, ...(item.aliases || [])].every(target => hiddenKeys.has(keyForTarget(target))));
+      if (item.hidden) hiddenCount++;
+      else counts[item.kind]++;
       item.searchIndex = window.launcherSearch.indexNames(item.searchNames);
     }
     const recentKeys = recent.map(item => keyForTarget(item.target));
@@ -170,7 +177,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       const boost = window.launcherSearch.usageBoost ? window.launcherSearch.usageBoost(item.count || 1, index) : 0;
       recentBoost.set(key, Math.max(recentBoost.get(key) || 0, boost));
     });
-    return entryIndex = { catalog, identities, pinned, library: [...library], recent: [...recent], entries: merged, counts,
+    return entryIndex = { catalog, identities, hiddenSignature, pinned, library: [...library], recent: [...recent], entries: merged, counts, hiddenCount,
       pinnedTargets: new Set(pinned.map(item => keyForTarget(item.target))),
       recentTargets: new Set(recentKeys), recentOrder: new Map(recentKeys.map((target, index) => [target, index])), recentBoost };
   }
@@ -330,7 +337,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (!force && visibleRange === range) return;
     visibleRange = range;
     const focused = document.activeElement?.closest('.app-cell')?.dataset.index;
-    const focusedAction = document.activeElement?.classList.contains('app-pin') ? 'app-pin' : document.activeElement?.classList.contains('app-edit-icon') ? 'app-edit-icon' : 'app-open';
+    const focusedAction = document.activeElement?.classList.contains('app-pin') ? 'app-pin' : document.activeElement?.classList.contains('app-remove') ? 'app-remove' : document.activeElement?.classList.contains('app-restore') ? 'app-restore' : document.activeElement?.classList.contains('app-edit-icon') ? 'app-edit-icon' : 'app-open';
     observer.disconnect();
     iconQueue.length = 0;
     queuedIconKeys.clear();
@@ -339,12 +346,16 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     grid.innerHTML = spacer(firstRow) + filtered.slice(start, end).map((item, offset) => {
       const index = start + offset;
       const isPinned = matches(item, pinned);
+      const actions = filter === 'hidden'
+        ? `<button class="app-restore" type="button" title="恢复到列表" aria-label="把 ${escape(item.name)} 恢复到列表">↩</button>`
+        : `<button class="app-pin" type="button" title="${isPinned ? '取消固定' : '固定到程序坞'}" aria-label="${isPinned ? '取消固定' : '固定'} ${escape(item.name)}${isPinned ? '' : ' 到程序坞'}" aria-pressed="${isPinned}">${isPinned ? '★' : '☆'}</button>
+        <button class="app-remove" type="button" title="从列表中移除（可在“已隐藏”中恢复）" aria-label="从列表中移除 ${escape(item.name)}">✕</button>`;
       return `<div class="app-cell" role="listitem" data-index="${index}" aria-setsize="${filtered.length}" aria-posinset="${index + 1}">
         <button class="app-open" type="button" title="${escape(item.name)} · ${escape(item.source || '应用')}" aria-label="打开 ${escape(item.name)}">
           <span class="app-art"><img src="${escape(window.dockIcons.preferred(item) || iconCache.get(keyForTarget(item.target)) || window.dockIcons.fallback(item))}" alt="" draggable="false" /></span>
           <span class="app-name">${escape(item.name)}</span>
         </button>
-        <button class="app-pin" type="button" title="${isPinned ? '取消固定' : '固定到程序坞'}" aria-label="${isPinned ? '取消固定' : '固定'} ${escape(item.name)}${isPinned ? '' : ' 到程序坞'}" aria-pressed="${isPinned}">${isPinned ? '★' : '☆'}</button>
+        ${actions}
         <button class="app-edit-icon" type="button" title="更换图标" aria-label="更换 ${escape(item.name)} 的图标">⋯</button>
       </div>`;
     }).join('') + spacer(rows - lastRow);
@@ -368,8 +379,16 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       currentPage = 0;
     }
     const query = window.launcherSearch.prepareQuery(search.value);
-    const { entries, counts, pinnedTargets: pinned, recentTargets, recentOrder, recentBoost } = getEntryIndex();
+    const { entries, counts, pinnedTargets: pinned, recentTargets, recentOrder, recentBoost, hiddenCount } = getEntryIndex();
     const label = kind === 'apps' ? '应用' : '快捷方式';
+    if (filter === 'hidden' && hiddenCount === 0) { filter = 'all'; syncFilters(); }
+    const hiddenChip = panel.querySelector('[data-filter="hidden"]');
+    if (hiddenChip) {
+      hiddenChip.hidden = hiddenCount === 0 && filter !== 'hidden';
+      const hiddenCountEl = hiddenChip.querySelector('[data-hidden-count]');
+      if (hiddenCountEl) hiddenCountEl.textContent = String(hiddenCount);
+      hiddenChip.title = hiddenCount ? `查看已隐藏的${label}（${hiddenCount} 个），可随时恢复` : '没有隐藏的入口';
+    }
     panel.querySelectorAll('[data-kind]').forEach(button => {
       const count = counts[button.dataset.kind] || 0;
       button.setAttribute('aria-pressed', String(button.dataset.kind === kind));
@@ -380,7 +399,9 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     search.setAttribute('aria-label', `搜索${label}名称`);
     grid.setAttribute('aria-label', `${label}列表`);
     panel.querySelector('.launcher-filters').setAttribute('aria-label', `筛选${label}`);
-    const inFilter = item => (filter !== 'pinned' || matches(item, pinned)) && (filter !== 'recent' || matches(item, recentTargets));
+    const inFilter = item => filter === 'hidden'
+      ? item.hidden
+      : !item.hidden && (filter !== 'pinned' || matches(item, pinned)) && (filter !== 'recent' || matches(item, recentTargets));
     const scores = new Map();
     const boostFor = item => Math.max(0, ...item.aliases.map(target => recentBoost.get(target) || 0));
     const inSearch = item => {
@@ -436,10 +457,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         grid.hidden = true;
         if (!activeQuick.hasResults) {
           empty.hidden = false;
-          document.querySelector('#launcherEmptyTitle').textContent = query.text ? `没有找到匹配的${label}` : filter === 'pinned' ? `还没有固定的${label}` : filter === 'recent' ? `还没有最近使用的${label}` : `暂时没有可显示的${label}`;
+          document.querySelector('#launcherEmptyTitle').textContent = query.text ? `没有找到匹配的${label}` : filter === 'pinned' ? `还没有固定的${label}` : filter === 'recent' ? `还没有最近使用的${label}` : filter === 'hidden' ? `没有隐藏的${label}` : `暂时没有可显示的${label}`;
           const otherCount = entries.filter(item => item.kind !== kind && inFilter(item) && inSearch(item)).length;
           const otherLabel = kind === 'apps' ? '快捷方式' : '应用';
-          document.querySelector('#launcherEmptyCopy').textContent = query.text && otherCount ? `“${otherLabel}”中有 ${otherCount} 个匹配结果，点击上方分类查看。` : query.text ? '换一个名称试试，或点击“手动添加”选择入口。' : filter !== 'all' ? `切换“全部”查看此分类，点击 ☆ 可固定到程序坞。` : kind === 'apps' ? '刷新列表重新识别程序，或手动添加 EXE。' : '网址、文件、文件夹和未识别的快捷方式收纳在这里。';
+          document.querySelector('#launcherEmptyCopy').textContent = query.text && otherCount ? `“${otherLabel}”中有 ${otherCount} 个匹配结果，点击上方分类查看。` : query.text ? '换一个名称试试，或点击“手动添加”选择入口。' : filter === 'hidden' ? '在“全部”里点击条目右上角的 ✕ 可从列表中移除，隐藏后会出现在这里，随时可以恢复。' : filter !== 'all' ? `切换“全部”查看此分类，点击 ☆ 可固定到程序坞。` : kind === 'apps' ? '刷新列表重新识别程序，或手动添加 EXE。' : '网址、文件、文件夹和未识别的快捷方式收纳在这里。';
         }
       }
     }
@@ -457,6 +478,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
                 ? '常用网址与命令收藏夹（按 Enter 或点击直达）'
                 : activeQuick.calc
                   ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}`
+                  : filter === 'hidden' && !query.text ? `已隐藏 ${filtered.length} 个${label}（点击 ↩ 可恢复到列表）`
                   : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
     refresh.disabled = Boolean(loading);
     refresh.textContent = loading ? '正在读取…' : '刷新列表';
@@ -883,6 +905,14 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (!item) return;
     if (item.target.startsWith('preview:')) { notify('这是外观预览，请在 Windows 安装版中操作本机应用'); return; }
     if (event.target.closest('.app-edit-icon')) { editIcon?.(item); return; }
+    if (event.target.closest('.app-remove')) {
+      if (hideEntry?.(item)) render({ preserveScroll: true });
+      return;
+    }
+    if (event.target.closest('.app-restore')) {
+      if (restoreEntry?.(item)) render({ preserveScroll: true });
+      return;
+    }
     if (event.target.closest('.app-pin')) {
       const isPinned = matches(item, getEntryIndex().pinnedTargets);
       if (isPinned ? removePinned?.(item) : addPinned({ ...item, icon: item.icon || iconCache.get(keyForTarget(item.target)), iconVersion: 2 })) render({ preserveScroll: true });
@@ -944,10 +974,18 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     goToPage(currentPage + (dominant > 0 ? 1 : -1));
   }, { passive: false });
   panel.addEventListener('click', (event) => {
-    if (panel.hidden || !isFullscreenMode()) return;
-    if (event.target.closest('.app-cell, .launcher-search, .launcher-header, .launcher-toolbar, .launcher-quick, .launcher-pager, .launcher-bottom, .launcher-empty, button, input')) return;
+    if (panel.hidden) return;
+    if (event.target.closest('.app-cell, .app-grid, .launcher-search, .launcher-header, .launcher-toolbar, .launcher-quick, .launcher-pager, .launcher-bottom, .launcher-empty, .launcher-status, button, input, select, label')) return;
     close();
   });
+  // Clicking the transparent window margin around the floating panel counts as blank space.
+  document.addEventListener('pointerdown', (event) => {
+    if (panel.hidden) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('.launcher-panel') || target.closest('dialog[open]')) return;
+    close();
+  }, true);
   prevPageBtn?.addEventListener('click', () => goToPage(currentPage - 1));
   nextPageBtn?.addEventListener('click', () => goToPage(currentPage + 1));
   pagerDots?.addEventListener('click', (event) => {
@@ -979,6 +1017,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   refresh.addEventListener('click', () => void load(true));
   document.querySelector('#closeLauncher').addEventListener('click', () => close());
   document.querySelector('#launcherAdd').addEventListener('click', openAdd);
+  document.querySelector('#launcherImportDesktop')?.addEventListener('click', () => openDesktopImport?.());
   async function syncSize() {
     if (panel.hidden) return;
     const fs = isFullscreenMode();
@@ -1002,6 +1041,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     getPageState: () => ({ currentPage, totalPages }),
     refresh: () => load(true),
     isOpen: () => !panel.hidden,
+    getEntries: () => getEntryIndex().entries,
+    getHiddenCount: () => getEntryIndex().hiddenCount,
     setPaused,
   };
 };

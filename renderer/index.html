@@ -363,8 +363,10 @@
             <button class="launcher-filter" data-filter="all" type="button" aria-pressed="true">全部</button>
             <button class="launcher-filter" data-filter="pinned" type="button" aria-pressed="false">已固定</button>
             <button class="launcher-filter" data-filter="recent" type="button" aria-pressed="false">最近使用</button>
+            <button class="launcher-filter launcher-filter-hidden" data-filter="hidden" type="button" aria-pressed="false" hidden>已隐藏 <span data-hidden-count="0">0</span></button>
           </div>
           <div class="launcher-actions">
+            <button class="text-button" id="launcherImportDesktop" type="button" title="读取桌面上的快捷方式并批量固定到程序坞">导入桌面快捷方式</button>
             <button class="text-button" id="refreshApps" type="button">刷新列表</button>
             <button class="add-link" id="launcherAdd" type="button">+ 手动添加</button>
           </div>
@@ -866,14 +868,48 @@
         </form>
       </dialog>
 
-      <dialog class="add-dialog" id="groupDialog">
+      <dialog class="add-dialog group-dialog" id="groupDialog">
         <form id="groupForm" method="dialog">
-          <h2 id="groupDialogTitle">新建应用分组</h2>
-          <label>分组名称<input id="groupNameInput" name="name" required maxlength="24" placeholder="例如：办公套件、开发工具、设计创作" /></label>
+          <div class="dialog-header">
+            <div><p class="panel-kicker">APP GROUP</p><h2 id="groupDialogTitle">新建应用分组</h2></div>
+            <button class="icon-button" type="button" data-close-dialog aria-label="关闭">×</button>
+          </div>
+          <label class="field-label">分组名称<input id="groupNameInput" name="name" required maxlength="24" placeholder="例如：办公套件、开发工具、设计创作" /></label>
+          <div class="group-picker" id="groupPicker">
+            <div class="group-picker-head">
+              <span class="group-picker-label">选择成员 <small id="groupSelectedCount">已选 0 个</small></span>
+              <input id="groupMemberSearch" type="search" placeholder="搜索应用或快捷方式…" aria-label="搜索可加入分组的应用或快捷方式" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="group-member-list" id="groupMemberList" role="group" aria-label="可选成员"></div>
+            <p class="group-picker-empty" id="groupMemberEmpty" hidden>没有匹配的应用或快捷方式</p>
+          </div>
           <p class="form-error" id="groupError"></p>
           <div class="dialog-actions">
             <button type="button" value="cancel" data-close-dialog>取消</button>
             <button class="primary-button" type="submit">保存</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="add-dialog import-dialog" id="desktopImportDialog">
+        <form id="desktopImportForm" method="dialog">
+          <div class="dialog-header">
+            <div><p class="panel-kicker">QUICK IMPORT</p><h2>导入桌面快捷方式</h2></div>
+            <button class="icon-button" type="button" data-close-dialog aria-label="关闭">×</button>
+          </div>
+          <p class="picker-hint" id="desktopImportHint">读取桌面上的快捷方式，勾选后一键固定到程序坞。</p>
+          <div class="import-toolbar">
+            <input id="desktopImportSearch" type="search" placeholder="筛选快捷方式…" aria-label="筛选桌面快捷方式" autocomplete="off" spellcheck="false" />
+            <button class="text-button" id="desktopImportSelectAll" type="button">全选</button>
+            <button class="text-button" id="desktopImportSelectNone" type="button">清空</button>
+          </div>
+          <div class="import-list" id="desktopImportList" role="group" aria-label="桌面快捷方式"></div>
+          <p class="group-picker-empty" id="desktopImportEmpty" hidden>桌面上没有可导入的快捷方式</p>
+          <p class="form-error" id="desktopImportError" role="status" aria-live="polite"></p>
+          <div class="dialog-actions">
+            <span class="dialog-count" id="desktopImportCount">已选 0 个</span>
+            <button class="cancel-button" type="button" value="cancel" data-close-dialog>取消</button>
+            <button class="primary-button" type="submit" id="desktopImportSubmit">导入所选</button>
           </div>
         </form>
       </dialog>

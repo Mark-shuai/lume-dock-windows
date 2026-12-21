@@ -2682,6 +2682,14 @@ pub fn run() {
             let _ = tray_builder.build(app)?;
 
             if let Some(win) = app.get_webview_window("main") {
+                // v0.25.2: losing focus (clicking blank desktop space or another app)
+                // dismisses floating launcher/folder-stack/group/preview overlays.
+                let win_for_dismiss = win.clone();
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::Focused(false) = event {
+                        let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
+                    }
+                });
                 apply_dock_bounds(&win, &shared_setup.state, &handle);
                 set_dock_visible(&win, true);
             }

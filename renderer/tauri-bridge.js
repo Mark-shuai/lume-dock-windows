@@ -136,6 +136,7 @@
     onShortcutOpenLauncher: (cb) => subscribe('shortcut:open-launcher', () => cb()),
     onShortcutActivateSlot: (cb) => subscribe('shortcut:activate-slot', (idx) => cb(Number(idx))),
     onDesktopImportsChanged: (cb) => subscribe('desktop-imports-changed', () => cb()),
+    onDismissFloating: (cb) => subscribe('dock:dismiss-floating', () => cb()),
     taskbarStatus: () => invoke('cmd_taskbar_status'),
     setTaskbarAutoHide: (enabled) => invoke('cmd_set_taskbar_auto_hide', { enabled: enabled === true }),
     setTaskbarMode: (mode) => invoke('cmd_set_taskbar_mode', { mode: String(mode || 'off') }),
