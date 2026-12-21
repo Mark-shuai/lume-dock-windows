@@ -1,7 +1,7 @@
 ; Lume Dock NSIS hooks: auto-relaunch after silent in-app update & clean up on uninstall
 !macro NSIS_HOOK_POSTINSTALL
   IfSilent 0 +2
-    Exec '"$INSTDIR\Lume Dock.exe"'
+    Exec '"$INSTDIR\lume-dock.exe"'
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

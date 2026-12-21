@@ -830,14 +830,49 @@
                 <input id="profileMatchAppsInput" type="text" maxlength="200" placeholder="例如：code, cursor, wt（留空表示不自动触发）" />
               </label>
             </div>
-            <div class="section-heading">
+                        <div class="section-heading">
               <div>
                 <p class="section-title">固定应用</p>
                 <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
               </div>
-              <div class="heading-actions"><button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button><button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button><button class="text-button" id="resetAllCustomIconsBtn" type="button" title="清空所有自定义/批量导入的图标覆盖，恢复系统原始图标">还原默认图标</button><select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标"><option value="">+ 系统指令</option><option value="lock">一键锁屏</option><option value="screenshot">屏幕截图</option><option value="show-desktop">显示桌面</option><option value="task-view">多桌面视图</option><option value="toggle-mute">静音切换</option><option value="toggle-theme">切换深浅色</option><option value="keep-awake">防息屏咖啡因</option><option value="color-picker">屏幕取色器</option><option value="pomodoro">番茄专注钟</option><option value="notes">随手便签</option><option value="sleep">快速睡眠</option></select><button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button><button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button><button class="text-button" id="addWebShortcutBtn" type="button" title="输入网址一键固定到程序坞并自动生成或获取网站图标">+ 网页快捷</button><button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button><button class="text-button" id="exportConfigButton" type="button" title="一键导出完整本地配置备份（含所有场景、固定应用、自定义图标、书签/片段、随手便签与全部外观行为偏好）">完整备份导出</button><button class="text-button" id="importConfigButton" type="button" title="从 JSON 备份文件恢复配置与自定义图标（向后兼容旧版配置）">从备份恢复</button><button class="text-button" id="addGroupButton" type="button">+ 应用分组</button><button class="text-button" id="addSeparator" type="button">+ 分隔线</button><button class="add-link" id="addButton" type="button">+ 手动添加</button></div>
             </div>
-            <div class="manage-list" id="manageList"></div>
+            <div class="section-toolbar" id="manageToolbar" role="toolbar" aria-label="固定应用工具">
+              <span class="toolbar-group">
+                <button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button>
+                <button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button>
+                <button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button>
+                <button class="text-button" id="resetAllCustomIconsBtn" type="button" title="清空所有自定义/批量导入的图标覆盖，恢复系统原始图标">还原默认图标</button>
+              </span>
+              <span class="toolbar-group">
+                <select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标">
+                  <option value="">+ 系统指令</option>
+                  <option value="lock">一键锁屏</option>
+                  <option value="screenshot">屏幕截图</option>
+                  <option value="show-desktop">显示桌面</option>
+                  <option value="task-view">多桌面视图</option>
+                  <option value="toggle-mute">静音切换</option>
+                  <option value="toggle-theme">切换深浅色</option>
+                  <option value="keep-awake">防息屏咖啡因</option>
+                  <option value="color-picker">屏幕取色器</option>
+                  <option value="pomodoro">番茄专注钟</option>
+                  <option value="notes">随手便签</option>
+                  <option value="sleep">快速睡眠</option>
+                </select>
+                <button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button>
+                <button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button>
+                <button class="text-button" id="addWebShortcutBtn" type="button" title="输入网址一键固定到程序坞并自动生成或获取网站图标">+ 网页快捷</button>
+                <button class="add-link" id="addButton" type="button">+ 手动添加</button>
+              </span>
+              <span class="toolbar-group">
+                <button class="text-button" id="addGroupButton" type="button">+ 应用分组</button>
+                <button class="text-button" id="addSeparator" type="button">+ 分隔线</button>
+              </span>
+              <span class="toolbar-group">
+                <button class="text-button" id="exportConfigButton" type="button" title="一键导出完整本地配置备份（含所有场景、固定应用、自定义图标、书签/片段、随手便签与全部外观行为偏好）">完整备份导出</button>
+                <button class="text-button" id="importConfigButton" type="button" title="从 JSON 备份文件恢复配置与自定义图标（向后兼容旧版配置）">从备份恢复</button>
+              </span>
+            </div>
+<div class="manage-list" id="manageList"></div>
           </div>
         </div>
         <div class="panel-bottom">
