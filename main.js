@@ -1412,7 +1412,7 @@ let mockClipboardItems = [
   { id: 2, text: 'Lume Dock v0.18.0 Release Notes', preview: 'Lume Dock v0.18.0 Release Notes', timestampMs: Date.now() - 15000, length: 31 },
 ];
 ipcMain.handle('dock:run-system-action', (_event, action) => {
-  const valid = new Set(['lock', 'screenshot', 'show-desktop', 'task-view', 'toggle-mute', 'sleep']);
+  const valid = new Set(['lock', 'screenshot', 'show-desktop', 'task-view', 'toggle-mute', 'sleep', 'shutdown', 'restart', 'sign-out']);
   if (!valid.has(String(action || ''))) return { ok: false, message: '不支持的系统快捷指令' };
   if (action === 'toggle-mute') {
     mockSystemVolume.muted = !mockSystemVolume.muted;

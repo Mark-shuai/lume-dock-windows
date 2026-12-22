@@ -695,10 +695,19 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (!action.target) return;
     if (action.target.startsWith('lume-action:')) {
       const act = action.target.slice('lume-action:'.length);
+      const confirmCopy = {
+        shutdown: '确认立即关闭电脑吗？未保存的工作可能会丢失。',
+        restart: '确认立即重启电脑吗？未保存的工作可能会丢失。',
+        'sign-out': '确认注销当前 Windows 账户吗？',
+        sleep: '确认让电脑立即进入睡眠状态吗？',
+      };
+      if (confirmCopy[act] && !window.confirm(confirmCopy[act])) return;
       if (window.dockAPI?.runSystemAction) {
         const res = await window.dockAPI.runSystemAction(act).catch(() => null);
-        if (res?.ok) close();
-        else notify(res?.message || `无法执行 ${action.title}`);
+        if (res?.ok) {
+          if (res.message) notify(res.message);
+          close();
+        } else notify(res?.message || `无法执行 ${action.title}`);
       } else {
         notify('请在 Windows 客户端中运行系统快捷指令');
       }

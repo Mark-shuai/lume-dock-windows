@@ -1354,6 +1354,54 @@ mod platform {
                     },
                 }
             }
+            "shutdown" => {
+                let res = std::process::Command::new("shutdown.exe")
+                    .args(["/s", "/t", "0"])
+                    .creation_flags(0x08000000)
+                    .spawn();
+                match res {
+                    Ok(_) => SystemActionResult {
+                        ok: true,
+                        message: Some("正在关闭电脑…".into()),
+                    },
+                    Err(_) => SystemActionResult {
+                        ok: false,
+                        message: Some("触发系统关机失败".into()),
+                    },
+                }
+            }
+            "restart" => {
+                let res = std::process::Command::new("shutdown.exe")
+                    .args(["/r", "/t", "0"])
+                    .creation_flags(0x08000000)
+                    .spawn();
+                match res {
+                    Ok(_) => SystemActionResult {
+                        ok: true,
+                        message: Some("正在重启电脑…".into()),
+                    },
+                    Err(_) => SystemActionResult {
+                        ok: false,
+                        message: Some("触发系统重启失败".into()),
+                    },
+                }
+            }
+            "sign-out" => {
+                let res = std::process::Command::new("shutdown.exe")
+                    .args(["/l"])
+                    .creation_flags(0x08000000)
+                    .spawn();
+                match res {
+                    Ok(_) => SystemActionResult {
+                        ok: true,
+                        message: Some("正在注销当前账户…".into()),
+                    },
+                    Err(_) => SystemActionResult {
+                        ok: false,
+                        message: Some("触发系统注销失败".into()),
+                    },
+                }
+            }
             _ => SystemActionResult {
                 ok: false,
                 message: Some("不支持的系统快捷指令".into()),
@@ -2584,7 +2632,15 @@ pub fn extract_wallpaper_accent() -> WallpaperAccentResult {
 pub fn run_system_action(action_id: &str) -> SystemActionResult {
     let valid = matches!(
         action_id,
-        "lock" | "screenshot" | "show-desktop" | "task-view" | "toggle-mute" | "sleep"
+        "lock"
+            | "screenshot"
+            | "show-desktop"
+            | "task-view"
+            | "toggle-mute"
+            | "sleep"
+            | "shutdown"
+            | "restart"
+            | "sign-out"
     );
     SystemActionResult {
         ok: false,

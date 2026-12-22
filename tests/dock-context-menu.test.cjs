@@ -100,9 +100,16 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     actions: ['open-apps', 'edit-icon'],
   });
   assert.deepEqual(collect({ kind: 'settings' }), {
-    labels: ['打开程序坞设置', '---', '更换图标…'],
+    labels: ['打开程序坞设置', '电源操作', '---', '更换图标…'],
     actions: ['open-settings', 'edit-icon'],
   });
+  const powerPicked = [];
+  const settingsTpl = buildDockContextMenuTemplate({ kind: 'settings' }, { platform: 'win32', onSelect: a => powerPicked.push(a) });
+  const powerMenu = settingsTpl.find(e => e.label === '电源操作');
+  assert.ok(powerMenu && Array.isArray(powerMenu.submenu));
+  assert.deepEqual(powerMenu.submenu.map(e => e.label), ['关机…', '重启…', '睡眠', '锁屏', '注销…']);
+  powerMenu.submenu.forEach(e => e.click());
+  assert.deepEqual(powerPicked, ['power:shutdown', 'power:restart', 'power:sleep', 'power:lock', 'power:sign-out']);
   assert.deepEqual(collect({ kind: 'unknown' }), { labels: [], actions: [] });
 
   assert.deepEqual(collect({
@@ -133,7 +140,7 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
       { id: 'work', name: '办公', active: false },
     ],
   }), {
-    labels: ['打开程序坞设置', '---', '● 场景：默认', '  场景：办公', '---', '更换图标…'],
+    labels: ['打开程序坞设置', '电源操作', '---', '● 场景：默认', '  场景：办公', '---', '更换图标…'],
     actions: ['open-settings', 'switch-profile:default', 'switch-profile:work', 'edit-icon'],
   });
 

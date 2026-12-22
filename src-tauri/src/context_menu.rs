@@ -229,6 +229,18 @@ pub fn build_context_menu(
             if descriptor.taskbar_hidden == Some(true) {
                 add("ctx:restore-taskbar", tr("恢复显示 Windows 任务栏", "Restore Windows Taskbar"))?;
             }
+            let power_sub = Submenu::new(app, tr("电源操作", "Power"), true)?;
+            for (pid, pzh, pen) in [
+                ("ctx:power:shutdown", "关机…", "Shut Down…"),
+                ("ctx:power:restart", "重启…", "Restart…"),
+                ("ctx:power:sleep", "睡眠", "Sleep"),
+                ("ctx:power:lock", "锁屏", "Lock Screen"),
+                ("ctx:power:sign-out", "注销…", "Sign Out…"),
+            ] {
+                let p_item = MenuItem::with_id(app, pid, tr(pzh, pen), true, None::<&str>)?;
+                power_sub.append(&p_item)?;
+            }
+            menu.append(&power_sub)?;
             let profiles = descriptor.profiles.as_deref().unwrap_or(&[]);
             if profiles.len() > 1 {
                 sep()?;

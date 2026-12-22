@@ -90,6 +90,8 @@
     { id: 'pomodoro', name: '番茄专注钟', nameEn: 'Focus Timer', target: 'lume-action:pomodoro' },
     { id: 'notes', name: '随手便签', nameEn: 'Quick Notes', target: 'lume-action:notes' },
     { id: 'sleep', name: '快速睡眠', nameEn: 'Sleep PC', target: 'lume-action:sleep' },
+    { id: 'restart', name: '重启电脑', nameEn: 'Restart PC', target: 'lume-action:restart' },
+    { id: 'shutdown', name: '一键关机', nameEn: 'Shut Down', target: 'lume-action:shutdown' },
   ];
 
   function actionIconDataUrl(actionId) {
@@ -137,6 +139,18 @@
       sleep: {
         c1: '#a78bfa', c2: '#5b21b6',
         glyph: '<path d="M78 36 A30 30 0 1 0 92 80 A23 23 0 1 1 78 36 Z" fill="#ffffff"/><text x="77" y="47" font-family="Segoe UI,system-ui,sans-serif" font-size="18" font-weight="800" fill="#ffffff">Z</text>',
+      },
+      restart: {
+        c1: '#fb923c', c2: '#c2410c',
+        glyph: '<path d="M88 52 A28 28 0 1 0 90 74" fill="none" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round"/><polyline points="78,34 91,53 71,57" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>',
+      },
+      shutdown: {
+        c1: '#f87171', c2: '#b91c1c',
+        glyph: '<path d="M44 45 A28 28 0 1 0 84 45" fill="none" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round"/><line x1="64" y1="30" x2="64" y2="62" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round"/>',
+      },
+      'sign-out': {
+        c1: '#64748b', c2: '#334155',
+        glyph: '<path d="M56 34 H40 A8 8 0 0 0 32 42 V86 A8 8 0 0 0 40 94 H56" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/><line x1="56" y1="64" x2="94" y2="64" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/><polyline points="80,48 96,64 80,80" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>',
       },
     };
     const spec = specs[actionId] || specs.lock;

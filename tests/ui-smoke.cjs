@@ -43,12 +43,18 @@ app.whenReady().then(async () => {
       checked: document.querySelector('#systemInfoToggle').checked,
     }))()`);
     assert.deepEqual(systemInfoDefault, { disabled: true, checked: false });
-    const recycleBinDefault = await win.webContents.executeJavaScript(`({
-      checked: document.querySelector('#recycleBinToggle').checked,
-      visible: Boolean(document.querySelector('[data-system-id="recycle-bin"]')),
-      label: document.querySelector('[data-system-id="recycle-bin"] .dock-label')?.textContent,
-    })`);
-    assert.deepEqual(recycleBinDefault, { checked: true, visible: true, label: '回收站' });
+    const recycleBinDefault = await win.webContents.executeJavaScript(`(() => {
+      const nodes = [...document.querySelectorAll('#dockRow > .dock-item')];
+      const trashIdx = nodes.findIndex(n => n.dataset.systemId === 'recycle-bin');
+      const settingsIdx = nodes.findIndex(n => n.classList.contains('dock-footer'));
+      return {
+        checked: document.querySelector('#recycleBinToggle').checked,
+        visible: Boolean(document.querySelector('[data-system-id="recycle-bin"]')),
+        label: document.querySelector('[data-system-id="recycle-bin"] .dock-label')?.textContent,
+        atTrailingEnd: trashIdx === nodes.length - 1 && trashIdx > settingsIdx,
+      };
+    })()`);
+    assert.deepEqual(recycleBinDefault, { checked: true, visible: true, label: '回收站', atTrailingEnd: true });
     await win.webContents.executeJavaScript(`document.querySelector('#recycleBinToggle').click()`);
     assert.equal(await win.webContents.executeJavaScript('Boolean(document.querySelector("[data-system-id=\\"recycle-bin\\"]"))'), false);
     assert.equal(await win.webContents.executeJavaScript('JSON.parse(localStorage.getItem("lume-dock-settings-v1")).showRecycleBin'), false);

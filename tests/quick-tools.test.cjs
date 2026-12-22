@@ -44,6 +44,12 @@ test('matchSystemCommands matches Chinese, pinyin initials and English system co
   assert.equal(resolveQuickTools('128*2').actions.length, 0);
   assert.equal(matchSystemCommands('rwst')[0].action, 'open-task-view');
   assert.equal(matchSystemCommands('截图')[0].target, 'ms-screenclip:');
+  assert.equal(matchSystemCommands('关机')[0].target, 'lume-action:shutdown');
+  assert.equal(matchSystemCommands('gj')[0].target, 'lume-action:shutdown');
+  assert.equal(matchSystemCommands('重启')[0].target, 'lume-action:restart');
+  assert.equal(matchSystemCommands('cq')[0].target, 'lume-action:restart');
+  assert.equal(matchSystemCommands('睡眠')[0].target, 'lume-action:sleep');
+  assert.equal(matchSystemCommands('注销')[0].target, 'lume-action:sign-out');
 });
 
 test('matchWebSearch resolves Bilibili, Google, Baidu, GitHub, Zhihu and Xiaohongshu prefix queries safely', () => {

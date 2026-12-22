@@ -693,6 +693,10 @@ pub struct MirrorDockRuntime {
     pub dodge_occluded: bool,
     /// Fullscreen / maximized-window dock hiding (macOS-style edge peek).
     pub fullscreen_policy: FullscreenPolicy,
+    /// True when the foreground window strictly fills the monitor (exclusive/borderless fullscreen
+    /// game or F11 video), suppressing accidental bottom-edge peeks while gaming.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub strict_fullscreen: bool,
     pub peek_policy: AutoHidePolicy,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub last_ignore_cursor: Option<bool>,
@@ -703,6 +707,9 @@ pub struct RuntimeState {
     pub layout: DockLayout,
     pub expanded: bool,
     pub popover_open: bool,
+    /// Keeps transparent popover headroom permanently reserved on Windows Tauri so opening
+    /// or dismissing window previews and status flyouts never resizes the HWND or flashes DWM.
+    pub popover_headroom: bool,
     pub panel_height: i32,
     pub auto_hide: bool,
     pub dodge_window: bool,
@@ -749,6 +756,7 @@ pub struct RuntimeState {
 impl RuntimeState {
     pub fn new() -> Self {
         Self {
+            popover_headroom: true,
             panel_height: 600,
             top_bar_height: 32,
             fullscreen_hide: true,
@@ -1258,5 +1266,40 @@ mod tests {
         st.settings_open = false;
         st.settings_focused = true;
         assert!(!st.is_settings_preview_active(1000));
+    }
+
+    #[test]
+    fn popover_headroom_bounds_remain_click_through_above_pill() {
+        let wa = Rect { x: 0, y: 0, width: 1920, height: 1040 };
+        let layout = DockLayout::default();
+        let st = RuntimeState::new();
+        assert!(st.popover_headroom, "Tauri reserves transparent popover headroom by default");
+
+        let bounds = compute_dock_bounds(wa, &layout, false, st.panel_height, st.popover_headroom);
+        assert!(bounds.height >= 540);
+        // Bottom glass pill occupies only the lower ~100px of the 548px transparent window.
+        let pill_hit = vec![Rect { x: 240, y: bounds.height - 96, width: 640, height: 88 }];
+        // Upper 360px headroom passes mouse clicks straight through when popover_open == false.
+        assert!(should_ignore_cursor_events(
+            Point { x: bounds.x + 420, y: bounds.y + 80 },
+            bounds,
+            &pill_hit,
+            1.0,
+            &layout,
+            false,
+            false,
+            false
+        ));
+        // Visible bottom glass pill stays interactive.
+        assert!(!should_ignore_cursor_events(
+            Point { x: bounds.x + 420, y: bounds.y + bounds.height - 48 },
+            bounds,
+            &pill_hit,
+            1.0,
+            &layout,
+            false,
+            false,
+            false
+        ));
     }
 }

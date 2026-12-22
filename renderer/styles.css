@@ -72,7 +72,7 @@ body:not(.no-magnify) .dock:has(.dock-item:hover) .dock-status { transform: tran
 .dock-shell.is-drop-target .dock::before { border-color: color-mix(in oklch, var(--primary) 70%, transparent); box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--primary) 55%, transparent), inset 0 1px 0 rgb(255 255 255 / var(--dock-highlight, .65)), 0 8px 22px rgb(0 0 0 / var(--dock-shadow-opacity, .24)); }
 .drop-hint { position: absolute; z-index: 3; left: 50%; bottom: 112px; padding: 7px 12px; border: 1px solid color-mix(in oklch, var(--primary) 45%, transparent); border-radius: 999px; background: color-mix(in oklch, var(--surface-strong) 88%, transparent); color: var(--ink); font-size: 11px; box-shadow: 0 6px 18px rgb(0 0 0 / .2); transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
 .drop-hint.is-danger { border-color: color-mix(in oklch, var(--danger) 55%, transparent); }
-.welcome-taskbar-tip { position: absolute; z-index: 5; left: 50%; top: 4px; transform: translateX(-50%); max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid color-mix(in oklch, var(--primary) 42%, rgb(255 255 255 / .24)); border-radius: 999px; background: rgb(32 34 42 / .92); box-shadow: 0 8px 24px rgb(0 0 0 / .32), inset 0 1px 0 rgb(255 255 255 / .2); backdrop-filter: blur(18px) saturate(150%); color: #f6f7fa; font-size: 11px; white-space: nowrap; }
+.welcome-taskbar-tip { position: absolute; z-index: 5; left: 50%; bottom: calc(var(--row-height) + 4px); transform: translateX(-50%); max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid color-mix(in oklch, var(--primary) 42%, rgb(255 255 255 / .24)); border-radius: 999px; background: rgb(32 34 42 / .92); box-shadow: 0 8px 24px rgb(0 0 0 / .32), inset 0 1px 0 rgb(255 255 255 / .2); backdrop-filter: blur(18px) saturate(150%); color: #f6f7fa; font-size: 11px; white-space: nowrap; }
 :root[data-theme="light"] .welcome-taskbar-tip { background: rgb(248 250 253 / .95); color: #1d2026; border-color: color-mix(in oklch, var(--primary) 36%, rgb(0 0 0 / .12)); box-shadow: 0 8px 22px rgb(0 0 0 / .16), inset 0 1px 0 rgb(255 255 255 / .9); }
 .welcome-tip-btn, .welcome-tip-close { flex: none; padding: 3px 9px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .2); background: rgb(255 255 255 / .12); color: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
 :root[data-theme="light"] .welcome-tip-btn, :root[data-theme="light"] .welcome-tip-close { border-color: rgb(0 0 0 / .12); background: rgb(0 0 0 / .06); }
@@ -734,7 +734,7 @@ body[data-dock-position="top"] .dock-status { top: calc(var(--icon-size) + 46px)
 body[data-dock-position="top"]:not(.no-magnify) .dock:has(.dock-item:hover) .dock-status { transform: translate(-50%, 22px); opacity: .78; pointer-events: none; }
 body[data-dock-position="top"] .window-popover { bottom: auto; top: calc(var(--icon-size) + 46px); }
 body[data-dock-position="top"] .folder-stack, body[data-dock-position="top"] .group-popover { bottom: auto; top: calc(var(--row-height) + 14px); }
-body[data-dock-position="top"] .welcome-taskbar-tip { top: auto; bottom: 4px; }
+body[data-dock-position="top"] .welcome-taskbar-tip { top: calc(var(--row-height) + 4px); bottom: auto; }
 /* Hide Dock-attached status capsule when standalone Top Bar is active */
 :root[data-top-bar="on"] body:not(.topbar-window) .dock-status { display: none !important; }
 /* Standalone macOS-style Top Status Bar (?view=topbar) */
@@ -929,6 +929,10 @@ body.topbar-window .volume-flyout, body.topbar-window .perf-flyout { left: auto;
 .cc-tile:hover { background: color-mix(in oklch, var(--primary) 20%, transparent); border-color: color-mix(in oklch, var(--primary) 52%, transparent); }
 .cc-tile.is-lit, .cc-tile[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #fff); }
 .cc-shutdown-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 6px; border-top: 1px dashed color-mix(in oklch, var(--ink) 14%, transparent); }
+.cc-power-row .flyout-mini-btn.is-danger { color: #ff8f9b; border-color: rgb(255 96 112 / .34); background: rgb(255 72 96 / .12); }
+.cc-power-row .flyout-mini-btn.is-danger:hover { background: rgb(255 72 96 / .24); color: #fff; }
+:root[data-theme="light"] .cc-power-row .flyout-mini-btn.is-danger { color: #c81e32; border-color: rgb(200 30 50 / .28); background: rgb(225 29 72 / .08); }
+:root[data-theme="light"] .cc-power-row .flyout-mini-btn.is-danger:hover { background: rgb(225 29 72 / .18); color: #9f1239; }
 .cc-shutdown-actions { display: flex; align-items: center; gap: 4px; }
 .cc-shutdown-actions button { font-size: 10.5px; height: 22px; padding: 0 6px; }
 .quick-color-swatch { width: 22px; height: 22px; flex: none; border-radius: 6px; border: 1.5px solid rgb(255 255 255 / .45); box-shadow: 0 2px 6px rgb(0 0 0 / .24); }

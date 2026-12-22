@@ -163,6 +163,36 @@ pub fn is_transparent_overlay_or_pet(
     false
 }
 
+/// Foreground & pointer signals indicating a fullscreen game or active mouse drag
+/// should prevent screen-edge hover from popping out the Dock.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EdgePeekGuard {
+    /// Foreground window strictly fills the monitor (exclusive/borderless fullscreen game or F11 video).
+    pub strict_fullscreen: bool,
+    /// Windows shell reports D3D fullscreen or busy presentation mode (`SHQueryUserNotificationState`).
+    pub d3d_fullscreen: bool,
+    /// OS cursor is currently hidden by a 3D/FPS/TPS game (`GetCursorInfo` lacks `CURSOR_SHOWING`).
+    pub cursor_hidden: bool,
+    /// Cursor is confined by a game via `ClipCursor` to a sub-region of the virtual screen.
+    pub cursor_clipped: bool,
+    /// User is actively holding a mouse button (camera pan/aim drag, scrollbar drag, selection).
+    pub mouse_button_down: bool,
+}
+
+/// Returns true when touching the screen edge must NOT pop out the Dock.
+/// - Strict fullscreen games, D3D fullscreen, and hidden 3D game cursors always suppress edge-peek.
+/// - Clipped game cursors and held mouse buttons suppress revealing a hidden Dock
+///   without yanking away a Dock the user is already interacting with.
+pub fn should_suppress_edge_peek(guard: EdgePeekGuard, dock_currently_visible: bool) -> bool {
+    if guard.strict_fullscreen || guard.d3d_fullscreen || guard.cursor_hidden {
+        return true;
+    }
+    if !dock_currently_visible && (guard.cursor_clipped || guard.mouse_button_down) {
+        return true;
+    }
+    false
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -183,13 +213,20 @@ mod platform {
         GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         MDT_EFFECTIVE_DPI,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
+    use windows::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes,
-        GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
+        EnumWindows, GetClassNameW, GetClipCursor, GetCursorInfo, GetCursorPos,
+        GetForegroundWindow, GetLayeredWindowAttributes, GetSystemMetrics, GetWindowLongW,
+        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, CURSORINFO, CURSOR_SHOWING,
         GWL_EXSTYLE, GWL_STYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY,
-        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, WS_EX_APPWINDOW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     pub fn enumerate_displays() -> Vec<DisplayInfo> {
@@ -597,6 +634,54 @@ mod platform {
         unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
     }
 
+    pub fn is_any_mouse_button_down() -> bool {
+        unsafe {
+            (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
+                || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
+                || (GetAsyncKeyState(VK_MBUTTON.0 as i32) as u16 & 0x8000) != 0
+        }
+    }
+
+    /// Probes live Windows gaming/pointer state (D3D fullscreen notification state,
+    /// hidden 3D camera cursor, `ClipCursor` confinement, and held mouse buttons).
+    pub fn query_game_pointer_guard() -> EdgePeekGuard {
+        let d3d_fullscreen = unsafe {
+            SHQueryUserNotificationState()
+                .map(|st| st == QUNS_RUNNING_D3D_FULL_SCREEN || st == QUNS_BUSY)
+                .unwrap_or(false)
+        };
+        let cursor_hidden = unsafe {
+            let mut ci = CURSORINFO {
+                cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+                ..Default::default()
+            };
+            GetCursorInfo(&mut ci).is_ok() && (ci.flags.0 & CURSOR_SHOWING.0) == 0
+        };
+        let cursor_clipped = unsafe {
+            let mut clip = RECT::default();
+            if GetClipCursor(&mut clip).is_ok() {
+                let virt_w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+                let virt_h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+                let clip_w = clip.right - clip.left;
+                let clip_h = clip.bottom - clip.top;
+                virt_w > 0
+                    && virt_h > 0
+                    && clip_w > 0
+                    && clip_h > 0
+                    && (clip_w < virt_w - 16 || clip_h < virt_h - 16)
+            } else {
+                false
+            }
+        };
+        EdgePeekGuard {
+            strict_fullscreen: false,
+            d3d_fullscreen,
+            cursor_hidden,
+            cursor_clipped,
+            mouse_button_down: is_any_mouse_button_down(),
+        }
+    }
+
     /// Toggles only `WS_EX_TRANSPARENT | WS_EX_LAYERED` on `GWL_EXSTYLE` directly
     /// without invoking tao's `apply_diff()` or `SWP_FRAMECHANGED` (avoiding DWM frame teardown
     /// over maximized Chromium/Edge windows while keeping click-through instantaneous).
@@ -683,7 +768,7 @@ mod platform {
                             rect.y,
                             rect.width,
                             rect.height,
-                            SWP_NOACTIVATE | SWP_NOCOPYBITS,
+                            SWP_NOACTIVATE,
                         );
                     }
                 }
@@ -929,7 +1014,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     let label = win.label().to_string();
     let displays = enumerate_all_displays(app);
     if label != "main" {
-        let (target_display, layout, expanded, panel_height, popover_open, prev_sf, prev_bounds) = {
+        let (target_display, layout, expanded, panel_height, popover_sized, prev_sf, prev_bounds) = {
             let guard = state.lock().unwrap();
             let Some(m) = guard.mirrors.get(&label) else {
                 return;
@@ -940,7 +1025,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
                 guard.layout.clone(),
                 m.expanded,
                 m.panel_height,
-                m.popover_open,
+                m.popover_open || guard.popover_headroom,
                 m.dock_scale_factor,
                 m.dock_bounds_phys,
             )
@@ -949,7 +1034,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
             return;
         };
         let (bounds, phys_rect, sf) =
-            compute_phys_bounds_for_display(&display, &layout, expanded, panel_height, popover_open);
+            compute_phys_bounds_for_display(&display, &layout, expanded, panel_height, popover_sized);
         let dpi_changed = (prev_sf - sf).abs() > 0.01;
         if prev_bounds == Some(phys_rect) && !dpi_changed {
             return;
@@ -1012,7 +1097,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         &guard.layout,
         guard.expanded,
         guard.panel_height,
-        guard.popover_open,
+        guard.popover_open || guard.popover_headroom,
     );
     let dpi_changed = (prev_sf - sf).abs() > 0.01;
     if prev_bounds == Some(phys_rect) && !dpi_changed {
@@ -1055,10 +1140,10 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
     let _guard = Guard;
 
     let displays = enumerate_all_displays(app);
-    let (mode, layout, should_show) = {
+    let (mode, layout, should_show, popover_headroom) = {
         let g = state.lock().unwrap();
         let show = !g.is_effective_auto_hide() && !g.dock_immersive.should_hide();
-        (g.display_mode.clone(), g.layout.clone(), show)
+        (g.display_mode.clone(), g.layout.clone(), show, g.popover_headroom)
     };
 
     let desired_displays: Vec<DisplayInfo> = if mode == "all" && displays.len() > 1 {
@@ -1123,7 +1208,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
             continue;
         }
         let (bounds, phys_rect, sf) =
-            compute_phys_bounds_for_display(&disp, &layout, false, 600, false);
+            compute_phys_bounds_for_display(&disp, &layout, false, 600, popover_headroom);
         let url = format!("index.html?view=dock&mirror={}", disp.id);
         let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
             .title("Lume Dock")
@@ -1860,9 +1945,10 @@ pub fn spawn_background_monitor(
                 last_modal_open = click_modal_open;
 
                 let visible = win.is_visible().unwrap_or(true);
-                let (immersive_active, immersive_hidden, effective_auto) = {
+                let (strict_fs_active, immersive_active, immersive_hidden, effective_auto) = {
                     let g = state.lock().unwrap();
                     (
+                        g.fullscreen_policy.is_active(),
                         g.dock_immersive.is_active(),
                         g.dock_immersive.should_hide(),
                         g.is_effective_auto_hide(),
@@ -1914,11 +2000,37 @@ pub fn spawn_background_monitor(
                     }
                 }
 
+                let game_guard = if !modal_open && (immersive_active || effective_auto || display_mode == "all") {
+                    platform::query_game_pointer_guard()
+                } else {
+                    EdgePeekGuard::default()
+                };
+
                 if !modal_open && immersive_active {
-                    // macOS-style fullscreen Dock: stay tucked off the docked screen edge,
-                    // peek out when the pointer rests on that edge, and tuck away again once it leaves.
-                    if let Some(cursor) = platform::cursor_dip_point(displays) {
-                        let cur_vis = win.is_visible().unwrap_or(true);
+                    // macOS-style fullscreen Dock: stay tucked off the docked screen edge for
+                    // normal maximized desktop apps, but suppress accidental edge-peeks during
+                    // fullscreen/D3D games, hidden/clipped 3D game cursors, or held mouse drags.
+                    let cur_vis = win.is_visible().unwrap_or(true);
+                    let peek_guard = EdgePeekGuard {
+                        strict_fullscreen: strict_fs_active,
+                        ..game_guard
+                    };
+                    if should_suppress_edge_peek(peek_guard, cur_vis) {
+                        let hard_block = peek_guard.strict_fullscreen
+                            || peek_guard.d3d_fullscreen
+                            || peek_guard.cursor_hidden;
+                        {
+                            let mut g = state.lock().unwrap();
+                            g.dock_peek_policy.reset();
+                            if !cur_vis || hard_block {
+                                g.dock_immersive.set_revealed(false);
+                            }
+                        }
+                        if cur_vis && hard_block {
+                            set_dock_visible(&win, false);
+                            last_ignore_cursor = None;
+                        }
+                    } else if let Some(cursor) = platform::cursor_dip_point(displays) {
                         let desired = {
                             let mut g = state.lock().unwrap();
                             let disp = cursor_phys
@@ -1972,8 +2084,15 @@ pub fn spawn_background_monitor(
                         }
                     }
                 } else if !modal_open && effective_auto {
-                    if let Some(cursor) = platform::cursor_dip_point(displays) {
-                        let cur_vis = win.is_visible().unwrap_or(true);
+                    let cur_vis = win.is_visible().unwrap_or(true);
+                    let auto_guard = EdgePeekGuard {
+                        strict_fullscreen: false,
+                        ..game_guard
+                    };
+                    if !cur_vis && should_suppress_edge_peek(auto_guard, false) {
+                        let mut g = state.lock().unwrap();
+                        g.auto_hide_policy.reset();
+                    } else if let Some(cursor) = platform::cursor_dip_point(displays) {
                         let desired = {
                             let mut g = state.lock().unwrap();
                             let disp = cursor_phys
@@ -2139,6 +2258,7 @@ pub fn spawn_background_monitor(
                                     if fs_hide && !outcome.own {
                                         let covers = outcome.fullscreen || outcome.covering;
                                         let was_active = m.fullscreen_policy.is_active();
+                                        m.strict_fullscreen = outcome.fullscreen;
                                         m.fullscreen_policy.update(covers);
                                         if covers {
                                             let modal_busy = m_expanded || m_popover || app_settings_open;
@@ -2161,11 +2281,14 @@ pub fn spawn_background_monitor(
                                         }
                                     } else if outcome.own && settings_open {
                                         let was_h = m.fullscreen_policy.should_hide();
+                                        m.strict_fullscreen = false;
                                         m.fullscreen_policy.update(false);
                                         m.peek_policy.reset();
                                         if was_h || !m_vis_now {
                                             m_need_show = true;
                                         }
+                                    } else if !fs_hide {
+                                        m.strict_fullscreen = false;
                                     }
                                     if m_run_dodge && outcome.occluded != m.dodge_occluded {
                                         m.dodge_occluded = outcome.occluded;
@@ -2193,21 +2316,44 @@ pub fn spawn_background_monitor(
                             }
                         }
 
-                        let (m_fs_active, m_fs_hidden, m_eff_auto) = {
+                        let (m_strict_fs, m_fs_active, m_fs_hidden, m_eff_auto) = {
                             let g = state.lock().unwrap();
                             if let Some(m) = g.mirrors.get(&mlabel) {
                                 (
+                                    m.strict_fullscreen,
                                     m.fullscreen_policy.is_active(),
                                     m.fullscreen_policy.should_hide(),
                                     g.auto_hide || (g.dodge_window && m.dodge_occluded),
                                 )
                             } else {
-                                (false, false, false)
+                                (false, false, false, false)
                             }
                         };
                         if !m_modal && m_fs_active {
-                            if let Some(cur_dip) = cursor_dip {
-                                let cur_vis = mwin.is_visible().unwrap_or(true);
+                            let cur_vis = mwin.is_visible().unwrap_or(true);
+                            let m_peek_guard = EdgePeekGuard {
+                                strict_fullscreen: m_strict_fs,
+                                ..game_guard
+                            };
+                            if should_suppress_edge_peek(m_peek_guard, cur_vis) {
+                                let hard_block = m_peek_guard.strict_fullscreen
+                                    || m_peek_guard.d3d_fullscreen
+                                    || m_peek_guard.cursor_hidden;
+                                if let Ok(mut g) = state.lock() {
+                                    if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                        m.peek_policy.reset();
+                                        if !cur_vis || hard_block {
+                                            m.fullscreen_policy.set_revealed(false);
+                                        }
+                                        if cur_vis && hard_block {
+                                            m.last_ignore_cursor = None;
+                                        }
+                                    }
+                                }
+                                if cur_vis && hard_block {
+                                    set_dock_visible(&mwin, false);
+                                }
+                            } else if let Some(cur_dip) = cursor_dip {
                                 let desired = {
                                     let mut g = state.lock().unwrap();
                                     let pos = g.layout.position;
@@ -2243,8 +2389,18 @@ pub fn spawn_background_monitor(
                                 set_dock_visible(&mwin, false);
                             }
                         } else if !m_modal && m_eff_auto {
-                            if let Some(cur_dip) = cursor_dip {
-                                let cur_vis = mwin.is_visible().unwrap_or(true);
+                            let cur_vis = mwin.is_visible().unwrap_or(true);
+                            let m_auto_guard = EdgePeekGuard {
+                                strict_fullscreen: false,
+                                ..game_guard
+                            };
+                            if !cur_vis && should_suppress_edge_peek(m_auto_guard, false) {
+                                if let Ok(mut g) = state.lock() {
+                                    if let Some(m) = g.mirrors.get_mut(&mlabel) {
+                                        m.auto_hide_policy.reset();
+                                    }
+                                }
+                            } else if let Some(cur_dip) = cursor_dip {
                                 let desired = {
                                     let mut g = state.lock().unwrap();
                                     let pos = g.layout.position;
@@ -2462,5 +2618,34 @@ mod tests {
         ));
         // A non-maximized window that merely matches the monitor is not "maximized".
         assert!(!is_maximized_covering_work_area(mon, mon, mon, mon, false));
+    }
+
+    #[test]
+    fn edge_peek_guard_blocks_games_and_drags_but_allows_normal_maximized_windows() {
+        let normal = EdgePeekGuard::default();
+        assert!(!should_suppress_edge_peek(normal, false));
+        assert!(!should_suppress_edge_peek(normal, true));
+
+        // Strict fullscreen games (exclusive or borderless) always suppress edge-peek.
+        let strict_fs = EdgePeekGuard { strict_fullscreen: true, ..Default::default() };
+        assert!(should_suppress_edge_peek(strict_fs, false));
+        assert!(should_suppress_edge_peek(strict_fs, true));
+
+        // D3D fullscreen / hidden 3D FPS cursor always suppress edge-peek.
+        let d3d = EdgePeekGuard { d3d_fullscreen: true, ..Default::default() };
+        assert!(should_suppress_edge_peek(d3d, false));
+        assert!(should_suppress_edge_peek(d3d, true));
+        let hidden_cursor = EdgePeekGuard { cursor_hidden: true, ..Default::default() };
+        assert!(should_suppress_edge_peek(hidden_cursor, false));
+        assert!(should_suppress_edge_peek(hidden_cursor, true));
+
+        // Clipped game cursor or held mouse drag suppresses revealing a hidden Dock,
+        // while never yanking away a visible Dock the user is dragging/clicking on.
+        let clipped = EdgePeekGuard { cursor_clipped: true, ..Default::default() };
+        assert!(should_suppress_edge_peek(clipped, false));
+        assert!(!should_suppress_edge_peek(clipped, true));
+        let dragging = EdgePeekGuard { mouse_button_down: true, ..Default::default() };
+        assert!(should_suppress_edge_peek(dragging, false));
+        assert!(!should_suppress_edge_peek(dragging, true));
     }
 }

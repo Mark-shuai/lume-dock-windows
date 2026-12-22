@@ -88,6 +88,12 @@ struct TrayControls {
     disp_primary: CheckMenuItem<tauri::Wry>,
     disp_cursor: CheckMenuItem<tauri::Wry>,
     disp_all: CheckMenuItem<tauri::Wry>,
+    power_submenu: Submenu<tauri::Wry>,
+    power_lock: MenuItem<tauri::Wry>,
+    power_sleep: MenuItem<tauri::Wry>,
+    power_restart: MenuItem<tauri::Wry>,
+    power_shutdown: MenuItem<tauri::Wry>,
+    power_sign_out: MenuItem<tauri::Wry>,
     settings: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
@@ -112,6 +118,12 @@ fn apply_tray_language(shared: &SharedApp, lang: &str) {
             let _ = ctrl.disp_primary.set_text(tr("主显示器", "Primary Display"));
             let _ = ctrl.disp_cursor.set_text(tr("跟随鼠标所在屏幕", "Follow Cursor Display"));
             let _ = ctrl.disp_all.set_text(tr("全部显示器（每屏独立）", "All Displays"));
+            let _ = ctrl.power_submenu.set_text(tr("电源操作", "Power"));
+            let _ = ctrl.power_lock.set_text(tr("锁屏", "Lock Screen"));
+            let _ = ctrl.power_sleep.set_text(tr("睡眠", "Sleep"));
+            let _ = ctrl.power_restart.set_text(tr("重启…", "Restart…"));
+            let _ = ctrl.power_shutdown.set_text(tr("关机…", "Shut Down…"));
+            let _ = ctrl.power_sign_out.set_text(tr("注销…", "Sign Out…"));
             let _ = ctrl.settings.set_text(tr("打开设置", "Dock Settings"));
             let _ = ctrl.quit.set_text(tr("退出 Lume Dock", "Quit Lume Dock"));
         }
@@ -812,13 +824,28 @@ async fn cmd_extract_wallpaper_accent() -> win_desktop::WallpaperAccentResult {
 }
 
 #[tauri::command]
-async fn cmd_run_system_action(action: String) -> win_desktop::SystemActionResult {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::run_system_action(&action))
-        .await
-        .unwrap_or(win_desktop::SystemActionResult {
-            ok: false,
-            message: Some("系统快捷指令执行异常".into()),
-        })
+async fn cmd_run_system_action(
+    app: AppHandle,
+    action: String,
+) -> win_desktop::SystemActionResult {
+    let restoring_session = matches!(action.as_str(), "shutdown" | "restart" | "sign-out");
+    if restoring_session {
+        if let Some(shared) = app.try_state::<Arc<SharedApp>>() {
+            stop_taskbar_enforcement(&shared);
+        }
+    }
+    let data_dir = app_data_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        if restoring_session {
+            win_taskbar::restore_if_taken_over(&data_dir);
+        }
+        win_desktop::run_system_action(&action)
+    })
+    .await
+    .unwrap_or(win_desktop::SystemActionResult {
+        ok: false,
+        message: Some("系统快捷指令执行异常".into()),
+    })
 }
 
 #[tauri::command]
@@ -2604,6 +2631,60 @@ pub fn run() {
                     });
                     let _ = app.emit("tray:display-mode", mode);
                 }
+                "tray:power-lock"
+                | "tray:power-sleep"
+                | "tray:power-restart"
+                | "tray:power-shutdown"
+                | "tray:power-sign-out" => {
+                    let act = id.trim_start_matches("tray:power-").to_string();
+                    let app_clone = app.clone();
+                    let shared_clone = shared_menu.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let prompt: Option<(&str, &str, &str)> = match act.as_str() {
+                            "shutdown" => Some((
+                                "确认关机",
+                                "确认立即关闭电脑吗？未保存的工作可能会丢失。",
+                                "立即关机",
+                            )),
+                            "restart" => Some((
+                                "确认重启",
+                                "确认立即重启电脑吗？未保存的工作可能会丢失。",
+                                "立即重启",
+                            )),
+                            "sign-out" => Some((
+                                "确认注销",
+                                "确认注销当前 Windows 账户吗？",
+                                "立即注销",
+                            )),
+                            "sleep" => Some((
+                                "确认睡眠",
+                                "确认让电脑立即进入睡眠状态吗？",
+                                "进入睡眠",
+                            )),
+                            _ => None,
+                        };
+                        if let Some((title, body, ok_label)) = prompt {
+                            let confirmed = app_clone
+                                .dialog()
+                                .message(body)
+                                .title(title)
+                                .kind(MessageDialogKind::Warning)
+                                .buttons(MessageDialogButtons::OkCancelCustom(
+                                    ok_label.into(),
+                                    "取消".into(),
+                                ))
+                                .blocking_show();
+                            if !confirmed {
+                                return;
+                            }
+                        }
+                        if matches!(act.as_str(), "shutdown" | "restart" | "sign-out") {
+                            stop_taskbar_enforcement(&shared_clone);
+                            win_taskbar::restore_if_taken_over(&app_data_dir(&app_clone));
+                        }
+                        let _ = win_desktop::run_system_action(&act);
+                    });
+                }
                 "tray:quit" => {
                     graceful_quit_app(app, &shared_menu);
                 }
@@ -2648,6 +2729,18 @@ pub fn run() {
                 &[&disp_primary, &disp_cursor, &disp_all],
             )?;
 
+            let power_lock = MenuItem::with_id(&handle, "tray:power-lock", "锁屏", true, None::<&str>)?;
+            let power_sleep = MenuItem::with_id(&handle, "tray:power-sleep", "睡眠", true, None::<&str>)?;
+            let power_restart = MenuItem::with_id(&handle, "tray:power-restart", "重启…", true, None::<&str>)?;
+            let power_shutdown = MenuItem::with_id(&handle, "tray:power-shutdown", "关机…", true, None::<&str>)?;
+            let power_sign_out = MenuItem::with_id(&handle, "tray:power-sign-out", "注销…", true, None::<&str>)?;
+            let power_submenu = Submenu::with_items(
+                &handle,
+                "电源操作",
+                true,
+                &[&power_shutdown, &power_restart, &power_sleep, &power_lock, &power_sign_out],
+            )?;
+
             let settings_item = MenuItem::with_id(&handle, "tray:settings", "打开设置", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(&handle)?;
             let quit_item = MenuItem::with_id(&handle, "tray:quit", "退出 Lume Dock", true, None::<&str>)?;
@@ -2666,6 +2759,12 @@ pub fn run() {
                     disp_primary: disp_primary.clone(),
                     disp_cursor: disp_cursor.clone(),
                     disp_all: disp_all.clone(),
+                    power_submenu: power_submenu.clone(),
+                    power_lock: power_lock.clone(),
+                    power_sleep: power_sleep.clone(),
+                    power_restart: power_restart.clone(),
+                    power_shutdown: power_shutdown.clone(),
+                    power_sign_out: power_sign_out.clone(),
                     settings: settings_item.clone(),
                     quit: quit_item.clone(),
                 });
@@ -2680,6 +2779,7 @@ pub fn run() {
                     &hide_tb_item,
                     &pos_submenu,
                     &disp_submenu,
+                    &power_submenu,
                     &settings_item,
                     &sep2,
                     &quit_item,

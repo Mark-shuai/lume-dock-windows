@@ -111,6 +111,16 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
   if (kind === 'settings') {
     const items = [
       { label: L('打开程序坞设置', 'Open Dock Settings'), click: pick('open-settings') },
+      {
+        label: L('电源操作', 'Power'),
+        submenu: [
+          { label: L('关机…', 'Shut Down…'), click: pick('power:shutdown') },
+          { label: L('重启…', 'Restart…'), click: pick('power:restart') },
+          { label: L('睡眠', 'Sleep'), click: pick('power:sleep') },
+          { label: L('锁屏', 'Lock Screen'), click: pick('power:lock') },
+          { label: L('注销…', 'Sign Out…'), click: pick('power:sign-out') },
+        ],
+      },
     ];
     const profiles = Array.isArray(descriptor?.profiles) ? descriptor.profiles.filter(p => p && typeof p.id === 'string' && typeof p.name === 'string').slice(0, 6) : [];
     if (profiles.length > 1) {

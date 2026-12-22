@@ -624,7 +624,7 @@ function reportHitRectsNow() {
       pushRect(fr.left - 4, fr.top - 4, fr.right + 4, fr.bottom + 4);
     }
   }
-  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover', '#focusHubPopover', '#eyedropperPopover', '#weatherPopover']) {
+  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#windowPopover', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover', '#focusHubPopover', '#eyedropperPopover', '#weatherPopover']) {
     const btn = document.querySelector(scrollId);
     if (btn && !btn.hidden) {
       const br = btn.getBoundingClientRect();
@@ -3198,16 +3198,17 @@ function renderDock() {
     else dockClockRightSection = dividerMarkup + tileMarkup;
   }
   const nativeDragAttr = window.__TAURI__?.core?.invoke ? 'draggable="false"' : 'draggable="true"';
+  const recycleBinSection = settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
+    <button class="dock-icon" id="recycleBinButton" type="button" aria-label="${escapeHtml(recycleBinCount > 0 ? tr('dock.openRecycleCountAria', { count: recycleBinCount }) : tr('dock.openRecycleAria'))}">${iconContent({ id: 'recycle-bin', name: tr('dock.recycleBin'), full: recycleBinCount > 0 })}</button>
+    <span class="dock-label">${escapeHtml(recycleBinCount > 0 ? tr('dock.recycleBinCount', { count: recycleBinCount }) : tr('dock.recycleBin'))}</span>
+  </article>` : '';
   dockRow.innerHTML = dockClockLeftSection + `<article class="dock-item launcher-dock-item">
     <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="${escapeHtml(tr('dock.openAppsAria'))}" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: tr('dock.apps') })}</button>
     <span class="dock-label">${escapeHtml(tr('dock.apps'))}</span>
-  </article>` + (settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
-    <button class="dock-icon" id="recycleBinButton" type="button" aria-label="${escapeHtml(recycleBinCount > 0 ? tr('dock.openRecycleCountAria', { count: recycleBinCount }) : tr('dock.openRecycleAria'))}">${iconContent({ id: 'recycle-bin', name: tr('dock.recycleBin'), full: recycleBinCount > 0 })}</button>
-    <span class="dock-label">${escapeHtml(recycleBinCount > 0 ? tr('dock.recycleBinCount', { count: recycleBinCount }) : tr('dock.recycleBin'))}</span>
-  </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" ${nativeDragAttr} role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" ${nativeDragAttr}>
+  </article>` + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" ${nativeDragAttr} role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" ${nativeDragAttr}>
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
-  </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>` + dockClockBeforeTraySection + dockTraySection + dockClockRightSection;
+  </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>` + dockClockBeforeTraySection + dockTraySection + recycleBinSection + dockClockRightSection;
   dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
   renderFloatClock();
   paintRunningIndicators();
@@ -3872,10 +3873,22 @@ function openWindowPopover(ctx) {
   const wasOpen = Boolean(windowPopoverState);
   windowPopoverState = { exeKey: ctx.exeKey, name: ctx.name, target: ctx.target, itemId: ctx.item?.id || null };
   document.body.classList.add('has-window-popover');
+  const isTauriHeadroom = Boolean(window.__TAURI__);
   if (!wasOpen && !nativePopoverExpanded) {
-    // Keep opacity 0 while the native Dock window expands to popover height so the
-    // preview never renders a clipped frame or jumps during SetWindowPos.
     nativePopoverExpanded = true;
+    if (isTauriHeadroom) {
+      // Windows Tauri reserves transparent popover headroom permanently so opening
+      // a window preview performs zero SetWindowPos resizing and zero DWM flash.
+      windowPopover.classList.remove('is-preparing');
+      windowPopover.hidden = false;
+      renderWindowPopover(ctx.group);
+      positionWindowPopover(ctx.article);
+      scheduleReportHitRects();
+      void window.dockAPI?.setPopoverOpen?.(true);
+      return;
+    }
+    // Keep opacity 0 while the Electron BrowserWindow expands to popover height so the
+    // preview never renders a clipped frame or jumps during resize.
     windowPopover.classList.add('is-preparing');
     windowPopover.hidden = false;
     renderWindowPopover(ctx.group);
@@ -3883,6 +3896,7 @@ function openWindowPopover(ctx) {
       if (seq !== popoverOpenSeq || !windowPopoverState || windowPopover.hidden) return;
       positionWindowPopover(ctx.article);
       windowPopover.classList.remove('is-preparing');
+      scheduleReportHitRects();
     };
     const expandResult = window.dockAPI?.setPopoverOpen?.(true);
     Promise.resolve(expandResult).then(() => {
@@ -3895,6 +3909,7 @@ function openWindowPopover(ctx) {
   windowPopover.hidden = false;
   renderWindowPopover(ctx.group);
   positionWindowPopover(ctx.article);
+  scheduleReportHitRects();
 }
 
 function closeWindowPopover({ notify = true, immediate = false } = {}) {
@@ -3921,21 +3936,22 @@ function closeWindowPopover({ notify = true, immediate = false } = {}) {
     windowPopover.classList.remove('is-preparing');
     windowPopover.hidden = true;
   }
+  scheduleReportHitRects();
   if (!notify) {
     clearTimeout(popoverShrinkTimer);
     popoverShrinkTimer = null;
     nativePopoverExpanded = false;
     return;
   }
-  if (immediate) {
+  if (immediate || window.__TAURI__) {
     clearTimeout(popoverShrinkTimer);
     popoverShrinkTimer = null;
     nativePopoverExpanded = false;
     void window.dockAPI?.setPopoverOpen?.(false);
     return;
   }
-  // Grace window before shrinking the native HWND so sweeping across running icons never
-  // thrashes 188px <-> 398px window height or visibly bounces the Dock.
+  // Grace window before shrinking the Electron BrowserWindow so sweeping across icons
+  // never thrashes 188px <-> 398px window height or visibly bounces the Dock.
   clearTimeout(popoverShrinkTimer);
   popoverShrinkTimer = setTimeout(() => {
     popoverShrinkTimer = null;
@@ -4627,6 +4643,9 @@ dockRow.addEventListener('contextmenu', async event => {
   else if (action === 'open-winx-menu') void window.dockAPI?.openWinXMenu?.();
   else if (action === 'open-task-view') void window.dockAPI?.openTaskView?.();
   else if (action === 'restore-taskbar') void applyTaskbarModePreference('off');
+  else if (action.startsWith('power:')) {
+    void executePowerAction(action.slice('power:'.length));
+  }
   else if (action.startsWith('switch-profile:')) {
     switchProfile(action.slice('switch-profile:'.length));
   } else if (action === 'opened-recent') {
@@ -5626,8 +5645,9 @@ async function openItem(id, { direct = false, forceNew = false } = {}) {
       void openFocusHubFlyout('notes');
       return;
     }
-    if (act === 'sleep') {
-      if (!window.confirm('确认让电脑立即进入睡眠状态吗？')) return;
+    if (act === 'sleep' || act === 'shutdown' || act === 'restart' || act === 'sign-out' || act === 'lock') {
+      await executePowerAction(act, item.name);
+      return;
     }
     if (!window.dockAPI?.runSystemAction) {
       showToast('该系统快捷指令仅在 Windows 客户端可用');
@@ -7186,20 +7206,29 @@ window.dockAPI?.onVisibilityChanged?.(visible => {
   nativeVisible = visible;
   syncActivityState();
 });
+let lastResizedDockAxisSpan = 0;
 window.dockAPI?.onResized?.(() => {
   if (isSettingsWindow || isTopBarWindow) return;
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const axisSpan = dockRow ? (vertical ? dockRow.clientHeight : dockRow.clientWidth) : 0;
+  const spanChanged = axisSpan !== lastResizedDockAxisSpan;
+  lastResizedDockAxisSpan = axisSpan;
   const keepHover = Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.());
-  if (!keepHover) dockMotion.reset();
-  dockMotion.refresh({ preservePointer: keepHover });
+  if (spanChanged) {
+    if (!keepHover) dockMotion.reset();
+    dockMotion.refresh({ preservePointer: keepHover });
+  }
   positionFloatClock();
   scheduleReportHitRects();
-  requestAnimationFrame(() => {
-    dockMotion.refresh({
-      preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
+  if (spanChanged) {
+    requestAnimationFrame(() => {
+      dockMotion.refresh({
+        preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
+      });
+      positionFloatClock();
+      scheduleReportHitRects();
     });
-    positionFloatClock();
-    scheduleReportHitRects();
-  });
+  }
 });
 window.addEventListener('blur', () => {
   if (isSettingsWindow || isTopBarWindow) return;
@@ -8011,6 +8040,44 @@ document.querySelector('#ccTileWifi')?.addEventListener('click', () => {
 document.querySelector('#ccTileBluetooth')?.addEventListener('click', () => {
   closeAllStatusFlyouts();
   void window.dockAPI?.openTarget?.('ms-settings:bluetooth');
+});
+async function executePowerAction(act, label = '') {
+  const isEn = activeLocale() === 'en-US';
+  const prompts = {
+    shutdown: isEn ? 'Shut down your PC now? Unsaved work may be lost.' : '确认立即关闭电脑吗？未保存的工作可能会丢失。',
+    restart: isEn ? 'Restart your PC now? Unsaved work may be lost.' : '确认立即重启电脑吗？未保存的工作可能会丢失。',
+    'sign-out': isEn ? 'Sign out of your current Windows session now?' : '确认注销当前 Windows 账户吗？',
+    sleep: isEn ? 'Put your PC to sleep now?' : '确认让电脑立即进入睡眠状态吗？',
+  };
+  const fallbackLabels = {
+    shutdown: isEn ? 'Shut Down' : '关机',
+    restart: isEn ? 'Restart' : '重启',
+    'sign-out': isEn ? 'Sign Out' : '注销',
+    sleep: isEn ? 'Sleep' : '睡眠',
+    lock: isEn ? 'Lock Screen' : '锁屏',
+  };
+  if (prompts[act] && !window.confirm(prompts[act])) return false;
+  if (!window.dockAPI?.runSystemAction) {
+    showToast(isEn ? 'Power actions are available in the Windows app' : '电源操作仅在 Windows 客户端可用');
+    return false;
+  }
+  try {
+    const res = await window.dockAPI.runSystemAction(act);
+    if (res?.message) showToast(res.message);
+    else if (!res?.ok) showToast(isEn ? `Unable to run ${label || fallbackLabels[act] || act}` : `无法执行「${label || fallbackLabels[act] || act}」`);
+    return Boolean(res?.ok);
+  } catch {
+    showToast(isEn ? `Unable to run ${label || fallbackLabels[act] || act}` : `无法执行「${label || fallbackLabels[act] || act}」`);
+    return false;
+  }
+}
+document.querySelectorAll('[data-power-act]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const act = btn.dataset.powerAct;
+    if (!act) return;
+    closeAllStatusFlyouts();
+    await executePowerAction(act);
+  });
 });
 document.querySelectorAll('[data-shutdown-min]').forEach(btn => {
   btn.addEventListener('click', async () => {

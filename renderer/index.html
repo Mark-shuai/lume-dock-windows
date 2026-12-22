@@ -152,6 +152,15 @@
           <button class="cc-tile" id="ccTileWifi" type="button"><span>📶</span><small>Wi-Fi</small></button>
           <button class="cc-tile" id="ccTileBluetooth" type="button"><span>ᛒ</span><small>蓝牙</small></button>
         </div>
+        <div class="cc-shutdown-row cc-power-row">
+          <span class="flyout-meta" id="ccPowerLabel">电源操作</span>
+          <div class="cc-shutdown-actions">
+            <button class="flyout-mini-btn" id="ccPowerLock" type="button" data-power-act="lock" title="立即锁屏">锁屏</button>
+            <button class="flyout-mini-btn" id="ccPowerSleep" type="button" data-power-act="sleep" title="进入睡眠">睡眠</button>
+            <button class="flyout-mini-btn" id="ccPowerRestart" type="button" data-power-act="restart" title="重启电脑">重启</button>
+            <button class="flyout-mini-btn is-danger" id="ccPowerShutdown" type="button" data-power-act="shutdown" title="关闭电脑">关机</button>
+          </div>
+        </div>
         <div class="cc-shutdown-row">
           <span class="flyout-meta" id="ccShutdownLabel">定时关机</span>
           <div class="cc-shutdown-actions">
@@ -899,6 +908,8 @@
                   <option value="pomodoro">番茄专注钟</option>
                   <option value="notes">随手便签</option>
                   <option value="sleep">快速睡眠</option>
+                  <option value="restart">重启电脑</option>
+                  <option value="shutdown">一键关机</option>
                 </select>
                 <button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button>
                 <button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button>
