@@ -233,7 +233,7 @@ pub fn compute_dock_bounds(
     if !expanded && matches!(layout.position, DockPosition::Left | DockPosition::Right) {
         let base_thickness = layout.collapsed_height();
         let dock_thickness = (if is_popover {
-            base_thickness + 286
+            base_thickness + 336
         } else {
             base_thickness
         })
@@ -280,7 +280,7 @@ pub fn compute_dock_bounds(
     let base_height = if expanded {
         panel_height.clamp(300, 920)
     } else if is_popover {
-        (layout.collapsed_height() + 300).max(480)
+        (layout.collapsed_height() + 360).max(540)
     } else {
         layout.collapsed_height()
     };

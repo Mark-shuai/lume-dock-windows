@@ -40,6 +40,16 @@
     ['dockGradEnd', 'dge'],
     ['dockGradAngle', 'dga'],
     ['topBar', 'tb'],
+    ['showDockClock', 'dc'],
+    ['dockClockStyle', 'dcs'],
+    ['dockClockPosition', 'dcp'],
+    ['dockClockRadius', 'dcr'],
+    ['dockClockWidth', 'dcw'],
+    ['dockClockHeight', 'dch'],
+    ['dockClockFontSize', 'dcf'],
+    ['dockClockOpacity', 'dco'],
+    ['dockClockGap', 'dcg'],
+    ['dockClockOffsetY', 'dcy'],
     ['dynamicIcons', 'di'],
     ['launcherMode', 'lm'],
     ['launcherGridMode', 'lgm'],
@@ -75,6 +85,13 @@
     launcherHeight: [440, 900],
     launcherOpacity: [25, 98],
     launcherBlur: [0, 48],
+    dockClockRadius: [0, 36],
+    dockClockWidth: [56, 180],
+    dockClockHeight: [36, 84],
+    dockClockFontSize: [12, 34],
+    dockClockOpacity: [0, 95],
+    dockClockGap: [4, 64],
+    dockClockOffsetY: [-20, 20],
   };
 
   const ENUMS = {
@@ -88,9 +105,11 @@
     dockPosition: new Set(['bottom', 'top', 'left', 'right']),
     launcherMode: new Set(['panel', 'fullscreen']),
     launcherGridMode: new Set(['auto', 'custom']),
+    dockClockStyle: new Set(['time-date', 'time-seconds', 'time-only']),
+    dockClockPosition: new Set(['right', 'before-tray', 'left', 'float-right', 'float-left']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'showDockClock', 'dynamicIcons']);
 
   function toBase64Url(text) {
     if (typeof Buffer !== 'undefined') {

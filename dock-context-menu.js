@@ -74,6 +74,33 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { label: L('⏏ 安全弹出磁盘', 'Eject Drive Safely'), click: pick('eject-drive') },
     ];
   }
+  if (kind === 'dock-clock') {
+    const cur = descriptor?.clockStyle || 'time-date';
+    const curPos = descriptor?.clockPosition || 'right';
+    const mark = key => (cur === key ? '● ' : '  ');
+    const pmark = key => (curPos === key ? '● ' : '  ');
+    return [
+      { label: L('打开农历迷你月历', 'Open Mini Lunar Calendar'), click: pick('open-calendar') },
+      { type: 'separator' },
+      { label: `${mark('time-date')}${L('时间 + 日期星期', 'Time & Date')}`, click: pick('clock-style:time-date') },
+      { label: `${mark('time-seconds')}${L('时间 + 实时秒数', 'Time & Live Seconds')}`, click: pick('clock-style:time-seconds') },
+      { label: `${mark('time-only')}${L('大字纯时间', 'Large Time Only')}`, click: pick('clock-style:time-only') },
+      {
+        label: L('切换显示位置', 'Clock Position'),
+        submenu: [
+          { label: `${pmark('right')}${L('程序坞最右侧', 'Far Right of Dock')}`, click: pick('clock-pos:right') },
+          { label: `${pmark('before-tray')}${L('设置图标旁（托盘前）', 'Next to Settings (Before Tray)')}`, click: pick('clock-pos:before-tray') },
+          { label: `${pmark('left')}${L('程序坞最左侧', 'Far Left of Dock')}`, click: pick('clock-pos:left') },
+          { label: `${pmark('float-right')}${L('程序坞外右侧（独立悬浮方块）', 'Floating Right Outside Dock')}`, click: pick('clock-pos:float-right') },
+          { label: `${pmark('float-left')}${L('程序坞外左侧（独立悬浮方块）', 'Floating Left Outside Dock')}`, click: pick('clock-pos:float-left') },
+        ],
+      },
+      { type: 'separator' },
+      { label: L('调节圆角、大小与位置…', 'Customize Size, Radius & Position…'), click: pick('open-clock-settings') },
+      { label: L('系统日期与时间设置', 'Windows Date & Time Settings'), click: pick('open-date-settings') },
+      { label: L('隐藏时间方块', 'Hide Dock Clock Tile'), click: pick('hide-dock-clock') },
+    ];
+  }
   if (kind === 'apps') {
     return [
       { label: L('打开全部应用', 'Open All Apps'), click: pick('open-apps') },

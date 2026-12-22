@@ -557,6 +557,41 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector("#themeShowcaseBtn").click()');
     await until(() => openedTargets.includes('https://github.com/Mark-shuai/lume-dock-windows/issues/2'), 'Theme Showcase button opens GitHub theme gallery');
 
+    // v0.25.7: Customizable Dock Clock Tile (3 display styles, 5 positions incl. independent floating glass island, radius/size/font/opacity/gap/offsetY sliders, and reset).
+    assert.equal(await prefs('document.querySelector("#showDockClockToggle").checked === false && document.querySelector("#dockClockConfig").hidden === true'), true, 'dock clock tile defaults off and hides config section');
+    assert.equal(await js('document.querySelector("#dockClockBtn") === null && document.querySelector("#dockFloatClock").hidden === true'), true, 'dock clock tile is absent while disabled');
+    await prefs('document.querySelector("#showDockClockToggle").click()');
+    await until(() => js('settings.showDockClock === true && Boolean(document.querySelector("#dockRow #dockClockBtn")) && /^\\d{2}:\\d{2}$/.test(document.querySelector("#dockClockTime")?.textContent || "") && Boolean(document.querySelector("#dockClockSub")?.textContent)'), 'enabling dock clock tile renders large HH:MM and date subtext');
+    assert.equal(await prefs('!document.querySelector("#dockClockConfig").hidden && document.querySelector("#dockClockGapRow").hidden'), true, 'clock config reveals when enabled and keeps float gap row hidden while inline');
+    const clockOrderOk = await js(`(() => {
+      const nodes = [...document.querySelectorAll("#dockRow > .dock-item")];
+      const settingsIdx = nodes.findIndex(n => n.classList.contains("dock-footer"));
+      const clockIdx = nodes.findIndex(n => n.classList.contains("dock-clock-item"));
+      return settingsIdx >= 0 && clockIdx === nodes.length - 1 && clockIdx > settingsIdx;
+    })()`);
+    assert.equal(clockOrderOk, true, 'dock clock tile defaults to far right end of the Dock');
+    await prefs('(() => { const set = (id, v) => { const el = document.querySelector("#" + id); el.value = String(v); el.dispatchEvent(new Event("input", { bubbles: true })); }; set("dockClockRadius", 0); set("dockClockWidth", 124); set("dockClockHeight", 72); set("dockClockFontSize", 28); set("dockClockOpacity", 0); set("dockClockOffsetY", -8); })()');
+    await until(() => js('settings.dockClockRadius === 0 && settings.dockClockWidth === 124 && settings.dockClockHeight === 72 && settings.dockClockFontSize === 28 && settings.dockClockOpacity === 0 && settings.dockClockOffsetY === -8 && document.documentElement.dataset.clockTransparent === "on" && getComputedStyle(document.documentElement).getPropertyValue("--clock-radius").trim() === "0px"'), 'radius, width, height, fontSize, 0% transparency, and vertical offset sync live to Dock');
+    await prefs('(() => { const s = document.querySelector("#dockClockPositionSelect"); s.value = "left"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.dockClockPosition === "left" && document.querySelector("#dockRow > .dock-item")?.classList.contains("dock-clock-item")'), 'switching position to left places clock tile at start of Dock');
+    await prefs('(() => { const s = document.querySelector("#dockClockPositionSelect"); s.value = "float-right"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.dockClockPosition === "float-right" && !document.querySelector("#dockRow .dock-clock-item") && !document.querySelector("#dockFloatClock").hidden && Boolean(document.querySelector("#dockFloatClock #dockClockBtn"))'), 'switching position to float-right detaches clock into independent floating glass block');
+    assert.equal(await prefs('!document.querySelector("#dockClockGapRow").hidden'), true, 'float gap slider becomes visible in detached floating mode');
+    await prefs('(() => { const g = document.querySelector("#dockClockGap"); g.value = "28"; g.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(() => js('settings.dockClockGap === 28 && getComputedStyle(document.documentElement).getPropertyValue("--clock-gap").trim() === "28px"'), 'float gap slider updates live');
+    await js('document.querySelector("#dockFloatClock #dockClockBtn").click()');
+    await until(() => js('!document.querySelector("#calendarPopover").hidden'), 'clicking floating dock clock opens mini lunar calendar flyout');
+    await js('closeAllStatusFlyouts()');
+    await until(() => js('document.querySelector("#calendarPopover").hidden'), 'mini lunar calendar closes cleanly');
+    await prefs('(() => { const s = document.querySelector("#dockClockStyleSelect"); s.value = "time-seconds"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.dockClockStyle === "time-seconds" && /^:\\d{2}/.test(document.querySelector("#dockClockSub")?.textContent || "") && document.querySelector("#dockClockSub").classList.contains("is-seconds")'), 'time-seconds style shows live seconds subtext');
+    await prefs('(() => { const s = document.querySelector("#dockClockStyleSelect"); s.value = "time-only"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.dockClockStyle === "time-only" && document.querySelector("#dockFloatClock")?.classList.contains("is-style-time-only") && document.querySelector("#dockClockSub") === null'), 'time-only style renders extra-large time without subtext');
+    await prefs('document.querySelector("#resetDockClock").click()');
+    await until(() => js('settings.dockClockPosition === "right" && settings.dockClockStyle === "time-date" && settings.dockClockRadius === 15 && settings.dockClockWidth === 84 && settings.dockClockHeight === 60 && settings.dockClockFontSize === 20 && settings.dockClockOpacity === 42 && settings.dockClockOffsetY === 0 && document.querySelector("#dockFloatClock").hidden === true && Boolean(document.querySelector("#dockRow .dock-clock-item"))'), 'reset button restores all default clock styles and inline right position');
+    await prefs('document.querySelector("#showDockClockToggle").click()');
+    await until(() => js('settings.showDockClock === false && document.querySelector("#dockClockBtn") === null && document.querySelector("#dockFloatClock").hidden === true'), 'disabling dock clock tile removes it cleanly');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

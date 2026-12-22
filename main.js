@@ -449,7 +449,7 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
   const isPopover = !forceCollapsed && !isExpanded && popoverOpen;
   if (!isExpanded && (layout.position === 'left' || layout.position === 'right')) {
     const baseThickness = collapsedHeight();
-    const dockThickness = Math.min(isPopover ? baseThickness + 286 : baseThickness, width - 16);
+    const dockThickness = Math.min(isPopover ? baseThickness + 336 : baseThickness, width - 16);
     const maxShelfLen = Math.max(460, height - DOCK_SIDE_GUTTER * 2 - 16);
     const shelfLength = Math.min(Math.max(Math.round(height * layout.dockWidth / 100), 460), maxShelfLen);
     const dockLength = Math.min(shelfLength + DOCK_SIDE_GUTTER * 2, height - 16);
@@ -469,7 +469,7 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
   const dockWidth = isExpanded && Number.isFinite(layout.launcherWidth)
     ? Math.min(Math.max(Math.round(width * layout.launcherWidth / 100), Math.min(560, maxWinWidth)), maxWinWidth)
     : Math.min((isExpanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, maxWinWidth);
-  const baseHeight = isExpanded ? panelHeight : (isPopover ? Math.max(collapsedHeight() + 210, 380) : collapsedHeight());
+  const baseHeight = isExpanded ? panelHeight : (isPopover ? Math.max(collapsedHeight() + 360, 540) : collapsedHeight());
   const dockHeight = Math.min(baseHeight, height - 16);
   const posY = !isExpanded && layout.position === 'top'
     ? Math.min(y + height - dockHeight - 8, y + layout.bottomGap)

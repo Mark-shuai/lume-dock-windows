@@ -43,7 +43,7 @@ const defaultSettings = {
   hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, clickEffect: 'bounce', clickSound: 'off', iconShape: 'original',
   hoverEffect: 'magnify', magnifyRange: 100, hoverSpeed: 100, hoverLift: 0, hoverSpring: false,
   windowPreview: 'off',
-  topBar: false, dynamicIcons: true, wheelSwitchDesktop: false,
+  topBar: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
   showWeather: false, weatherCity: '', weatherUnit: 'c',
   clipboardHistory: false, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', autoProfileSwitch: false,
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
@@ -260,6 +260,9 @@ function normalizeSettings(value) {
   result.hideDockBackground = source.hideDockBackground === true;
   result.iconReflection = source.iconReflection === true;
   result.topBar = source.topBar === true;
+  result.showDockClock = source.showDockClock === true;
+  result.dockClockStyle = ['time-date', 'time-seconds', 'time-only'].includes(source.dockClockStyle) ? source.dockClockStyle : 'time-date';
+  result.dockClockPosition = ['right', 'before-tray', 'left', 'float-right', 'float-left'].includes(source.dockClockPosition) ? source.dockClockPosition : 'right';
   result.dynamicIcons = source.dynamicIcons !== false;
   result.wheelSwitchDesktop = source.wheelSwitchDesktop === true;
   result.clipboardHistory = source.clipboardHistory === true;
@@ -292,7 +295,7 @@ function normalizeSettings(value) {
   result.windowPreview = ['off', 'dwell', 'fast'].includes(source.windowPreview) ? source.windowPreview : 'off';
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
-  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 0, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['iconGap', 0, 20], ['reflectionOpacity', 10, 80], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 32], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
+  for (const [key, min, max] of [['glassRadius', 8, 40], ['glassOpacity', 0, 75], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['iconSize', 40, 72], ['iconGap', 0, 20], ['reflectionOpacity', 10, 80], ['dockWidth', 40, 100], ['magnifyScale', 120, 200], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 32], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
     const number = Number(source[key]);
     result[key] = Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : defaultSettings[key];
   }
@@ -400,6 +403,7 @@ window.addEventListener('unhandledrejection', (event) => {
   try { window.dockAPI?.reportRuntimeError?.(isSettingsWindow ? 'settings:rejection' : 'dock:rejection', detail); } catch {}
 });
 const dockShell = document.querySelector('.dock-shell');
+const dockFloatClock = document.querySelector('#dockFloatClock');
 const dropHint = document.querySelector('#dropHint');
 const manageList = document.querySelector('#manageList');
 const statusCopy = document.querySelector('#statusCopy');
@@ -613,6 +617,13 @@ function reportHitRectsNow() {
       pushRect(wr.left - 4, wr.top - 4, wr.right + 4, wr.bottom + 4);
     }
   }
+  const floatClockEl = document.querySelector('#dockFloatClock');
+  if (floatClockEl && !floatClockEl.hidden) {
+    const fr = floatClockEl.getBoundingClientRect();
+    if (fr.width > 4 && fr.height > 4) {
+      pushRect(fr.left - 4, fr.top - 4, fr.right + 4, fr.bottom + 4);
+    }
+  }
   for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover', '#focusHubPopover', '#eyedropperPopover', '#weatherPopover']) {
     const btn = document.querySelector(scrollId);
     if (btn && !btn.hidden) {
@@ -670,6 +681,28 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   root.setProperty('--dock-grad-end', settings.dockGradEnd || '#A855F7');
   root.setProperty('--dock-grad-angle', `${Number.isFinite(settings.dockGradAngle) ? settings.dockGradAngle : 135}deg`);
   document.documentElement.dataset.topBar = settings.topBar ? 'on' : 'off';
+  const clockRadius = Number.isFinite(Number(settings.dockClockRadius)) ? settings.dockClockRadius : 15;
+  const clockWidth = Number.isFinite(Number(settings.dockClockWidth)) ? settings.dockClockWidth : 84;
+  const clockHeight = Number.isFinite(Number(settings.dockClockHeight)) ? settings.dockClockHeight : 60;
+  const clockFont = Number.isFinite(Number(settings.dockClockFontSize)) ? settings.dockClockFontSize : 20;
+  const clockOpacity = Number.isFinite(Number(settings.dockClockOpacity)) ? settings.dockClockOpacity : 42;
+  const clockGap = Number.isFinite(Number(settings.dockClockGap)) ? settings.dockClockGap : 12;
+  const clockOffsetY = Number.isFinite(Number(settings.dockClockOffsetY)) ? settings.dockClockOffsetY : 0;
+  root.setProperty('--clock-radius', `${clockRadius}px`);
+  root.setProperty('--clock-width', `${clockWidth}px`);
+  root.setProperty('--clock-height', `${clockHeight}px`);
+  root.setProperty('--clock-font-size', `${clockFont}px`);
+  root.setProperty('--clock-opacity', (clockOpacity / 100).toFixed(2));
+  root.setProperty('--clock-gap', `${clockGap}px`);
+  root.setProperty('--clock-offset-y', `${clockOffsetY}px`);
+  document.documentElement.dataset.clockTransparent = clockOpacity === 0 ? 'on' : 'off';
+  const isFloatRight = Boolean(settings.showDockClock && settings.dockClockPosition === 'float-right');
+  const isFloatLeft = Boolean(settings.showDockClock && settings.dockClockPosition === 'float-left');
+  if (dockShell) {
+    dockShell.classList.toggle('has-float-clock-right', isFloatRight);
+    dockShell.classList.toggle('has-float-clock-left', isFloatLeft);
+    if (!isFloatRight && !isFloatLeft) dockShell.classList.remove('is-crowded-float');
+  }
   if (!isSettingsWindow && !isTopBarWindow) document.body.dataset.dockPosition = settings.dockPosition;
   if (typeof dockMotion !== 'undefined') {
     if (typeof dockMotion.setMotionOptions === 'function') {
@@ -694,6 +727,7 @@ function applyDockPreferences({ forceLayout = false } = {}) {
     if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
     void window.dockAPI?.setLayout?.(payload);
   }
+  if (typeof positionFloatClock === 'function') positionFloatClock();
   scheduleReportHitRects();
 }
 const APPEARANCE_PRESETS = {
@@ -792,7 +826,7 @@ function updateLauncherGridSummary() {
     : `当前屏幕 ${preview.aspectLabel} · ${settings.launcherGridMode === 'auto' ? '自动' : '自定义'} ${preview.cols}×${preview.rows} 网格（每页 ${preview.pageSize} 个）`;
 }
 function syncPreferenceControls() {
-  for (const [id, unit] of [['iconSize', 'px'], ['iconGap', 'px'], ['reflectionOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
+  for (const [id, unit] of [['iconSize', 'px'], ['iconGap', 'px'], ['reflectionOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
     const input = document.querySelector(`#${id}`);
     const out = document.querySelector(`#${id}Value`);
     if (input) input.value = settings[id];
@@ -824,6 +858,17 @@ function syncPreferenceControls() {
   const trayBadgeToggle = document.querySelector('#showTrayCountBadgeToggle');
   if (trayBadgeRow) trayBadgeRow.hidden = currentTrayMode !== 'collapsed';
   if (trayBadgeToggle) trayBadgeToggle.checked = settings.showTrayCountBadge === true;
+  const dockClockToggle = document.querySelector('#showDockClockToggle');
+  const dockClockConfig = document.querySelector('#dockClockConfig');
+  const dockClockPositionSelect = document.querySelector('#dockClockPositionSelect');
+  const dockClockStyleSelect = document.querySelector('#dockClockStyleSelect');
+  const dockClockGapRow = document.querySelector('#dockClockGapRow');
+  const clockPos = settings.dockClockPosition || 'right';
+  if (dockClockToggle) dockClockToggle.checked = settings.showDockClock === true;
+  if (dockClockConfig) dockClockConfig.hidden = !settings.showDockClock;
+  if (dockClockPositionSelect) dockClockPositionSelect.value = clockPos;
+  if (dockClockStyleSelect) dockClockStyleSelect.value = settings.dockClockStyle || 'time-date';
+  if (dockClockGapRow) dockClockGapRow.hidden = clockPos !== 'float-right' && clockPos !== 'float-left';
   const hiddenTrayCount = Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0;
   const hiddenTrayRow = document.querySelector('#hiddenTraySummaryRow');
   const hiddenTrayText = document.querySelector('#hiddenTraySummaryText');
@@ -1698,22 +1743,62 @@ systemTheme?.addEventListener?.('change', () => {
   if (settings.theme === 'system') applyTheme();
 });
 
+function formatDockClockParts(now = new Date()) {
+  const locale = activeLocale();
+  const isEn = locale === 'en-US';
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const timeText = `${hh}:${mm}`;
+  const weekdayZh = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
+  const shortDate = isEn
+    ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(now)
+    : `${now.getMonth() + 1}/${now.getDate()}`;
+  const dateWeekday = isEn
+    ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', weekday: 'short' }).format(now)
+    : `${now.getMonth() + 1}/${now.getDate()} ${weekdayZh}`;
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const clockWidth = Number.isFinite(Number(settings.dockClockWidth)) ? settings.dockClockWidth : 84;
+  const compact = vertical || clockWidth < 74;
+  const style = settings.dockClockStyle || 'time-date';
+  let subText = '';
+  if (style === 'time-seconds') {
+    subText = compact ? `:${ss}` : `:${ss} ${isEn ? shortDate : weekdayZh}`;
+  } else if (style === 'time-date') {
+    subText = compact ? shortDate : dateWeekday;
+  }
+  const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now);
+  const labelText = isEn ? shortDate : `${now.getMonth() + 1}月${now.getDate()}日 ${weekdayZh}`;
+  const titleText = isEn
+    ? `${fullDate} ${timeText}:${ss} · Click for mini calendar · Right-click for styles`
+    : `${fullDate} ${timeText}:${ss} · 左键弹出农历迷你月历 / 右键切换样式`;
+  return { style, timeText, subText, labelText, titleText, dateWeekday, fullDate };
+}
+
 function updateSystemTime() {
   const now = new Date();
   const locale = activeLocale();
   const isEn = locale === 'en-US';
-  const timePart = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
-  const datePart = isEn
-    ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', weekday: 'short' }).format(now)
-    : `${now.getMonth() + 1}/${now.getDate()} ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]}`;
-  const formatted = `${datePart} ${timePart}`;
+  const clock = formatDockClockParts(now);
+  const formatted = `${clock.dateWeekday} ${clock.timeText}`;
   if (systemTime) systemTime.textContent = formatted;
   const tbClockBtn = document.querySelector('#tbClockBtn');
   if (tbClockBtn) tbClockBtn.textContent = formatted;
-  const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now);
-  const titleText = isEn ? `${fullDate} (Click for mini calendar)` : `${fullDate}（点击弹出农历迷你月历）`;
+  const titleText = isEn ? `${clock.fullDate} (Click for mini calendar)` : `${clock.fullDate}（点击弹出农历迷你月历）`;
   if (systemTime) systemTime.title = titleText;
   if (tbClockBtn) tbClockBtn.title = titleText;
+  const dockClockBtn = document.querySelector('#dockClockBtn');
+  if (dockClockBtn) {
+    const timeEl = document.querySelector('#dockClockTime');
+    const subEl = document.querySelector('#dockClockSub');
+    const labelEl = document.querySelector('#dockClockLabel');
+    if (timeEl && timeEl.textContent !== clock.timeText) timeEl.textContent = clock.timeText;
+    if (subEl && subEl.textContent !== clock.subText) subEl.textContent = clock.subText;
+    if (labelEl && labelEl.textContent !== clock.labelText) labelEl.textContent = clock.labelText;
+    dockClockBtn.setAttribute('aria-label', clock.titleText);
+    const tileEl = dockClockBtn.closest('.dock-clock-item');
+    if (tileEl) tileEl.title = clock.titleText;
+  }
 }
 systemTime?.addEventListener('click', () => void toggleCalendarFlyout());
 document.querySelector('#winxStatus')?.addEventListener('click', () => void window.dockAPI?.openWinXMenu?.());
@@ -1875,12 +1960,16 @@ function syncSystemInfoTimers() {
   batteryTimer = null;
   syncSystemMonitorTimer();
   syncWeatherTimer();
+  const needsClock = !isSettingsWindow && !isTopBarWindow && isForegroundActive() && (settings.systemInfo || settings.showDockClock);
+  if (needsClock) {
+    updateSystemTime();
+    const intervalMs = settings.showDockClock && settings.dockClockStyle === 'time-seconds' ? 1_000 : 15_000;
+    timeTimer = setInterval(updateSystemTime, intervalMs);
+  }
   if (isSettingsWindow || !settings.systemInfo || !isForegroundActive()) {
     batteryStatus.hidden = true;
     return;
   }
-  updateSystemTime();
-  timeTimer = setInterval(updateSystemTime, 30_000);
   void refreshBattery();
   batteryTimer = setInterval(() => void refreshBattery(), 60_000);
   scheduleReportHitRects();
@@ -3086,8 +3175,27 @@ function renderDock() {
   </article>`
       : '');
   }
+  const clockPos = settings.dockClockPosition || 'right';
+  const isFloatClock = settings.showDockClock && (clockPos === 'float-right' || clockPos === 'float-left');
+  let dockClockLeftSection = '';
+  let dockClockBeforeTraySection = '';
+  let dockClockRightSection = '';
+  if (settings.showDockClock && !isFloatClock) {
+    const clock = formatDockClockParts(new Date());
+    const tileMarkup = `<article class="dock-item dock-clock-item is-style-${escapeHtml(clock.style)}" data-dock-clock="1" title="${escapeHtml(clock.titleText)}">
+    <button class="dock-icon dock-clock-btn" id="dockClockBtn" type="button" aria-label="${escapeHtml(clock.titleText)}">
+      <span class="dock-clock-time" id="dockClockTime">${escapeHtml(clock.timeText)}</span>
+      ${clock.subText ? `<span class="dock-clock-sub${clock.style === 'time-seconds' ? ' is-seconds' : ''}" id="dockClockSub">${escapeHtml(clock.subText)}</span>` : ''}
+    </button>
+    <span class="dock-label" id="dockClockLabel">${escapeHtml(clock.labelText)}</span>
+  </article>`;
+    const dividerMarkup = `<article class="dock-item dock-separator dock-clock-divider" role="separator" aria-label="时间方块分隔线"><span></span></article>`;
+    if (clockPos === 'left') dockClockLeftSection = tileMarkup + dividerMarkup;
+    else if (clockPos === 'before-tray') dockClockBeforeTraySection = dividerMarkup + tileMarkup;
+    else dockClockRightSection = dividerMarkup + tileMarkup;
+  }
   const nativeDragAttr = window.__TAURI__?.core?.invoke ? 'draggable="false"' : 'draggable="true"';
-  dockRow.innerHTML = `<article class="dock-item launcher-dock-item">
+  dockRow.innerHTML = dockClockLeftSection + `<article class="dock-item launcher-dock-item">
     <button class="dock-icon" id="appsButton" type="button" style="${stylesFor({ color: 'blue' })}" aria-label="${escapeHtml(tr('dock.openAppsAria'))}" aria-controls="launcherPanel">${iconContent({ id: 'apps', name: tr('dock.apps') })}</button>
     <span class="dock-label">${escapeHtml(tr('dock.apps'))}</span>
   </article>` + (settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
@@ -3096,12 +3204,131 @@ function renderDock() {
   </article>` : '') + items.map((item) => item.type === 'separator' ? `<article class="dock-item dock-separator" data-id="${escapeHtml(item.id)}" ${nativeDragAttr} role="separator" aria-label="${escapeHtml(tr('dock.separator'))}"><span></span></article>` : `<article class="dock-item${item.type === 'group' ? ' dock-group-item' : ''}" data-id="${escapeHtml(item.id)}" ${nativeDragAttr}>
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
-  </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>` + dockTraySection;
+  </article>`).join('') + runningSection + driveSection + `<article class="dock-item dock-footer"><button class="dock-icon" id="settingsButton" type="button" aria-label="${escapeHtml(tr('dock.openSettingsAria'))}">${iconContent({id:'settings',name:tr('dock.settings')})}</button><span class="dock-label">${escapeHtml(tr('dock.settings'))}</span></article>` + dockClockBeforeTraySection + dockTraySection + dockClockRightSection;
   dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
+  renderFloatClock();
   paintRunningIndicators();
   hydrateDockIcons();
   scheduleReportHitRects();
 }
+
+function positionFloatClock() {
+  if (!dockFloatClock || dockFloatClock.hidden || isSettingsWindow || isTopBarWindow) return;
+  const shellEl = dockShell;
+  const dockEl = document.querySelector('#dock');
+  if (!shellEl || !dockEl) return;
+  const shellRect = shellEl.getBoundingClientRect();
+  if (shellRect.width < 40 || shellRect.height < 40) return;
+  const pos = settings.dockClockPosition || 'right';
+  const isRight = pos === 'float-right';
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const gap = Number.isFinite(Number(settings.dockClockGap)) ? settings.dockClockGap : 12;
+  const offsetY = Number.isFinite(Number(settings.dockClockOffsetY)) ? settings.dockClockOffsetY : 0;
+  const floatRect = dockFloatClock.getBoundingClientRect();
+  const cw = floatRect.width || settings.dockClockWidth || 84;
+  const ch = floatRect.height || settings.dockClockHeight || 60;
+  const pillThickness = settings.iconSize + 32;
+
+  if (!vertical) {
+    shellEl.style.setProperty('--clock-float-reserve', `${Math.ceil(cw + gap + 14)}px`);
+    let dockRect = dockEl.getBoundingClientRect();
+    let pillLeft = dockRect.left - shellRect.left + 74;
+    let pillRight = dockRect.right - shellRect.left - 74;
+    let idealLeft = isRight ? (pillRight + gap) : (pillLeft - gap - cw);
+    const crowded = isRight ? (idealLeft + cw + 6 > shellRect.width) : (idealLeft < 6);
+    shellEl.classList.toggle('is-crowded-float', crowded);
+    if (crowded) {
+      dockRect = dockEl.getBoundingClientRect();
+      pillLeft = dockRect.left - shellRect.left + 74;
+      pillRight = dockRect.right - shellRect.left - 74;
+      idealLeft = isRight ? (pillRight + gap) : (pillLeft - gap - cw);
+    }
+    const clampedLeft = Math.max(6, Math.min(Math.max(6, shellRect.width - cw - 6), Math.round(idealLeft)));
+    dockFloatClock.style.left = `${clampedLeft}px`;
+    dockFloatClock.style.right = '';
+    if (settings.dockPosition === 'top') {
+      const topPx = Math.max(4, Math.round(6 + (pillThickness - ch) / 2 + offsetY));
+      dockFloatClock.style.top = `${topPx}px`;
+      dockFloatClock.style.bottom = '';
+    } else {
+      const bottomPx = Math.max(4, Math.round(6 + (pillThickness - ch) / 2 - offsetY));
+      dockFloatClock.style.bottom = `${bottomPx}px`;
+      dockFloatClock.style.top = '';
+    }
+  } else {
+    shellEl.style.setProperty('--clock-float-reserve', `${Math.ceil(ch + gap + 14)}px`);
+    let dockRect = dockEl.getBoundingClientRect();
+    let pillTop = dockRect.top - shellRect.top + 74;
+    let pillBottom = dockRect.bottom - shellRect.top - 74;
+    let idealTop = isRight ? (pillBottom + gap) : (pillTop - gap - ch);
+    const crowded = isRight ? (idealTop + ch + 6 > shellRect.height) : (idealTop < 6);
+    shellEl.classList.toggle('is-crowded-float', crowded);
+    if (crowded) {
+      dockRect = dockEl.getBoundingClientRect();
+      pillTop = dockRect.top - shellRect.top + 74;
+      pillBottom = dockRect.bottom - shellRect.top - 74;
+      idealTop = isRight ? (pillBottom + gap) : (pillTop - gap - ch);
+    }
+    const clampedTop = Math.max(6, Math.min(Math.max(6, shellRect.height - ch - 6), Math.round(idealTop)));
+    dockFloatClock.style.top = `${clampedTop}px`;
+    dockFloatClock.style.bottom = '';
+    if (settings.dockPosition === 'right') {
+      const rightPx = Math.max(4, Math.round(12 + (pillThickness - cw) / 2 - offsetY));
+      dockFloatClock.style.right = `${rightPx}px`;
+      dockFloatClock.style.left = '';
+    } else {
+      const leftPx = Math.max(4, Math.round(12 + (pillThickness - cw) / 2 + offsetY));
+      dockFloatClock.style.left = `${leftPx}px`;
+      dockFloatClock.style.right = '';
+    }
+  }
+  scheduleReportHitRects();
+}
+
+function renderFloatClock() {
+  if (!dockFloatClock) return;
+  const pos = settings.dockClockPosition || 'right';
+  const showFloat = Boolean(settings.showDockClock && !isSettingsWindow && !isTopBarWindow && (pos === 'float-right' || pos === 'float-left'));
+  if (!showFloat) {
+    dockFloatClock.hidden = true;
+    dockFloatClock.replaceChildren();
+    dockShell?.classList.remove('is-crowded-float');
+    return;
+  }
+  const clock = formatDockClockParts(new Date());
+  dockFloatClock.hidden = false;
+  dockFloatClock.className = `dock-float-clock is-style-${clock.style}`;
+  dockFloatClock.dataset.dockClock = '1';
+  dockFloatClock.title = clock.titleText;
+  dockFloatClock.innerHTML = `<button class="dock-clock-btn dock-float-clock-btn" id="dockClockBtn" type="button" aria-label="${escapeHtml(clock.titleText)}">
+    <span class="dock-clock-time" id="dockClockTime">${escapeHtml(clock.timeText)}</span>
+    ${clock.subText ? `<span class="dock-clock-sub${clock.style === 'time-seconds' ? ' is-seconds' : ''}" id="dockClockSub">${escapeHtml(clock.subText)}</span>` : ''}
+  </button>`;
+  positionFloatClock();
+  requestAnimationFrame(positionFloatClock);
+}
+
+dockFloatClock?.addEventListener('click', event => {
+  const btn = event.target.closest('#dockClockBtn');
+  if (!btn) return;
+  if (event.detail > 0) btn.blur();
+  closeWindowPopover();
+  closeFolderStack({ restoreHeight: false });
+  closeGroupPopover({ restoreHeight: false });
+  void toggleCalendarFlyout();
+});
+
+dockFloatClock?.addEventListener('contextmenu', async event => {
+  event.preventDefault();
+  if (contextMenuPending) return;
+  closeWindowPopover();
+  closeFolderStack();
+  closeGroupPopover();
+  const rect = dockFloatClock.getBoundingClientRect();
+  const x = event.clientX || Math.round(rect.left + rect.width / 2);
+  const y = event.clientY || Math.round(rect.top + rect.height / 2);
+  await handleDockClockContextMenu(x, y);
+});
 
 let draggingDockId = null;
 let draggingDockCommitted = false;
@@ -4033,6 +4260,13 @@ dockRow.addEventListener('click', event => {
   else if (button.id === 'recycleBinButton') { closeWindowPopover(); closeFolderStack(); closeGroupPopover(); void window.dockAPI?.openRecycleBin?.(); }
   else {
     const article = button.closest('.dock-item');
+    if (article?.dataset?.dockClock || button.id === 'dockClockBtn') {
+      closeWindowPopover();
+      closeFolderStack({ restoreHeight: false });
+      closeGroupPopover({ restoreHeight: false });
+      void toggleCalendarFlyout();
+      return;
+    }
     if (article?.dataset?.trayMore || article?.dataset?.trayFolder) {
       closeWindowPopover();
       closeFolderStack();
@@ -4127,6 +4361,89 @@ async function revealDockItem(item) {
   } catch { showToast('无法打开文件所在位置'); }
 }
 
+function applyDockClockAction(action) {
+  if (!action) return false;
+  if (action === 'open-calendar') {
+    void toggleCalendarFlyout();
+    return true;
+  }
+  if (action.startsWith('clock-style:')) {
+    const nextStyle = action.slice('clock-style:'.length);
+    if (['time-date', 'time-seconds', 'time-only'].includes(nextStyle)) {
+      settings.dockClockStyle = nextStyle;
+      persistPreferences();
+      syncPreferenceControls();
+      renderDock();
+      syncSystemInfoTimers();
+      const labels = { 'time-date': '时间 + 日期星期', 'time-seconds': '时间 + 实时秒数', 'time-only': '大字纯时间' };
+      showToast(`时间方块已切换为：${labels[nextStyle]}`);
+    }
+    return true;
+  }
+  if (action.startsWith('clock-pos:')) {
+    const nextPos = action.slice('clock-pos:'.length);
+    if (['right', 'before-tray', 'left', 'float-right', 'float-left'].includes(nextPos)) {
+      settings.dockClockPosition = nextPos;
+      persistPreferences();
+      syncPreferenceControls();
+      applyDockPreferences();
+      renderDock();
+      const labels = {
+        right: '程序坞最右侧',
+        'before-tray': '设置图标旁',
+        left: '程序坞最左侧',
+        'float-right': '程序坞外右侧（独立方块）',
+        'float-left': '程序坞外左侧（独立方块）',
+      };
+      showToast(`时间方块位置已切换为：${labels[nextPos]}`);
+    }
+    return true;
+  }
+  if (action === 'open-date-settings') {
+    void window.dockAPI?.openTarget?.('ms-settings:dateandtime');
+    return true;
+  }
+  if (action === 'open-clock-settings') {
+    openSettings();
+    return true;
+  }
+  if (action === 'hide-dock-clock') {
+    settings.showDockClock = false;
+    persistPreferences();
+    syncPreferenceControls();
+    applyDockPreferences();
+    renderDock();
+    syncSystemInfoTimers();
+    showToast('已隐藏时间方块，可在设置中随时重新开启');
+    return true;
+  }
+  return false;
+}
+
+async function handleDockClockContextMenu(x, y) {
+  if (!window.dockAPI?.showDockContextMenu) return;
+  contextMenuPending = true;
+  let action = null;
+  try {
+    const isTauri = Boolean(window.__TAURI__);
+    const dpr = isTauri ? (window.devicePixelRatio || 1) : 1;
+    const descriptor = {
+      kind: 'dock-clock',
+      clockStyle: settings.dockClockStyle || 'time-date',
+      clockPosition: settings.dockClockPosition || 'right',
+      x,
+      y,
+    };
+    const payload = isTauri
+      ? { ...descriptor, x: Math.round(x * dpr), y: Math.round(y * dpr), isPhysical: true, lang: activeLocale() }
+      : { ...descriptor, lang: activeLocale() };
+    const result = await window.dockAPI.showDockContextMenu(payload);
+    action = result?.action || null;
+  } catch { action = null; }
+  finally { contextMenuPending = false; }
+  applyDockClockAction(action);
+}
+
 let contextMenuPending = false;
 dockRow.addEventListener('contextmenu', async event => {
   const article = event.target.closest('.dock-item');
@@ -4139,6 +4456,7 @@ dockRow.addEventListener('contextmenu', async event => {
 
   const isSeparator = article.classList.contains('dock-separator');
   const isRecycleBin = article.dataset.systemId === 'recycle-bin';
+  const isDockClock = Boolean(article.dataset.dockClock);
   const driveLetter = article.dataset.driveLetter || '';
   const driveRoot = article.dataset.driveRoot || '';
   const isTrayFolder = Boolean(article.dataset.trayFolder || article.dataset.trayMore);
@@ -4162,6 +4480,9 @@ dockRow.addEventListener('contextmenu', async event => {
   if (isSeparator) {
     if (!item) return;
     descriptor = { kind: 'separator', x, y };
+  } else if (isDockClock) {
+    descriptor = { kind: 'dock-clock', clockStyle: settings.dockClockStyle || 'time-date', clockPosition: settings.dockClockPosition || 'right', x, y };
+    iconTarget = null;
   } else if (isTrayFolder) {
     descriptor = { kind: 'tray-folder', x, y };
     iconTarget = null;
@@ -4280,6 +4601,9 @@ dockRow.addEventListener('contextmenu', async event => {
   }
   else if (action === 'open-tray-overflow') {
     void window.dockAPI?.openNativeTrayOverflow?.();
+  }
+  else if (applyDockClockAction(action)) {
+    return;
   }
   else if (action === 'open-apps') void launcher.open();
   else if (action === 'open-winx-menu') void window.dockAPI?.openWinXMenu?.();
@@ -6739,6 +7063,63 @@ document.querySelector('#restoreHiddenTrayBtn')?.addEventListener('click', () =>
   if (!trayProxyPopover?.hidden) void refreshTrayProxyList();
   showToast('已恢复全部隐藏的托盘应用');
 });
+document.querySelector('#showDockClockToggle')?.addEventListener('change', event => {
+  settings.showDockClock = event.currentTarget.checked;
+  persistPreferences();
+  syncPreferenceControls();
+  applyDockPreferences();
+  renderDock();
+  syncSystemInfoTimers();
+});
+document.querySelector('#dockClockPositionSelect')?.addEventListener('change', event => {
+  const pos = ['right', 'before-tray', 'left', 'float-right', 'float-left'].includes(event.currentTarget.value) ? event.currentTarget.value : 'right';
+  settings.dockClockPosition = pos;
+  persistPreferences();
+  syncPreferenceControls();
+  applyDockPreferences();
+  renderDock();
+});
+document.querySelector('#dockClockStyleSelect')?.addEventListener('change', event => {
+  const style = ['time-date', 'time-seconds', 'time-only'].includes(event.currentTarget.value) ? event.currentTarget.value : 'time-date';
+  settings.dockClockStyle = style;
+  persistPreferences();
+  syncPreferenceControls();
+  renderDock();
+  syncSystemInfoTimers();
+});
+for (const [id, unit] of [['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px']]) {
+  const input = document.querySelector(`#${id}`);
+  if (!input) continue;
+  input.addEventListener('input', () => {
+    settings[id] = Number(input.value);
+    const out = document.querySelector(`#${id}Value`);
+    if (out) out.textContent = `${settings[id]}${unit}`;
+    applyDockPreferences();
+    if (id === 'dockClockWidth' || id === 'dockClockHeight') {
+      updateSystemTime();
+      dockMotion.refresh({ preservePointer: false });
+    }
+    positionFloatClock();
+    persistPreferences();
+  });
+}
+document.querySelector('#resetDockClock')?.addEventListener('click', () => {
+  settings.dockClockPosition = defaultSettings.dockClockPosition;
+  settings.dockClockStyle = defaultSettings.dockClockStyle;
+  settings.dockClockRadius = defaultSettings.dockClockRadius;
+  settings.dockClockWidth = defaultSettings.dockClockWidth;
+  settings.dockClockHeight = defaultSettings.dockClockHeight;
+  settings.dockClockFontSize = defaultSettings.dockClockFontSize;
+  settings.dockClockOpacity = defaultSettings.dockClockOpacity;
+  settings.dockClockGap = defaultSettings.dockClockGap;
+  settings.dockClockOffsetY = defaultSettings.dockClockOffsetY;
+  persistPreferences();
+  syncPreferenceControls();
+  applyDockPreferences();
+  renderDock();
+  syncSystemInfoTimers();
+  showToast('已恢复时间方块默认样式与位置');
+});
 let dodgeExcludeTimer = null;
 document.querySelector('#dodgeExcludeAppsInput')?.addEventListener('input', event => {
   settings.dodgeExcludeApps = event.currentTarget.value.slice(0, 1000);
@@ -6792,11 +7173,13 @@ window.dockAPI?.onResized?.(() => {
   const keepHover = Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.());
   if (!keepHover) dockMotion.reset();
   dockMotion.refresh({ preservePointer: keepHover });
+  positionFloatClock();
   scheduleReportHitRects();
   requestAnimationFrame(() => {
     dockMotion.refresh({
       preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
     });
+    positionFloatClock();
     scheduleReportHitRects();
   });
 });
@@ -6821,6 +7204,7 @@ window.addEventListener('resize', () => {
     dockMotion.refresh({
       preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
     });
+    positionFloatClock();
   }
   scheduleReportHitRects();
 });
@@ -6974,6 +7358,24 @@ function syncSharedState(hint = null) {
       else { renderDock(); void refreshDockTray(true); }
     }
     syncRunningTimer();
+  }
+  const clockLayoutChanged = previous.showDockClock !== settings.showDockClock
+    || previous.dockClockStyle !== settings.dockClockStyle
+    || previous.dockClockPosition !== settings.dockClockPosition
+    || (settings.showDockClock && (previous.dockPosition !== settings.dockPosition || previous.iconSize !== settings.iconSize || previous.language !== settings.language));
+  const clockMetricChanged = settings.showDockClock && (
+    previous.dockClockWidth !== settings.dockClockWidth
+    || previous.dockClockHeight !== settings.dockClockHeight
+    || previous.dockClockGap !== settings.dockClockGap
+    || previous.dockClockOffsetY !== settings.dockClockOffsetY
+  );
+  if (clockLayoutChanged) {
+    renderDock();
+    syncSystemInfoTimers();
+  } else if (clockMetricChanged) {
+    updateSystemTime();
+    dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
+    positionFloatClock();
   }
   if (previous.systemInfo !== settings.systemInfo || previous.showSystemMonitor !== settings.showSystemMonitor) syncSystemInfoTimers();
   if (previous.showWeather !== settings.showWeather || previous.weatherCity !== settings.weatherCity || previous.weatherUnit !== settings.weatherUnit) {
@@ -7624,7 +8026,7 @@ document.querySelector('#trayProxyOverflow')?.addEventListener('click', () => {
 document.addEventListener('pointerdown', (event) => {
   if (!hasOpenStatusFlyout() || contextMenuPending) return;
   if (performance.now() - statusFlyoutOpenedAt < 140) return;
-  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #weatherPopover, #trayProxyBtn, #tbTrayProxyBtn, .dock-tray-folder, .dock-tray-more, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #tbFocusBtn, #tbColorPickerBtn, #screenColorPickerBtn, #weatherStatus, #tbWeatherBtn')) return;
+  if (event.target.closest('#trayProxyPopover, #calendarPopover, #volumePopover, #perfPopover, #focusHubPopover, #eyedropperPopover, #weatherPopover, #trayProxyBtn, #tbTrayProxyBtn, .dock-tray-folder, .dock-tray-more, .dock-clock-item, #dockFloatClock, #dockClockBtn, #systemTime, #tbClockBtn, #soundStatus, #tbSoundBtn, #sysMonitorStatus, #tbSysMonBtn, #focusStatusBtn, #tbFocusBtn, #tbColorPickerBtn, #screenColorPickerBtn, #weatherStatus, #tbWeatherBtn')) return;
   closeAllStatusFlyouts();
 });
 

@@ -35,6 +35,8 @@ pub struct ContextMenuDescriptor {
     pub profiles: Option<Vec<ContextProfileEntry>>,
     pub groups: Option<Vec<ContextGroupEntry>>,
     pub taskbar_hidden: Option<bool>,
+    pub clock_style: Option<String>,
+    pub clock_position: Option<String>,
     pub lang: Option<String>,
     pub x: Option<f64>,
     pub y: Option<f64>,
@@ -152,6 +154,51 @@ pub fn build_context_menu(
                 "ctx:open-tray-overflow",
                 tr("展开系统隐藏托盘 (Win+B)", "Open System Hidden Tray (Win+B)"),
             )?;
+        }
+        "dock-clock" => {
+            let cur = descriptor.clock_style.as_deref().unwrap_or("time-date");
+            let cur_pos = descriptor.clock_position.as_deref().unwrap_or("right");
+            add("ctx:open-calendar", tr("打开农历迷你月历", "Open Mini Lunar Calendar"))?;
+            sep()?;
+            let mark = |key: &str| if cur == key { "● " } else { "  " };
+            add(
+                "ctx:clock-style:time-date",
+                &format!("{}{}", mark("time-date"), tr("时间 + 日期星期", "Time & Date")),
+            )?;
+            add(
+                "ctx:clock-style:time-seconds",
+                &format!("{}{}", mark("time-seconds"), tr("时间 + 实时秒数", "Time & Live Seconds")),
+            )?;
+            add(
+                "ctx:clock-style:time-only",
+                &format!("{}{}", mark("time-only"), tr("大字纯时间", "Large Time Only")),
+            )?;
+            let pos_sub = Submenu::new(app, tr("切换显示位置", "Clock Position"), true)?;
+            let pmark = |key: &str| if cur_pos == key { "● " } else { "  " };
+            for (key, zh, en) in [
+                ("right", "程序坞最右侧", "Far Right of Dock"),
+                ("before-tray", "设置图标旁（托盘前）", "Next to Settings (Before Tray)"),
+                ("left", "程序坞最左侧", "Far Left of Dock"),
+                ("float-right", "程序坞外右侧（独立悬浮方块）", "Floating Right Outside Dock"),
+                ("float-left", "程序坞外左侧（独立悬浮方块）", "Floating Left Outside Dock"),
+            ] {
+                let p_item = MenuItem::with_id(
+                    app,
+                    &format!("ctx:clock-pos:{key}"),
+                    format!("{}{}", pmark(key), tr(zh, en)),
+                    true,
+                    None::<&str>,
+                )?;
+                pos_sub.append(&p_item)?;
+            }
+            menu.append(&pos_sub)?;
+            sep()?;
+            add("ctx:open-clock-settings", tr("调节圆角、大小与位置…", "Customize Size, Radius & Position…"))?;
+            add(
+                "ctx:open-date-settings",
+                tr("系统日期与时间设置", "Windows Date & Time Settings"),
+            )?;
+            add("ctx:hide-dock-clock", tr("隐藏时间方块", "Hide Dock Clock Tile"))?;
         }
         "tray-folder" => {
             add("ctx:open-tray-drawer", tr("打开后台托盘面板", "Open Background Tray Drawer"))?;

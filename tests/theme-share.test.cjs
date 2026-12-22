@@ -26,6 +26,16 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     iconGap: 8,
     dockPosition: 'top',
     topBar: true,
+    showDockClock: true,
+    dockClockStyle: 'time-seconds',
+    dockClockPosition: 'float-right',
+    dockClockRadius: 24,
+    dockClockWidth: 112,
+    dockClockHeight: 68,
+    dockClockFontSize: 26,
+    dockClockOpacity: 0,
+    dockClockGap: 20,
+    dockClockOffsetY: -6,
     dynamicIcons: true,
     launcherMode: 'fullscreen',
     launcherIconScale: 62,
@@ -37,7 +47,7 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   };
   const code = encodeThemeCode(input);
   assert.ok(code.startsWith('LUME1:'), 'theme code starts with LUME1: prefix');
-  assert.ok(code.length < 400, `theme code stays compact for social posts (got ${code.length})`);
+  assert.ok(code.length < 560, `theme code stays compact for social posts (got ${code.length})`);
   assert.ok(!code.includes('secret') && !code.includes('Alice') && !code.includes('internal'));
 
   const decoded = decodeThemeCode(`  ${code.slice(0, 20)}\n${code.slice(20)}  `);
@@ -63,6 +73,16 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.iconGap, 8);
   assert.equal(decoded.patch.dockPosition, 'top');
   assert.equal(decoded.patch.topBar, true);
+  assert.equal(decoded.patch.showDockClock, true);
+  assert.equal(decoded.patch.dockClockStyle, 'time-seconds');
+  assert.equal(decoded.patch.dockClockPosition, 'float-right');
+  assert.equal(decoded.patch.dockClockRadius, 24);
+  assert.equal(decoded.patch.dockClockWidth, 112);
+  assert.equal(decoded.patch.dockClockHeight, 68);
+  assert.equal(decoded.patch.dockClockFontSize, 26);
+  assert.equal(decoded.patch.dockClockOpacity, 0);
+  assert.equal(decoded.patch.dockClockGap, 20);
+  assert.equal(decoded.patch.dockClockOffsetY, -6);
   assert.equal(decoded.patch.launcherMode, 'fullscreen');
   assert.equal(decoded.patch.launcherIconScale, 62);
   assert.equal(decoded.patch.lyricsText, undefined);

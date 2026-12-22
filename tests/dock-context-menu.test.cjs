@@ -76,6 +76,25 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     labels: ['打开可移动磁盘', '---', '⏏ 安全弹出磁盘'],
     actions: ['open-drive', 'eject-drive'],
   });
+  assert.deepEqual(collect({ kind: 'dock-clock', clockStyle: 'time-seconds', clockPosition: 'float-right' }), {
+    labels: ['打开农历迷你月历', '---', '  时间 + 日期星期', '● 时间 + 实时秒数', '  大字纯时间', '切换显示位置', '---', '调节圆角、大小与位置…', '系统日期与时间设置', '隐藏时间方块'],
+    actions: ['open-calendar', 'clock-style:time-date', 'clock-style:time-seconds', 'clock-style:time-only', 'open-clock-settings', 'open-date-settings', 'hide-dock-clock'],
+  });
+  const clockPosPicked = [];
+  const clockMenu = buildDockContextMenuTemplate(
+    { kind: 'dock-clock', clockStyle: 'time-date', clockPosition: 'float-right' },
+    { platform: 'win32', onSelect: action => clockPosPicked.push(action) },
+  );
+  const posSub = clockMenu.find(e => e.label === '切换显示位置');
+  assert.ok(posSub && Array.isArray(posSub.submenu) && posSub.submenu.length === 5);
+  assert.equal(posSub.submenu[3].label, '● 程序坞外右侧（独立悬浮方块）');
+  posSub.submenu[2].click();
+  posSub.submenu[3].click();
+  assert.deepEqual(clockPosPicked, ['clock-pos:left', 'clock-pos:float-right']);
+  assert.deepEqual(collect({ kind: 'dock-clock', clockStyle: 'time-only', clockPosition: 'left', lang: 'en-US' }), {
+    labels: ['Open Mini Lunar Calendar', '---', '  Time & Date', '  Time & Live Seconds', '● Large Time Only', 'Clock Position', '---', 'Customize Size, Radius & Position…', 'Windows Date & Time Settings', 'Hide Dock Clock Tile'],
+    actions: ['open-calendar', 'clock-style:time-date', 'clock-style:time-seconds', 'clock-style:time-only', 'open-clock-settings', 'open-date-settings', 'hide-dock-clock'],
+  });
   assert.deepEqual(collect({ kind: 'apps' }), {
     labels: ['打开全部应用', '---', '更换图标…'],
     actions: ['open-apps', 'edit-icon'],
