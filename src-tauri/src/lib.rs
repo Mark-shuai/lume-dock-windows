@@ -2207,6 +2207,7 @@ async fn cmd_install_update(
         let app_for_cleanup = app_clone.clone();
         download_and_install_update(&app_clone, env!("CARGO_PKG_VERSION"), &info, move || {
             clear_slot_shortcuts(&app_for_cleanup, &shared_clone);
+            stop_taskbar_enforcement(&shared_clone);
             win_taskbar::restore_if_taken_over(&app_data_dir(&app_for_cleanup));
             win_icons::clear_negative_cache();
         })
@@ -2408,11 +2409,21 @@ fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResu
     win_migration::migrate_legacy(&app_data_dir(&app))
 }
 
+fn stop_taskbar_enforcement(shared: &SharedApp) {
+    // The background monitor enforces full-hide every 350ms; stop it before restoring the
+    // taskbar/work area or it may race the restore and leave the taskbar hidden on exit.
+    if let Ok(mut g) = shared.state.lock() {
+        g.taskbar_mode = "off".into();
+        g.hide_taskbar = false;
+    }
+}
+
 fn graceful_quit_app(app: &AppHandle, shared: &Arc<SharedApp>) {
     clear_boss_shortcut(app, shared);
     clear_slot_shortcuts(app, shared);
     win_clipboard::clear_history();
     win_desktop::stop_keep_awake_on_exit();
+    stop_taskbar_enforcement(shared);
     win_taskbar::restore_if_taken_over(&app_data_dir(app));
     win_icons::clear_negative_cache();
     for (_label, win) in app.webview_windows() {
@@ -2829,6 +2840,7 @@ pub fn run() {
             if let Some(shared) = app_handle.try_state::<Arc<SharedApp>>() {
                 clear_boss_shortcut(app_handle, &shared);
                 clear_slot_shortcuts(app_handle, &shared);
+                stop_taskbar_enforcement(&shared);
             }
             win_clipboard::clear_history();
             win_desktop::stop_keep_awake_on_exit();

@@ -451,7 +451,7 @@ mod platform {
     use std::ffi::c_void;
     use std::sync::{Mutex, OnceLock};
     use windows::core::{PCSTR, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT};
+    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
@@ -468,10 +468,11 @@ mod platform {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow,
-        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible,
-        IsZoomed, SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_STYLE, SPIF_SENDCHANGE,
+        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
+        IsWindowVisible, IsZoomed, SendMessageTimeoutW, SetWindowPos, ShowWindow,
+        SystemParametersInfoW, GWL_STYLE, SMTO_ABORTIFHUNG, SMTO_BLOCK, SPIF_SENDCHANGE,
         SPI_SETWORKAREA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
-        SW_SHOWNOACTIVATE,
+        SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_SETTINGCHANGE,
     };
 
     fn with_per_monitor_dpi<T, F: FnOnce() -> T>(f: F) -> T {
@@ -633,9 +634,78 @@ mod platform {
         false
     }
 
+    /// Tells every non-Explorer top-level window that the work area changed, so already-maximized
+    /// windows (including Chromium / Edge) refit themselves to the expanded work area.
+    /// Explorer is deliberately skipped: on Windows 11 26H2+ with the taskbar docked at the top
+    /// or side, Explorer receives WM_SETTINGCHANGE and immediately recalculates `rcWork` from the
+    /// taskbar's AppBar, undoing the expansion (the taskbar auto-hide state is unsupported there).
+    fn notify_work_area_changed_without_explorer() {
+        struct Ctx {
+            own_pid: u32,
+        }
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &*(lparam.0 as *const Ctx);
+            if !IsWindowVisible(hwnd).as_bool()
+                || IsIconic(hwnd).as_bool()
+                || IsHungAppWindow(hwnd).as_bool()
+            {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == ctx.own_pid {
+                return BOOL(1);
+            }
+            let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return BOOL(1);
+            };
+            let mut buf = [0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                proc,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(proc);
+            if !ok || len == 0 {
+                return BOOL(1);
+            }
+            let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+            let base = path.rsplit(['\\', '/']).next().unwrap_or("");
+            if base == "explorer.exe" {
+                return BOOL(1);
+            }
+            let metrics: Vec<u16> = "WindowMetrics\0".encode_utf16().collect();
+            let mut result = 0usize;
+            let _ = SendMessageTimeoutW(
+                hwnd,
+                WM_SETTINGCHANGE,
+                WPARAM(SPI_SETWORKAREA.0 as usize),
+                LPARAM(metrics.as_ptr() as isize),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                120,
+                Some(&mut result),
+            );
+            BOOL(1)
+        }
+        let mut ctx = Ctx {
+            own_pid: std::process::id(),
+        };
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+        }
+    }
+
     /// Ensures monitors hosting hidden taskbars release the taskbar strip from `rcWork`
-    /// via `SPI_SETWORKAREA | SPIF_SENDCHANGE`, so maximized browsers/apps truly reach the
-    /// physical screen bottom. Records each monitor's original `rcWork` before mutating.
+    /// via `SPI_SETWORKAREA` so maximized browsers/apps truly reach the physical screen edge.
+    /// Records each monitor's original `rcWork` before mutating.
+    ///
+    /// Uses flags = 0 (no `SPIF_SENDCHANGE`) because on Windows 11 26H2+ with a top/side taskbar
+    /// Explorer reacts to the broadcast by immediately restoring the reserved strip, leaving a
+    /// gap and making maximized windows bounce between full screen and the reserved work area.
+    /// Instead we set the work area silently and notify all non-Explorer windows ourselves.
     pub fn expand_work_areas_for_hidden_taskbars(saved_originals: &mut Vec<WorkAreaRect>) -> bool {
         with_per_monitor_dpi(|| {
             let now_ms = crate::win_monitor::now_ms();
@@ -687,7 +757,7 @@ mod platform {
                             SPI_SETWORKAREA,
                             0,
                             Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
-                            SPIF_SENDCHANGE,
+                            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
                         )
                         .is_ok();
                         let mut after_mi = MONITORINFO {
@@ -705,6 +775,9 @@ mod platform {
                         }
                     }
                 }
+            }
+            if changed {
+                notify_work_area_changed_without_explorer();
             }
             changed
         })
@@ -1121,6 +1194,10 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
         .map(|s| s.original_work_areas.clone())
         .unwrap_or_default();
     let prev_original_auto_hide = current.as_ref().map(|s| s.original_auto_hide).unwrap_or(false);
+    let prev_full_hidden = current
+        .as_ref()
+        .map(|s| s.taken_over && s.full_hidden)
+        .unwrap_or(false);
     let (mut next_state, action) = plan_mode_transition(current, mode, system_now);
 
     // Always make the native taskbar visible first when leaving full-hide mode.
@@ -1157,6 +1234,23 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
         }
         let verified = platform::query_auto_hide().unwrap_or(system_now);
         if verified != target_hide && mode == "auto-hide" {
+            if prev_full_hidden {
+                // Keep the previous full-hide takeover intact: the unsupported auto-hide mode
+                // never took effect, so re-hide the taskbar and keep the expanded work area.
+                let _ = platform::set_taskbars_visible(false);
+                let mut orig = prev_originals.clone();
+                let _ = platform::expand_work_areas_for_hidden_taskbars(&mut orig);
+                return TaskbarStatus {
+                    supported: true,
+                    managed: true,
+                    system_auto_hide: verified,
+                    mode: "full-hide".into(),
+                    ok: false,
+                    message: Some(
+                        "当前系统不支持顶部/侧边任务栏自动隐藏，已保持彻底隐藏模式".into(),
+                    ),
+                };
+            }
             if desired_hide {
                 *guard = None;
                 save_persisted_state(app_data_dir, None);
@@ -1209,8 +1303,7 @@ pub fn enforce_full_hide_if_needed() -> bool {
                 return platform::enforce_full_hide(&mut st.original_work_areas);
             }
         }
-        let mut scratch = Vec::new();
-        platform::enforce_full_hide(&mut scratch)
+        false
     }
     #[cfg(not(windows))]
     {
