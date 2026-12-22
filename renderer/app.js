@@ -727,7 +727,10 @@ function applyDockPreferences({ forceLayout = false } = {}) {
     if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
     void window.dockAPI?.setLayout?.(payload);
   }
-  if (typeof positionFloatClock === 'function') positionFloatClock();
+  if (typeof positionFloatClock === 'function') {
+    positionFloatClock();
+    requestAnimationFrame(positionFloatClock);
+  }
   scheduleReportHitRects();
 }
 const APPEARANCE_PRESETS = {
@@ -3227,7 +3230,10 @@ function positionFloatClock() {
   const floatRect = dockFloatClock.getBoundingClientRect();
   const cw = floatRect.width || settings.dockClockWidth || 84;
   const ch = floatRect.height || settings.dockClockHeight || 60;
-  const pillThickness = settings.iconSize + 32;
+  const sampleIcon = settings.hideDockBackground
+    ? dockRow?.querySelector('.dock-item:not(.dock-separator):not(.dock-clock-item)')
+    : null;
+  const sampleRect = sampleIcon?.getBoundingClientRect?.() || null;
 
   if (!vertical) {
     shellEl.style.setProperty('--clock-float-reserve', `${Math.ceil(cw + gap + 14)}px`);
@@ -3247,11 +3253,17 @@ function positionFloatClock() {
     dockFloatClock.style.left = `${clampedLeft}px`;
     dockFloatClock.style.right = '';
     if (settings.dockPosition === 'top') {
-      const topPx = Math.max(4, Math.round(6 + (pillThickness - ch) / 2 + offsetY));
+      const pillCenterY = sampleRect && sampleRect.height > 0
+        ? (sampleRect.top + sampleRect.bottom) / 2
+        : (dockRect.top + 4 + (settings.iconSize + 32) / 2);
+      const topPx = Math.max(4, Math.round((pillCenterY - shellRect.top) - ch / 2 + offsetY));
       dockFloatClock.style.top = `${topPx}px`;
       dockFloatClock.style.bottom = '';
     } else {
-      const bottomPx = Math.max(4, Math.round(6 + (pillThickness - ch) / 2 - offsetY));
+      const pillCenterY = sampleRect && sampleRect.height > 0
+        ? (sampleRect.top + sampleRect.bottom) / 2
+        : (dockRect.bottom - 4 - (settings.iconSize + 24) / 2);
+      const bottomPx = Math.max(4, Math.round((shellRect.bottom - pillCenterY) - ch / 2 - offsetY));
       dockFloatClock.style.bottom = `${bottomPx}px`;
       dockFloatClock.style.top = '';
     }
@@ -3273,11 +3285,17 @@ function positionFloatClock() {
     dockFloatClock.style.top = `${clampedTop}px`;
     dockFloatClock.style.bottom = '';
     if (settings.dockPosition === 'right') {
-      const rightPx = Math.max(4, Math.round(12 + (pillThickness - cw) / 2 - offsetY));
+      const pillCenterX = sampleRect && sampleRect.width > 0
+        ? (sampleRect.left + sampleRect.right) / 2
+        : (dockRect.right - 4 - (settings.iconSize + 32) / 2);
+      const rightPx = Math.max(4, Math.round((shellRect.right - pillCenterX) - cw / 2 - offsetY));
       dockFloatClock.style.right = `${rightPx}px`;
       dockFloatClock.style.left = '';
     } else {
-      const leftPx = Math.max(4, Math.round(12 + (pillThickness - cw) / 2 + offsetY));
+      const pillCenterX = sampleRect && sampleRect.width > 0
+        ? (sampleRect.left + sampleRect.right) / 2
+        : (dockRect.left + 4 + (settings.iconSize + 32) / 2);
+      const leftPx = Math.max(4, Math.round((pillCenterX - shellRect.left) - cw / 2 + offsetY));
       dockFloatClock.style.left = `${leftPx}px`;
       dockFloatClock.style.right = '';
     }

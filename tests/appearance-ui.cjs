@@ -26,6 +26,64 @@ app.whenReady().then(async () => {
     win.webContents.focus();
     await js('window.dockReady');
     assert.equal(await imagesLoaded(), true);
+    const restAlign = await js(`(() => {
+      const dockEl = document.querySelector('#dock');
+      const cell = document.querySelectorAll('.dock-item')[4];
+      const dockRect = dockEl.getBoundingClientRect();
+      const shelfTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--shelf-top'));
+      const pillTop = dockRect.top + shelfTop;
+      const pillBottom = dockRect.bottom - 4;
+      const pillCenterY = (pillTop + pillBottom) / 2;
+      const cellRect = cell.getBoundingClientRect();
+      const cellCenterY = (cellRect.top + cellRect.bottom) / 2;
+      cell.classList.add('is-running');
+      const dotBottom = parseFloat(getComputedStyle(cell, '::after').bottom);
+      const dotHeight = parseFloat(getComputedStyle(cell, '::after').height);
+      cell.classList.remove('is-running');
+      return {
+        topGap: Math.round((cellRect.top - pillTop) * 10) / 10,
+        bottomGap: Math.round((pillBottom - cellRect.bottom) * 10) / 10,
+        centerDiff: Math.abs(cellCenterY - pillCenterY),
+        dotBottom,
+        dotHeight,
+      };
+    })()`);
+    assert.ok(restAlign.centerDiff <= 0.5, `resting icons should sit vertically centered inside Dock pill: ${JSON.stringify(restAlign)}`);
+    assert.equal(restAlign.topGap, restAlign.bottomGap, `top & bottom glass padding should match: ${JSON.stringify(restAlign)}`);
+    assert.ok(restAlign.dotBottom === -6 && restAlign.dotHeight === 4, `running dot should hug icon snugly inside bottom margin: ${JSON.stringify(restAlign)}`);
+    // Verify clock tile stays vertically centered with the Dock pill across default (64px), compact (48px where clockHeight > iconSize), and detached floating modes.
+    const measureClock = () => js(`(() => {
+      const dockRect = document.querySelector('#dock').getBoundingClientRect();
+      const shelfTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--shelf-top'));
+      const pillCenterY = ((dockRect.top + shelfTop) + (dockRect.bottom - 4)) / 2;
+      const iconRect = document.querySelectorAll('.dock-item')[2].getBoundingClientRect();
+      const iconCenterY = (iconRect.top + iconRect.bottom) / 2;
+      const btn = document.querySelector('#dockClockBtn');
+      const br = btn.getBoundingClientRect();
+      return {
+        diffPill: Math.round(Math.abs((br.top + br.bottom) / 2 - pillCenterY) * 10) / 10,
+        diffIcon: Math.round(Math.abs((br.top + br.bottom) / 2 - iconCenterY) * 10) / 10,
+        h: Math.round(br.height),
+      };
+    })()`);
+    await js(`settings.showDockClock = true; settings.dockClockPosition = 'right'; settings.iconSize = 64; applyDockPreferences(); renderDock();`);
+    await pause(80);
+    const inline64 = await measureClock();
+    await js(`settings.iconSize = 48; applyDockPreferences(); renderDock();`);
+    await pause(80);
+    const inline48 = await measureClock();
+    await js(`settings.dockClockPosition = 'float-right'; applyDockPreferences(); renderDock(); positionFloatClock();`);
+    await pause(80);
+    const float48 = await measureClock();
+    await js(`settings.iconSize = 64; applyDockPreferences(); renderDock(); positionFloatClock();`);
+    await pause(80);
+    const float64 = await measureClock();
+    await js(`settings.showDockClock = false; settings.dockClockPosition = 'right'; settings.iconSize = 64; applyDockPreferences(); renderDock();`);
+    await pause(80);
+    const clockAlign = { inline64, inline48, float48, float64 };
+    for (const [label, m] of Object.entries(clockAlign)) {
+      assert.ok(m.diffPill <= 1 && m.diffIcon <= 1 && m.h === 60, `clock tile (${label}) should stay vertically centered with both pill and icons: ${JSON.stringify(clockAlign)}`);
+    }
     await win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
