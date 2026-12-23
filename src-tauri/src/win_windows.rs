@@ -548,6 +548,8 @@ pub fn score_hidden_tray_window(
             | "notifyiconoverflowwindow"
             | "tooltips_class32"
             | "combolbox"
+            | "applicationframewindow"
+            | "windows.ui.core.corewindow"
     ) {
         return None;
     }
@@ -949,25 +951,100 @@ pub fn is_hidden_tray_resident_noise(exe_key: &str, title: &str) -> bool {
         "qcef.exe",
         "qqprotect.exe",
         "txplatform.exe",
+        "qqguild.exe",
         "wechatappex.exe",
         "wechatplayer.exe",
         "wechatbrowser.exe",
+        "wechatocr.exe",
+        "wechatutility.exe",
         "heyboxhelper.exe",
         "nvdisplay.container.exe",
+        "nvcontainer.exe",
+        "nvidia overlay.exe",
+        "nvidia share.exe",
+        "nvidia web helper.exe",
+        "nvsphelper64.exe",
+        "radeonsoftware.exe",
+        "amdrsserv.exe",
         "rtkauduservice64.exe",
+        "ravbg64.exe",
         "igfxem.exe",
+        "igfxtray.exe",
+        "igfxpers.exe",
+        "igfxhk.exe",
+        "nahimicservice.exe",
+        "nahimicsvc64.exe",
+        "applicationframehost.exe",
+        "systemsettings.exe",
+        "winstore.app.exe",
+        "microsoft.photos.exe",
+        "photos.exe",
+        "photosapp.exe",
+        "widgets.exe",
+        "widgetboard.exe",
+        "widgetservice.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "startmenuexperiencehost.exe",
+        "shellexperiencehost.exe",
+        "textinputhost.exe",
+        "lockapp.exe",
+        "runtimebroker.exe",
+        "useroobebroker.exe",
+        "crossdevice.exe",
+        "crossdeviceresume.exe",
+        "screenclippinghost.exe",
+        "xboxapp.exe",
+        "gamebarpresencewriter.exe",
+        "officeclicktorun.exe",
+        "sdxhelper.exe",
+        "msedge_proxy.exe",
+        "microsoftedgeupdate.exe",
+        "googleupdate.exe",
+        "lghub_agent.exe",
+        "lghub_updater.exe",
+        "armourycrate.service.exe",
+        "armourycratesessionhelper.exe",
+        "rzsdkservice.exe",
+        "vgc.exe",
+        "vgtray.exe",
+        "riotclientservices.exe",
+        "riotclientux.exe",
+        "riotclientuxrender.exe",
+        "tgp_daemon.exe",
+        "tenio.exe",
+        "tphelper.exe",
+        "ace-tray.exe",
+        "mumuheadless.exe",
+        "nemuhd.exe",
+        "sogoucloud.exe",
     ];
     if RESIDENT_NOISE.contains(&base) {
         return true;
     }
-    if norm.starts_with("c:\\windows\\")
-        || base.contains("crashpad")
-        || base.contains("helper")
-        || base.contains("service")
-        || base.contains("daemon")
-        || base.contains("updater")
-        || base.contains("broker")
-        || base.contains("webview")
+    // Suspended Windows Store / UWP sandbox apps live under WindowsApps or SystemApps and
+    // never belong in the Win32 system tray unless explicitly matched as a known tray app.
+    let is_known = known_tray_resident_app_name(&norm).is_some();
+    if !is_known
+        && (norm.contains("\\windowsapps\\")
+            || norm.contains("\\windows\\systemapps\\")
+            || norm.starts_with("c:\\windows\\"))
+    {
+        return true;
+    }
+    if !is_known
+        && (base.contains("crashpad")
+            || base.contains("crashreporter")
+            || base.contains("helper")
+            || base.contains("service")
+            || base.contains("daemon")
+            || base.contains("updater")
+            || base.contains("broker")
+            || base.contains("webview")
+            || base.contains("overlay")
+            || base.contains("telemetry")
+            || base.contains("watchdog")
+            || base.contains("subprocess"))
     {
         return true;
     }
@@ -3805,6 +3882,7 @@ mod platform {
             if IsWindowVisible(hwnd).as_bool()
                 || !IsWindowEnabled(hwnd).as_bool()
                 || IsHungAppWindow(hwnd).as_bool()
+                || is_cloaked(hwnd)
             {
                 return BOOL(1);
             }
@@ -4481,6 +4559,48 @@ mod tests {
             "WebView",
             800,
             600,
+            true,
+            false,
+            "C:\\Apps\\Lume Dock.exe"
+        ));
+        // Suspended UWP Store apps, ApplicationFrameWindow hosts, GPU overlays, and helper binaries
+        // must never inflate the Dock system tray count.
+        assert!(!is_valid_hidden_tray_candidate(
+            "C:\\Program Files\\WindowsApps\\Microsoft.WindowsStore_22401\\WinStore.App.exe",
+            "ApplicationFrameWindow",
+            "Microsoft Store",
+            1200,
+            800,
+            true,
+            true,
+            "C:\\Apps\\Lume Dock.exe"
+        ));
+        assert!(!is_valid_hidden_tray_candidate(
+            "C:\\Program Files\\NVIDIA Corporation\\NVIDIA GeForce Experience\\NVIDIA Share.exe",
+            "Chrome_WidgetWin_1",
+            "NVIDIA GeForce Overlay",
+            1920,
+            1080,
+            true,
+            false,
+            "C:\\Apps\\Lume Dock.exe"
+        ));
+        assert!(!is_valid_hidden_tray_candidate(
+            "C:\\Program Files\\LGHUB\\lghub_agent.exe",
+            "Qt5QWindowIcon",
+            "LGHUB Agent",
+            800,
+            600,
+            true,
+            false,
+            "C:\\Apps\\Lume Dock.exe"
+        ));
+        assert!(!is_valid_hidden_tray_candidate(
+            "C:\\Program Files\\Tencent\\Weixin\\4.0\\WeChatOCR.exe",
+            "Qt5QWindowIcon",
+            "WeChatOCR",
+            600,
+            400,
             true,
             false,
             "C:\\Apps\\Lume Dock.exe"

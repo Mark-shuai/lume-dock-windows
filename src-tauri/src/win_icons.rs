@@ -53,51 +53,101 @@ pub fn clear_negative_cache() {
 }
 
 const ICON_CANVAS_SIZE: u32 = 128;
-/// Matches the 83.6%–84.8% optical fill of the built-in Dock icons so full-bleed
-/// Windows icons (Edge/Chrome/VS Code) and small padded legacy icons align uniformly.
-const ICON_TARGET_CONTENT: u32 = 108;
+/// Optical target area matching the built-in macOS Dock squircles (`apps.png` / `browser.png` /
+/// `terminal.png` / `settings.png`: ~104×104 solid body on a 128×128 canvas, ~9,800 opaque px²).
+/// Scaling by solid visual area (ignoring faint outer shadows) keeps full squares, rounded
+/// squircles, circles, wide folders, and sparse glyphs optically equal in size on the Dock & tray.
+const ICON_OPTICAL_TARGET_AREA: f64 = 9800.0;
+const ICON_MIN_SOLID_SPAN: f64 = 98.0;
+const ICON_MAX_SOLID_SPAN: f64 = 114.0;
+const ICON_MAX_DENSE_SPAN: f64 = 108.0;
+const ICON_MAX_FULL_SPAN: f64 = 126.0;
 
 pub fn normalize_icon_canvas(img: RgbaImage) -> RgbaImage {
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
         return img;
     }
-    let mut min_x = w;
-    let mut min_y = h;
-    let mut max_x = 0u32;
-    let mut max_y = 0u32;
-    let mut found = false;
+    let mut full_min_x = w;
+    let mut full_min_y = h;
+    let mut full_max_x = 0u32;
+    let mut full_max_y = 0u32;
+    let mut found_full = false;
+
+    let mut solid_min_x = w;
+    let mut solid_min_y = h;
+    let mut solid_max_x = 0u32;
+    let mut solid_max_y = 0u32;
+    let mut found_solid = false;
+    let mut solid_area = 0.0f64;
+    let mut full_area = 0.0f64;
+
     for (x, y, px) in img.enumerate_pixels() {
-        if px[3] >= 16 {
-            if x < min_x {
-                min_x = x;
-            }
-            if y < min_y {
-                min_y = y;
-            }
-            if x > max_x {
-                max_x = x;
-            }
-            if y > max_y {
-                max_y = y;
-            }
-            found = true;
+        let a = px[3];
+        if a >= 16 {
+            full_min_x = full_min_x.min(x);
+            full_min_y = full_min_y.min(y);
+            full_max_x = full_max_x.max(x);
+            full_max_y = full_max_y.max(y);
+            full_area += (a as f64) / 255.0;
+            found_full = true;
+        }
+        if a >= 96 {
+            solid_min_x = solid_min_x.min(x);
+            solid_min_y = solid_min_y.min(y);
+            solid_max_x = solid_max_x.max(x);
+            solid_max_y = solid_max_y.max(y);
+            solid_area += (a as f64) / 255.0;
+            found_solid = true;
         }
     }
-    if !found {
+    if !found_full {
         return img;
     }
-    let bw = max_x - min_x + 1;
-    let bh = max_y - min_y + 1;
-    let cropped = image::imageops::crop_imm(&img, min_x, min_y, bw, bh).to_image();
-    let longest = bw.max(bh) as f64;
-    let scale = (ICON_TARGET_CONTENT as f64) / longest;
-    let dst_w = ((bw as f64 * scale).round() as u32).clamp(1, ICON_TARGET_CONTENT);
-    let dst_h = ((bh as f64 * scale).round() as u32).clamp(1, ICON_TARGET_CONTENT);
+    let full_w = (full_max_x - full_min_x + 1) as f64;
+    let full_h = (full_max_y - full_min_y + 1) as f64;
+    let (s_min_x, s_min_y, s_max_x, s_max_y, eff_area) = if found_solid && solid_area >= 4.0 {
+        (solid_min_x, solid_min_y, solid_max_x, solid_max_y, solid_area)
+    } else {
+        (full_min_x, full_min_y, full_max_x, full_max_y, full_area)
+    };
+    let solid_w = (s_max_x - s_min_x + 1) as f64;
+    let solid_h = (s_max_y - s_min_y + 1) as f64;
+    let solid_longest = solid_w.max(solid_h).max(1.0);
+    let fill_ratio = (eff_area / (solid_w * solid_h).max(1.0)).clamp(0.15, 1.0);
+    let aspect = solid_longest / solid_w.min(solid_h).max(1.0);
+
+    // Equalize perceived visual weight across squares, squircles, circles, and irregular icons.
+    let area_scale = (ICON_OPTICAL_TARGET_AREA / eff_area.max(1.0)).sqrt();
+    let max_solid_span = if fill_ratio >= 0.80 && aspect >= 1.15 {
+        ICON_MAX_DENSE_SPAN
+    } else {
+        ICON_MAX_SOLID_SPAN
+    };
+    let mut scale = area_scale.clamp(
+        ICON_MIN_SOLID_SPAN / solid_longest,
+        max_solid_span / solid_longest,
+    );
+    // Keep soft shadows / anti-aliased fringes safely inside the 128×128 canvas without clipping.
+    let full_longest = full_w.max(full_h).max(1.0);
+    scale = scale.min(ICON_MAX_FULL_SPAN / full_longest);
+
+    let crop_w = full_max_x - full_min_x + 1;
+    let crop_h = full_max_y - full_min_y + 1;
+    let cropped = image::imageops::crop_imm(&img, full_min_x, full_min_y, crop_w, crop_h).to_image();
+    let dst_w = ((full_w * scale).round() as u32).clamp(1, ICON_CANVAS_SIZE);
+    let dst_h = ((full_h * scale).round() as u32).clamp(1, ICON_CANVAS_SIZE);
     let resized = image::imageops::resize(&cropped, dst_w, dst_h, FilterType::Lanczos3);
+
+    // Center the icon on its solid visual body center (not skewed by an asymmetric drop shadow).
+    let solid_cx_in_crop = ((s_min_x - full_min_x) as f64 + solid_w * 0.5) * scale;
+    let solid_cy_in_crop = ((s_min_y - full_min_y) as f64 + solid_h * 0.5) * scale;
+    let max_off_x = (ICON_CANVAS_SIZE.saturating_sub(dst_w)) as i64;
+    let max_off_y = (ICON_CANVAS_SIZE.saturating_sub(dst_h)) as i64;
+    let off_x = ((ICON_CANVAS_SIZE as f64 * 0.5 - solid_cx_in_crop).round() as i64).clamp(0, max_off_x);
+    let off_y = ((ICON_CANVAS_SIZE as f64 * 0.5 - solid_cy_in_crop).round() as i64).clamp(0, max_off_y);
+
     let mut canvas = RgbaImage::new(ICON_CANVAS_SIZE, ICON_CANVAS_SIZE);
-    let off_x = ((ICON_CANVAS_SIZE - dst_w) / 2) as i64;
-    let off_y = ((ICON_CANVAS_SIZE - dst_h) / 2) as i64;
     image::imageops::overlay(&mut canvas, &resized, off_x, off_y);
     canvas
 }
@@ -290,10 +340,10 @@ mod tests {
 
     #[test]
     fn normalizes_oversized_and_undersized_icons_to_uniform_optical_fill() {
-        let bbox = |img: &RgbaImage| -> (u32, u32, u32, u32) {
+        let solid_bbox = |img: &RgbaImage| -> (u32, u32, u32, u32) {
             let (mut x0, mut y0, mut x1, mut y1) = (img.width(), img.height(), 0, 0);
             for (x, y, px) in img.enumerate_pixels() {
-                if px[3] >= 16 {
+                if px[3] >= 96 {
                     x0 = x0.min(x);
                     y0 = y0.min(y);
                     x1 = x1.max(x);
@@ -302,15 +352,16 @@ mod tests {
             }
             (x0, y0, x1, y1)
         };
+        let span = |b: (u32, u32, u32, u32)| (b.2 - b.0 + 1, b.3 - b.1 + 1);
 
-        // 1. Full-bleed 128x128 icon (like Edge/Chrome) shrinks to centered 108x108 (84.4% fill)
+        // 1. Full-bleed 128x128 square shrinks to ~99x99 optical weight matching macOS squircles.
         let full_bleed = RgbaImage::from_pixel(128, 128, image::Rgba([20, 120, 240, 255]));
         let norm_full = normalize_icon_canvas(full_bleed);
         assert_eq!(norm_full.dimensions(), (128, 128));
-        let (x0, y0, x1, y1) = bbox(&norm_full);
-        assert_eq!((x0, y0, x1, y1), (10, 10, 117, 117));
+        let full_span = span(solid_bbox(&norm_full));
+        assert!((98..=102).contains(&full_span.0) && full_span.0 == full_span.1, "{full_span:?}");
 
-        // 2. Tiny 32x32 legacy icon padded inside 128x128 scales up to centered 108x108
+        // 2. Tiny 32x32 legacy square scales up to the exact same optical size as full-bleed.
         let mut tiny = RgbaImage::new(128, 128);
         for y in 48..80 {
             for x in 48..80 {
@@ -318,8 +369,44 @@ mod tests {
             }
         }
         let norm_tiny = normalize_icon_canvas(tiny);
-        assert_eq!(norm_tiny.dimensions(), (128, 128));
-        let (tx0, ty0, tx1, ty1) = bbox(&norm_tiny);
-        assert_eq!((tx0, ty0, tx1, ty1), (10, 10, 117, 117));
+        let tiny_span = span(solid_bbox(&norm_tiny));
+        assert_eq!(tiny_span, full_span);
+
+        // 3. Circular icons (Chrome/Edge/Steam) receive ~10% wider diameter so visual mass matches squares.
+        let mut circle = RgbaImage::new(128, 128);
+        for y in 0..128i32 {
+            for x in 0..128i32 {
+                let dx = x - 64;
+                let dy = y - 64;
+                if dx * dx + dy * dy <= 52 * 52 {
+                    circle.put_pixel(x as u32, y as u32, image::Rgba([40, 190, 90, 255]));
+                }
+            }
+        }
+        let norm_circle = normalize_icon_canvas(circle);
+        let circle_span = span(solid_bbox(&norm_circle));
+        assert!(
+            circle_span.0 >= full_span.0 + 8 && circle_span.0 <= 114,
+            "circle {circle_span:?} should optically balance square {full_span:?}"
+        );
+
+        // 4. Faint outer drop shadow (alpha=36) must NOT shrink the solid icon body.
+        let mut shadowed = RgbaImage::new(128, 128);
+        for y in 16..118 {
+            for x in 20..108 {
+                shadowed.put_pixel(x, y, image::Rgba([0, 0, 0, 36]));
+            }
+        }
+        for y in 24..104 {
+            for x in 24..104 {
+                shadowed.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+            }
+        }
+        let norm_shadowed = normalize_icon_canvas(shadowed);
+        let shadowed_span = span(solid_bbox(&norm_shadowed));
+        assert!(
+            (96..=104).contains(&shadowed_span.0),
+            "shadowed solid core should stay full optical size, got {shadowed_span:?}"
+        );
     }
 }

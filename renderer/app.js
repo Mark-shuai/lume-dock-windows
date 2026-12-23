@@ -1428,14 +1428,74 @@ function toggleHideTrayEntry(entry) {
   return true;
 }
 
-function computeVisibleDockTrayItems() {
-  if (!settings.showDockTray || settings.dockTrayMode === 'off' || !dockTrayItems.length) return [];
+function trayNormalizeTitleToken(raw) {
+  return String(raw || '')
+    .trim()
+    .split(/\r?\n/)[0]
+    .split(/\s[-—·|]\s|\s*\(|\s*（|[:：]/)[0]
+    .trim()
+    .toLowerCase();
+}
+
+function isTrayEntryAlreadyOnDock(entry) {
+  const rawTarget = String(entry?.target || '').trim();
+  const targetExe = rawTarget ? targetKey(rawTarget) : '';
+  const targetBase = rawTarget ? exeBasename(rawTarget) : '';
+  const targetDir = rawTarget ? appInstallDirPrefix(rawTarget) : '';
+  if (targetExe) {
+    if (hasPinnedTarget(rawTarget) || openWindowsByExe.has(targetExe)) return true;
+    if (targetBase && targetBase.endsWith('.exe') && !GENERIC_SHARED_EXES.has(targetBase) && openWindowsByBase.has(targetBase)) {
+      return true;
+    }
+    const pinnedList = flattenPinnedApps(items);
+    for (const pinned of pinnedList) {
+      if (!pinned?.target) continue;
+      const pk = targetKey(pinned.target);
+      const resolved = resolvedTargetExes.get(pk) || '';
+      if (resolved && resolved === targetExe) return true;
+      const idKeys = pinnedIdentityKeys.get(pk);
+      if (idKeys && idKeys.has(`exe:${targetExe}`)) return true;
+      const pinnedExe = resolved || (/\.exe$/i.test(pinned.target) ? pinned.target : '');
+      const pinnedBase = exeBasename(pinnedExe || pinned.target);
+      if (targetBase && targetBase.endsWith('.exe') && !GENERIC_SHARED_EXES.has(targetBase) && pinnedBase === targetBase) {
+        return true;
+      }
+      if (targetDir && pinnedExe) {
+        const pinnedDir = appInstallDirPrefix(pinnedExe);
+        if (pinnedDir && pinnedDir === targetDir) return true;
+      }
+    }
+  }
+  const cleanName = trayNormalizeTitleToken(entry?.name);
+  if (!targetExe && cleanName && cleanName.length >= 2) {
+    for (const pinned of flattenPinnedApps(items)) {
+      const pn = trayNormalizeTitleToken(pinned?.name);
+      if (pn && pn === cleanName) return true;
+    }
+    for (const group of openWindowsByExe.values()) {
+      const gn = trayNormalizeTitleToken(group?.appName);
+      if (gn && gn === cleanName) return true;
+    }
+  }
+  return false;
+}
+
+function computeVisibleDockTrayItems(sourceList = dockTrayItems, { respectMode = true } = {}) {
+  if (respectMode && (!settings.showDockTray || settings.dockTrayMode === 'off')) return [];
+  const raw = Array.isArray(sourceList) ? sourceList : [];
+  if (!raw.length) return [];
   const visible = [];
-  for (const entry of dockTrayItems) {
+  const seenKeys = new Set();
+  for (const entry of raw) {
     if (!entry?.name) continue;
     if (isTrayEntryHidden(entry)) continue;
-    const targetExe = entry.target ? targetKey(entry.target) : '';
-    if (targetExe && (hasPinnedTarget(entry.target) || openWindowsByExe.has(targetExe))) continue;
+    if (isTrayEntryAlreadyOnDock(entry)) continue;
+    const base = entry.target ? exeBasename(entry.target) : '';
+    const dedup = (base && base.endsWith('.exe') && !GENERIC_SHARED_EXES.has(base))
+      ? `exe:${base}`
+      : `name:${trayNormalizeTitleToken(entry.name) || entry.name.trim().toLowerCase()}`;
+    if (seenKeys.has(dedup)) continue;
+    seenKeys.add(dedup);
     visible.push(entry);
   }
   return visible;
@@ -7660,9 +7720,25 @@ async function refreshTrayProxyList() {
   trayProxyLoading = true;
   try {
     const res = await window.dockAPI?.listSystemTrayIcons?.();
-    const rawList = Array.isArray(res?.items) ? res.items : [];
+    const rawList = Array.isArray(res?.items) ? res.items.slice(0, 24) : [];
+    if (!isSettingsWindow && !isTopBarWindow && settings.showDockTray) {
+      const nextSig = rawList.map(t => `${t.name}|${t.source}|${t.target || ''}|${t.runningHidden ? 1 : 0}|${t.icon ? 1 : 0}`).join(';');
+      if (nextSig !== dockTraySignature) {
+        dockTrayItems = rawList;
+        dockTraySignature = nextSig;
+        renderDock();
+      }
+    }
+    const activeTray = computeVisibleDockTrayItems(rawList, { respectMode: false });
     const hiddenEntries = rawList.filter(entry => isTrayEntryHidden(entry));
-    const list = trayProxyShowHidden ? rawList : rawList.filter(entry => !isTrayEntryHidden(entry));
+    const list = trayProxyShowHidden
+      ? rawList.filter(entry => !isTrayEntryAlreadyOnDock(entry) || isTrayEntryHidden(entry))
+      : activeTray;
+    const titleEl = document.querySelector('#trayProxyTitle');
+    if (titleEl) {
+      const baseTitle = activeLocale() === 'en-US' ? 'System Tray & Background Apps' : '系统托盘与后台应用';
+      titleEl.textContent = list.length > 0 ? `${baseTitle} (${list.length})` : baseTitle;
+    }
     const showHiddenBtn = document.querySelector('#trayProxyShowHidden');
     if (showHiddenBtn) {
       showHiddenBtn.hidden = hiddenEntries.length === 0;

@@ -548,6 +548,40 @@ app.whenReady().then(async () => {
     await until(() => js('settings.showDockTray === false && settings.dockTrayMode === "off" && document.querySelectorAll(".dock-tray-item").length === 0'), 'disabling dockTrayMode hides trailing tray strip');
     await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "expanded"; s.dispatchEvent(new Event("change")); })()');
     await until(() => js('settings.showDockTray === true && settings.dockTrayMode === "expanded"'), 're-enabling dockTrayMode restores expanded setting');
+    // Verify tray deduplicates apps already pinned via .lnk (resolvedTargetExes) and centers "+10" without clipping.
+    ipcMain.removeHandler('dock:list-tray-icons');
+    ipcMain.handle('dock:list-tray-icons', () => ({
+      supported: true,
+      hasOverflow: true,
+      items: [
+        { id: 'dup-pinned', name: 'QQ', source: 'resident', x: 0, y: 0, target: 'C:\\Program Files\\Tencent\\QQNT\\QQ.exe', runningHidden: true },
+        { id: 'dup-same-1', name: '小黑盒', source: 'taskbar', x: 1760, y: 1060, target: 'C:\\Program Files\\Heybox\\heybox.exe', runningHidden: false },
+        { id: 'dup-same-2', name: '小黑盒 - 在线', source: 'resident', x: 0, y: 0, target: 'C:\\Program Files\\Heybox\\heybox.exe', runningHidden: true },
+        ...Array.from({ length: 17 }, (_, idx) => ({
+          id: `extra-${idx}`,
+          name: `后台工具${idx + 1}`,
+          source: 'resident',
+          x: 0,
+          y: 0,
+          target: `C:\\Tools\\App${idx + 1}\\tool${idx + 1}.exe`,
+          runningHidden: true,
+        })),
+      ],
+    }));
+    await js(`(() => {
+      items.push({ id: 'pinned-qq-lnk', name: 'QQ', target: 'C:\\\\Users\\\\Demo\\\\Desktop\\\\QQ.lnk', glyph: 'Q', color: 'blue' });
+      resolvedTargetExes.set(targetKey('C:\\\\Users\\\\Demo\\\\Desktop\\\\QQ.lnk'), targetKey('C:\\\\Program Files\\\\Tencent\\\\QQNT\\\\QQ.exe'));
+      renderDock();
+      void refreshDockTray(true);
+    })()`);
+    await until(() => js('document.querySelector(".dock-tray-more .dock-icon")?.textContent === "+10"'), 'tray deduplicates pinned .lnk and duplicate exe while computing exact +10 overflow');
+    const trayMoreLayout = await js(`(() => {
+      const btn = document.querySelector('.dock-tray-more .dock-icon');
+      const r = btn?.getBoundingClientRect();
+      return { text: btn?.textContent, sw: btn?.scrollWidth || 0, cw: btn?.clientWidth || 0, w: Math.round(r?.width || 0) };
+    })()`);
+    assert.ok(trayMoreLayout.cw > 0 && trayMoreLayout.sw <= trayMoreLayout.cw + 1, `tray +10 button must not overflow/clip: ${JSON.stringify(trayMoreLayout)}`);
+    await js(`(() => { items = items.filter(it => it.id !== 'pinned-qq-lnk'); resolvedTargetExes.delete(targetKey('C:\\\\Users\\\\Demo\\\\Desktop\\\\QQ.lnk')); renderDock(); })()`);
     assert.equal(await prefs('Boolean(document.querySelector("#dodgeExcludeAppsInput"))'), true, 'dodge/fullscreen exclusion input is present in settings');
     ipcMain.removeHandler('dock:list-tray-icons');
     ipcMain.handle('dock:list-tray-icons', () => ({ supported: true, hasOverflow: false, items: [] }));
