@@ -424,7 +424,58 @@ app.whenReady().then(async () => {
     await js(`void refreshOpenWindows(true)`);
     await until(`profileState.activeId === 'dev-auto' && items.some(i => i.id === 'dev-term')`, 'auto-profile switches Dock when foreground app matches rule');
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & snap/pin toolbar, pin-from-running, smart dodge toggle, Dock Profiles & Auto-Profile, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll & zero-flicker popover.');
+    // 18. Multi-account QQ (3 distinct PIDs) renders Account #1 on pinned icon + #2/#3 as independent running Dock icons and preserves multiple tray accounts
+    mockWindows = [
+      {
+        hwnd: '6001', pid: 9001, title: '账号A',
+        exe: 'C:\\Program Files\\Tencent\\QQNT\\QQ.exe', exeKey: 'c:\\program files\\tencent\\qqnt\\qq.exe',
+        appName: 'QQ', minimized: false, active: false, topmostExternal: false,
+      },
+      {
+        hwnd: '6002', pid: 9002, title: '账号B',
+        exe: 'C:\\Program Files\\Tencent\\QQNT\\QQ.exe', exeKey: 'c:\\program files\\tencent\\qqnt\\qq.exe',
+        appName: 'QQ', minimized: false, active: false, topmostExternal: false,
+      },
+      {
+        hwnd: '6003', pid: 9003, title: '账号C',
+        exe: 'C:\\Program Files\\Tencent\\QQNT\\QQ.exe', exeKey: 'c:\\program files\\tencent\\qqnt\\qq.exe',
+        appName: 'QQ', minimized: false, active: false, topmostExternal: false,
+      },
+    ];
+    await js(`(() => {
+      settings.autoProfileSwitch = false;
+      commitItems([{ id: 'qq-pin', name: 'QQ', target: 'C:\\\\Program Files\\\\Tencent\\\\QQNT\\\\QQ.exe', color: 'blue', glyph: 'Q', pinned: true }]);
+      renderDock();
+      void refreshOpenWindows(true);
+    })()`);
+    await until(`document.querySelectorAll('.dock-running-item[data-running-exe*="#pid:"]').length === 2`, '2nd and 3rd logged-in QQ PIDs surface as separate Dock icons');
+    const multiQqState = await js(`(() => {
+      const extras = [...document.querySelectorAll('.dock-running-item[data-running-exe*="#pid:"]')];
+      return extras.map(el => ({
+        label: el.querySelector('.dock-label')?.textContent,
+        pill: el.querySelector('.dock-instance-pill')?.textContent,
+      }));
+    })()`);
+    assert.deepEqual(multiQqState, [
+      { label: 'QQ · 账号B', pill: '2' },
+      { label: 'QQ · 账号C', pill: '3' },
+    ]);
+    const beforeQqClick = windowActions.length;
+    await js(`document.querySelector('.dock-running-item[data-running-exe$="#pid:9002"] .dock-icon').click()`);
+    await pause(80);
+    const qqAct = windowActions.slice(beforeQqClick).find(a => a.action === 'activate');
+    assert.ok(qqAct && qqAct.hwnd === '6002', 'clicking 2nd QQ Dock icon activates PID 9002 exact HWND');
+    // Multi-account tray items (e.g. 2 additional accounts minimized in tray) stay distinct instead of being collapsed or hidden by pinned QQ.
+    const multiTrayCount = await js(`(() => {
+      dockTrayItems = [
+        { id: 't1', name: 'QQ: 账号D(444)', source: 'taskbar', target: 'C:\\\\Program Files\\\\Tencent\\\\QQNT\\\\QQ.exe', pid: 9004, runningHidden: true },
+        { id: 't2', name: 'QQ: 账号E(555)', source: 'taskbar', target: 'C:\\\\Program Files\\\\Tencent\\\\QQNT\\\\QQ.exe', pid: 9005, runningHidden: true },
+      ];
+      return computeVisibleDockTrayItems().length;
+    })()`);
+    assert.equal(multiTrayCount, 2, 'multi-account QQ tray entries stay individually visible');
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & snap/pin toolbar, pin-from-running, smart dodge toggle, Dock Profiles & Auto-Profile, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll, zero-flicker popover & multi-account QQ.');
     app.exit(0);
   } catch (error) {
     console.error(error);

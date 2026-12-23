@@ -731,23 +731,24 @@ async fn cmd_activate_system_tray_icon(
     right_click: Option<bool>,
     target: Option<String>,
     force_native_menu: Option<bool>,
+    pid: Option<u32>,
 ) -> bool {
     let rc = right_click.unwrap_or(false);
     let force_native = force_native_menu.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        win_tray_proxy::activate_system_tray_icon(&name, target.as_deref(), rc, force_native)
+        win_tray_proxy::activate_system_tray_icon(&name, target.as_deref(), rc, force_native, pid)
     })
     .await
     .unwrap_or(false)
 }
 
 #[tauri::command]
-async fn cmd_quit_tray_app(target: String) -> WindowActionResult {
+async fn cmd_quit_tray_app(target: String, pid: Option<u32>) -> WindowActionResult {
     tauri::async_runtime::spawn_blocking(move || {
         let own_exe = std::env::current_exe()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
-        win_windows::quit_tray_app(std::process::id(), &own_exe, &target)
+        win_windows::quit_tray_app_with_pid(std::process::id(), &own_exe, &target, pid)
     })
     .await
     .unwrap_or(WindowActionResult {

@@ -30,6 +30,8 @@ pub struct HiddenTrayApp {
     pub exe_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hwnd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
 }
 
 /// Computes target `(x, y, width, height)` inside a monitor work area for quick snap modes.
@@ -613,6 +615,28 @@ pub fn is_qq_executable(exe_key: &str) -> bool {
     let norm = executable_key(exe_key);
     let base = exe_basename(&norm);
     matches!(base, "qq.exe" | "qqsclauncher.exe" | "qqsc.exe" | "tim.exe")
+}
+
+/// Identifies desktop chat clients that users commonly sign into with multiple simultaneous
+/// accounts (separate OS PIDs & tray icons sharing the same executable path).
+pub fn is_multi_account_chat_exe(exe_key: &str) -> bool {
+    let norm = executable_key(exe_key);
+    let base = exe_basename(&norm);
+    matches!(
+        base,
+        "qq.exe"
+            | "qqsclauncher.exe"
+            | "qqsc.exe"
+            | "tim.exe"
+            | "weixin.exe"
+            | "wechat.exe"
+            | "wechatapp.exe"
+            | "wxwork.exe"
+            | "dingtalk.exe"
+            | "feishu.exe"
+            | "lark.exe"
+            | "telegram.exe"
+    )
 }
 
 /// Identifies heavy GPU / Android emulator / kernel anti-cheat executables where cross-process
@@ -2557,6 +2581,16 @@ mod platform {
         raw_target: &str,
         tray_label_hint: Option<&str>,
     ) -> WindowActionResult {
+        reveal_hidden_app_window_with_hint_and_pid(own_pid, own_exe, raw_target, tray_label_hint, None)
+    }
+
+    pub fn reveal_hidden_app_window_with_hint_and_pid(
+        own_pid: u32,
+        own_exe: &str,
+        raw_target: &str,
+        tray_label_hint: Option<&str>,
+        target_pid: Option<u32>,
+    ) -> WindowActionResult {
         let trimmed = raw_target.trim();
         if trimmed.is_empty() {
             return WindowActionResult {
@@ -2595,24 +2629,52 @@ mod platform {
             };
         }
 
-        // If the app already has a real visible window, simply focus it.
-        if let Some(vis_hwnd) = find_visible_app_window(own_pid, own_exe, &target_exe) {
-            unsafe {
-                focus_hwnd(vis_hwnd);
+        let is_multi_account = is_multi_account_chat_exe(&target_exe);
+        let specific_account_req = target_pid.is_some()
+            || (is_multi_account
+                && tray_label_hint
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .is_some());
+
+        // If the app already has a real visible window, focus it — EXCEPT when waking a specific
+        // multi-account tray instance (e.g. QQ Account #2 while Account #1 is already open).
+        if let Some(want_pid) = target_pid {
+            let live = list_windows(own_pid, own_exe);
+            if let Some(rec) = live.windows.into_iter().find(|w| w.pid == want_pid) {
+                if let Some(vis_hwnd) = parse_hwnd(&rec.hwnd) {
+                    unsafe {
+                        focus_hwnd(vis_hwnd);
+                    }
+                    return WindowActionResult {
+                        ok: true,
+                        action: Some("activated".into()),
+                        closed: None,
+                        total: None,
+                        message: None,
+                    };
+                }
             }
-            return WindowActionResult {
-                ok: true,
-                action: Some("activated".into()),
-                closed: None,
-                total: None,
-                message: None,
-            };
+        } else if !specific_account_req {
+            if let Some(vis_hwnd) = find_visible_app_window(own_pid, own_exe, &target_exe) {
+                unsafe {
+                    focus_hwnd(vis_hwnd);
+                }
+                return WindowActionResult {
+                    ok: true,
+                    action: Some("activated".into()),
+                    closed: None,
+                    total: None,
+                    message: None,
+                };
+            }
         }
 
         struct Ctx {
             own_pid: u32,
             own_exe: String,
             target_exe: String,
+            target_pid: Option<u32>,
             best: Option<(i64, HWND, String, String)>,
         }
 
@@ -2625,6 +2687,11 @@ mod platform {
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid == 0 || pid == ctx.own_pid {
                 return BOOL(1);
+            }
+            if let Some(want_pid) = ctx.target_pid {
+                if pid != want_pid {
+                    return BOOL(1);
+                }
             }
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             let is_app = (ex & WS_EX_APPWINDOW.0) != 0;
@@ -2696,6 +2763,7 @@ mod platform {
             own_pid,
             own_exe: own_exe.to_string(),
             target_exe: target_exe.clone(),
+            target_pid,
             best: None,
         };
         unsafe {
@@ -2745,7 +2813,10 @@ mod platform {
         }
 
         // Path 2: Official zero-flicker global reveal hotkeys (WeChat Ctrl+Alt+W, QQ/TIM Ctrl+Alt+Z).
-        if is_wechat_executable(&target_exe)
+        // Skip global hotkeys when targeting a specific multi-account instance (where a global hotkey
+        // only wakes whichever account grabbed the hotkey first instead of the requested account).
+        if !specific_account_req
+            && is_wechat_executable(&target_exe)
             && try_wake_wechat_hotkey(own_pid, own_exe, &target_exe).is_some()
         {
             return WindowActionResult {
@@ -2756,7 +2827,8 @@ mod platform {
                 message: None,
             };
         }
-        if is_qq_executable(&target_exe)
+        if !specific_account_req
+            && is_qq_executable(&target_exe)
             && try_wake_qq_hotkey(own_pid, own_exe, &target_exe).is_some()
         {
             return WindowActionResult {
@@ -2894,7 +2966,17 @@ mod platform {
     /// Exits a background/tray-resident third-party desktop app cleanly: first posts `WM_CLOSE`
     /// to its top-level windows, then terminates remaining matching user processes after a brief
     /// grace period (because tray apps typically ignore `WM_CLOSE` by hiding back to tray).
+    #[allow(dead_code)]
     pub fn quit_tray_app(own_pid: u32, own_exe: &str, raw_target: &str) -> WindowActionResult {
+        quit_tray_app_with_pid(own_pid, own_exe, raw_target, None)
+    }
+
+    pub fn quit_tray_app_with_pid(
+        own_pid: u32,
+        own_exe: &str,
+        raw_target: &str,
+        target_pid: Option<u32>,
+    ) -> WindowActionResult {
         let trimmed = raw_target.trim();
         let target_exe = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
             resolve_lnk_details(trimmed)
@@ -2930,6 +3012,14 @@ mod platform {
                     loop {
                         let pid = pe.th32ProcessID;
                         if pid > 4 && pid != own_pid {
+                            if let Some(only_pid) = target_pid {
+                                if pid != only_pid {
+                                    if Process32NextW(snap, &mut pe).is_err() {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                            }
                             let path = query_process_path(pid);
                             if !path.is_empty() && exe_matches_target(&path, &target_exe) {
                                 pids.push(pid);
@@ -3859,7 +3949,11 @@ mod platform {
     ) -> Vec<HiddenTrayApp> {
         let mut visible_exes: HashSet<String> = HashSet::new();
         let mut visible_roots: HashSet<String> = HashSet::new();
+        let mut visible_pids: HashSet<u32> = HashSet::new();
         for w in &visible.windows {
+            if w.pid != 0 {
+                visible_pids.insert(w.pid);
+            }
             let ek = executable_key(&w.exe);
             if !ek.is_empty() {
                 if let Some(root) = app_install_dir_prefix(&ek) {
@@ -3874,6 +3968,7 @@ mod platform {
             own_exe: String,
             visible_exes: HashSet<String>,
             visible_roots: HashSet<String>,
+            visible_pids: HashSet<u32>,
             best_by_key: HashMap<String, (i64, HiddenTrayApp)>,
         }
 
@@ -3908,12 +4003,24 @@ mod platform {
             }
             let raw_exe = query_process_path(pid);
             let ek = executable_key(&raw_exe);
-            if ek.is_empty() || ctx.visible_exes.contains(&ek) {
+            if ek.is_empty() {
                 return BOOL(1);
             }
-            if let Some(root) = app_install_dir_prefix(&ek) {
-                if ctx.visible_roots.contains(&root) {
+            let multi_account = is_multi_account_chat_exe(&ek);
+            if multi_account {
+                // Multi-account apps (QQ / TIM / WeChat): only skip the specific PID that already
+                // owns a visible window so other accounts minimized to tray remain discoverable.
+                if ctx.visible_pids.contains(&pid) {
                     return BOOL(1);
+                }
+            } else {
+                if ctx.visible_exes.contains(&ek) {
+                    return BOOL(1);
+                }
+                if let Some(root) = app_install_dir_prefix(&ek) {
+                    if ctx.visible_roots.contains(&root) {
+                        return BOOL(1);
+                    }
                 }
             }
             let mut cls_buf = [0u16; 256];
@@ -3970,15 +4077,29 @@ mod platform {
             else {
                 return BOOL(1);
             };
-            let dedup_key = app_install_dir_prefix(&ek).unwrap_or_else(|| ek.clone());
-            let display_name = known_tray_resident_app_name(&ek)
+            let dedup_key = if multi_account {
+                format!("pid:{pid}")
+            } else {
+                app_install_dir_prefix(&ek).unwrap_or_else(|| ek.clone())
+            };
+            let base_name = known_tray_resident_app_name(&ek)
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| resolve_app_name(&raw_exe, &title));
+            let display_name = if multi_account
+                && !title.eq_ignore_ascii_case(&base_name)
+                && !title.to_ascii_lowercase().contains("login")
+                && !title.contains("登录")
+            {
+                format!("{base_name} · {title}")
+            } else {
+                base_name
+            };
             let entry = HiddenTrayApp {
                 name: display_name,
                 exe: raw_exe,
                 exe_key: ek,
                 hwnd: Some((hwnd.0 as usize).to_string()),
+                pid: Some(pid),
             };
             if ctx
                 .best_by_key
@@ -3996,6 +4117,7 @@ mod platform {
             own_exe: own_exe.to_string(),
             visible_exes,
             visible_roots,
+            visible_pids,
             best_by_key: HashMap::new(),
         };
         unsafe {
@@ -4019,6 +4141,13 @@ mod platform {
             if is_noise_executable(proc_path, "", own_exe) {
                 continue;
             }
+            let already_captured = ctx
+                .best_by_key
+                .values()
+                .any(|(_, app)| exe_matches_target(&app.exe, proc_path));
+            if already_captured {
+                continue;
+            }
             let dedup_key = app_install_dir_prefix(proc_path).unwrap_or_else(|| proc_path.clone());
             ctx.best_by_key.entry(dedup_key).or_insert_with(|| {
                 (
@@ -4028,6 +4157,7 @@ mod platform {
                         exe: proc_path.clone(),
                         exe_key: proc_path.clone(),
                         hwnd: None,
+                        pid: None,
                     },
                 )
             });
@@ -4115,8 +4245,9 @@ pub use platform::{
     get_running_targets, list_hidden_tray_resident_apps,
     list_hidden_tray_resident_apps_with_snapshot, list_running_process_paths, list_windows,
     list_windows_with_attention, minimize_other_windows, minimize_window,
-    prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app, resolve_lnk_app_id,
-    resolve_lnk_details, reveal_hidden_app_window, reveal_hidden_app_window_with_hint, snap_window,
+    prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app,
+    quit_tray_app_with_pid, resolve_lnk_app_id, resolve_lnk_details, reveal_hidden_app_window,
+    reveal_hidden_app_window_with_hint, reveal_hidden_app_window_with_hint_and_pid, snap_window,
     tile_windows, toggle_window_topmost,
 };
 
@@ -4294,6 +4425,18 @@ pub fn reveal_hidden_app_window_with_hint(
     _raw_target: &str,
     _tray_label_hint: Option<&str>,
 ) -> WindowActionResult {
+    reveal_hidden_app_window_with_hint_and_pid(_own_pid, _own_exe, _raw_target, _tray_label_hint, None)
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn reveal_hidden_app_window_with_hint_and_pid(
+    _own_pid: u32,
+    _own_exe: &str,
+    _raw_target: &str,
+    _tray_label_hint: Option<&str>,
+    _target_pid: Option<u32>,
+) -> WindowActionResult {
     WindowActionResult {
         ok: false,
         action: None,
@@ -4304,7 +4447,18 @@ pub fn reveal_hidden_app_window_with_hint(
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn quit_tray_app(_own_pid: u32, _own_exe: &str, _raw_target: &str) -> WindowActionResult {
+    quit_tray_app_with_pid(_own_pid, _own_exe, _raw_target, None)
+}
+
+#[cfg(not(windows))]
+pub fn quit_tray_app_with_pid(
+    _own_pid: u32,
+    _own_exe: &str,
+    _raw_target: &str,
+    _target_pid: Option<u32>,
+) -> WindowActionResult {
     WindowActionResult {
         ok: false,
         action: None,

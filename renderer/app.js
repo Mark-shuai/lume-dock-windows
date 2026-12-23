@@ -501,7 +501,17 @@ let runningTargets = new Set();
 let resolvedTargetExes = new Map();
 let openWindows = [];
 let openWindowsByExe = new Map();
+let openWindowsByRawExe = new Map();
 let openWindowsByBase = new Map();
+const MULTI_ACCOUNT_EXES = new Set([
+  'qq.exe', 'qqsclauncher.exe', 'qqsc.exe', 'tim.exe',
+  'weixin.exe', 'wechat.exe', 'wechatapp.exe', 'wxwork.exe',
+  'dingtalk.exe', 'feishu.exe', 'lark.exe', 'telegram.exe',
+]);
+function isMultiAccountExe(exePath) {
+  const base = exeBasename(exePath || '');
+  return Boolean(base && MULTI_ACCOUNT_EXES.has(base));
+}
 let attentionExes = new Set();
 let alertedBadgeKeys = new Set();
 let dynamicRunningOrder = [];
@@ -976,38 +986,70 @@ function appInstallDirPrefix(exePath) {
   return joined;
 }
 
+function pickPinnedWindowGroup(groups) {
+  if (!Array.isArray(groups) || !groups.length) return null;
+  if (groups.length === 1 || settings.showRunningApps) return groups[0];
+  // When the running-apps strip is turned off, merge all accounts' windows onto the pinned icon
+  // so every logged-in account remains reachable via click / hover / right-click.
+  const first = groups[0];
+  const merged = {
+    exe: first.exe,
+    exeKey: first.rawExeKey || first.exeKey,
+    rawExeKey: first.rawExeKey || first.exeKey,
+    appName: first.baseAppName || first.appName,
+    windows: [],
+    active: false,
+    hasFrontmost: false,
+    allMinimized: true,
+    attention: false,
+    unreadCount: 0,
+  };
+  for (const g of groups) {
+    merged.windows.push(...g.windows);
+    if (g.active) merged.active = true;
+    if (g.hasFrontmost) merged.hasFrontmost = true;
+    if (!g.allMinimized) merged.allMinimized = false;
+    if (g.attention) merged.attention = true;
+    if (Number(g.unreadCount) > 0) merged.unreadCount += Number(g.unreadCount);
+  }
+  return merged;
+}
+
 function matchItemWindows(item) {
   if (!item || item.type === 'separator' || !item.target || !openWindowsByExe.size) return null;
   const key = targetKey(item.target);
   const resolved = resolvedTargetExes.get(key);
   // Layer 1: exact resolved or direct executable path match
-  if (resolved && openWindowsByExe.has(resolved)) return openWindowsByExe.get(resolved);
-  if (/\.exe$/i.test(key) && openWindowsByExe.has(key)) return openWindowsByExe.get(key);
+  if (resolved && openWindowsByRawExe.has(resolved)) return pickPinnedWindowGroup(openWindowsByRawExe.get(resolved));
+  if (/\.exe$/i.test(key) && openWindowsByRawExe.has(key)) return pickPinnedWindowGroup(openWindowsByRawExe.get(key));
 
   // Layer 2: safe unique basename fallback (covers 8.3 short paths, versioned subdirs, symlinks)
   const candidateExe = resolved || (/\.exe$/i.test(item.target) ? item.target : '');
   const base = exeBasename(candidateExe || item.target);
   if (base === 'wt.exe' || base === 'wt') {
     const wt = openWindowsByBase.get('windowsterminal.exe') || openWindowsByBase.get('wt.exe');
-    if (wt?.length) return wt[0];
+    if (wt?.length) return pickPinnedWindowGroup(wt);
   }
   if (base && base.endsWith('.exe') && !GENERIC_SHARED_EXES.has(base)) {
     const byBase = openWindowsByBase.get(base);
-    if (byBase?.length === 1) return byBase[0];
+    if (byBase?.length) {
+      const distinctRaw = new Set(byBase.map(g => g.rawExeKey || g.exeKey));
+      if (distinctRaw.size === 1) return pickPinnedWindowGroup(byBase);
+    }
   }
 
   // Layer 3: unique running app inside the same non-system installation directory
   // (handles launchers/wrappers like Update.exe or WeChatStart.exe spawning a sibling main exe)
   const installDir = appInstallDirPrefix(candidateExe);
   if (installDir) {
-    let match = null;
-    for (const group of openWindowsByExe.values()) {
-      if (group.exeKey.startsWith(installDir)) {
-        if (match) { match = null; break; }
-        match = group;
+    let matchedRaw = '';
+    for (const rawKey of openWindowsByRawExe.keys()) {
+      if (rawKey.startsWith(installDir)) {
+        if (matchedRaw) { matchedRaw = ''; break; }
+        matchedRaw = rawKey;
       }
     }
-    if (match) return match;
+    if (matchedRaw) return pickPinnedWindowGroup(openWindowsByRawExe.get(matchedRaw));
   }
   return null;
 }
@@ -1077,26 +1119,31 @@ function computeDynamicRunningApps() {
     dynamicRunningApps = [];
     return dynamicRunningApps;
   }
-  const pinnedExes = new Set();
+  const claimedGroupKeys = new Set();
+  const pinnedRawExes = new Set();
   for (const item of flattenPinnedApps(items)) {
     if (!item.target) continue;
     const key = targetKey(item.target);
     const resolved = resolvedTargetExes.get(key);
-    if (resolved) pinnedExes.add(resolved);
-    if (/\.exe$/i.test(key)) pinnedExes.add(key);
+    if (resolved) pinnedRawExes.add(resolved);
+    if (/\.exe$/i.test(key)) pinnedRawExes.add(key);
     const matched = matchItemWindows(item);
-    if (matched?.exeKey) pinnedExes.add(matched.exeKey);
+    if (matched?.exeKey) claimedGroupKeys.add(matched.exeKey);
   }
   const unpinned = new Map();
-  for (const [exeKey, group] of openWindowsByExe.entries()) {
-    if (!pinnedExes.has(exeKey)) unpinned.set(exeKey, group);
+  for (const [groupKey, group] of openWindowsByExe.entries()) {
+    if (claimedGroupKeys.has(groupKey)) continue;
+    // Multi-account chat apps (e.g. 2nd & 3rd logged-in QQ accounts) surface as independent
+    // running icons even when the primary QQ icon is pinned on the Dock.
+    if (!group.multiAccount && pinnedRawExes.has(group.rawExeKey || groupKey)) continue;
+    unpinned.set(groupKey, group);
   }
-  dynamicRunningOrder = dynamicRunningOrder.filter(exeKey => unpinned.has(exeKey));
-  for (const exeKey of unpinned.keys()) {
-    if (!dynamicRunningOrder.includes(exeKey)) dynamicRunningOrder.push(exeKey);
+  dynamicRunningOrder = dynamicRunningOrder.filter(k => unpinned.has(k));
+  for (const k of unpinned.keys()) {
+    if (!dynamicRunningOrder.includes(k)) dynamicRunningOrder.push(k);
   }
   dynamicRunningOrder = dynamicRunningOrder.slice(0, 16);
-  dynamicRunningApps = dynamicRunningOrder.map(exeKey => unpinned.get(exeKey)).filter(Boolean);
+  dynamicRunningApps = dynamicRunningOrder.map(k => unpinned.get(k)).filter(Boolean);
   return dynamicRunningApps;
 }
 
@@ -1267,14 +1314,45 @@ async function refreshOpenWindows(force = false) {
           .filter(v => typeof v === 'string' && v)
           .map(v => v.toLowerCase())
       );
+      const pidsByRawExe = new Map();
+      for (const w of list) {
+        if (!w?.exeKey || !w?.hwnd) continue;
+        const pid = Number(w.pid) || 0;
+        if (pid > 0 && isMultiAccountExe(w.exe)) {
+          if (!pidsByRawExe.has(w.exeKey)) pidsByRawExe.set(w.exeKey, new Set());
+          pidsByRawExe.get(w.exeKey).add(pid);
+        }
+      }
       const byExe = new Map();
+      const byRawExe = new Map();
       const byBase = new Map();
       for (const w of list) {
         if (!w?.exeKey || !w?.hwnd) continue;
-        let group = byExe.get(w.exeKey);
+        const pid = Number(w.pid) || 0;
+        const multiAccount = pid > 0 && (pidsByRawExe.get(w.exeKey)?.size || 0) > 1;
+        const groupKey = multiAccount ? `${w.exeKey}#pid:${pid}` : w.exeKey;
+        let group = byExe.get(groupKey);
         if (!group) {
-          group = { exe: w.exe, exeKey: w.exeKey, appName: w.appName || targetName(w.exe), windows: [], active: false, hasFrontmost: false, allMinimized: true, attention: false, unreadCount: 0 };
-          byExe.set(w.exeKey, group);
+          const baseName = w.appName || targetName(w.exe);
+          group = {
+            exe: w.exe,
+            exeKey: groupKey,
+            rawExeKey: w.exeKey,
+            pid: multiAccount ? pid : 0,
+            multiAccount,
+            instanceIndex: 1,
+            baseAppName: baseName,
+            appName: baseName,
+            windows: [],
+            active: false,
+            hasFrontmost: false,
+            allMinimized: true,
+            attention: false,
+            unreadCount: 0,
+          };
+          byExe.set(groupKey, group);
+          if (!byRawExe.has(w.exeKey)) byRawExe.set(w.exeKey, []);
+          byRawExe.get(w.exeKey).push(group);
           const base = exeBasename(w.exe);
           if (base) {
             if (!byBase.has(base)) byBase.set(base, []);
@@ -1288,7 +1366,28 @@ async function refreshOpenWindows(force = false) {
         if (w.attention) group.attention = true;
         if (Number(w.unreadCount) > 0) group.unreadCount = Math.max(group.unreadCount, Number(w.unreadCount));
       }
+      // Keep multi-account processes (e.g. 2–3 logged-in QQ accounts) in stable ascending PID order
+      // with readable account labels so Account #1 stays anchored and #2/#3 are distinguishable.
+      for (const groups of byRawExe.values()) {
+        if (groups.length <= 1) continue;
+        groups.sort((a, b) => (a.pid || 0) - (b.pid || 0));
+        groups.forEach((g, idx) => {
+          g.instanceIndex = idx + 1;
+          const primaryTitle = String(g.windows[0]?.title || '').trim();
+          const cleanTitle = primaryTitle.replace(/^\s*(?:\(\d+\)|\[\d+\]|（\d+）|【\d+】)\s*/, '').trim();
+          const baseLow = g.baseAppName.trim().toLowerCase();
+          if (cleanTitle && cleanTitle.toLowerCase() !== baseLow && !/^(?:登录|login)$/i.test(cleanTitle)) {
+            const stripped = cleanTitle.toLowerCase().startsWith(baseLow)
+              ? cleanTitle.slice(g.baseAppName.trim().length).replace(/^[\s\-—·|:：]+/, '').trim()
+              : cleanTitle;
+            g.appName = stripped ? `${g.baseAppName} · ${stripped.slice(0, 22)}` : `${g.baseAppName} #${idx + 1}`;
+          } else {
+            g.appName = idx === 0 ? g.baseAppName : `${g.baseAppName} #${idx + 1}`;
+          }
+        });
+      }
       openWindowsByExe = byExe;
+      openWindowsByRawExe = byRawExe;
       openWindowsByBase = byBase;
       maybeAutoSwitchProfile(list);
     }
@@ -1296,6 +1395,7 @@ async function refreshOpenWindows(force = false) {
     if (generation === windowsGeneration) {
       openWindows = [];
       openWindowsByExe = new Map();
+      openWindowsByRawExe = new Map();
       openWindowsByBase = new Map();
       attentionExes = new Set();
     }
@@ -1484,16 +1584,52 @@ function computeVisibleDockTrayItems(sourceList = dockTrayItems, { respectMode =
   if (respectMode && (!settings.showDockTray || settings.dockTrayMode === 'off')) return [];
   const raw = Array.isArray(sourceList) ? sourceList : [];
   if (!raw.length) return [];
+
+  // Count total live instances (open desktop PIDs + tray entries) per multi-account chat exe
+  // so 2–3 simultaneously logged-in QQ / WeChat accounts stay individually visible in the tray,
+  // while single-account users still enjoy duplicate-free deduplication against pinned Dock icons.
+  const openPids = new Set(openWindows.map(w => Number(w?.pid) || 0).filter(p => p > 0));
+  const multiInstanceCountByBase = new Map();
+  const countBase = (base, token) => {
+    if (!base || !MULTI_ACCOUNT_EXES.has(base)) return;
+    if (!multiInstanceCountByBase.has(base)) multiInstanceCountByBase.set(base, new Set());
+    multiInstanceCountByBase.get(base).add(token);
+  };
+  for (const w of openWindows) {
+    const b = exeBasename(w?.exe || '');
+    if (b && MULTI_ACCOUNT_EXES.has(b)) countBase(b, `pid:${Number(w.pid) || w.hwnd}`);
+  }
+  for (const entry of raw) {
+    if (!entry?.name || isTrayEntryHidden(entry)) continue;
+    const b = entry.target ? exeBasename(entry.target) : '';
+    if (b && MULTI_ACCOUNT_EXES.has(b)) {
+      const tok = Number(entry.pid) > 0
+        ? `pid:${entry.pid}`
+        : (entry.hwnd ? `hwnd:${entry.hwnd}` : `name:${entry.name.trim().toLowerCase()}`);
+      countBase(b, tok);
+    }
+  }
+
   const visible = [];
   const seenKeys = new Set();
   for (const entry of raw) {
     if (!entry?.name) continue;
     if (isTrayEntryHidden(entry)) continue;
-    if (isTrayEntryAlreadyOnDock(entry)) continue;
     const base = entry.target ? exeBasename(entry.target) : '';
-    const dedup = (base && base.endsWith('.exe') && !GENERIC_SHARED_EXES.has(base))
-      ? `exe:${base}`
-      : `name:${trayNormalizeTitleToken(entry.name) || entry.name.trim().toLowerCase()}`;
+    const isMultiNow = Boolean(base && (multiInstanceCountByBase.get(base)?.size || 0) > 1);
+    if (isMultiNow) {
+      // Only skip if THIS specific account PID already owns a visible desktop window.
+      if (Number(entry.pid) > 0 && openPids.has(Number(entry.pid))) continue;
+    } else if (isTrayEntryAlreadyOnDock(entry)) {
+      continue;
+    }
+    const dedup = isMultiNow
+      ? (Number(entry.pid) > 0
+        ? `pid:${entry.pid}`
+        : (entry.hwnd ? `hwnd:${entry.hwnd}` : `multi:${base}:${entry.name.trim().toLowerCase()}`))
+      : ((base && base.endsWith('.exe') && !GENERIC_SHARED_EXES.has(base))
+        ? `exe:${base}`
+        : `name:${trayNormalizeTitleToken(entry.name) || entry.name.trim().toLowerCase()}`);
     if (seenKeys.has(dedup)) continue;
     seenKeys.add(dedup);
     visible.push(entry);
@@ -3181,12 +3317,16 @@ function renderDock() {
   if (isSettingsWindow) return;
   const runningSection = settings.showRunningApps && dynamicRunningApps.length
     ? `<article class="dock-item dock-separator dock-running-divider" role="separator" aria-label="运行中应用分隔线"><span></span></article>` + dynamicRunningApps.map(group => {
-      const cachedIcon = runningIconCache.get(group.exeKey);
+      const iconKey = group.rawExeKey || group.exeKey;
+      const cachedIcon = runningIconCache.get(iconKey) || runningIconCache.get(group.exeKey);
       const fakeItem = { id: `running:${group.exeKey}`, name: group.appName, target: group.exe, glyph: group.appName.slice(0, 1).toUpperCase(), color: 'blue' };
       const imgMarkup = cachedIcon ? `<img src="${escapeHtml(cachedIcon)}" alt="" draggable="false" />` : iconContent(fakeItem);
+      const instancePill = group.multiAccount && group.instanceIndex > 1
+        ? `<span class="dock-instance-pill" aria-hidden="true">${group.instanceIndex}</span>`
+        : '';
       const cls = `dock-item dock-running-item is-running${group.windows.length > 1 ? ' has-multi-windows' : ''}${group.active ? ' is-active-app' : ''}`;
       return `<article class="${cls}" data-running-exe="${escapeHtml(group.exeKey)}"${cachedIcon ? ' data-icon-loaded="true"' : ''}>
-    <button class="dock-icon" style="${stylesFor({ color: 'blue' })}" type="button" aria-label="切换到 ${escapeHtml(group.appName)}（${group.windows.length} 个窗口）">${imgMarkup}</button>
+    <button class="dock-icon" style="${stylesFor({ color: 'blue' })}" type="button" aria-label="切换到 ${escapeHtml(group.appName)}（${group.windows.length} 个窗口）">${imgMarkup}${instancePill}</button>
     <span class="dock-label">${escapeHtml(group.appName)}</span>
   </article>`;
     }).join('')
@@ -3599,21 +3739,28 @@ function hydrateDockIcons() {
     const exeKey = article.dataset.runningExe;
     const group = openWindowsByExe.get(exeKey);
     if (!group?.exe) return;
-    const cached = runningIconCache.get(exeKey);
-    if (cached) {
+    const cacheKey = group.rawExeKey || exeKey;
+    const applyRunningIcon = (icon) => {
+      if (!article.isConnected) return;
       article.dataset.iconLoaded = 'true';
       const iconButton = article.querySelector('.dock-icon');
-      if (iconButton) iconButton.innerHTML = `<img src="${escapeHtml(cached)}" alt="" draggable="false" />`;
+      if (!iconButton) return;
+      const pill = iconButton.querySelector('.dock-instance-pill');
+      const badge = iconButton.querySelector('.dock-badge');
+      iconButton.innerHTML = `<img src="${escapeHtml(icon)}" alt="" draggable="false" />`;
+      if (pill) iconButton.appendChild(pill);
+      if (badge) iconButton.appendChild(badge);
+    };
+    const cached = runningIconCache.get(cacheKey) || runningIconCache.get(exeKey);
+    if (cached) {
+      applyRunningIcon(cached);
       return;
     }
     window.dockAPI.getIcon(group.exe).then((icon) => {
       if (generation !== iconRequestGeneration || powerPaused || !icon) return;
-      runningIconCache.set(exeKey, icon);
+      runningIconCache.set(cacheKey, icon);
       while (runningIconCache.size > 64) runningIconCache.delete(runningIconCache.keys().next().value);
-      if (!article.isConnected) return;
-      article.dataset.iconLoaded = 'true';
-      const iconButton = article.querySelector('.dock-icon');
-      if (iconButton) iconButton.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
+      applyRunningIcon(icon);
     }).catch(() => {});
   });
 }
@@ -4246,7 +4393,8 @@ document.addEventListener('pointerdown', (event) => {
 async function activateTrayEntry(entry, { article = null, closeFlyout = false } = {}) {
   if (!entry) return;
   if (closeFlyout) closeAllStatusFlyouts();
-  let ok = await window.dockAPI?.activateSystemTrayIcon?.(entry.name, false, entry.target || '', false).catch(() => false);
+  const pid = Number(entry.pid) > 0 ? Number(entry.pid) : null;
+  let ok = await window.dockAPI?.activateSystemTrayIcon?.(entry.name, false, entry.target || '', false, pid).catch(() => false);
   if (!ok && entry.target && window.dockAPI?.windowAction) {
     const rev = await window.dockAPI.windowAction({ action: 'reveal-app', target: entry.target }).catch(() => null);
     if (rev?.ok) {
@@ -4269,11 +4417,12 @@ async function activateTrayEntry(entry, { article = null, closeFlyout = false } 
 
 async function handleTrayContextAction(action, trayEntry, { fromFlyout = false } = {}) {
   if (!action || !trayEntry) return;
+  const pid = Number(trayEntry.pid) > 0 ? Number(trayEntry.pid) : null;
   if (action === 'wake-tray-app') {
     await activateTrayEntry(trayEntry, { closeFlyout: fromFlyout });
   } else if (action === 'native-tray-menu') {
     if (fromFlyout) closeAllStatusFlyouts();
-    const ok = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, true, trayEntry.target || '', true).catch(() => false);
+    const ok = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, true, trayEntry.target || '', true, pid).catch(() => false);
     if (!ok) {
       showToast(`未在系统托盘定位到 ${trayEntry.name}，已展开系统隐藏托盘`);
       await window.dockAPI?.openNativeTrayOverflow?.().catch(() => false);
@@ -4287,7 +4436,7 @@ async function handleTrayContextAction(action, trayEntry, { fromFlyout = false }
   } else if (action === 'hide-tray-app') {
     toggleHideTrayEntry(trayEntry);
   } else if (action === 'quit-tray-app' && trayEntry.target) {
-    const res = await window.dockAPI?.quitTrayApp?.(trayEntry.target).catch(() => null);
+    const res = await window.dockAPI?.quitTrayApp?.(trayEntry.target, pid).catch(() => null);
     if (res?.ok) {
       showToast(`已退出后台程序「${trayEntry.name}」`);
       setTimeout(() => {

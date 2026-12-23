@@ -623,6 +623,8 @@ body[data-dock-position="right"] .folder-stack, body[data-dock-position="right"]
 /* Unread notification badges & subtle one-shot attention bounce */
 .dock-badge { position: absolute; top: -3px; right: -3px; z-index: 3; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 999px; border: 1.5px solid rgb(255 255 255 / .92); background: linear-gradient(180deg, #ff5468, #e6263f); color: #ffffff; font-size: 10px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; box-shadow: 0 2px 8px rgb(230 38 63 / .55), inset 0 1px 0 rgb(255 255 255 / .36); pointer-events: none; }
 .dock-badge.is-dot { min-width: 11px; width: 11px; height: 11px; padding: 0; top: 0; right: 0; animation: dock-badge-pulse 2.2s ease-in-out infinite; }
+.dock-instance-pill { position: absolute; left: -2px; bottom: -2px; z-index: 3; min-width: 16px; height: 16px; padding: 0 4px; display: inline-grid; place-items: center; border-radius: 999px; border: 1px solid rgb(255 255 255 / .46); background: rgb(15 23 42 / .86); color: #f8fafc; font-size: 9.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px rgb(0 0 0 / .42); pointer-events: none; }
+:root[data-theme="light"] .dock-instance-pill { border-color: rgb(15 23 42 / .18); background: rgb(255 255 255 / .94); color: #0f172a; box-shadow: 0 2px 6px rgb(0 0 0 / .16); }
 .dock-item.is-attention-bounce .dock-icon img { animation: dock-launch-bounce 520ms cubic-bezier(.22, 1, .36, 1); }
 @keyframes dock-badge-pulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgb(255 72 96 / .52); } 50% { transform: scale(1.1); box-shadow: 0 0 0 5px rgb(255 72 96 / 0); } }
 

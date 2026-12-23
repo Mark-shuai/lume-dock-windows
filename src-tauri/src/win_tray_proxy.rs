@@ -20,6 +20,8 @@ pub struct TrayProxyItem {
     pub target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hwnd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
     #[serde(default)]
     pub running_hidden: bool,
 }
@@ -217,52 +219,92 @@ pub fn is_third_party_tray_button(auto_id: &str, name: &str) -> bool {
     true
 }
 
-/// Matches an accessible Windows tray icon button tooltip (which often includes multiline status
-/// text like `"QQ: Nick(12345)\r\nStatus: Online"`) against a query label and/or executable path.
-pub fn tray_button_matches_query(
+/// Scores how closely an accessible Windows tray icon button tooltip matches a requested
+/// account/app query so multi-account tray icons (e.g. 3 logged-in QQ accounts) always click
+/// the exact requested account instead of the first generic "QQ" button.
+pub fn tray_button_match_score(
     button_name: &str,
     query_name: &str,
     target_exe: Option<&str>,
-) -> bool {
+) -> u8 {
     let raw = button_name.trim().to_ascii_lowercase();
     if raw.is_empty() {
-        return false;
+        return 0;
     }
     let q = query_name.trim().to_ascii_lowercase();
     if !q.is_empty() {
         if raw == q {
-            return true;
+            return 100;
         }
+        let raw_line = raw.lines().next().unwrap_or(&raw).trim();
+        let q_line = q.lines().next().unwrap_or(&q).trim();
+        if !raw_line.is_empty() && raw_line == q_line {
+            return 92;
+        }
+        // Check if query carries an account-specific suffix (e.g. "QQ: 账号B(222)" or "QQ · 小号B")
+        // that distinguishes one account from another; if so, require that discriminator to match
+        // before falling back to a generic "QQ" base match.
         let q_base = strip_tray_status_suffix(&q);
         let b_base = strip_tray_status_suffix(&raw);
+        let q_suffix = q_line
+            .strip_prefix(q_base)
+            .unwrap_or("")
+            .trim_start_matches([':', '：', '-', '—', '·', '|', ' '])
+            .trim();
+        let is_multi_exe = target_exe
+            .map(crate::win_windows::is_multi_account_chat_exe)
+            .unwrap_or(false);
+        if !q_suffix.is_empty() && q_suffix.chars().count() >= 2 && !q_suffix.starts_with('#') {
+            if raw.contains(q_suffix) {
+                return 85;
+            }
+            // When targeting a specific multi-account tooltip like "QQ: 账号B(222)", never
+            // falsely match a different account's button ("QQ: 账号A(111)") on generic "QQ".
+            if is_multi_exe {
+                return 0;
+            }
+        }
         if !q_base.is_empty() && (raw == q_base || b_base == q || b_base == q_base) {
-            return true;
+            return 55;
         }
         if crate::win_windows::tray_button_matches_candidates(&raw, &[q.clone(), q_base.to_string()]).is_some()
         {
-            return true;
+            return 45;
         }
     }
     if let Some(exe) = target_exe {
         let cands = crate::win_windows::build_tray_match_candidates(exe, query_name);
         if crate::win_windows::tray_button_matches_candidates(&raw, &cands).is_some() {
-            return true;
+            return 40;
         }
     }
-    false
+    0
+}
+
+pub fn tray_button_matches_query(
+    button_name: &str,
+    query_name: &str,
+    target_exe: Option<&str>,
+) -> bool {
+    tray_button_match_score(button_name, query_name, target_exe) > 0
 }
 
 /// Merges visible/overflow UIA tray items with zero-injection hidden tray-resident desktop apps
 /// (e.g. Heybox / WeChat / QQ minimized to tray via X), deduplicating by normalized executable path
-/// or display token while preserving native UIA coordinates whenever available.
+/// or display token while preserving multiple simultaneous accounts (distinct PIDs / tooltips)
+/// for multi-account chat apps like QQ / TIM / WeChat.
 pub fn merge_tray_proxy_items(
     mut uia_items: Vec<TrayProxyItem>,
     resident_apps: Vec<crate::win_windows::HiddenTrayApp>,
 ) -> Vec<TrayProxyItem> {
     let mut existing_targets: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut existing_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut existing_pids: std::collections::HashSet<u32> = std::collections::HashSet::new();
 
     for item in &uia_items {
+        if let Some(pid) = item.pid {
+            existing_pids.insert(pid);
+        }
         if let Some(ref t) = item.target {
             let ek = crate::win_windows::executable_key(t);
             if !ek.is_empty() {
@@ -281,27 +323,43 @@ pub fn merge_tray_proxy_items(
         } else {
             res.exe_key.clone()
         };
+        let multi_account = crate::win_windows::is_multi_account_chat_exe(&ek);
+        if let Some(pid) = res.pid {
+            if existing_pids.contains(&pid) {
+                continue;
+            }
+        }
         let norm_name = normalize_match_token(&res.name);
-        // If already captured via UIA, enrich that entry with target/hwnd/running_hidden.
+        let norm_base_name = normalize_match_token(strip_tray_status_suffix(&res.name));
+        // If already captured via UIA, enrich an unclaimed UIA entry with target/hwnd/pid/running_hidden.
         let mut merged_into_existing = false;
         for item in &mut uia_items {
+            if multi_account && item.pid.is_some() && item.pid != res.pid {
+                continue;
+            }
             let same_target = item
                 .target
                 .as_deref()
                 .map(|t| !ek.is_empty() && crate::win_windows::exe_matches_target(t, &ek))
                 .unwrap_or(false);
             let item_norm = normalize_match_token(strip_tray_status_suffix(&item.name));
-            let same_name = !norm_name.is_empty()
+            let same_name = !norm_base_name.is_empty()
                 && !item_norm.is_empty()
-                && (item_norm == norm_name
-                    || (norm_name.chars().count() >= 2 && item_norm.contains(&norm_name))
-                    || (item_norm.chars().count() >= 2 && norm_name.contains(&item_norm)));
+                && (item_norm == norm_base_name
+                    || (norm_base_name.chars().count() >= 2 && item_norm.contains(&norm_base_name))
+                    || (item_norm.chars().count() >= 2 && norm_base_name.contains(&item_norm)));
             if same_target || same_name {
                 if item.target.is_none() && !res.exe.is_empty() {
                     item.target = Some(res.exe.clone());
                 }
                 if item.hwnd.is_none() {
                     item.hwnd = res.hwnd.clone();
+                }
+                if item.pid.is_none() {
+                    item.pid = res.pid;
+                }
+                if let Some(pid) = res.pid {
+                    existing_pids.insert(pid);
                 }
                 item.running_hidden = true;
                 merged_into_existing = true;
@@ -311,9 +369,13 @@ pub fn merge_tray_proxy_items(
         if merged_into_existing {
             continue;
         }
-        if (!ek.is_empty() && existing_targets.contains(&ek))
-            || (!norm_name.is_empty() && existing_names.contains(&norm_name))
-        {
+        if !multi_account {
+            if (!ek.is_empty() && existing_targets.contains(&ek))
+                || (!norm_name.is_empty() && existing_names.contains(&norm_name))
+            {
+                continue;
+            }
+        } else if res.pid.is_none() && !ek.is_empty() && existing_targets.contains(&ek) {
             continue;
         }
         if !ek.is_empty() {
@@ -321,6 +383,9 @@ pub fn merge_tray_proxy_items(
         }
         if !norm_name.is_empty() {
             existing_names.insert(norm_name);
+        }
+        if let Some(pid) = res.pid {
+            existing_pids.insert(pid);
         }
         uia_items.push(TrayProxyItem {
             id: format!("resident-{}", uia_items.len()),
@@ -331,10 +396,27 @@ pub fn merge_tray_proxy_items(
             icon: None,
             target: if res.exe.is_empty() { None } else { Some(res.exe) },
             hwnd: res.hwnd,
+            pid: res.pid,
             running_hidden: true,
         });
         if uia_items.len() >= 24 {
             break;
+        }
+    }
+
+    // Disambiguate identical generic names when multiple accounts of the same app sit in the tray
+    // (e.g. 3 hidden "QQ" resident processes become "QQ #1", "QQ #2", "QQ #3").
+    let mut name_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for item in &uia_items {
+        *name_counts.entry(item.name.trim().to_ascii_lowercase()).or_insert(0) += 1;
+    }
+    let mut seen_seq: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for item in &mut uia_items {
+        let key = item.name.trim().to_ascii_lowercase();
+        if name_counts.get(&key).copied().unwrap_or(0) > 1 {
+            let idx = seen_seq.entry(key).or_insert(0);
+            *idx += 1;
+            item.name = format!("{} #{}", item.name.trim(), *idx);
         }
     }
 
@@ -344,7 +426,7 @@ pub fn merge_tray_proxy_items(
 #[cfg(windows)]
 mod platform {
     use super::{
-        is_third_party_tray_button, tray_button_matches_query, TrayProxyItem, TrayProxyListResult,
+        is_third_party_tray_button, tray_button_match_score, TrayProxyItem, TrayProxyListResult,
     };
     use std::collections::HashSet;
     use windows::core::{Interface, PCWSTR};
@@ -515,6 +597,7 @@ mod platform {
                     icon: None,
                     target: None,
                     hwnd: None,
+                    pid: None,
                     running_hidden: false,
                 });
                 if items.len() >= 24 {
@@ -815,6 +898,7 @@ mod platform {
                 return false;
             };
             let len = arr.Length().unwrap_or(0).min(400);
+            let mut best: Option<(u8, windows::Win32::UI::Accessibility::IUIAutomationElement, i32, i32)> = None;
             for i in 0..len {
                 let Ok(el) = arr.GetElement(i) else { continue };
                 if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
@@ -824,7 +908,8 @@ mod platform {
                     .CurrentName()
                     .map(|b| b.to_string())
                     .unwrap_or_default();
-                if !tray_button_matches_query(&name, query_name, target_exe) {
+                let score = tray_button_match_score(&name, query_name, target_exe);
+                if score == 0 {
                     continue;
                 }
                 let Ok(rect) = el.CurrentBoundingRectangle() else { continue };
@@ -835,6 +920,14 @@ mod platform {
                 }
                 let cx = rect.left + w / 2;
                 let cy = rect.top + h / 2;
+                if best.as_ref().map(|(bs, _, _, _)| score > *bs).unwrap_or(true) {
+                    best = Some((score, el, cx, cy));
+                    if score == 100 {
+                        break;
+                    }
+                }
+            }
+            if let Some((_, el, cx, cy)) = best {
                 if !right_click {
                     if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
                         if let Ok(inv) = unk.cast::<IUIAutomationInvokePattern>() {
@@ -861,6 +954,7 @@ mod platform {
         target_exe: Option<&str>,
         right_click: bool,
         force_native_menu: bool,
+        target_pid: Option<u32>,
     ) -> bool {
         let trimmed_name = target_name.trim();
         let clean_exe = target_exe
@@ -991,11 +1085,12 @@ mod platform {
             } else {
                 Some(trimmed_name)
             };
-            let res = crate::win_windows::reveal_hidden_app_window_with_hint(
+            let res = crate::win_windows::reveal_hidden_app_window_with_hint_and_pid(
                 own_pid,
                 &own_exe,
                 target,
                 hint,
+                target_pid,
             );
             // Never swallow non-activating "tray_hint" notices as silent success.
             if res.ok && res.action.as_deref() != Some("tray_hint") {
@@ -1186,6 +1281,7 @@ pub fn activate_system_tray_icon(
     _target_exe: Option<&str>,
     _right_click: bool,
     _force_native_menu: bool,
+    _target_pid: Option<u32>,
 ) -> bool {
     false
 }
@@ -1248,6 +1344,7 @@ mod tests {
             icon: None,
             target: Some("C:\\Program Files\\Tencent\\Weixin\\Weixin.exe".into()),
             hwnd: None,
+            pid: None,
             running_hidden: false,
         }];
         let residents = vec![
@@ -1256,12 +1353,14 @@ mod tests {
                 exe: "C:\\Program Files\\Tencent\\Weixin\\Weixin.exe".into(),
                 exe_key: "c:\\program files\\tencent\\weixin\\weixin.exe".into(),
                 hwnd: Some("1001".into()),
+                pid: Some(4001),
             },
             crate::win_windows::HiddenTrayApp {
                 name: "小黑盒".into(),
                 exe: "C:\\Program Files\\Heybox\\heybox.exe".into(),
                 exe_key: "c:\\program files\\heybox\\heybox.exe".into(),
                 hwnd: Some("2002".into()),
+                pid: Some(4002),
             },
         ];
         let merged = merge_tray_proxy_items(uia, residents);
@@ -1269,12 +1368,53 @@ mod tests {
         assert_eq!(merged[0].source, "taskbar");
         assert!(merged[0].running_hidden);
         assert_eq!(merged[0].hwnd.as_deref(), Some("1001"));
+        assert_eq!(merged[0].pid, Some(4001));
         assert_eq!(merged[1].name, "小黑盒");
         assert_eq!(merged[1].source, "resident");
         assert_eq!(
             merged[1].target.as_deref(),
             Some("C:\\Program Files\\Heybox\\heybox.exe")
         );
+    }
+
+    #[test]
+    fn tray_proxy_preserves_multiple_logged_in_qq_accounts_and_scores_exact_button() {
+        let residents = vec![
+            crate::win_windows::HiddenTrayApp {
+                name: "QQ".into(),
+                exe: "C:\\Program Files\\Tencent\\QQNT\\QQ.exe".into(),
+                exe_key: "c:\\program files\\tencent\\qqnt\\qq.exe".into(),
+                hwnd: Some("3001".into()),
+                pid: Some(8001),
+            },
+            crate::win_windows::HiddenTrayApp {
+                name: "QQ".into(),
+                exe: "C:\\Program Files\\Tencent\\QQNT\\QQ.exe".into(),
+                exe_key: "c:\\program files\\tencent\\qqnt\\qq.exe".into(),
+                hwnd: Some("3002".into()),
+                pid: Some(8002),
+            },
+            crate::win_windows::HiddenTrayApp {
+                name: "QQ".into(),
+                exe: "C:\\Program Files\\Tencent\\QQNT\\QQ.exe".into(),
+                exe_key: "c:\\program files\\tencent\\qqnt\\qq.exe".into(),
+                hwnd: Some("3003".into()),
+                pid: Some(8003),
+            },
+        ];
+        let merged = merge_tray_proxy_items(Vec::new(), residents);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].name, "QQ #1");
+        assert_eq!(merged[1].name, "QQ #2");
+        assert_eq!(merged[2].name, "QQ #3");
+        assert_eq!(merged[1].pid, Some(8002));
+
+        // Account-specific query must match Account B with a higher score and reject Account A.
+        let qq_exe = Some("C:\\Program Files\\Tencent\\QQNT\\QQ.exe");
+        let s_a = tray_button_match_score("QQ: 账号A(111111)\r\n状态: 在线", "QQ: 账号B(222222)", qq_exe);
+        let s_b = tray_button_match_score("QQ: 账号B(222222)\r\n状态: 忙碌", "QQ: 账号B(222222)", qq_exe);
+        assert_eq!(s_a, 0);
+        assert!(s_b >= 85, "expected high exact-account score, got {s_b}");
     }
 
     #[test]
