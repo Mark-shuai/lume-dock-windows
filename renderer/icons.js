@@ -220,9 +220,163 @@
     return svgDataUrl(svg);
   }
 
+  const GROUP_COVER_CATALOG = [
+    { id: 'preset:folder', name: '文件夹', nameEn: 'Folder', c1: '#60a5fa', c2: '#2563eb', glyph: '<path d="M26 42 A10 10 0 0 1 36 32 H54 L63 42 H92 A10 10 0 0 1 102 52 V86 A10 10 0 0 1 92 96 H36 A10 10 0 0 1 26 86 Z" fill="#ffffff" opacity="0.94"/><rect x="26" y="48" width="76" height="48" rx="10" fill="#ffffff"/>' },
+    { id: 'preset:gaming', name: '游戏', nameEn: 'Gaming', c1: '#8b5cf6', c2: '#4338ca', glyph: '<path d="M32 52 C32 42 41 38 50 42 H78 C87 38 96 42 96 52 L100 76 C101 85 93 92 85 88 L75 80 H53 L43 88 C35 92 27 85 28 76 Z" fill="#ffffff"/><path d="M46 54 V70 M38 62 H54" stroke="#4338ca" stroke-width="6" stroke-linecap="round"/><circle cx="79" cy="57" r="4.2" fill="#4338ca"/><circle cx="87" cy="65" r="4.2" fill="#ec4899"/>' },
+    { id: 'preset:code', name: '开发', nameEn: 'Dev', c1: '#10b981', c2: '#0f766e', glyph: '<polyline points="48,44 28,64 48,84" fill="none" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><polyline points="80,44 100,64 80,84" fill="none" stroke="#ffffff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><line x1="70" y1="38" x2="58" y2="90" stroke="#a7f3d0" stroke-width="7.5" stroke-linecap="round"/>' },
+    { id: 'preset:office', name: '办公', nameEn: 'Office', c1: '#38bdf8', c2: '#0369a1', glyph: '<path d="M36 28 H72 L92 48 V96 A8 8 0 0 1 84 104 H36 A8 8 0 0 1 28 96 V36 A8 8 0 0 1 36 28 Z" fill="#ffffff"/><path d="M72 28 V48 H92" fill="#bae6fd"/><line x1="42" y1="62" x2="78" y2="62" stroke="#0369a1" stroke-width="6.5" stroke-linecap="round"/><line x1="42" y1="77" x2="78" y2="77" stroke="#0369a1" stroke-width="6.5" stroke-linecap="round"/><line x1="42" y1="91" x2="62" y2="91" stroke="#38bdf8" stroke-width="6.5" stroke-linecap="round"/>' },
+    { id: 'preset:social', name: '社交', nameEn: 'Social', c1: '#34d399', c2: '#059669', glyph: '<path d="M30 44 C30 34 40 28 54 28 H74 C88 28 98 34 98 44 V66 C98 76 88 82 74 82 H54 L36 96 V81 C32 78 30 73 30 66 Z" fill="#ffffff"/><circle cx="50" cy="55" r="4.8" fill="#059669"/><circle cx="64" cy="55" r="4.8" fill="#059669"/><circle cx="78" cy="55" r="4.8" fill="#059669"/>' },
+    { id: 'preset:media', name: '影音', nameEn: 'Media', c1: '#fb7185', c2: '#e11d48', glyph: '<rect x="26" y="34" width="76" height="60" rx="14" fill="#ffffff" opacity="0.24" stroke="#ffffff" stroke-width="6"/><polygon points="54,48 84,64 54,80" fill="#ffffff"/>' },
+    { id: 'preset:design', name: '设计', nameEn: 'Design', c1: '#f472b6', c2: '#9333ea', glyph: '<path d="M64 28 C42 28 26 44 26 64 C26 84 42 98 60 98 C67 98 71 93 70 88 C69 83 73 79 78 79 H85 C95 79 102 72 102 62 C102 42 86 28 64 28 Z" fill="#ffffff"/><circle cx="47" cy="55" r="5.5" fill="#f43f5e"/><circle cx="62" cy="44" r="5.5" fill="#f59e0b"/><circle cx="79" cy="50" r="5.5" fill="#10b981"/><circle cx="46" cy="73" r="5.5" fill="#3b82f6"/>' },
+    { id: 'preset:ai', name: 'AI', nameEn: 'AI', c1: '#6366f1', c2: '#06b6d4', glyph: '<path d="M64 24 C66 46 74 54 96 56 C74 58 66 66 64 88 C62 66 54 58 32 56 C54 54 62 46 64 24 Z" fill="#ffffff"/><path d="M90 76 C91 84 94 87 102 88 C94 89 91 92 90 100 C89 92 86 89 78 88 C86 87 89 84 90 76 Z" fill="#e0f2fe"/><circle cx="38" cy="84" r="4.5" fill="#bae6fd"/>' },
+    { id: 'preset:browser', name: '网页', nameEn: 'Web', c1: '#38bdf8', c2: '#2563eb', glyph: '<circle cx="64" cy="64" r="34" fill="none" stroke="#ffffff" stroke-width="6.5"/><ellipse cx="64" cy="64" rx="16" ry="34" fill="none" stroke="#ffffff" stroke-width="5.5"/><line x1="31" y1="53" x2="97" y2="53" stroke="#ffffff" stroke-width="5"/><line x1="31" y1="75" x2="97" y2="75" stroke="#ffffff" stroke-width="5"/>' },
+    { id: 'preset:tools', name: '工具', nameEn: 'Tools', c1: '#64748b', c2: '#1e293b', glyph: '<path d="M84 32 A18 18 0 0 0 60 54 L34 80 A8 8 0 0 0 45 91 L71 65 A18 18 0 0 0 93 41 L82 52 L73 43 Z" fill="#ffffff"/><circle cx="42" cy="83" r="3.5" fill="#334155"/>' },
+    { id: 'preset:music', name: '音乐', nameEn: 'Music', c1: '#ec4899', c2: '#be185d', glyph: '<path d="M32 68 V60 A32 32 0 0 1 96 60 V68" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/><rect x="26" y="64" width="16" height="28" rx="8" fill="#ffffff"/><rect x="86" y="64" width="16" height="28" rx="8" fill="#ffffff"/>' },
+    { id: 'preset:star', name: '精选', nameEn: 'Star', c1: '#fbbf24', c2: '#ea580c', glyph: '<polygon points="64,26 75,50 101,53 82,71 87,97 64,84 41,97 46,71 27,53 53,50" fill="#ffffff"/>' },
+  ];
+  const GROUP_COVER_MAP = new Map(GROUP_COVER_CATALOG.map(entry => [entry.id, entry]));
+
+  function escapeSvgText(text) {
+    return String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function groupCoverDataUrl(coverId) {
+    const spec = GROUP_COVER_MAP.get(coverId);
+    if (!spec) return null;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs>
+        <linearGradient id="gcbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${spec.c1}"/><stop offset="100%" stop-color="${spec.c2}"/></linearGradient>
+        <linearGradient id="gcgloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/><stop offset="52%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+      </defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#gcbg)" stroke="#ffffff36" stroke-width="2"/>
+      <rect x="10" y="10" width="108" height="56" rx="24" fill="url(#gcgloss)"/>
+      ${spec.glyph}
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function widgetSurfaceBg(style, dark, cardC1, cardC2) {
+    if (style === 'minimal') {
+      const bg = dark ? '#0f172a99' : '#ffffffb8';
+      const stroke = dark ? '#ffffff30' : '#0f172a1c';
+      return `<rect x="8" y="8" width="112" height="112" rx="26" fill="${bg}" stroke="${stroke}" stroke-width="2"/>`;
+    }
+    if (style === 'card') {
+      return `<defs><linearGradient id="wcard" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${cardC1}"/><stop offset="100%" stop-color="${cardC2}"/></linearGradient></defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#wcard)" stroke="#ffffff36" stroke-width="2"/>`;
+    }
+    const g1 = dark ? '#242b3a' : '#ffffff';
+    const g2 = dark ? '#131722' : '#e6ecf5';
+    const stroke = dark ? '#ffffff2a' : '#0f172a18';
+    return `<defs><linearGradient id="wring" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${g1}"/><stop offset="100%" stop-color="${g2}"/></linearGradient></defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#wring)" stroke="${stroke}" stroke-width="2"/>`;
+  }
+
+  function widgetCpuDataUrl({ percent = 0, style = 'ring', dark = true } = {}) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const r = 39;
+    const circ = +(2 * Math.PI * r).toFixed(1);
+    const dash = +((circ * pct) / 100).toFixed(1);
+    const tone = pct >= 85 ? '#fb7185' : pct >= 60 ? '#fbbf24' : '#34d399';
+    const cardC1 = pct >= 85 ? '#f43f5e' : pct >= 60 ? '#f59e0b' : '#10b981';
+    const cardC2 = pct >= 85 ? '#9f1239' : pct >= 60 ? '#b45309' : '#047857';
+    const isCard = style === 'card';
+    const ringColor = isCard ? '#ffffff' : tone;
+    const trackColor = isCard ? '#ffffff33' : (dark ? '#ffffff1a' : '#0f172a14');
+    const ink = isCard ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+    const sub = isCard ? '#ffffffcc' : (dark ? '#94a3b8' : '#475569');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      ${widgetSurfaceBg(style, dark, cardC1, cardC2)}
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${trackColor}" stroke-width="10"/>
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${ringColor}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 64 64)"/>
+      <text x="64" y="69" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="29" font-weight="800" fill="${ink}">${pct}%</text>
+      <text x="64" y="88" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="13" font-weight="700" letter-spacing="1.2" fill="${sub}">CPU</text>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function widgetRamDataUrl({ percent = 0, style = 'ring', dark = true } = {}) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const r = 39;
+    const circ = +(2 * Math.PI * r).toFixed(1);
+    const dash = +((circ * pct) / 100).toFixed(1);
+    const tone = pct >= 85 ? '#fb7185' : pct >= 68 ? '#a78bfa' : '#38bdf8';
+    const cardC1 = pct >= 85 ? '#ec4899' : pct >= 68 ? '#8b5cf6' : '#0ea5e9';
+    const cardC2 = pct >= 85 ? '#9d174d' : pct >= 68 ? '#5b21b6' : '#0369a1';
+    const isCard = style === 'card';
+    const ringColor = isCard ? '#ffffff' : tone;
+    const trackColor = isCard ? '#ffffff33' : (dark ? '#ffffff1a' : '#0f172a14');
+    const ink = isCard ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+    const sub = isCard ? '#ffffffcc' : (dark ? '#94a3b8' : '#475569');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      ${widgetSurfaceBg(style, dark, cardC1, cardC2)}
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${trackColor}" stroke-width="10"/>
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${ringColor}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 64 64)"/>
+      <text x="64" y="69" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="29" font-weight="800" fill="${ink}">${pct}%</text>
+      <text x="64" y="88" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="13" font-weight="700" letter-spacing="1.2" fill="${sub}">RAM</text>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function widgetNetDataUrl({ downText = '0B', upText = '0B', history = [], style = 'ring', dark = true } = {}) {
+    const isCard = style === 'card';
+    const ink = isCard ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+    const downColor = isCard ? '#bae6fd' : '#38bdf8';
+    const upColor = isCard ? '#bbf7d0' : '#34d399';
+    const samples = Array.isArray(history) ? history.slice(-6) : [];
+    const peak = Math.max(1024, ...samples.map(s => (Number(s?.down) || 0) + (Number(s?.up) || 0)));
+    const bars = Array.from({ length: 6 }, (_, i) => {
+      const sample = samples[samples.length - 6 + i];
+      const val = sample ? (Number(sample.down) || 0) + (Number(sample.up) || 0) : 0;
+      const h = Math.max(4, Math.round((Math.min(1, val / peak)) * 22));
+      const x = 25 + i * 14;
+      const y = 104 - h;
+      const fill = isCard ? '#ffffffaa' : (i >= 4 ? '#38bdf8' : (dark ? '#38bdf866' : '#0284c755'));
+      return `<rect x="${x}" y="${y}" width="8" height="${h}" rx="4" fill="${fill}"/>`;
+    }).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      ${widgetSurfaceBg(style, dark, '#0284c7', '#1d4ed8')}
+      <text x="22" y="45" font-family="Segoe UI,system-ui,sans-serif" font-size="18" font-weight="800" fill="${downColor}">↓</text>
+      <text x="106" y="45" text-anchor="end" font-family="Segoe UI,system-ui,sans-serif" font-size="21" font-weight="800" fill="${ink}">${escapeSvgText(downText)}</text>
+      <text x="22" y="72" font-family="Segoe UI,system-ui,sans-serif" font-size="18" font-weight="800" fill="${upColor}">↑</text>
+      <text x="106" y="72" text-anchor="end" font-family="Segoe UI,system-ui,sans-serif" font-size="21" font-weight="800" fill="${ink}">${escapeSvgText(upText)}</text>
+      ${bars}
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function widgetWeatherDataUrl({ tempText = '--°', icon = '⛅', city = '', style = 'ring', dark = true } = {}) {
+    const ic = String(icon || '⛅');
+    let c1 = '#38bdf8'; let c2 = '#2563eb';
+    if (/[☀🌞]/.test(ic)) { c1 = '#f59e0b'; c2 = '#ea580c'; }
+    else if (/[🌧⛈🌩💧]/.test(ic)) { c1 = '#4f46e5'; c2 = '#1e1b4b'; }
+    else if (/[❄🌨]/.test(ic)) { c1 = '#67e8f9'; c2 = '#0284c7'; }
+    else if (/[🌙]/.test(ic)) { c1 = '#6366f1'; c2 = '#1e293b'; }
+    const isMinimal = style === 'minimal';
+    const isCard = style === 'card' || style === 'ring';
+    const bg = isMinimal
+      ? widgetSurfaceBg('minimal', dark, c1, c2)
+      : widgetSurfaceBg('card', dark, c1, c2);
+    const ink = isCard ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+    const cityTag = city ? `<rect x="24" y="92" width="80" height="18" rx="9" fill="${isCard ? '#00000033' : (dark ? '#ffffff18' : '#0f172a12')}"/><text x="64" y="104.5" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="11" font-weight="700" fill="${ink}">${escapeSvgText(String(city).slice(0, 6))}</text>` : '';
+    const tempY = city ? 84 : 94;
+    const iconY = city ? 52 : 58;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      ${bg}
+      <text x="64" y="${iconY}" text-anchor="middle" font-family="Segoe UI Emoji,Apple Color Emoji,sans-serif" font-size="38">${escapeSvgText(ic)}</text>
+      <text x="64" y="${tempY}" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="28" font-weight="800" fill="${ink}">${escapeSvgText(tempText)}</text>
+      ${cityTag}
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
   function preferred(item) {
     const custom = window.customIconStore?.get(item);
     if (custom) return custom;
+    if (item?.type === 'group' && item.coverIcon) {
+      const cover = groupCoverDataUrl(item.coverIcon);
+      if (cover) return cover;
+    }
     if (item.target?.startsWith('lume-action:')) {
       return actionIconDataUrl(item.target.slice('lume-action:'.length));
     }
@@ -251,6 +405,8 @@
   window.dockIcons = {
     preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl,
     actionIconDataUrl, webBadgeDataUrl, removableDriveIconDataUrl, SYSTEM_ACTION_CATALOG,
+    GROUP_COVER_CATALOG, groupCoverDataUrl,
+    widgetCpuDataUrl, widgetRamDataUrl, widgetNetDataUrl, widgetWeatherDataUrl,
     asset: (name) => `${base}${name}.png`,
     previewApps: ['apps', 'browser', 'files', 'terminal', 'music', 'notes', 'calendar', 'downloads', 'calculator', 'photos', 'mail', 'maps', 'clock', 'reminders', 'settings']
       .map((id, index) => ({ id, name: ['全部应用', '浏览器', '文件', '终端', '音乐', '便签', '日历', '下载', '计算器', '照片', '邮件', '地图', '时钟', '提醒事项', '设置'][index], target: `preview:${id}`, icon: null, source: '外观预览' })),

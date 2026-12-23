@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   reportRuntimeError: (source, message) => ipcRenderer.send('diagnostics:runtime-error', { source, message }),
   importConfig: () => ipcRenderer.invoke('config:import'),
   getBattery: () => ipcRenderer.invoke('system-info:battery'),
+  getSystemMonitor: () => ipcRenderer.invoke('system-info:monitor'),
   setHeight: (height) => ipcRenderer.invoke('dock:set-height', height),
   setPopoverOpen: (open) => ipcRenderer.invoke('dock:set-popover-open', open === true),
   setLayout: (layout) => ipcRenderer.invoke('dock:set-layout', layout),

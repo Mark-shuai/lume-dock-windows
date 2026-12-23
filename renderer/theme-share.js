@@ -7,17 +7,42 @@
   const MAX_CODE_LEN = 4096;
 
   // Strict privacy-safe whitelist: ONLY visual/layout/motion keys are ever serialized.
-  // Never includes pinned app paths, usernames, recent files, profiles, or custom lyrics.
+  // Never includes pinned app paths, usernames, recent files, profiles, custom images/audio, or lyrics.
   const KEY_MAP = [
     ['theme', 't'],
     ['glassStyle', 'gs'],
     ['hideDockBackground', 'hb'],
+    ['dockShape', 'ds'],
+    ['dockBorderWidth', 'dbw'],
+    ['dockBorderColor', 'dbc'],
+    ['dockPaddingX', 'dpx'],
+    ['dockPaddingY', 'dpy'],
+    ['separatorStyle', 'sps'],
+    ['dockBgImageFit', 'dbf'],
+    ['dockBgImageOpacity', 'dbo'],
     ['iconReflection', 'ir'],
     ['reflectionOpacity', 'ro'],
+    ['reflectionHeight', 'rh'],
+    ['reflectionGap', 'rg'],
     ['clickEffect', 'ce'],
     ['clickSound', 'cs'],
+    ['hoverSound', 'hvs'],
+    ['attentionEffect', 'ae'],
     ['iconShape', 'ish'],
+    ['iconCornerRadius', 'icr'],
+    ['iconShadow', 'ics'],
+    ['iconColorize', 'icc'],
+    ['iconSaturation', 'icsa'],
+    ['iconBrightness', 'icb'],
+    ['labelMode', 'lbm'],
+    ['labelFontSize', 'lbf'],
+    ['labelColor', 'lbc'],
+    ['labelBgOpacity', 'lbo'],
+    ['indicatorStyle', 'ins'],
+    ['indicatorColor', 'inc'],
+    ['indicatorSize', 'inz'],
     ['hoverEffect', 'he'],
+    ['magnifyCurve', 'mc'],
     ['magnifyRange', 'mr'],
     ['hoverSpeed', 'hs'],
     ['hoverLift', 'hl'],
@@ -30,6 +55,10 @@
     ['magnifyScale', 'ms'],
     ['dockBottomGap', 'bg'],
     ['dockPosition', 'dp'],
+    ['dockAlign', 'da'],
+    ['dockOffsetX', 'dox'],
+    ['dockOffsetY', 'doy'],
+    ['dockZOrder', 'dzo'],
     ['glassRadius', 'gr'],
     ['glassOpacity', 'go'],
     ['glassBlur', 'gb'],
@@ -50,6 +79,14 @@
     ['dockClockOpacity', 'dco'],
     ['dockClockGap', 'dcg'],
     ['dockClockOffsetY', 'dcy'],
+    ['dockWidgetCpu', 'wc'],
+    ['dockWidgetRam', 'wr'],
+    ['dockWidgetNet', 'wn'],
+    ['dockWidgetWeather', 'ww'],
+    ['dockWidgetStyle', 'ws'],
+    ['groupExpandMode', 'gm'],
+    ['groupHoverOpen', 'gho'],
+    ['subDockIconSize', 'sds'],
     ['dynamicIcons', 'di'],
     ['launcherMode', 'lm'],
     ['launcherGridMode', 'lgm'],
@@ -63,17 +100,32 @@
   ];
 
   const NUM_BOUNDS = {
+    dockBorderWidth: [0, 4],
+    dockPaddingX: [6, 40],
+    dockPaddingY: [4, 24],
+    dockBgImageOpacity: [10, 100],
     reflectionOpacity: [10, 80],
-    iconSize: [40, 72],
-    iconGap: [0, 20],
-    dockWidth: [40, 100],
-    magnifyScale: [120, 200],
+    reflectionHeight: [20, 85],
+    reflectionGap: [0, 14],
+    iconCornerRadius: [0, 50],
+    iconShadow: [0, 100],
+    iconSaturation: [0, 200],
+    iconBrightness: [60, 150],
+    labelFontSize: [10, 18],
+    labelBgOpacity: [0, 100],
+    indicatorSize: [3, 8],
+    iconSize: [24, 128],
+    iconGap: [0, 28],
+    dockWidth: [30, 100],
+    magnifyScale: [110, 250],
     magnifyRange: [60, 160],
     hoverSpeed: [50, 180],
     hoverLift: [0, 22],
-    dockBottomGap: [0, 32],
-    glassRadius: [8, 40],
-    glassOpacity: [0, 75],
+    dockBottomGap: [0, 80],
+    dockOffsetX: [-400, 400],
+    dockOffsetY: [-400, 400],
+    glassRadius: [0, 44],
+    glassOpacity: [0, 85],
     glassBlur: [0, 48],
     glassHighlight: [0, 100],
     glassShadow: [0, 60],
@@ -92,24 +144,43 @@
     dockClockOpacity: [0, 95],
     dockClockGap: [4, 64],
     dockClockOffsetY: [-20, 20],
+    subDockIconSize: [36, 72],
   };
 
   const ENUMS = {
     theme: new Set(['system', 'light', 'dark']),
     glassStyle: new Set(['classic', 'acrylic', 'liquid']),
     glassTexture: new Set(['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom']),
-    clickEffect: new Set(['bounce', 'ripple', 'jelly', 'glow', 'off']),
-    clickSound: new Set(['off', 'bubble', 'wood', 'click']),
-    iconShape: new Set(['original', 'squircle', 'circle']),
-    hoverEffect: new Set(['magnify', 'magnify-bounce', 'lift', 'swing', 'pulse', 'glow', 'none']),
+    dockShape: new Set(['pill', 'bar', 'shelf-3d']),
+    separatorStyle: new Set(['line', 'dot', 'glow', 'space', 'hidden']),
+    dockBgImageFit: new Set(['cover', 'tile', 'stretch']),
+    clickEffect: new Set(['bounce', 'ripple', 'jelly', 'glow', 'spin', 'burst', 'double-bounce', 'off']),
+    clickSound: new Set(['off', 'bubble', 'wood', 'click', 'pop', 'chime']),
+    hoverSound: new Set(['off', 'tick', 'bubble', 'wood', 'click']),
+    attentionEffect: new Set(['badge', 'bounce', 'pulse-glow', 'shake', 'ring']),
+    iconShape: new Set(['original', 'squircle', 'circle', 'custom']),
+    iconColorize: new Set(['none', 'mono', 'accent', 'warm', 'cyber']),
+    labelMode: new Set(['hover', 'always', 'off']),
+    indicatorStyle: new Set(['dot', 'bar', 'glow-bar', 'ring', 'off']),
+    hoverEffect: new Set(['magnify', 'magnify-bounce', 'lift', 'swing', 'pulse', 'glow', 'flip', 'spin', 'wave', 'ripple-hover', 'squish', 'wobble', 'none']),
+    magnifyCurve: new Set(['gaussian', 'wide', 'sharp']),
     dockPosition: new Set(['bottom', 'top', 'left', 'right']),
+    dockAlign: new Set(['start', 'center', 'end']),
+    dockZOrder: new Set(['topmost', 'normal', 'desktop']),
     launcherMode: new Set(['panel', 'fullscreen']),
     launcherGridMode: new Set(['auto', 'custom']),
     dockClockStyle: new Set(['time-date', 'time-seconds', 'time-only']),
     dockClockPosition: new Set(['right', 'before-tray', 'left', 'float-right', 'float-left']),
+    dockWidgetStyle: new Set(['ring', 'card', 'minimal']),
+    groupExpandMode: new Set(['grid', 'subdock']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'showDockClock', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'groupHoverOpen', 'dynamicIcons']);
+  const COLOR_KEYWORDS = {
+    dockBorderColor: new Set(['auto', 'accent']),
+    labelColor: new Set(['auto']),
+    indicatorColor: new Set(['accent']),
+  };
 
   function toBase64Url(text) {
     if (typeof Buffer !== 'undefined') {
@@ -136,6 +207,12 @@
     if (raw === undefined || raw === null) return undefined;
     if (key === 'accentColor' || key === 'dockGradStart' || key === 'dockGradEnd') {
       return typeof raw === 'string' && /^#[a-f\d]{6}$/i.test(raw.trim()) ? raw.trim().toUpperCase() : undefined;
+    }
+    if (COLOR_KEYWORDS[key]) {
+      if (typeof raw !== 'string') return undefined;
+      const t = raw.trim();
+      if (COLOR_KEYWORDS[key].has(t.toLowerCase())) return t.toLowerCase();
+      return /^#[a-f\d]{6}$/i.test(t) ? t.toUpperCase() : undefined;
     }
     if (BOOLS.has(key)) {
       if (typeof raw === 'boolean') return raw;

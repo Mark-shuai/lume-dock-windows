@@ -183,9 +183,23 @@ app.whenReady().then(async () => {
     await until(`document.querySelectorAll('.dock-group-item').length === 1 && document.querySelectorAll('.dock-group-item .dock-group-cell').length === 4`, 'group rendered with 2x2 tile icon');
     // Group inherits running indicator from its child VS Code
     assert.equal(await js(`document.querySelector('.dock-group-item').classList.contains('is-running')`), true, 'group lights up running indicator when child runs');
-    // Click group icon to open popover
+    // Click group icon to open popover & test Nexus Sub-Dock strip toggle + custom group cover icons
     await js(`document.querySelector('.dock-group-item .dock-icon').click()`);
     await until(`!document.querySelector('#groupPopover').hidden && document.querySelectorAll('#groupPopoverGrid .group-app-card').length === 1`, 'group popover opens with child card');
+    await js(`document.querySelector('#groupPopoverModeToggle').click()`);
+    await until(`settings.groupExpandMode === 'subdock' && document.querySelector('#groupPopover').classList.contains('is-subdock')`, 'clicking Sub-Dock button switches popover into Nexus floating strip');
+    // Test built-in curated cover icon gallery via #groupPopoverCover -> #iconDialog
+    await js(`document.querySelector('#groupPopoverCover').click()`);
+    await until(`document.querySelector('#iconDialog').open && !document.querySelector('#groupCoverPresetSection').hidden && document.querySelectorAll('#iconDialogGroupPresets .cover-preset-btn').length === 13`, 'group cover icon gallery opens with 2x2 collage + 12 curated presets');
+    await js(`document.querySelector('#iconDialogGroupPresets .cover-preset-btn[data-cover-id="preset:code"]').click()`);
+    await until(`items.find(i => i.type === 'group')?.coverIcon === 'preset:code' && !document.querySelector('.dock-group-item .dock-group-grid') && Boolean(document.querySelector('.dock-group-item .dock-icon > img[src^="data:image/svg+xml"]'))`, 'picking curated group cover replaces 2x2 collage with vector cover icon');
+    await js(`document.querySelector('#closeIconDialog').click()`);
+    await until(`!document.querySelector('#iconDialog').open`, 'icon dialog closes cleanly');
+    // Re-open group in Sub-Dock mode, toggle back to grid, then eject & restore
+    await js(`document.querySelector('.dock-group-item .dock-icon').click()`);
+    await until(`!document.querySelector('#groupPopover').hidden && document.querySelector('#groupPopover').classList.contains('is-subdock')`, 'group re-opens directly in Sub-Dock strip mode');
+    await js(`document.querySelector('#groupPopoverModeToggle').click()`);
+    await until(`settings.groupExpandMode === 'grid' && !document.querySelector('#groupPopover').classList.contains('is-subdock')`, 'toggling back restores grid mode');
     // Eject child back to main Dock
     await js(`document.querySelector('#groupPopoverGrid .group-app-eject').click()`);
     await until(`items.some(i => i.id === 'vscode') && document.querySelectorAll('#groupPopoverGrid .group-app-card').length === 0`, 'eject returns child to main dock');

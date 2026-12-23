@@ -337,6 +337,8 @@
             </div>
           </div>
           <div class="stack-actions">
+            <button class="text-button" id="groupPopoverModeToggle" type="button" title="在网格卡片与子坞条 (Sub-Dock) 展开模式间切换">子坞条</button>
+            <button class="text-button" id="groupPopoverCover" type="button" title="更换分组封面图标">封面</button>
             <button class="text-button" id="groupPopoverAdd" type="button">+ 添加应用</button>
             <button class="text-button" id="groupPopoverRename" type="button">重命名</button>
             <button class="text-button" id="groupPopoverUngroup" type="button">解散分组</button>
@@ -396,536 +398,943 @@
 
       <section class="settings-panel" id="settingsPanel" aria-hidden="true">
         <div class="panel-header" data-tauri-drag-region>
-          <div>
-            <p class="panel-kicker">DOCK SETTINGS</p>
+          <div class="panel-title-block">
             <h1>程序坞设置</h1>
             <p class="settings-drag-hint">拖动标题栏移动窗口 · 调整后实时预览</p>
           </div>
-          <button class="icon-button" id="closeSettings" type="button" aria-label="关闭设置">×</button>
+          <div class="panel-header-tools">
+            <label class="settings-search-box" aria-label="搜索设置项">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>
+              <input id="settingsSearchInput" type="search" placeholder="搜索设置（3D、倒影、音效…）" autocomplete="off" spellcheck="false" />
+            </label>
+            <button class="icon-button" id="closeSettings" type="button" aria-label="关闭设置">×</button>
+          </div>
         </div>
-        <div class="panel-body">
-          <div class="panel-column">
-            <div class="section-heading">
-              <div>
-                <p class="section-title">外观与行为</p>
-                <p class="section-description">调整程序坞在桌面上的存在方式</p>
+        <nav class="settings-tabs" id="settingsTabBar" role="tablist" aria-label="设置分类">
+          <button class="settings-tab" type="button" role="tab" data-tab="appearance" aria-selected="true">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12V2z" fill="currentColor" stroke="none" opacity=".28"/></svg>
+            <span>外观与皮肤</span>
+          </button>
+          <button class="settings-tab" type="button" role="tab" data-tab="icons" aria-selected="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.4"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.4"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.4"/><rect x="9" y="9" width="4.8" height="4.8" rx="1.4"/></svg>
+            <span>图标与标签</span>
+          </button>
+          <button class="settings-tab" type="button" role="tab" data-tab="motion" aria-selected="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 11c2-5 4-5 6 0s4 5 6-2"/></svg>
+            <span>动效与音效</span>
+          </button>
+          <button class="settings-tab" type="button" role="tab" data-tab="position" aria-selected="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M4.5 11h7"/></svg>
+            <span>位置与行为</span>
+          </button>
+          <button class="settings-tab" type="button" role="tab" data-tab="modules" aria-selected="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.6"/></svg>
+            <span>模块与启动台</span>
+          </button>
+          <button class="settings-tab" type="button" role="tab" data-tab="apps" aria-selected="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6.5"/></svg>
+            <span>应用与场景</span>
+          </button>
+        </nav>
+        <p class="settings-search-empty" id="settingsSearchEmpty" hidden>未找到匹配的设置项，换个关键词试试</p>
+        <div class="panel-body settings-tab-body" id="settingsTabBody">
+          <!-- TAB 1: 外观与皮肤 -->
+          <div class="settings-tab-pane" data-tab-pane="appearance" role="tabpanel">
+            <div class="panel-column">
+              <div class="material-section preset-section" role="group" aria-labelledby="presetTitle">
+                <div class="section-heading material-heading">
+                  <div>
+                    <p class="section-title" id="presetTitle">外观预设（15 套）</p>
+                    <p class="section-description">一键切换成套风格，或用主题分享码 1 秒复刻同款桌搭（不含隐私路径）</p>
+                  </div>
+                  <div class="heading-actions">
+                    <button class="text-button" id="themeShowcaseBtn" type="button" title="前往 GitHub 主题分享码广场浏览与分享桌搭方案">主题广场 ↗</button>
+                    <button class="text-button" id="copyThemeCodeBtn" type="button" title="复制当前外观主题分享码，可直接发到社区供他人一键复刻">复制主题码</button>
+                    <button class="text-button" id="importThemeCodeBtn" type="button" title="粘贴 LUME1:... 主题分享码一键应用同款外观">导入主题码</button>
+                  </div>
+                </div>
+                <div class="preset-grid">
+                  <button class="preset-card" type="button" data-preset="macos-dark" aria-pressed="true"><span class="preset-swatch swatch-dark" aria-hidden="true"></span><span>默认深灰</span></button>
+                  <button class="preset-card" type="button" data-preset="macos-light" aria-pressed="false"><span class="preset-swatch swatch-light" aria-hidden="true"></span><span>银灰浅色</span></button>
+                  <button class="preset-card" type="button" data-preset="liquid-glass" aria-pressed="false"><span class="preset-swatch swatch-liquid" aria-hidden="true"></span><span>液态玻璃</span></button>
+                  <button class="preset-card" type="button" data-preset="win11-acrylic" aria-pressed="false"><span class="preset-swatch swatch-acrylic" aria-hidden="true"></span><span>Win11 亚克力</span></button>
+                  <button class="preset-card" type="button" data-preset="acrylic-dark" aria-pressed="false"><span class="preset-swatch swatch-acrylic-dark" aria-hidden="true"></span><span>深邃亚克力</span></button>
+                  <button class="preset-card" type="button" data-preset="aurora-glass" aria-pressed="false"><span class="preset-swatch swatch-aurora" aria-hidden="true"></span><span>极光液态</span></button>
+                  <button class="preset-card" type="button" data-preset="crisp-contrast" aria-pressed="false"><span class="preset-swatch swatch-contrast" aria-hidden="true"></span><span>沉稳高对比</span></button>
+                  <button class="preset-card" type="button" data-preset="floating-reflection" aria-pressed="false"><span class="preset-swatch swatch-floating" aria-hidden="true"></span><span>浮空倒影</span></button>
+                  <button class="preset-card" type="button" data-preset="minimal-clear" aria-pressed="false"><span class="preset-swatch swatch-minimal" aria-hidden="true"></span><span>透明极简</span></button>
+                  <button class="preset-card" type="button" data-preset="cyber-neon" aria-pressed="false"><span class="preset-swatch swatch-cyber" aria-hidden="true"></span><span>赛博霓虹</span></button>
+                  <button class="preset-card" type="button" data-preset="warm-paper" aria-pressed="false"><span class="preset-swatch swatch-paper" aria-hidden="true"></span><span>暖白纸感</span></button>
+                  <button class="preset-card" type="button" data-preset="deep-ocean" aria-pressed="false"><span class="preset-swatch swatch-ocean" aria-hidden="true"></span><span>深海磨砂</span></button>
+                  <button class="preset-card" type="button" data-preset="shelf-3d-glass" aria-pressed="false"><span class="preset-swatch swatch-shelf3d" aria-hidden="true"></span><span>3D 立体台面</span></button>
+                  <button class="preset-card" type="button" data-preset="mono-minimal" aria-pressed="false"><span class="preset-swatch swatch-mono" aria-hidden="true"></span><span>极简单色</span></button>
+                  <button class="preset-card" type="button" data-preset="neon-full-bar" aria-pressed="false"><span class="preset-swatch swatch-neonbar" aria-hidden="true"></span><span>流光贴边条</span></button>
+                </div>
               </div>
-            </div>
-            <label class="setting-row">
-              <span><strong>自动隐藏</strong><small>移动到屏幕边缘时显示</small></span>
-              <input class="switch" id="autoHideToggle" type="checkbox" />
-            </label>
-            <label class="setting-row">
-              <span><strong>智能避让窗口</strong><small>有普通或最大化窗口遮挡程序坞时自动隐藏，空桌面常驻，贴边可唤出</small></span>
-              <input class="switch" id="dodgeWindowToggle" type="checkbox" />
-            </label>
-            <label class="setting-row theme-setting" id="hideTaskbarRow">
-              <span><strong>联动隐藏 Windows 任务栏</strong><small id="hideTaskbarHint">可选系统自动隐藏，或彻底隐藏防止贴边同时弹出原任务栏（退出软件自动无损恢复）</small></span>
-              <select id="taskbarModeSelect" aria-label="联动隐藏 Windows 任务栏">
-                <option value="off">不隐藏（保留原任务栏）</option>
-                <option value="auto-hide">系统自动隐藏（贴边可唤出）</option>
-                <option value="full-hide">彻底隐藏（防贴边冲突）</option>
-              </select>
-            </label>
-            <label class="setting-row theme-setting" id="taskbarAppearanceRow">
-              <span><strong>Windows 原生任务栏材质</strong><small id="taskbarAppearanceHint">零注入为系统任务栏实时开启 Win11 亚克力磨砂、高斯模糊或全透明效果（关闭或退出自动无损恢复）</small></span>
-              <select id="taskbarAppearanceSelect" aria-label="Windows 原生任务栏材质">
-                <option value="default">系统默认（不干预）</option>
-                <option value="acrylic">亚克力磨砂（Acrylic）</option>
-                <option value="blur">柔和高斯模糊（Blur）</option>
-                <option value="clear">极简全透明（Clear）</option>
-              </select>
-            </label>
-            <label class="setting-row">
-              <span><strong>启动时运行</strong><small>登录 Windows 后自动打开</small></span>
-              <input class="switch" id="launchToggle" type="checkbox" checked />
-            </label>
-            <label class="setting-row">
-              <span><strong>放大效果</strong><small>悬停时突出当前应用</small></span>
-              <input class="switch" id="magnifyToggle" type="checkbox" checked />
-            </label>
-            <label class="setting-row theme-setting">
-              <span><strong>悬停特效风格</strong><small>支持 7 种触碰图标动画：波浪、弹跳波浪、上浮、摇摆、呼吸、微光或关闭</small></span>
-              <select id="hoverEffectSelect" aria-label="悬停特效风格">
-                <option value="magnify">波浪放大（经典 macOS）</option>
-                <option value="magnify-bounce">弹跳波浪放大（弹性物理）</option>
-                <option value="lift">轻柔上浮（不挤压邻居）</option>
-                <option value="swing">轻盈摇摆（俏皮律动）</option>
-                <option value="pulse">柔光呼吸（柔和脉动）</option>
-                <option value="glow">主题微光高亮</option>
-                <option value="none">关闭悬停特效</option>
-              </select>
-            </label>
-            <label class="setting-row theme-setting">
-              <span><strong>悬停窗口预览</strong><small>鼠标停在运行中的应用图标上弹出窗口缩略图；默认关闭，滑动鼠标时直接点图标即可切换</small></span>
-              <select id="windowPreviewSelect" aria-label="悬停窗口预览">
-                <option value="off">关闭（默认）</option>
-                <option value="dwell">停留 3 秒后显示</option>
-                <option value="fast">悬停即显示（约 0.3 秒）</option>
-              </select>
-            </label>
-            <div class="material-section" id="hoverMotionSection" aria-labelledby="hoverMotionTitle">
-              <div class="section-heading">
-                <p class="section-title" id="hoverMotionTitle">触碰动画调节</p>
-                <button class="text-button" id="resetHoverMotion" type="button">恢复默认</button>
+              <div class="material-section accent-section" role="group" aria-label="强调色">
+                <p class="section-title">强调色</p>
+                <div class="accent-colors">
+                  <button type="button" data-accent="#0A84FF" style="--swatch:#0A84FF" aria-label="蓝色" aria-pressed="true"></button>
+                  <button type="button" data-accent="#BF5AF2" style="--swatch:#BF5AF2" aria-label="紫色" aria-pressed="false"></button>
+                  <button type="button" data-accent="#FF375F" style="--swatch:#FF375F" aria-label="粉红色" aria-pressed="false"></button>
+                  <button type="button" data-accent="#FF9F0A" style="--swatch:#FF9F0A" aria-label="橙色" aria-pressed="false"></button>
+                  <button type="button" data-accent="#30D158" style="--swatch:#30D158" aria-label="绿色" aria-pressed="false"></button>
+                  <button type="button" data-accent="#64D2FF" style="--swatch:#64D2FF" aria-label="青色" aria-pressed="false"></button>
+                  <label class="custom-accent">自选<input id="accentColor" type="color" aria-label="自定义强调色" value="#0a84ff" /></label>
+                  <button class="text-button wallpaper-accent-btn" id="wallpaperAccentBtn" type="button" title="离线提取当前 Windows 桌面壁纸的主色调作为强调色">壁纸取色</button>
+                  <button class="text-button wallpaper-accent-btn" id="screenColorPickerBtn" type="button" title="实时拾取屏幕任意像素颜色并一键应用或复制 #HEX">屏幕取色</button>
+                </div>
+                <div class="wallpaper-palette" id="wallpaperPaletteRow" hidden aria-label="壁纸推荐配色"></div>
               </div>
-              <label class="range-row"><span>波浪范围 <output id="magnifyRangeValue">100%</output></span><input id="magnifyRange" type="range" min="60" max="160" step="5" /></label>
-              <label class="range-row"><span>响应速度 <output id="hoverSpeedValue">100%</output></span><input id="hoverSpeed" type="range" min="50" max="180" step="10" /></label>
-              <label class="range-row"><span>悬停上浮 <output id="hoverLiftValue">0px</output></span><input id="hoverLift" type="range" min="0" max="22" step="1" /></label>
-              <label class="setting-row">
-                <span><strong>弹性回弹物理</strong><small>悬停放大与抬起时加入自然弹簧过冲与丝滑阻尼手感</small></span>
-                <input class="switch" id="hoverSpringToggle" type="checkbox" />
-              </label>
-            </div>
-            <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>在屏幕顶部独立显示 macOS 风格状态栏并自动预留顶部 32px 工作区（绝不遮挡最大化窗口标签页与关闭按钮），全屏自动隐藏、退出无损恢复</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>启用动态实时图标</strong><small>日历图标实时显示当天星期与日期，时钟图标实时走针，音乐唱片播放时优雅旋转</small></span><input class="switch" id="dynamicIconsToggle" type="checkbox" checked /></label>
-            <label class="setting-row"><span><strong>Dock 空白处滚轮切换虚拟桌面</strong><small>在程序坞空白处滚动滚轮快速切换 Windows 多个虚拟桌面（Ctrl+Win+←/→）</small></span><input class="switch" id="wheelSwitchDesktopToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>运行中的应用标记</strong><small>正在运行的桌面程序下显示圆点</small></span><input class="switch" id="runningIndicatorsToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>未读消息红点与闪烁提醒</strong><small>微信、QQ、Discord 等来消息或闪烁任务栏时在图标右上角显示红点角标</small></span><input class="switch" id="notificationBadgesToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>显示未固定的运行中应用</strong><small>在程序坞右侧动态列出当前打开的未固定应用，可切窗或右键固定</small></span><input class="switch" id="showRunningAppsToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>显示可移动磁盘 / U 盘图标</strong><small>插入 U 盘或移动硬盘时自动在程序坞右侧亮起，左键打开、右键安全弹出</small></span><input class="switch" id="showRemovableDrivesToggle" type="checkbox" /></label>
-            <label class="setting-row theme-setting">
-              <span><strong>Dock 尾部后台托盘区</strong><small>可选平铺直显、折叠为单个托盘收纳按钮（防暴露老板键与杂项），或关闭；图标右键支持呼出原生菜单、隐藏或退出</small></span>
-              <select id="dockTrayModeSelect" aria-label="Dock 尾部后台托盘区">
-                <option value="expanded">平铺直显（默认）</option>
-                <option value="collapsed">折叠收纳（单按钮弹抽屉）</option>
-                <option value="off">关闭</option>
-              </select>
-            </label>
-            <label class="setting-row" id="trayCountBadgeRow" hidden>
-              <span><strong>折叠托盘按钮显示数量角标</strong><small>默认关闭，保持图标干干净净不似红点提醒；开启后在右上角显示后台程序数量（也可右键托盘按钮快速切换）</small></span>
-              <input class="switch" id="showTrayCountBadgeToggle" type="checkbox" />
-            </label>
-            <div class="setting-row theme-setting" id="hiddenTraySummaryRow" hidden>
-              <span><strong>已隐藏的托盘应用</strong><small id="hiddenTraySummaryText">0 个应用已隐藏</small></span>
-              <button class="text-button" id="restoreHiddenTrayBtn" type="button">恢复全部</button>
-            </div>
-            <label class="setting-row">
-              <span><strong>显示 Dock 右侧时间方块</strong><small>显示醒目的大字时间小方块（左键弹出农历月历，右键切换样式与位置，比顶部栏更大更易看）</small></span>
-              <input class="switch" id="showDockClockToggle" type="checkbox" />
-            </label>
-            <div class="material-section" id="dockClockConfig" aria-labelledby="dockClockConfigTitle" hidden>
-              <div class="section-heading">
-                <p class="section-title" id="dockClockConfigTitle">时间方块样式与位置</p>
-                <button class="text-button" id="resetDockClock" type="button">恢复默认</button>
+              <div class="setting-row theme-setting">
+                <span><strong>外观主题</strong><small>浅色、深色，或跟随系统外观</small></span>
+                <div class="theme-control-group">
+                  <select id="themeSelect" aria-label="外观主题">
+                    <option value="system">跟随系统</option>
+                    <option value="light">浅色</option>
+                    <option value="dark">深色</option>
+                  </select>
+                  <button class="text-button" id="toggleSystemThemeBtn" type="button" title="一键同步切换 Windows 系统与 Lume Dock 的深浅色模式">切换系统日夜</button>
+                </div>
               </div>
               <label class="setting-row theme-setting">
-                <span><strong>显示位置</strong><small>可嵌在程序坞左/中/右侧，或作为独立毛玻璃小方块悬浮在程序坞外侧</small></span>
-                <select id="dockClockPositionSelect" aria-label="时间方块显示位置">
-                  <option value="right">程序坞最右侧（默认）</option>
-                  <option value="before-tray">设置图标旁（托盘前）</option>
-                  <option value="left">程序坞最左侧</option>
-                  <option value="float-right">程序坞外右侧（独立悬浮方块）</option>
-                  <option value="float-left">程序坞外左侧（独立悬浮方块）</option>
+                <span><strong>设置窗口原生材质</strong><small>Win11 原生云母（Mica）或亚克力背景</small></span>
+                <select id="nativeBackdropSelect" aria-label="设置窗口原生材质">
+                  <option value="mica">云母 (Mica)</option>
+                  <option value="acrylic">亚克力 (Acrylic)</option>
+                  <option value="none">纯色不透明</option>
                 </select>
               </label>
-              <label class="setting-row theme-setting" id="dockClockStyleRow">
-                <span><strong>显示内容</strong><small>可选时间+日期星期、时间+实时秒数，或超大号纯时间</small></span>
-                <select id="dockClockStyleSelect" aria-label="时间方块显示内容">
-                  <option value="time-date">时间 + 日期星期（默认）</option>
-                  <option value="time-seconds">时间 + 实时秒数</option>
-                  <option value="time-only">大字纯时间</option>
-                </select>
-              </label>
-              <label class="range-row"><span>方块圆角 <output id="dockClockRadiusValue">15px</output></span><input id="dockClockRadius" type="range" min="0" max="36" step="1" /></label>
-              <label class="range-row"><span>方块宽度 <output id="dockClockWidthValue">84px</output></span><input id="dockClockWidth" type="range" min="56" max="180" step="2" /></label>
-              <label class="range-row"><span>方块高度 <output id="dockClockHeightValue">60px</output></span><input id="dockClockHeight" type="range" min="36" max="84" step="2" /></label>
-              <label class="range-row"><span>时间字号 <output id="dockClockFontSizeValue">20px</output></span><input id="dockClockFontSize" type="range" min="12" max="34" step="1" /></label>
-              <label class="range-row"><span>背景浓度 <output id="dockClockOpacityValue">42%</output></span><input id="dockClockOpacity" type="range" min="0" max="95" step="1" /></label>
-              <label class="range-row" id="dockClockGapRow" hidden><span>与程序坞间距 <output id="dockClockGapValue">12px</output></span><input id="dockClockGap" type="range" min="4" max="64" step="2" /></label>
-              <label class="range-row"><span>上下微调 <output id="dockClockOffsetYValue">0px</output></span><input id="dockClockOffsetY" type="range" min="-20" max="20" step="1" /></label>
-            </div>
-            <label class="setting-row"><span><strong>点击已运行图标切换窗口</strong><small>优先聚焦、最小化或轮换已有窗口；按住 Shift 或中键可新建窗口，图标上滚轮可快速切窗</small></span><input class="switch" id="windowFocusOnClickToggle" type="checkbox" /></label>
-            <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>游戏、视频或最大化窗口铺满屏幕时自动收起到停靠边缘，鼠标停在屏幕边缘即滑出、移开自动隐藏（已排除透明桌宠与叠加层）</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
-            <label class="setting-row theme-setting">
-              <span><strong>避让 / 全屏排除名单（桌宠与挂件）</strong><small>自动识别透明桌宠（如角色屋、DesktopMate、VPet）；若仍有特定桌宠触发隐藏，填进程名或标题（逗号分隔）</small></span>
-              <input class="text-input dodge-exclude-input" id="dodgeExcludeAppsInput" type="text" placeholder="如：CharaRoom.exe, 桌面伙伴" />
-            </label>
-            <label class="setting-row theme-setting">
-              <span><strong>停靠显示器</strong><small>主屏、指定屏、跟随鼠标切屏，或全部显示器每屏独立显示</small></span>
-              <select id="displayModeSelect" aria-label="停靠显示器">
-                <option value="primary">主显示器</option>
-                <option value="cursor">跟随鼠标所在显示器</option>
-                <option value="all">全部显示器（每屏独立显示）</option>
-              </select>
-            </label>
-            <label class="setting-row theme-setting">
-              <span><strong>停靠位置</strong><small>支持屏幕底部、顶部横排，或左侧 / 右侧竖排</small></span>
-              <select id="dockPositionSelect" aria-label="停靠位置">
-                <option value="bottom">屏幕底部（横排）</option>
-                <option value="top">屏幕顶部（横排）</option>
-                <option value="left">屏幕左侧（竖排）</option>
-                <option value="right">屏幕右侧（竖排）</option>
-              </select>
-            </label>
-            <div class="setting-row theme-setting shortcut-setting">
-              <span><strong>启动台快捷键</strong><small>任意界面打开全部应用，可选择预设或按键录制</small></span>
-              <div class="shortcut-controls">
-                <select id="launcherShortcutSelect" aria-label="启动台全局快捷键">
-                  <option value="CommandOrControl+Alt+Space">Ctrl + Alt + Space</option>
-                  <option value="Alt+Space">Alt + Space</option>
-                  <option value="CommandOrControl+Shift+Space">Ctrl + Shift + Space</option>
-                  <option value="Alt+Q">Alt + Q</option>
-                  <option value="CommandOrControl+Alt+L">Ctrl + Alt + L</option>
-                  <option value="">禁用快捷键</option>
-                </select>
-                <button class="text-button" id="recordShortcutButton" type="button">录制</button>
-              </div>
-            </div>
-            <label class="setting-row theme-setting">
-              <span><strong>数字键切换应用</strong><small>快速启动或切换程序坞前 9 个固定应用（选 Win + 1~9 将实验性接管任务栏）</small></span>
-              <select id="slotShortcutModeSelect" aria-label="数字键切换应用快捷键">
-                <option value="off">关闭</option>
-                <option value="alt">Alt + 1~9</option>
-                <option value="ctrl-alt">Ctrl + Alt + 1~9</option>
-                <option value="win">Win + 1~9（实验性接管任务栏）</option>
-              </select>
-            </label>
-            <label class="setting-row theme-setting">
-              <span><strong>全局老板键（一键隐身）</strong><small>任意界面一键临时隐藏 / 恢复程序坞与顶部状态栏（演示录屏或专注时超顺手）</small></span>
-              <select id="bossKeySelect" aria-label="全局老板键">
-                <option value="">关闭</option>
-                <option value="CommandOrControl+Alt+H">Ctrl + Alt + H</option>
-                <option value="Alt+H">Alt + H</option>
-                <option value="CommandOrControl+Shift+H">Ctrl + Shift + H</option>
-                <option value="Alt+B">Alt + B</option>
-              </select>
-            </label>
-            <div class="material-section" aria-labelledby="dockSizeTitle">
-              <div class="section-heading">
-                <p class="section-title" id="dockSizeTitle">程序坞尺寸</p>
-                <div class="heading-actions">
-                  <button class="text-button" id="compactDockSize" type="button">14寸紧凑</button>
-                  <button class="text-button" id="resetDockSize" type="button">恢复默认</button>
-                </div>
-              </div>
-              <label class="range-row"><span>图标 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="40" max="72" step="1" /></label>
-              <label class="range-row"><span>图标间距 <output id="iconGapValue">4px</output></span><input id="iconGap" type="range" min="0" max="20" step="1" /></label>
-              <label class="range-row"><span>宽度 <output id="dockWidthValue">56%</output></span><input id="dockWidth" type="range" min="40" max="100" step="1" /></label>
-              <label class="range-row"><span>放大倍率 <output id="magnifyScaleValue">1.62×</output></span><input id="magnifyScale" type="range" min="120" max="200" step="2" /></label>
-              <label class="range-row"><span>边缘边距 <output id="dockBottomGapValue">8px</output></span><input id="dockBottomGap" type="range" min="0" max="32" step="1" /></label>
-            </div>
-            <div class="material-section accent-section" role="group" aria-label="强调色"><p class="section-title">强调色</p><div class="accent-colors">
-              <button type="button" data-accent="#0A84FF" style="--swatch:#0A84FF" aria-label="蓝色" aria-pressed="true"></button>
-              <button type="button" data-accent="#BF5AF2" style="--swatch:#BF5AF2" aria-label="紫色" aria-pressed="false"></button>
-              <button type="button" data-accent="#FF375F" style="--swatch:#FF375F" aria-label="粉红色" aria-pressed="false"></button>
-              <button type="button" data-accent="#FF9F0A" style="--swatch:#FF9F0A" aria-label="橙色" aria-pressed="false"></button>
-              <button type="button" data-accent="#30D158" style="--swatch:#30D158" aria-label="绿色" aria-pressed="false"></button>
-              <button type="button" data-accent="#64D2FF" style="--swatch:#64D2FF" aria-label="青色" aria-pressed="false"></button>
-              <label class="custom-accent">自选<input id="accentColor" type="color" aria-label="自定义强调色" value="#0a84ff" /></label>
-              <button class="text-button wallpaper-accent-btn" id="wallpaperAccentBtn" type="button" title="离线提取当前 Windows 桌面壁纸的主色调作为强调色">壁纸取色</button>
-              <button class="text-button wallpaper-accent-btn" id="screenColorPickerBtn" type="button" title="实时拾取屏幕任意像素颜色并一键应用或复制 #HEX">屏幕取色</button>
-            </div>
-            <div class="wallpaper-palette" id="wallpaperPaletteRow" hidden aria-label="壁纸推荐配色"></div></div>
-            <div class="setting-row theme-setting">
-              <span><strong>外观主题</strong><small>浅色、深色，或跟随系统外观</small></span>
-              <div class="theme-control-group">
-                <select id="themeSelect" aria-label="外观主题">
+              <label class="setting-row theme-setting">
+                <span><strong>界面语言</strong><small>切换简体中文、English 或跟随系统语言</small></span>
+                <select id="languageSelect" aria-label="界面语言">
+                  <option value="zh-CN">简体中文</option>
+                  <option value="en-US">English</option>
                   <option value="system">跟随系统</option>
-                  <option value="light">浅色</option>
-                  <option value="dark">深色</option>
                 </select>
-                <button class="text-button" id="toggleSystemThemeBtn" type="button" title="一键同步切换 Windows 系统与 Lume Dock 的深浅色模式">切换系统日夜</button>
-              </div>
+              </label>
             </div>
-            <label class="setting-row theme-setting">
-              <span><strong>界面语言</strong><small>切换简体中文、English 或跟随系统语言</small></span>
-              <select id="languageSelect" aria-label="界面语言">
-                <option value="zh-CN">简体中文</option>
-                <option value="en-US">English</option>
-                <option value="system">跟随系统</option>
-              </select>
-            </label>
-            <label class="setting-row theme-setting">
-              <span><strong>设置窗口原生材质</strong><small>Win11 原生云母（Mica）或亚克力背景</small></span>
-              <select id="nativeBackdropSelect" aria-label="设置窗口原生材质">
-                <option value="mica">云母 (Mica)</option>
-                <option value="acrylic">亚克力 (Acrylic)</option>
-                <option value="none">纯色不透明</option>
-              </select>
-            </label>
-            <label class="setting-row">
-              <span><strong>显示回收站图标</strong><small>单击打开；右键可在确认后清空回收站</small></span>
-              <input class="switch" id="recycleBinToggle" type="checkbox" />
-            </label>
-            <div class="material-section preset-section" role="group" aria-labelledby="presetTitle">
-              <div class="section-heading material-heading">
-                <div>
-                  <p class="section-title" id="presetTitle">外观预设</p>
-                  <p class="section-description">一键切换成套风格，或用主题分享码 1 秒复刻同款桌搭（不含隐私路径）</p>
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="materialTitle">
+                <div class="section-heading material-heading">
+                  <div>
+                    <p class="section-title" id="materialTitle">底座皮肤与玻璃质感</p>
+                    <p class="section-description">自由切换悬浮胶囊、贴边全宽条或 3D 立体透视台面，精细调节光影</p>
+                  </div>
                 </div>
-                <div class="heading-actions">
-                  <button class="text-button" id="themeShowcaseBtn" type="button" title="前往 GitHub 主题分享码广场浏览与分享桌搭方案">主题广场 ↗</button>
-                  <button class="text-button" id="copyThemeCodeBtn" type="button" title="复制当前外观主题分享码，可直接发到社区供他人一键复刻">复制主题码</button>
-                  <button class="text-button" id="importThemeCodeBtn" type="button" title="粘贴 LUME1:... 主题分享码一键应用同款外观">导入主题码</button>
+                <label class="setting-row">
+                  <span><strong>隐藏底座背景（无背景浮空）</strong><small>彻底隐藏毛玻璃底座与边框，仅保留图标直接悬浮在桌面上</small></span>
+                  <input class="switch" id="hideDockBackgroundToggle" type="checkbox" />
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>底座形态结构</strong><small>经典悬浮胶囊、紧贴屏幕边缘长条，或经典 3D 透视玻璃台面</small></span>
+                  <select id="dockShapeSelect" aria-label="底座形态结构">
+                    <option value="pill">悬浮胶囊（默认）</option>
+                    <option value="bar">贴边长条（底边平贴）</option>
+                    <option value="shelf-3d">3D 透视玻璃托盘（经典立体台面）</option>
+                  </select>
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>玻璃底座材质风格</strong><small>切换经典毛玻璃、Win11 亚克力细颗粒磨砂或高透液态折光玻璃</small></span>
+                  <select id="glassStyleSelect" aria-label="玻璃底座材质风格">
+                    <option value="classic">经典毛玻璃</option>
+                    <option value="acrylic">Win11 亚克力磨砂</option>
+                    <option value="liquid">液态折射玻璃</option>
+                  </select>
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>底座渐变与纹理槽</strong><small>0KB 纯光影纹理，为毛玻璃底座叠加极光、霓虹、纸感或自定义双色渐变</small></span>
+                  <select id="glassTextureSelect" aria-label="底座渐变与纹理槽">
+                    <option value="none">原生纯色磨砂</option>
+                    <option value="aurora">极光流彩</option>
+                    <option value="sunset">落日微霞</option>
+                    <option value="ocean">深海冰蓝</option>
+                    <option value="cyber">赛博霓虹纹</option>
+                    <option value="paper">暖白纸感纹</option>
+                    <option value="custom">自定义双色渐变</option>
+                  </select>
+                </label>
+                <div class="grad-picker-row" id="customGradRow" hidden>
+                  <label>起色 <input id="dockGradStart" type="color" value="#38bdf8" aria-label="渐变起始颜色" /></label>
+                  <label>终色 <input id="dockGradEnd" type="color" value="#a855f7" aria-label="渐变结束颜色" /></label>
+                  <label>角度 <output id="dockGradAngleValue">135°</output><input id="dockGradAngle" type="range" min="0" max="360" step="5" value="135" aria-label="渐变角度" /></label>
                 </div>
-              </div>
-              <div class="preset-grid">
-                <button class="preset-card" type="button" data-preset="macos-dark" aria-pressed="true"><span class="preset-swatch swatch-dark" aria-hidden="true"></span><span>默认深灰</span></button>
-                <button class="preset-card" type="button" data-preset="macos-light" aria-pressed="false"><span class="preset-swatch swatch-light" aria-hidden="true"></span><span>银灰浅色</span></button>
-                <button class="preset-card" type="button" data-preset="liquid-glass" aria-pressed="false"><span class="preset-swatch swatch-liquid" aria-hidden="true"></span><span>液态玻璃</span></button>
-                <button class="preset-card" type="button" data-preset="win11-acrylic" aria-pressed="false"><span class="preset-swatch swatch-acrylic" aria-hidden="true"></span><span>Win11 亚克力</span></button>
-                <button class="preset-card" type="button" data-preset="acrylic-dark" aria-pressed="false"><span class="preset-swatch swatch-acrylic-dark" aria-hidden="true"></span><span>深邃亚克力</span></button>
-                <button class="preset-card" type="button" data-preset="aurora-glass" aria-pressed="false"><span class="preset-swatch swatch-aurora" aria-hidden="true"></span><span>极光液态</span></button>
-                <button class="preset-card" type="button" data-preset="crisp-contrast" aria-pressed="false"><span class="preset-swatch swatch-contrast" aria-hidden="true"></span><span>沉稳高对比</span></button>
-                <button class="preset-card" type="button" data-preset="floating-reflection" aria-pressed="false"><span class="preset-swatch swatch-floating" aria-hidden="true"></span><span>浮空倒影</span></button>
-                <button class="preset-card" type="button" data-preset="minimal-clear" aria-pressed="false"><span class="preset-swatch swatch-minimal" aria-hidden="true"></span><span>透明极简</span></button>
-                <button class="preset-card" type="button" data-preset="cyber-neon" aria-pressed="false"><span class="preset-swatch swatch-cyber" aria-hidden="true"></span><span>赛博霓虹</span></button>
-                <button class="preset-card" type="button" data-preset="warm-paper" aria-pressed="false"><span class="preset-swatch swatch-paper" aria-hidden="true"></span><span>暖白纸感</span></button>
-                <button class="preset-card" type="button" data-preset="deep-ocean" aria-pressed="false"><span class="preset-swatch swatch-ocean" aria-hidden="true"></span><span>深海磨砂</span></button>
-              </div>
-            </div>
-            <div class="material-section" aria-labelledby="materialTitle">
-              <div class="section-heading material-heading">
-                <div>
-                  <p class="section-title" id="materialTitle">玻璃底座与动效</p>
-                  <p class="section-description">调节透明浮空、应用倒影、点击动效与磨砂光影质感</p>
+                <div class="glass-slider-group" id="glassSliderGroup">
+                  <label class="range-row"><span>圆角 <output id="glassRadiusValue">22px</output></span><input id="glassRadius" type="range" min="0" max="44" step="1" /></label>
+                  <label class="range-row"><span>透明度 <output id="glassOpacityValue">35%</output></span><input id="glassOpacity" type="range" min="0" max="85" step="1" /></label>
+                  <label class="range-row"><span>模糊 <output id="glassBlurValue">28px</output></span><input id="glassBlur" type="range" min="0" max="48" step="1" /></label>
+                  <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
+                  <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
                 </div>
               </div>
-              <label class="setting-row">
-                <span><strong>隐藏底座背景（无背景浮空）</strong><small>彻底隐藏毛玻璃底座与边框，仅保留图标直接悬浮在桌面上</small></span>
-                <input class="switch" id="hideDockBackgroundToggle" type="checkbox" />
-              </label>
-              <label class="setting-row">
-                <span><strong>应用图标镜面倒影</strong><small>在底部横排图标下方渲染柔和渐隐的实时镜面倒影，跟随放大与弹跳同步律动</small></span>
-                <input class="switch" id="iconReflectionToggle" type="checkbox" />
-              </label>
-              <label class="range-row" id="reflectionOpacityRow" hidden><span>倒影浓度 <output id="reflectionOpacityValue">38%</output></span><input id="reflectionOpacity" type="range" min="10" max="80" step="2" /></label>
-              <label class="setting-row">
-                <span><strong>图标点击动效</strong><small>点击图标启动应用或切换窗口时播放反馈动效</small></span>
-                <select id="clickEffectSelect" aria-label="图标点击动效">
-                  <option value="bounce">经典弹跳</option>
-                  <option value="ripple">水波涟漪</option>
-                  <option value="jelly">果冻 Q 弹</option>
-                  <option value="glow">高光脉冲</option>
-                  <option value="off">关闭动效</option>
-                </select>
-              </label>
-              <label class="setting-row">
-                <span><strong>统一图标外框形状</strong><small>强制统一图标视觉外框为果味超椭圆或极简圆形（原样不裁切默认关闭）</small></span>
-                <select id="iconShapeSelect" aria-label="统一图标外框形状">
-                  <option value="original">保持原始形状</option>
-                  <option value="squircle">统一圆角方形</option>
-                  <option value="circle">统一极简圆形</option>
-                </select>
-              </label>
-              <label class="setting-row">
-                <span><strong>点击微音效（0KB 合成）</strong><small>点击图标时播放克制的合成触感微音，不占安装包体积，默认关闭</small></span>
-                <select id="clickSoundSelect" aria-label="点击微音效">
-                  <option value="off">静音</option>
-                  <option value="bubble">轻盈气泡</option>
-                  <option value="wood">温润轻敲</option>
-                  <option value="click">干脆微嗒</option>
-                </select>
-              </label>
-              <label class="setting-row">
-                <span><strong>玻璃底座材质风格</strong><small>切换经典毛玻璃、Win11 亚克力细颗粒磨砂或高透液态折光玻璃（同时作用于顶部栏与浮层）</small></span>
-                <select id="glassStyleSelect" aria-label="玻璃底座材质风格">
-                  <option value="classic">经典毛玻璃</option>
-                  <option value="acrylic">Win11 亚克力磨砂</option>
-                  <option value="liquid">液态折射玻璃</option>
-                </select>
-              </label>
-              <label class="setting-row">
-                <span><strong>底座渐变与纹理槽</strong><small>0KB 纯光影纹理，为毛玻璃底座叠加极光、霓虹、纸感或自定义双色渐变</small></span>
-                <select id="glassTextureSelect" aria-label="底座渐变与纹理槽">
-                  <option value="none">原生纯色磨砂</option>
-                  <option value="aurora">极光流彩</option>
-                  <option value="sunset">落日微霞</option>
-                  <option value="ocean">深海冰蓝</option>
-                  <option value="cyber">赛博霓虹纹</option>
-                  <option value="paper">暖白纸感纹</option>
-                  <option value="custom">自定义双色渐变</option>
-                </select>
-              </label>
-              <div class="grad-picker-row" id="customGradRow" hidden>
-                <label>起色 <input id="dockGradStart" type="color" value="#38bdf8" aria-label="渐变起始颜色" /></label>
-                <label>终色 <input id="dockGradEnd" type="color" value="#a855f7" aria-label="渐变结束颜色" /></label>
-                <label>角度 <output id="dockGradAngleValue">135°</output><input id="dockGradAngle" type="range" min="0" max="360" step="5" value="135" aria-label="渐变角度" /></label>
-              </div>
-              <div class="glass-slider-group" id="glassSliderGroup">
-                <label class="range-row"><span>圆角 <output id="glassRadiusValue">22px</output></span><input id="glassRadius" type="range" min="8" max="40" step="1" /></label>
-                <label class="range-row"><span>透明度 <output id="glassOpacityValue">35%</output></span><input id="glassOpacity" type="range" min="0" max="75" step="1" /></label>
-                <label class="range-row"><span>模糊 <output id="glassBlurValue">28px</output></span><input id="glassBlur" type="range" min="0" max="48" step="1" /></label>
-                <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
-                <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
-              </div>
-            </div>
-            <div class="material-section" aria-labelledby="launcherStyleTitle">
-              <div class="section-heading material-heading">
-                <div>
-                  <p class="section-title" id="launcherStyleTitle">全部应用界面</p>
-                  <p class="section-description">支持悬浮面板与 macOS 风格全屏启动台（按屏幕比例自动分格 + 20%–80% 格内图标缩放）</p>
+              <details class="adv-fold" id="skinAdvancedFold">
+                <summary>
+                  <span>高级皮肤定制（自定义背景图 · 描边 · 内边距 · 分隔线）</span>
+                  <span class="adv-badge">Nexus 级自由度</span>
+                </summary>
+                <div class="adv-fold-body">
+                  <div class="setting-row theme-setting">
+                    <span><strong>自定义底座背景图片</strong><small id="dockBgImageHint">上传本地 PNG / JPG / WebP 皮肤贴图（自动压缩本地保存）</small></span>
+                    <div class="inline-btn-group">
+                      <button class="text-button" id="dockBgImageBtn" type="button">选择图片</button>
+                      <button class="text-button" id="dockBgImageClearBtn" type="button" hidden>清除</button>
+                      <input id="dockBgImageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+                    </div>
+                  </div>
+                  <div id="dockBgImageOptions" hidden>
+                    <label class="setting-row theme-setting">
+                      <span><strong>背景图铺陈方式</strong><small>裁剪铺满、纹理平铺，或拉伸贴合整个底座</small></span>
+                      <select id="dockBgImageFitSelect" aria-label="背景图铺陈方式">
+                        <option value="cover">铺满裁切 (Cover)</option>
+                        <option value="tile">无缝平铺 (Tile)</option>
+                        <option value="stretch">拉伸贴合 (Stretch)</option>
+                      </select>
+                    </label>
+                    <label class="range-row"><span>底图不透明度 <output id="dockBgImageOpacityValue">85%</output></span><input id="dockBgImageOpacity" type="range" min="10" max="100" step="5" /></label>
+                  </div>
+                  <label class="range-row"><span>底座边框粗细 <output id="dockBorderWidthValue">1px</output></span><input id="dockBorderWidth" type="range" min="0" max="4" step="1" /></label>
+                  <div class="setting-row theme-setting">
+                    <span><strong>底座边框颜色</strong><small>跟随玻璃高光、主题强调色发光，或自选颜色</small></span>
+                    <div class="inline-btn-group">
+                      <select id="dockBorderColorMode" aria-label="底座边框颜色模式">
+                        <option value="auto">跟随玻璃高光</option>
+                        <option value="accent">跟随强调色发光</option>
+                        <option value="custom">自定义颜色</option>
+                      </select>
+                      <input id="dockBorderColorPicker" class="inline-color-input" type="color" value="#38bdf8" aria-label="自定义底座边框颜色" hidden />
+                    </div>
+                  </div>
+                  <label class="range-row"><span>底座左右内边距 <output id="dockPaddingXValue">14px</output></span><input id="dockPaddingX" type="range" min="6" max="40" step="2" /></label>
+                  <label class="range-row"><span>底座上下内边距 <output id="dockPaddingYValue">12px</output></span><input id="dockPaddingY" type="range" min="4" max="24" step="1" /></label>
+                  <label class="setting-row theme-setting">
+                    <span><strong>分隔线样式</strong><small>自定义固定区、托盘与手动分隔线的视觉风格</small></span>
+                    <select id="separatorStyleSelect" aria-label="分隔线样式">
+                      <option value="line">经典细线（默认）</option>
+                      <option value="dot">极简圆点</option>
+                      <option value="glow">主题霓虹发光线</option>
+                      <option value="space">隐形留白间距</option>
+                      <option value="hidden">彻底隐藏分隔线</option>
+                    </select>
+                  </label>
+                  <div class="adv-footer">
+                    <button class="text-button" id="resetSkinAdvanced" type="button">恢复默认高级皮肤</button>
+                  </div>
                 </div>
-                <button class="text-button" id="resetLauncherStyle" type="button">恢复默认</button>
-              </div>
-              <label class="setting-row">
-                <span><strong>启动台展示模式</strong><small>全屏启动台会铺满屏幕并按显示器比例规整分格翻页</small></span>
-                <select id="launcherModeSelect" aria-label="启动台展示模式">
-                  <option value="panel">悬浮面板</option>
-                  <option value="fullscreen">全屏启动台（macOS 风格）</option>
-                </select>
-              </label>
-              <label class="setting-row" id="launcherGridModeRow">
-                <span><strong>全屏网格排布</strong><small id="launcherGridSummary">按当前屏幕比例自动分格把屏幕占满</small></span>
-                <select id="launcherGridModeSelect" aria-label="全屏网格排布">
-                  <option value="auto">按屏幕比例自动分格</option>
-                  <option value="custom">自定义行列数</option>
-                </select>
-              </label>
-              <label class="range-row" id="launcherIconScaleRow"><span>格内图标缩放 <output id="launcherIconScaleValue">48%</output></span><input id="launcherIconScale" type="range" min="20" max="80" step="1" /></label>
-              <div class="launcher-custom-grid-rows" id="launcherCustomGridRows" hidden>
-                <label class="range-row"><span>每页列数 <output id="launcherGridColsValue">8列</output></span><input id="launcherGridCols" type="range" min="4" max="16" step="1" /></label>
-                <label class="range-row"><span>每页行数 <output id="launcherGridRowsValue">5行</output></span><input id="launcherGridRows" type="range" min="3" max="9" step="1" /></label>
-              </div>
-              <div class="launcher-panel-size-rows" id="launcherPanelSizeRows">
-                <label class="range-row"><span>面板宽度 <output id="launcherWidthValue">68%</output></span><input id="launcherWidth" type="range" min="45" max="96" step="1" /></label>
-                <label class="range-row"><span>面板高度 <output id="launcherHeightValue">740px</output></span><input id="launcherHeight" type="range" min="440" max="900" step="20" /></label>
-              </div>
-              <label class="range-row"><span>背景透明度 <output id="launcherOpacityValue">94%</output></span><input id="launcherOpacity" type="range" min="25" max="98" step="1" /></label>
-              <label class="range-row"><span>背景模糊 <output id="launcherBlurValue">36px</output></span><input id="launcherBlur" type="range" min="0" max="48" step="1" /></label>
-              <label class="setting-row">
-                <span><strong>剪贴板历史（纯内存不落盘）</strong><small>默认关闭；开启后仅在内存中保留最近 30 条纯文本并自动跳过密码管理器，启动台输入 cb 或 剪贴板 检索</small></span>
-                <span class="clipboard-control-group">
-                  <button class="text-button" id="clearClipboardBtn" type="button" hidden>清空</button>
-                  <input class="switch" id="clipboardHistoryToggle" type="checkbox" />
-                </span>
-              </label>
-              <div class="custom-search-box">
-                <label for="customSearchEnginesInput">启动台自定义网页直搜前缀</label>
-                <small>每行一条：<code>前缀=名称=https://...%s</code>（已内置 b / g / bd / gh / zh / xhs）</small>
-                <textarea id="customSearchEnginesInput" rows="2" spellcheck="false" placeholder="tb=淘宝=https://s.taobao.com/search?q=%s&#10;wiki=维基=https://zh.wikipedia.org/w/index.php?search=%s"></textarea>
-              </div>
-              <div class="custom-search-box">
-                <label for="quickBookmarksInput">启动台常用网址与命令收藏夹</label>
-                <small>每行一条：<code>名称=网址或路径/指令</code>（启动台输入 <code>bm</code> / <code>收藏</code> 或直接输名称直达，输入 <code>f 关键词</code> 瞬搜本机文件，输入 <code>w 关键词</code> 瞬切运行中窗口）</small>
-                <textarea id="quickBookmarksInput" rows="2" spellcheck="false" placeholder="GitHub=https://github.com&#10;蓝牙设置=ms-settings:bluetooth"></textarea>
-              </div>
-              <div class="custom-search-box">
-                <label for="quickSnippetsInput">启动台常用文本片段（Snippets）</label>
-                <small>每行一条：<code>缩写=标题=文本内容</code>（启动台输入 <code>s</code> / <code>片段</code> 或缩写回车直接复制到剪贴板）</small>
-                <textarea id="quickSnippetsInput" rows="2" spellcheck="false" placeholder="mail=常用邮箱=me@example.com&#10;addr=收货地址=上海市浦东新区XX路XX号"></textarea>
-              </div>
+              </details>
             </div>
-            <label class="setting-row">
-              <span><strong>显示系统信息栏</strong><small>在程序坞上方显示时间、电池、网络/蓝牙/显示和音频快捷入口（音频区支持滚轮调音量、中键静音）</small></span>
-              <input class="switch" id="systemInfoToggle" type="checkbox" />
-            </label>
-            <label class="setting-row">
-              <span><strong>显示实时网速与 CPU / 内存占用</strong><small>在程序坞上方以轻量胶囊显示实时上传下载速率与硬件占用，点击可开任务管理器，默认关闭</small></span>
-              <input class="switch" id="showSystemMonitorToggle" type="checkbox" />
-            </label>
-            <label class="setting-row">
-              <span><strong>显示状态栏极简天气（按需联网）</strong><small>默认关闭零联网；开启并填写城市后每 30 分钟按需获取实时天气（Open-Meteo），显示在顶栏与信息栏</small></span>
-              <input class="switch" id="showWeatherToggle" type="checkbox" />
-            </label>
-            <div class="weather-config" id="weatherConfig" hidden>
-              <input id="weatherCityInput" type="text" maxlength="48" placeholder="输入城市名（如 上海、北京、Tokyo）" autocomplete="off" />
-              <select class="inline-action-select" id="weatherUnitSelect" aria-label="温度单位">
-                <option value="c">°C</option>
-                <option value="f">°F</option>
-              </select>
-              <button class="text-button" id="weatherFetchNowBtn" type="button">获取天气</button>
-            </div>
-            <label class="setting-row">
-              <span><strong>显示状态栏歌词</strong><small>在程序坞上方显示当前歌词，默认关闭</small></span>
-              <input class="switch" id="lyricsToggle" type="checkbox" />
-            </label>
-            <div class="lyrics-config" id="lyricsConfig" hidden>
-              <div><strong>歌词内容</strong><small>每行歌词会按顺序轮播，也可以只显示当前行</small></div>
-              <button class="text-button" id="editLyricsButton" type="button">编辑歌词</button>
-            </div>
-            <label class="setting-row">
-              <span><strong>显示正在播放媒体</strong><small>读取 Windows 实时播放曲目（SMTC + 网易云/QQ音乐/酷狗等桌面端兜底）并提供切歌控制</small></span>
-              <input class="switch" id="mediaBarToggle" type="checkbox" />
-            </label>
-            <label class="setting-row">
-              <span><strong>桌面右键收纳</strong><small id="desktopIntegrationHint">在桌面快捷方式上右键「加入 Lume Dock」即可收录</small></span>
-              <input class="switch" id="desktopIntegrationToggle" type="checkbox" aria-describedby="desktopIntegrationHint" disabled />
-            </label>
-            <label class="setting-row">
-              <span><strong>收纳后清理桌面原快捷方式</strong><small>开启后，右键收纳进程序坞时会将原桌面快捷方式移入回收站（默认关闭，保留桌面图标）</small></span>
-              <input class="switch" id="trashCollectedShortcutsToggle" type="checkbox" />
-            </label>
           </div>
-          <div class="panel-column">
-            <div class="migration-banner" id="legacyMigrationBanner" hidden>
-              <div class="migration-copy">
-                <strong>检测到旧版 Lume Dock 配置</strong>
-                <small id="legacyMigrationMeta"></small>
+
+          <!-- TAB 2: 图标与标签 -->
+          <div class="settings-tab-pane" data-tab-pane="icons" role="tabpanel" hidden>
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="dockSizeTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="dockSizeTitle">程序坞与图标尺寸</p>
+                  <div class="heading-actions">
+                    <button class="text-button" id="compactDockSize" type="button">14寸紧凑</button>
+                    <button class="text-button" id="resetDockSize" type="button">恢复默认</button>
+                  </div>
+                </div>
+                <label class="range-row"><span>图标尺寸 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="24" max="128" step="1" /></label>
+                <label class="range-row"><span>图标间距 <output id="iconGapValue">4px</output></span><input id="iconGap" type="range" min="0" max="28" step="1" /></label>
+                <label class="range-row"><span>最大宽度 <output id="dockWidthValue">56%</output></span><input id="dockWidth" type="range" min="30" max="100" step="1" /></label>
+                <label class="range-row"><span>边缘边距 <output id="dockBottomGapValue">8px</output></span><input id="dockBottomGap" type="range" min="0" max="80" step="1" /></label>
               </div>
-              <div class="migration-actions">
-                <button class="primary-button" id="runLegacyMigrationBtn" type="button">一键迁移</button>
-                <button class="text-button" id="dismissLegacyBannerBtn" type="button">稍后</button>
+              <div class="material-section" aria-labelledby="iconLookTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="iconLookTitle">图标造型、投影与镜面倒影</p>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>统一图标外框形状</strong><small>保持原样、圆角方形、极简圆形，或自定义任意圆角百分比</small></span>
+                  <select id="iconShapeSelect" aria-label="统一图标外框形状">
+                    <option value="original">保持原始形状</option>
+                    <option value="squircle">统一圆角方形</option>
+                    <option value="circle">统一极简圆形</option>
+                    <option value="custom">自定义圆角比例</option>
+                  </select>
+                </label>
+                <label class="range-row" id="iconCornerRadiusRow" hidden><span>自定义图标圆角 <output id="iconCornerRadiusValue">22%</output></span><input id="iconCornerRadius" type="range" min="0" max="50" step="1" /></label>
+                <label class="range-row"><span>图标阴影强度 <output id="iconShadowValue">24%</output></span><input id="iconShadow" type="range" min="0" max="100" step="2" /></label>
+                <label class="setting-row">
+                  <span><strong>应用图标镜面倒影</strong><small>在底部横排图标下方渲染实时镜面倒影，跟随放大与点击动效律动</small></span>
+                  <input class="switch" id="iconReflectionToggle" type="checkbox" />
+                </label>
+                <div id="reflectionOpacityRow" hidden>
+                  <label class="range-row"><span>倒影浓度 <output id="reflectionOpacityValue">38%</output></span><input id="reflectionOpacity" type="range" min="10" max="80" step="2" /></label>
+                  <label class="range-row"><span>倒影高度 <output id="reflectionHeightValue">56%</output></span><input id="reflectionHeight" type="range" min="20" max="85" step="2" /></label>
+                  <label class="range-row"><span>倒影间距 <output id="reflectionGapValue">1px</output></span><input id="reflectionGap" type="range" min="0" max="14" step="1" /></label>
+                </div>
               </div>
             </div>
-            <div class="profile-section" id="profileSection" aria-label="场景模式">
-              <div class="section-heading profile-heading">
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="labelStyleTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="labelStyleTitle">图标文字标签（Tooltip / 常驻名称）</p>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>标签显示方式</strong><small>支持悬停气泡、图标下方常驻显示文字，或彻底关闭</small></span>
+                  <select id="labelModeSelect" aria-label="标签显示方式">
+                    <option value="hover">悬停时弹出气泡（默认）</option>
+                    <option value="always">图标下方常驻显示</option>
+                    <option value="off">关闭全部文字标签</option>
+                  </select>
+                </label>
+                <label class="range-row"><span>标签字号 <output id="labelFontSizeValue">12px</output></span><input id="labelFontSize" type="range" min="10" max="18" step="1" /></label>
+                <div class="setting-row theme-setting">
+                  <span><strong>标签文字颜色</strong><small>默认随主题自动对比，也可指定纯白、柔和金等自选色</small></span>
+                  <div class="inline-btn-group">
+                    <select id="labelColorMode" aria-label="标签文字颜色模式">
+                      <option value="auto">自动适配主题</option>
+                      <option value="custom">自定义颜色</option>
+                    </select>
+                    <input id="labelColorPicker" class="inline-color-input" type="color" value="#ffffff" aria-label="自定义标签文字颜色" hidden />
+                  </div>
+                </div>
+                <label class="range-row"><span>标签背景浓度 <output id="labelBgOpacityValue">92%</output></span><input id="labelBgOpacity" type="range" min="0" max="100" step="2" /></label>
+              </div>
+              <div class="material-section" aria-labelledby="indicatorStyleTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="indicatorStyleTitle">运行中应用指示器</p>
+                </div>
+                <label class="setting-row"><span><strong>运行中的应用标记</strong><small>在正在运行的桌面程序旁显示运行指示</small></span><input class="switch" id="runningIndicatorsToggle" type="checkbox" /></label>
+                <label class="setting-row theme-setting">
+                  <span><strong>指示器样式</strong><small>经典圆点、极简短横条、底部霓虹发光灯条或图标柔光外框</small></span>
+                  <select id="indicatorStyleSelect" aria-label="运行指示器样式">
+                    <option value="dot">经典圆点（默认）</option>
+                    <option value="bar">极简短横条</option>
+                    <option value="glow-bar">霓虹发光灯条</option>
+                    <option value="ring">图标外发光框</option>
+                    <option value="off">仅后台识别不显示</option>
+                  </select>
+                </label>
+                <div class="setting-row theme-setting">
+                  <span><strong>指示器颜色</strong><small>跟随系统强调色，或指定专属指示色</small></span>
+                  <div class="inline-btn-group">
+                    <select id="indicatorColorMode" aria-label="指示器颜色模式">
+                      <option value="accent">跟随强调色</option>
+                      <option value="custom">自定义颜色</option>
+                    </select>
+                    <input id="indicatorColorPicker" class="inline-color-input" type="color" value="#38bdf8" aria-label="自定义指示器颜色" hidden />
+                  </div>
+                </div>
+                <label class="range-row"><span>指示器尺寸 <output id="indicatorSizeValue">4px</output></span><input id="indicatorSize" type="range" min="3" max="8" step="1" /></label>
+              </div>
+              <details class="adv-fold" id="iconFilterFold">
+                <summary>
+                  <span>全局图标色彩滤镜与统一着色</span>
+                  <span class="adv-badge">极简 / 主题配色</span>
+                </summary>
+                <div class="adv-fold-body">
+                  <label class="setting-row theme-setting">
+                    <span><strong>全局图标着色风格</strong><small>一键把五颜六色的图标统一成黑白极简、强调色或赛博色调</small></span>
+                    <select id="iconColorizeSelect" aria-label="全局图标着色风格">
+                      <option value="none">保持原始色彩（默认）</option>
+                      <option value="mono">黑白极简单色</option>
+                      <option value="accent">随强调色统一着色</option>
+                      <option value="warm">暖金复古胶片</option>
+                      <option value="cyber">赛博冷青色调</option>
+                    </select>
+                  </label>
+                  <label class="range-row"><span>饱和度 <output id="iconSaturationValue">100%</output></span><input id="iconSaturation" type="range" min="0" max="200" step="5" /></label>
+                  <label class="range-row"><span>亮度 <output id="iconBrightnessValue">100%</output></span><input id="iconBrightness" type="range" min="60" max="150" step="5" /></label>
+                  <div class="adv-footer">
+                    <button class="text-button" id="resetIconFilters" type="button">恢复默认色彩与标签</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <!-- TAB 3: 动效与音效 -->
+          <div class="settings-tab-pane" data-tab-pane="motion" role="tabpanel" hidden>
+            <div class="panel-column">
+              <div class="material-section" id="hoverMotionSection" aria-labelledby="hoverMotionTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="hoverMotionTitle">悬停触碰动效（13 种）</p>
+                    <p class="section-description">鼠标划过图标时的物理放大曲线与 Nexus 经典花式动效</p>
+                  </div>
+                  <button class="text-button" id="resetHoverMotion" type="button">恢复默认</button>
+                </div>
+                <label class="setting-row">
+                  <span><strong>放大效果</strong><small>悬停时波浪放大突出当前应用</small></span>
+                  <input class="switch" id="magnifyToggle" type="checkbox" checked />
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>悬停特效风格</strong><small>经典波浪放大、3D 翻转、360° 旋转、水波光环、果冻挤压等</small></span>
+                  <select id="hoverEffectSelect" aria-label="悬停特效风格">
+                    <option value="magnify">波浪放大（经典 macOS）</option>
+                    <option value="magnify-bounce">弹跳波浪放大（弹性物理）</option>
+                    <option value="lift">轻柔上浮（不挤压邻居）</option>
+                    <option value="swing">轻盈摇摆（俏皮律动）</option>
+                    <option value="pulse">柔光呼吸（柔和脉动）</option>
+                    <option value="glow">主题微光高亮</option>
+                    <option value="flip">3D 水平翻转（Nexus 经典）</option>
+                    <option value="spin">360° 轻盈旋转</option>
+                    <option value="wave">连跳波浪起舞</option>
+                    <option value="ripple-hover">悬浮光环扩散</option>
+                    <option value="squish">果冻 Q 弹挤压</option>
+                    <option value="wobble">微震摇晃提醒</option>
+                    <option value="none">关闭悬停特效</option>
+                  </select>
+                </label>
+                <label class="range-row"><span>放大倍率 <output id="magnifyScaleValue">1.62×</output></span><input id="magnifyScale" type="range" min="110" max="250" step="2" /></label>
+                <label class="setting-row theme-setting">
+                  <span><strong>波浪衰减曲线</strong><small>调整鼠标附近图标放大的扩散形态</small></span>
+                  <select id="magnifyCurveSelect" aria-label="波浪衰减曲线">
+                    <option value="gaussian">平滑高斯（默认）</option>
+                    <option value="wide">宽幅柔和波浪</option>
+                    <option value="sharp">中心聚焦锐化</option>
+                  </select>
+                </label>
+                <label class="range-row"><span>波浪范围 <output id="magnifyRangeValue">100%</output></span><input id="magnifyRange" type="range" min="60" max="160" step="5" /></label>
+                <label class="range-row"><span>响应速度 <output id="hoverSpeedValue">100%</output></span><input id="hoverSpeed" type="range" min="50" max="180" step="10" /></label>
+                <label class="range-row"><span>悬停上浮 <output id="hoverLiftValue">0px</output></span><input id="hoverLift" type="range" min="0" max="22" step="1" /></label>
+                <label class="setting-row">
+                  <span><strong>弹性回弹物理</strong><small>悬停放大与抬起时加入自然弹簧过冲与丝滑阻尼手感</small></span>
+                  <input class="switch" id="hoverSpringToggle" type="checkbox" />
+                </label>
+              </div>
+            </div>
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="clickAttentionTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="clickAttentionTitle">点击启动与消息提醒动效</p>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>图标点击动效</strong><small>点击图标启动应用或切换窗口时播放反馈动效</small></span>
+                  <select id="clickEffectSelect" aria-label="图标点击动效">
+                    <option value="bounce">经典弹跳</option>
+                    <option value="double-bounce">欢快双连跳</option>
+                    <option value="ripple">水波涟漪</option>
+                    <option value="burst">星芒爆散光环</option>
+                    <option value="jelly">果冻 Q 弹</option>
+                    <option value="spin">3D 旋转起飞</option>
+                    <option value="glow">高光脉冲</option>
+                    <option value="off">关闭动效</option>
+                  </select>
+                </label>
+                <label class="setting-row"><span><strong>未读消息红点与闪烁提醒</strong><small>微信、QQ、Discord 等来消息或闪烁任务栏时在图标右上角显示红点角标</small></span><input class="switch" id="notificationBadgesToggle" type="checkbox" /></label>
+                <label class="setting-row theme-setting">
+                  <span><strong>来消息提醒动效（Attention）</strong><small>除角标外，可让有未读/闪烁的图标持续轻跳、呼吸发光或摇铃提醒</small></span>
+                  <select id="attentionEffectSelect" aria-label="来消息提醒动效">
+                    <option value="badge">仅显示角标（安静默认）</option>
+                    <option value="bounce">周期轻跳提醒</option>
+                    <option value="pulse-glow">呼吸光晕脉冲</option>
+                    <option value="shake">摇铃晃动提醒</option>
+                    <option value="ring">彩色外框呼吸环</option>
+                  </select>
+                </label>
+              </div>
+              <div class="material-section" aria-labelledby="soundFxTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="soundFxTitle">点击与悬停音效（支持本地音频）</p>
+                    <p class="section-description">内置 0KB 合成微音，也支持导入个人喜欢的 .wav / .mp3 短音效（≤256KB）</p>
+                  </div>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>图标点击音效</strong><small>点击启动应用时播放反馈微音</small></span>
+                  <select id="clickSoundSelect" aria-label="图标点击音效">
+                    <option value="off">静音</option>
+                    <option value="bubble">轻盈气泡</option>
+                    <option value="wood">温润轻敲</option>
+                    <option value="click">干脆微嗒</option>
+                    <option value="pop">饱满啵声</option>
+                    <option value="chime">柔和风铃</option>
+                    <option value="custom">自定义本地音频</option>
+                  </select>
+                </label>
+                <div class="setting-row theme-setting" id="customClickSoundRow" hidden>
+                  <span><strong>自定义点击音频</strong><small id="customClickSoundHint">未导入音频（≤256KB）</small></span>
+                  <div class="inline-btn-group">
+                    <button class="text-button" id="customClickSoundBtn" type="button">导入音频</button>
+                    <button class="text-button" id="customClickSoundTestBtn" type="button" hidden>试听</button>
+                    <button class="text-button" id="customClickSoundClearBtn" type="button" hidden>清除</button>
+                    <input id="customClickSoundFile" type="file" accept="audio/wav,audio/mpeg,audio/ogg,audio/webm,audio/mp4" hidden />
+                  </div>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>悬停划过微音</strong><small>鼠标掠过图标时播放极轻触感音（自动 90ms 防抖不吵耳）</small></span>
+                  <select id="hoverSoundSelect" aria-label="悬停划过微音">
+                    <option value="off">静音（默认）</option>
+                    <option value="tick">轻盈刻度嗒</option>
+                    <option value="bubble">柔和气泡</option>
+                    <option value="wood">轻敲木键</option>
+                    <option value="click">干脆微嗒</option>
+                    <option value="custom">自定义本地音频</option>
+                  </select>
+                </label>
+                <div class="setting-row theme-setting" id="customHoverSoundRow" hidden>
+                  <span><strong>自定义悬停音频</strong><small id="customHoverSoundHint">未导入音频（≤256KB）</small></span>
+                  <div class="inline-btn-group">
+                    <button class="text-button" id="customHoverSoundBtn" type="button">导入音频</button>
+                    <button class="text-button" id="customHoverSoundTestBtn" type="button" hidden>试听</button>
+                    <button class="text-button" id="customHoverSoundClearBtn" type="button" hidden>清除</button>
+                    <input id="customHoverSoundFile" type="file" accept="audio/wav,audio/mpeg,audio/ogg,audio/webm,audio/mp4" hidden />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: 位置与行为 -->
+          <div class="settings-tab-pane" data-tab-pane="position" role="tabpanel" hidden>
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="placementTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="placementTitle">停靠位置、对齐与层级</p>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>停靠显示器</strong><small>主屏、指定屏、跟随鼠标切屏，或全部显示器每屏独立显示</small></span>
+                  <select id="displayModeSelect" aria-label="停靠显示器">
+                    <option value="primary">主显示器</option>
+                    <option value="cursor">跟随鼠标所在显示器</option>
+                    <option value="all">全部显示器（每屏独立显示）</option>
+                  </select>
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>停靠位置</strong><small>支持屏幕底部、顶部横排，或左侧 / 右侧竖排</small></span>
+                  <select id="dockPositionSelect" aria-label="停靠位置">
+                    <option value="bottom">屏幕底部（横排）</option>
+                    <option value="top">屏幕顶部（横排）</option>
+                    <option value="left">屏幕左侧（竖排）</option>
+                    <option value="right">屏幕右侧（竖排）</option>
+                  </select>
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>停靠对齐方式</strong><small>不再局限于正中，可靠左 / 居中 / 靠右（竖排靠上 / 居中 / 靠下）</small></span>
+                  <select id="dockAlignSelect" aria-label="停靠对齐方式">
+                    <option value="center">屏幕居中（默认）</option>
+                    <option value="start">靠左 / 靠上对齐</option>
+                    <option value="end">靠右 / 靠下对齐</option>
+                  </select>
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>窗口层级（Z-Order）</strong><small>可始终置顶、普通层级允许其他窗口盖住，或贴在桌面壁纸底层</small></span>
+                  <select id="dockZOrderSelect" aria-label="窗口层级">
+                    <option value="topmost">始终置顶（默认）</option>
+                    <option value="normal">普通层级（允许窗口覆盖）</option>
+                    <option value="desktop">常驻桌面底层（壁纸挂件）</option>
+                  </select>
+                </label>
+                <details class="adv-fold" id="offsetAdvancedFold">
+                  <summary>
+                    <span>X / Y 自由像素偏移微调（避开动态壁纸主体）</span>
+                    <span class="adv-badge">±400px</span>
+                  </summary>
+                  <div class="adv-fold-body">
+                    <label class="range-row"><span>水平偏移 X <output id="dockOffsetXValue">0px</output></span><input id="dockOffsetX" type="range" min="-400" max="400" step="4" /></label>
+                    <label class="range-row"><span>垂直偏移 Y <output id="dockOffsetYValue">0px</output></span><input id="dockOffsetY" type="range" min="-400" max="400" step="4" /></label>
+                    <div class="adv-footer">
+                      <button class="text-button" id="resetDockOffset" type="button">重置坐标偏移</button>
+                    </div>
+                  </div>
+                </details>
+              </div>
+              <div class="material-section" aria-labelledby="hideBehaviorTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="hideBehaviorTitle">自动隐藏、避让与系统任务栏</p>
+                </div>
+                <label class="setting-row">
+                  <span><strong>自动隐藏</strong><small>移动到屏幕边缘时显示</small></span>
+                  <input class="switch" id="autoHideToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>智能避让窗口</strong><small>有普通或最大化窗口遮挡程序坞时自动隐藏，空桌面常驻，贴边可唤出</small></span>
+                  <input class="switch" id="dodgeWindowToggle" type="checkbox" />
+                </label>
+                <label class="setting-row"><span><strong>全屏时自动隐藏</strong><small>游戏、视频或最大化窗口铺满屏幕时自动收起到停靠边缘，游戏内视角下拉防误弹</small></span><input class="switch" id="hideOnFullscreenToggle" type="checkbox" /></label>
+                <label class="setting-row theme-setting">
+                  <span><strong>避让 / 全屏排除名单（桌宠与挂件）</strong><small>自动识别透明桌宠；若仍有特定挂件触发隐藏，填进程名或标题（逗号分隔）</small></span>
+                  <input class="text-input dodge-exclude-input" id="dodgeExcludeAppsInput" type="text" placeholder="如：CharaRoom.exe, 桌面伙伴" />
+                </label>
+                <label class="setting-row theme-setting" id="hideTaskbarRow">
+                  <span><strong>联动隐藏 Windows 任务栏</strong><small id="hideTaskbarHint">可选系统自动隐藏，或彻底隐藏防止贴边同时弹出原任务栏（退出自动无损恢复）</small></span>
+                  <select id="taskbarModeSelect" aria-label="联动隐藏 Windows 任务栏">
+                    <option value="off">不隐藏（保留原任务栏）</option>
+                    <option value="auto-hide">系统自动隐藏（贴边可唤出）</option>
+                    <option value="full-hide">彻底隐藏（防贴边冲突）</option>
+                  </select>
+                </label>
+                <label class="setting-row theme-setting" id="taskbarAppearanceRow">
+                  <span><strong>Windows 原生任务栏材质</strong><small id="taskbarAppearanceHint">零注入为系统任务栏开启 Win11 亚克力、高斯模糊或全透明（退出无损恢复）</small></span>
+                  <select id="taskbarAppearanceSelect" aria-label="Windows 原生任务栏材质">
+                    <option value="default">系统默认（不干预）</option>
+                    <option value="acrylic">亚克力磨砂（Acrylic）</option>
+                    <option value="blur">柔和高斯模糊（Blur）</option>
+                    <option value="clear">极简全透明（Clear）</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="interactionTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="interactionTitle">窗口切换与日常交互</p>
+                </div>
+                <label class="setting-row"><span><strong>点击已运行图标切换窗口</strong><small>优先聚焦、最小化或轮换已有窗口；按住 Shift 或中键可新建窗口，图标上滚轮可快速切窗</small></span><input class="switch" id="windowFocusOnClickToggle" type="checkbox" /></label>
+                <label class="setting-row theme-setting">
+                  <span><strong>悬停窗口预览</strong><small>鼠标停在运行中的应用图标上弹出窗口缩略图；默认关闭，滑动鼠标直接点图标切换</small></span>
+                  <select id="windowPreviewSelect" aria-label="悬停窗口预览">
+                    <option value="off">关闭（默认）</option>
+                    <option value="dwell">停留 3 秒后显示</option>
+                    <option value="fast">悬停即显示（约 0.3 秒）</option>
+                  </select>
+                </label>
+                <label class="setting-row"><span><strong>显示未固定的运行中应用</strong><small>在程序坞右侧动态列出当前打开的未固定应用，也用于展示 QQ / 微信多开分身</small></span><input class="switch" id="showRunningAppsToggle" type="checkbox" /></label>
+                <label class="setting-row"><span><strong>Dock 空白处滚轮切换虚拟桌面</strong><small>在程序坞空白处滚动滚轮快速切换 Windows 多个虚拟桌面（Ctrl+Win+←/→）</small></span><input class="switch" id="wheelSwitchDesktopToggle" type="checkbox" /></label>
+                <label class="setting-row">
+                  <span><strong>启动时运行</strong><small>登录 Windows 后自动打开</small></span>
+                  <input class="switch" id="launchToggle" type="checkbox" checked />
+                </label>
+              </div>
+              <div class="material-section" aria-labelledby="shortcutsTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="shortcutsTitle">全局快捷键与桌面集成</p>
+                </div>
+                <div class="setting-row theme-setting shortcut-setting">
+                  <span><strong>启动台快捷键</strong><small>任意界面打开全部应用，可选择预设或按键录制</small></span>
+                  <div class="shortcut-controls">
+                    <select id="launcherShortcutSelect" aria-label="启动台全局快捷键">
+                      <option value="CommandOrControl+Alt+Space">Ctrl + Alt + Space</option>
+                      <option value="Alt+Space">Alt + Space</option>
+                      <option value="CommandOrControl+Shift+Space">Ctrl + Shift + Space</option>
+                      <option value="Alt+Q">Alt + Q</option>
+                      <option value="CommandOrControl+Alt+L">Ctrl + Alt + L</option>
+                      <option value="">禁用快捷键</option>
+                    </select>
+                    <button class="text-button" id="recordShortcutButton" type="button">录制</button>
+                  </div>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>数字键切换应用</strong><small>快速启动或切换程序坞前 9 个固定应用（选 Win + 1~9 将实验性接管任务栏）</small></span>
+                  <select id="slotShortcutModeSelect" aria-label="数字键切换应用快捷键">
+                    <option value="off">关闭</option>
+                    <option value="alt">Alt + 1~9</option>
+                    <option value="ctrl-alt">Ctrl + Alt + 1~9</option>
+                    <option value="win">Win + 1~9（实验性接管任务栏）</option>
+                  </select>
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>全局老板键（一键隐身）</strong><small>任意界面一键临时隐藏 / 恢复程序坞与顶部状态栏（演示录屏或专注时超顺手）</small></span>
+                  <select id="bossKeySelect" aria-label="全局老板键">
+                    <option value="">关闭</option>
+                    <option value="CommandOrControl+Alt+H">Ctrl + Alt + H</option>
+                    <option value="Alt+H">Alt + H</option>
+                    <option value="CommandOrControl+Shift+H">Ctrl + Shift + H</option>
+                    <option value="Alt+B">Alt + B</option>
+                  </select>
+                </label>
+                <label class="setting-row">
+                  <span><strong>桌面右键收纳</strong><small id="desktopIntegrationHint">在桌面快捷方式上右键「加入 Lume Dock」即可收录</small></span>
+                  <input class="switch" id="desktopIntegrationToggle" type="checkbox" aria-describedby="desktopIntegrationHint" disabled />
+                </label>
+                <label class="setting-row">
+                  <span><strong>收纳后清理桌面原快捷方式</strong><small>开启后，右键收纳进程序坞时会将原桌面快捷方式移入回收站（默认关闭，保留桌面图标）</small></span>
+                  <input class="switch" id="trashCollectedShortcutsToggle" type="checkbox" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 5: 模块与启动台 -->
+          <div class="settings-tab-pane" data-tab-pane="modules" role="tabpanel" hidden>
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="dockLiveWidgetsTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="dockLiveWidgetsTitle">Dock 实时仪表盘图标（Nexus 模块）</p>
+                    <p class="section-description">将 CPU、内存、实时网速与天气直接做成程序坞图标，随程序坞放大与倒影；左键看实时曲线，右键可快捷管理</p>
+                  </div>
+                </div>
+                <label class="setting-row">
+                  <span><strong>CPU 实时仪表盘图标</strong><small>环形负载表盘实时跳动，随占用自动切换绿 / 琥珀 / 红预警色</small></span>
+                  <input class="switch" id="dockWidgetCpuToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>内存 (RAM) 实时仪表盘图标</strong><small>直观显示物理内存占用百分比，悬停查看已用 / 总容量</small></span>
+                  <input class="switch" id="dockWidgetRamToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>实时网速仪表盘图标</strong><small>双行实时显示下载 / 上传速率并附带动态波形条</small></span>
+                  <input class="switch" id="dockWidgetNetToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>实时天气图标（按需联网）</strong><small>在程序坞中显示实时温度与晴雨天气图标；共用下方城市与温标设置</small></span>
+                  <input class="switch" id="dockWidgetWeatherToggle" type="checkbox" />
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>仪表盘表盘风格</strong><small>可选经典环形玻璃表盘、炫彩渐变瓷贴或极简透底浮空风格</small></span>
+                  <select id="dockWidgetStyleSelect" aria-label="仪表盘表盘风格">
+                    <option value="ring">经典环形表盘（推荐）</option>
+                    <option value="card">炫彩渐变瓷贴</option>
+                    <option value="minimal">极简透底浮空</option>
+                  </select>
+                </label>
+              </div>
+              <div class="material-section" aria-labelledby="groupSubDockTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="groupSubDockTitle">应用分组与子坞条（Sub-Dock）</p>
+                    <p class="section-description">支持 Nexus 风格悬浮迷你子坞条展开，并可在创建/编辑分组或右键菜单里自定义封面图标</p>
+                  </div>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>分组展开样式</strong><small>子坞条会在分组图标上方弹出一条毛玻璃迷你程序坞，悬停图标带放大与提示</small></span>
+                  <select id="groupExpandModeSelect" aria-label="分组展开样式">
+                    <option value="grid">网格卡片弹窗（默认）</option>
+                    <option value="subdock">子坞条（Sub-Dock 迷你程序坞）</option>
+                  </select>
+                </label>
+                <label class="setting-row">
+                  <span><strong>悬停分组图标自动展开</strong><small>鼠标停留在分组图标上片刻即自动展开子坞条或分组，移开后优雅收起</small></span>
+                  <input class="switch" id="groupHoverOpenToggle" type="checkbox" />
+                </label>
+                <label class="range-row" id="subDockIconSizeRow"><span>子坞条图标尺寸 <output id="subDockIconSizeValue">48px</output></span><input id="subDockIconSize" type="range" min="36" max="72" step="2" /></label>
+              </div>
+              <div class="material-section" aria-labelledby="dockModulesTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="dockModulesTitle">程序坞内置模块与托盘</p>
+                </div>
+                <label class="setting-row">
+                  <span><strong>显示 Dock 右侧时间方块</strong><small>显示醒目的大字时间小方块（左键弹出农历月历，右键切换样式与位置）</small></span>
+                  <input class="switch" id="showDockClockToggle" type="checkbox" />
+                </label>
+                <div class="material-section" id="dockClockConfig" aria-labelledby="dockClockConfigTitle" hidden>
+                  <div class="section-heading">
+                    <p class="section-title" id="dockClockConfigTitle">时间方块样式与位置</p>
+                    <button class="text-button" id="resetDockClock" type="button">恢复默认</button>
+                  </div>
+                  <label class="setting-row theme-setting">
+                    <span><strong>显示位置</strong><small>可嵌在程序坞左/中/右侧，或作为独立毛玻璃小方块悬浮在程序坞外侧</small></span>
+                    <select id="dockClockPositionSelect" aria-label="时间方块显示位置">
+                      <option value="right">程序坞最右侧（默认）</option>
+                      <option value="before-tray">设置图标旁（托盘前）</option>
+                      <option value="left">程序坞最左侧</option>
+                      <option value="float-right">程序坞外右侧（独立悬浮方块）</option>
+                      <option value="float-left">程序坞外左侧（独立悬浮方块）</option>
+                    </select>
+                  </label>
+                  <label class="setting-row theme-setting" id="dockClockStyleRow">
+                    <span><strong>显示内容</strong><small>可选时间+日期星期、时间+实时秒数，或超大号纯时间</small></span>
+                    <select id="dockClockStyleSelect" aria-label="时间方块显示内容">
+                      <option value="time-date">时间 + 日期星期（默认）</option>
+                      <option value="time-seconds">时间 + 实时秒数</option>
+                      <option value="time-only">大字纯时间</option>
+                    </select>
+                  </label>
+                  <label class="range-row"><span>方块圆角 <output id="dockClockRadiusValue">15px</output></span><input id="dockClockRadius" type="range" min="0" max="36" step="1" /></label>
+                  <label class="range-row"><span>方块宽度 <output id="dockClockWidthValue">84px</output></span><input id="dockClockWidth" type="range" min="56" max="180" step="2" /></label>
+                  <label class="range-row"><span>方块高度 <output id="dockClockHeightValue">60px</output></span><input id="dockClockHeight" type="range" min="36" max="84" step="2" /></label>
+                  <label class="range-row"><span>时间字号 <output id="dockClockFontSizeValue">20px</output></span><input id="dockClockFontSize" type="range" min="12" max="34" step="1" /></label>
+                  <label class="range-row"><span>背景浓度 <output id="dockClockOpacityValue">42%</output></span><input id="dockClockOpacity" type="range" min="0" max="95" step="1" /></label>
+                  <label class="range-row" id="dockClockGapRow" hidden><span>与程序坞间距 <output id="dockClockGapValue">12px</output></span><input id="dockClockGap" type="range" min="4" max="64" step="2" /></label>
+                  <label class="range-row"><span>上下微调 <output id="dockClockOffsetYValue">0px</output></span><input id="dockClockOffsetY" type="range" min="-20" max="20" step="1" /></label>
+                </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>Dock 尾部后台托盘区</strong><small>可选平铺直显、折叠为单按钮抽屉，或关闭；图标右键支持原生菜单、隐藏或按账号退出</small></span>
+                  <select id="dockTrayModeSelect" aria-label="Dock 尾部后台托盘区">
+                    <option value="expanded">平铺直显（默认）</option>
+                    <option value="collapsed">折叠收纳（单按钮弹抽屉）</option>
+                    <option value="off">关闭</option>
+                  </select>
+                </label>
+                <label class="setting-row" id="trayCountBadgeRow" hidden>
+                  <span><strong>折叠托盘按钮显示数量角标</strong><small>默认关闭，保持图标干干净净不似红点提醒；开启后在右上角显示后台程序数量</small></span>
+                  <input class="switch" id="showTrayCountBadgeToggle" type="checkbox" />
+                </label>
+                <div class="setting-row theme-setting" id="hiddenTraySummaryRow" hidden>
+                  <span><strong>已隐藏的托盘应用</strong><small id="hiddenTraySummaryText">0 个应用已隐藏</small></span>
+                  <button class="text-button" id="restoreHiddenTrayBtn" type="button">恢复全部</button>
+                </div>
+                <label class="setting-row">
+                  <span><strong>显示回收站图标</strong><small>单击打开；拖入文件安全删除；右键可在确认后清空回收站</small></span>
+                  <input class="switch" id="recycleBinToggle" type="checkbox" />
+                </label>
+                <label class="setting-row"><span><strong>显示可移动磁盘 / U 盘图标</strong><small>插入 U 盘或移动硬盘时自动在程序坞右侧亮起，左键打开、右键安全弹出</small></span><input class="switch" id="showRemovableDrivesToggle" type="checkbox" /></label>
+                <label class="setting-row"><span><strong>启用动态实时图标</strong><small>日历图标实时显示当天星期与日期，时钟图标实时走针，音乐唱片播放时优雅旋转</small></span><input class="switch" id="dynamicIconsToggle" type="checkbox" checked /></label>
+              </div>
+              <div class="material-section" aria-labelledby="statusWidgetsTitle">
+                <div class="section-heading">
+                  <p class="section-title" id="statusWidgetsTitle">顶部状态栏与信息胶囊</p>
+                </div>
+                <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>在屏幕顶部独立显示 macOS 风格状态栏并自动预留顶部 32px 工作区，全屏自动隐藏</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
+                <label class="setting-row">
+                  <span><strong>显示系统信息栏</strong><small>在程序坞上方显示时间、电池、网络/蓝牙/显示和音频快捷入口</small></span>
+                  <input class="switch" id="systemInfoToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>显示实时网速与 CPU / 内存占用</strong><small>在程序坞上方以轻量胶囊显示实时上传下载速率与硬件占用，点击开任务管理器</small></span>
+                  <input class="switch" id="showSystemMonitorToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>显示状态栏极简天气（按需联网）</strong><small>默认关闭零联网；开启并填写城市后每 30 分钟按需获取实时天气</small></span>
+                  <input class="switch" id="showWeatherToggle" type="checkbox" />
+                </label>
+                <div class="weather-config" id="weatherConfig" hidden>
+                  <input id="weatherCityInput" type="text" maxlength="48" placeholder="输入城市名（如 上海、北京、Tokyo）" autocomplete="off" />
+                  <select class="inline-action-select" id="weatherUnitSelect" aria-label="温度单位">
+                    <option value="c">°C</option>
+                    <option value="f">°F</option>
+                  </select>
+                  <button class="text-button" id="weatherFetchNowBtn" type="button">获取天气</button>
+                </div>
+                <label class="setting-row">
+                  <span><strong>显示正在播放媒体</strong><small>读取 Windows 实时播放曲目（SMTC + 网易云/QQ音乐/酷狗兜底）并提供切歌控制</small></span>
+                  <input class="switch" id="mediaBarToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>显示状态栏歌词</strong><small>在程序坞上方显示当前歌词，默认关闭</small></span>
+                  <input class="switch" id="lyricsToggle" type="checkbox" />
+                </label>
+                <div class="lyrics-config" id="lyricsConfig" hidden>
+                  <div><strong>歌词内容</strong><small>每行歌词会按顺序轮播，也可以只显示当前行</small></div>
+                  <button class="text-button" id="editLyricsButton" type="button">编辑歌词</button>
+                </div>
+              </div>
+            </div>
+            <div class="panel-column">
+              <div class="material-section" aria-labelledby="launcherStyleTitle">
+                <div class="section-heading material-heading">
+                  <div>
+                    <p class="section-title" id="launcherStyleTitle">全部应用启动台</p>
+                    <p class="section-description">支持悬浮面板与 macOS 风格全屏启动台（按屏幕比例自动分格 + 20%–80% 格内图标缩放）</p>
+                  </div>
+                  <button class="text-button" id="resetLauncherStyle" type="button">恢复默认</button>
+                </div>
+                <label class="setting-row">
+                  <span><strong>启动台展示模式</strong><small>全屏启动台会铺满屏幕并按显示器比例规整分格翻页</small></span>
+                  <select id="launcherModeSelect" aria-label="启动台展示模式">
+                    <option value="panel">悬浮面板</option>
+                    <option value="fullscreen">全屏启动台（macOS 风格）</option>
+                  </select>
+                </label>
+                <label class="setting-row" id="launcherGridModeRow">
+                  <span><strong>全屏网格排布</strong><small id="launcherGridSummary">按当前屏幕比例自动分格把屏幕占满</small></span>
+                  <select id="launcherGridModeSelect" aria-label="全屏网格排布">
+                    <option value="auto">按屏幕比例自动分格</option>
+                    <option value="custom">自定义行列数</option>
+                  </select>
+                </label>
+                <label class="range-row" id="launcherIconScaleRow"><span>格内图标缩放 <output id="launcherIconScaleValue">48%</output></span><input id="launcherIconScale" type="range" min="20" max="80" step="1" /></label>
+                <div class="launcher-custom-grid-rows" id="launcherCustomGridRows" hidden>
+                  <label class="range-row"><span>每页列数 <output id="launcherGridColsValue">8列</output></span><input id="launcherGridCols" type="range" min="4" max="16" step="1" /></label>
+                  <label class="range-row"><span>每页行数 <output id="launcherGridRowsValue">5行</output></span><input id="launcherGridRows" type="range" min="3" max="9" step="1" /></label>
+                </div>
+                <div class="launcher-panel-size-rows" id="launcherPanelSizeRows">
+                  <label class="range-row"><span>面板宽度 <output id="launcherWidthValue">68%</output></span><input id="launcherWidth" type="range" min="45" max="96" step="1" /></label>
+                  <label class="range-row"><span>面板高度 <output id="launcherHeightValue">740px</output></span><input id="launcherHeight" type="range" min="440" max="900" step="20" /></label>
+                </div>
+                <label class="range-row"><span>背景透明度 <output id="launcherOpacityValue">94%</output></span><input id="launcherOpacity" type="range" min="25" max="98" step="1" /></label>
+                <label class="range-row"><span>背景模糊 <output id="launcherBlurValue">36px</output></span><input id="launcherBlur" type="range" min="0" max="48" step="1" /></label>
+                <label class="setting-row">
+                  <span><strong>剪贴板历史（纯内存不落盘）</strong><small>默认关闭；开启后仅在内存中保留最近 30 条纯文本并自动跳过密码管理器，输入 cb 检索</small></span>
+                  <span class="clipboard-control-group">
+                    <button class="text-button" id="clearClipboardBtn" type="button" hidden>清空</button>
+                    <input class="switch" id="clipboardHistoryToggle" type="checkbox" />
+                  </span>
+                </label>
+                <div class="custom-search-box">
+                  <label for="customSearchEnginesInput">启动台自定义网页直搜前缀</label>
+                  <small>每行一条：<code>前缀=名称=https://...%s</code>（已内置 b / g / bd / gh / zh / xhs）</small>
+                  <textarea id="customSearchEnginesInput" rows="2" spellcheck="false" placeholder="tb=淘宝=https://s.taobao.com/search?q=%s&#10;wiki=维基=https://zh.wikipedia.org/w/index.php?search=%s"></textarea>
+                </div>
+                <div class="custom-search-box">
+                  <label for="quickBookmarksInput">启动台常用网址与命令收藏夹</label>
+                  <small>每行一条：<code>名称=网址或路径/指令</code>（输入 <code>bm</code> 查收藏、<code>f 词</code> 搜文件、<code>w 词</code> 切窗口）</small>
+                  <textarea id="quickBookmarksInput" rows="2" spellcheck="false" placeholder="GitHub=https://github.com&#10;蓝牙设置=ms-settings:bluetooth"></textarea>
+                </div>
+                <div class="custom-search-box">
+                  <label for="quickSnippetsInput">启动台常用文本片段（Snippets）</label>
+                  <small>每行一条：<code>缩写=标题=文本内容</code>（启动台输入 <code>s</code> 或缩写回车直接复制）</small>
+                  <textarea id="quickSnippetsInput" rows="2" spellcheck="false" placeholder="mail=常用邮箱=me@example.com&#10;addr=收货地址=上海市浦东新区XX路XX号"></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 6: 应用与场景 -->
+          <div class="settings-tab-pane is-single-col" data-tab-pane="apps" role="tabpanel" hidden>
+            <div class="panel-column">
+              <div class="migration-banner" id="legacyMigrationBanner" hidden>
+                <div class="migration-copy">
+                  <strong>检测到旧版 Lume Dock 配置</strong>
+                  <small id="legacyMigrationMeta"></small>
+                </div>
+                <div class="migration-actions">
+                  <button class="primary-button" id="runLegacyMigrationBtn" type="button">一键迁移</button>
+                  <button class="text-button" id="dismissLegacyBannerBtn" type="button">稍后</button>
+                </div>
+              </div>
+              <div class="profile-section" id="profileSection" aria-label="场景模式">
+                <div class="section-heading profile-heading">
+                  <div>
+                    <p class="section-title">场景模式</p>
+                    <p class="section-description">按工作 / 游戏 / 日常一键切换整套固定应用（右键设置图标也可快速切换）</p>
+                  </div>
+                  <div class="heading-actions">
+                    <button class="text-button" id="addProfileButton" type="button">+ 新建场景</button>
+                    <button class="text-button" id="renameProfileButton" type="button">重命名</button>
+                    <button class="text-button" id="deleteProfileButton" type="button">删除</button>
+                  </div>
+                </div>
+                <div class="profile-bar" id="profileBar" role="tablist" aria-label="场景列表"></div>
+                <label class="setting-row profile-auto-row">
+                  <span><strong>按前景软件自动切换场景</strong><small>检测到当前活动窗口匹配下方场景规则时自动切换（手动切换后 30 秒内不会打扰）</small></span>
+                  <input class="switch" id="autoProfileSwitchToggle" type="checkbox" />
+                </label>
+                <label class="profile-rule-field" id="profileRuleRow">
+                  <span id="profileRuleLabel">当前场景触发软件（进程名或标题关键词，逗号分隔）</span>
+                  <input id="profileMatchAppsInput" type="text" maxlength="200" placeholder="例如：code, cursor, wt（留空表示不自动触发）" />
+                </label>
+              </div>
+              <div class="section-heading">
                 <div>
-                  <p class="section-title">场景模式</p>
-                  <p class="section-description">按工作 / 游戏 / 日常一键切换整套固定应用（右键设置图标也可快速切换）</p>
-                </div>
-                <div class="heading-actions">
-                  <button class="text-button" id="addProfileButton" type="button">+ 新建场景</button>
-                  <button class="text-button" id="renameProfileButton" type="button">重命名</button>
-                  <button class="text-button" id="deleteProfileButton" type="button">删除</button>
+                  <p class="section-title">固定应用</p>
+                  <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
                 </div>
               </div>
-              <div class="profile-bar" id="profileBar" role="tablist" aria-label="场景列表"></div>
-              <label class="setting-row profile-auto-row">
-                <span><strong>按前景软件自动切换场景</strong><small>检测到当前活动窗口匹配下方场景规则时自动切换（手动切换后 30 秒内不会打扰）</small></span>
-                <input class="switch" id="autoProfileSwitchToggle" type="checkbox" />
-              </label>
-              <label class="profile-rule-field" id="profileRuleRow">
-                <span id="profileRuleLabel">当前场景触发软件（进程名或标题关键词，逗号分隔）</span>
-                <input id="profileMatchAppsInput" type="text" maxlength="200" placeholder="例如：code, cursor, wt（留空表示不自动触发）" />
-              </label>
-            </div>
-                        <div class="section-heading">
-              <div>
-                <p class="section-title">固定应用</p>
-                <p class="section-description">拖动图标调整顺序，或移除不常用的入口</p>
+              <div class="section-toolbar" id="manageToolbar" role="toolbar" aria-label="固定应用工具">
+                <span class="toolbar-group">
+                  <button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button>
+                  <button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button>
+                  <button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button>
+                  <button class="text-button" id="resetAllCustomIconsBtn" type="button" title="清空所有自定义/批量导入的图标覆盖，恢复系统原始图标">还原默认图标</button>
+                </span>
+                <span class="toolbar-group">
+                  <select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标">
+                    <option value="">+ 系统指令</option>
+                    <option value="lock">一键锁屏</option>
+                    <option value="screenshot">屏幕截图</option>
+                    <option value="show-desktop">显示桌面</option>
+                    <option value="task-view">多桌面视图</option>
+                    <option value="toggle-mute">静音切换</option>
+                    <option value="toggle-theme">切换深浅色</option>
+                    <option value="keep-awake">防息屏咖啡因</option>
+                    <option value="color-picker">屏幕取色器</option>
+                    <option value="pomodoro">番茄专注钟</option>
+                    <option value="notes">随手便签</option>
+                    <option value="sleep">快速睡眠</option>
+                    <option value="restart">重启电脑</option>
+                    <option value="shutdown">一键关机</option>
+                  </select>
+                  <button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button>
+                  <button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button>
+                  <button class="text-button" id="addWebShortcutBtn" type="button" title="输入网址一键固定到程序坞并自动生成或获取网站图标">+ 网页快捷</button>
+                  <button class="add-link" id="addButton" type="button">+ 手动添加</button>
+                </span>
+                <span class="toolbar-group">
+                  <button class="text-button" id="addGroupButton" type="button">+ 应用分组</button>
+                  <button class="text-button" id="addSeparator" type="button">+ 分隔线</button>
+                </span>
+                <span class="toolbar-group">
+                  <button class="text-button" id="exportConfigButton" type="button" title="一键导出完整本地配置备份（含所有场景、固定应用、自定义图标、书签/片段、随手便签与全部外观行为偏好）">完整备份导出</button>
+                  <button class="text-button" id="importConfigButton" type="button" title="从 JSON 备份文件恢复配置与自定义图标（向后兼容旧版配置）">从备份恢复</button>
+                </span>
               </div>
+              <div class="manage-list" id="manageList"></div>
             </div>
-            <div class="section-toolbar" id="manageToolbar" role="toolbar" aria-label="固定应用工具">
-              <span class="toolbar-group">
-                <button class="text-button" id="importTaskbarButton" type="button" title="读取 Windows 原生任务栏已固定的快捷方式并加入程序坞">导入任务栏</button>
-                <button class="text-button" id="importButton" type="button" title="扫描结果只收录到全部应用，点星号后才固定">重新扫描桌面</button>
-                <button class="text-button" id="importIconPackBtn" type="button" title="选择图标包文件夹，按应用名称/进程自动批量替换固定应用图标">批量换图标包</button>
-                <button class="text-button" id="resetAllCustomIconsBtn" type="button" title="清空所有自定义/批量导入的图标覆盖，恢复系统原始图标">还原默认图标</button>
-              </span>
-              <span class="toolbar-group">
-                <select class="inline-action-select" id="addSystemActionSelect" aria-label="添加系统快捷指令图标">
-                  <option value="">+ 系统指令</option>
-                  <option value="lock">一键锁屏</option>
-                  <option value="screenshot">屏幕截图</option>
-                  <option value="show-desktop">显示桌面</option>
-                  <option value="task-view">多桌面视图</option>
-                  <option value="toggle-mute">静音切换</option>
-                  <option value="toggle-theme">切换深浅色</option>
-                  <option value="keep-awake">防息屏咖啡因</option>
-                  <option value="color-picker">屏幕取色器</option>
-                  <option value="pomodoro">番茄专注钟</option>
-                  <option value="notes">随手便签</option>
-                  <option value="sleep">快速睡眠</option>
-                  <option value="restart">重启电脑</option>
-                  <option value="shutdown">一键关机</option>
-                </select>
-                <button class="text-button" id="addClockWidgetBtn" type="button" title="在程序坞添加实时走针极简时钟图标">+ 动态时钟</button>
-                <button class="text-button" id="addMediaDiscBtn" type="button" title="在程序坞添加迷你唱片播放控制图标">+ 迷你唱片</button>
-                <button class="text-button" id="addWebShortcutBtn" type="button" title="输入网址一键固定到程序坞并自动生成或获取网站图标">+ 网页快捷</button>
-                <button class="add-link" id="addButton" type="button">+ 手动添加</button>
-              </span>
-              <span class="toolbar-group">
-                <button class="text-button" id="addGroupButton" type="button">+ 应用分组</button>
-                <button class="text-button" id="addSeparator" type="button">+ 分隔线</button>
-              </span>
-              <span class="toolbar-group">
-                <button class="text-button" id="exportConfigButton" type="button" title="一键导出完整本地配置备份（含所有场景、固定应用、自定义图标、书签/片段、随手便签与全部外观行为偏好）">完整备份导出</button>
-                <button class="text-button" id="importConfigButton" type="button" title="从 JSON 备份文件恢复配置与自定义图标（向后兼容旧版配置）">从备份恢复</button>
-              </span>
-            </div>
-<div class="manage-list" id="manageList"></div>
           </div>
         </div>
         <div class="panel-bottom">
@@ -963,6 +1372,12 @@
             <button class="icon-button" type="button" data-close-dialog aria-label="关闭">×</button>
           </div>
           <label class="field-label">分组名称<input id="groupNameInput" name="name" required maxlength="24" placeholder="例如：办公套件、开发工具、设计创作" /></label>
+          <div class="group-cover-picker" id="groupDialogCoverPicker">
+            <div class="group-picker-head">
+              <span class="group-picker-label">分组封面图标 <small>可选 2×2 拼贴或内置矢量封面（也可右键上传本地图片）</small></span>
+            </div>
+            <div class="cover-preset-grid is-compact" id="groupDialogCoverGrid" role="radiogroup" aria-label="选择分组封面图标"></div>
+          </div>
           <div class="group-picker" id="groupPicker">
             <div class="group-picker-head">
               <span class="group-picker-label">选择成员 <small id="groupSelectedCount">已选 0 个</small></span>
@@ -1044,6 +1459,10 @@
         <div class="dialog-heading"><h2 id="iconDialogTitle">自定义图标</h2><button class="icon-button" id="closeIconDialog" type="button" aria-label="关闭图标设置">×</button></div>
         <div class="icon-preview"><img id="customIconPreview" src="./assets/macos/generic.png" alt="" /><strong id="customIconName"></strong></div>
         <p id="iconDialogCopy">选择 PNG、JPG 或 ICO 图片，建议使用透明背景的正方形图标。原图移动后仍会保留。</p>
+        <div class="group-cover-preset-section" id="groupCoverPresetSection" hidden>
+          <p class="group-cover-preset-title">内置分组封面图标库（一键切换，无需准备图片）</p>
+          <div class="cover-preset-grid" id="iconDialogGroupPresets" role="group" aria-label="内置分组封面图标"></div>
+        </div>
         <p class="field-error" id="customIconError" role="status" aria-live="polite"></p>
         <div class="dialog-actions"><button class="cancel-button" id="resetCustomIcon" type="button">恢复默认</button><button class="primary-button" id="chooseCustomIcon" type="button">选择图片…</button></div>
         <p class="icon-dialog-hint">更换后立即保存，并同步到程序坞和全部应用。</p>

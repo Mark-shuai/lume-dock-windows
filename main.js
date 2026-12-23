@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, screen, shell, dialog, Menu, Tray, nativeImage, globalShortcut, powerMonitor } = require('electron');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const helperProcesses = require('./helper-processes');
 
@@ -36,7 +37,7 @@ let fullscreenMonitor;
 let mediaMonitor;
 let mediaBarEnabled = false;
 let powerController;
-let layout = { iconSize: 64, dockWidth: 56, bottomGap: 8, position: 'bottom' };
+let layout = { iconSize: 64, dockWidth: 56, bottomGap: 8, position: 'bottom', align: 'center', offsetX: 0, offsetY: 0, zOrder: 'topmost' };
 let launcherShortcut = 'CommandOrControl+Alt+Space';
 let displayMode = 'primary';
 let currentDisplayId = null;
@@ -105,7 +106,7 @@ function watchWebContents(target, label, { onCrash = null, onFailLoad = null } =
   });
   target.on?.('unresponsive', () => recordRuntimeError(`${label}:unresponsive`, { message: 'window unresponsive' }));
 }
-function collapsedHeight() { return Math.round(DOCK_HEIGHT + (layout.iconSize - 64) * 1.7); }
+function collapsedHeight() { return Math.max(118, Math.round(DOCK_HEIGHT + (layout.iconSize - 64) * 1.7)); }
 function isEffectiveAutoHide() { return autoHide || (dodgeWindow && dodgeOccluded); }
 function applyFullscreenState(active) {
   const wasHidden = fullscreenPolicy.shouldHide;
@@ -456,9 +457,15 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
     const posX = layout.position === 'left'
       ? Math.min(x + width - dockThickness - 8, x + layout.bottomGap)
       : Math.max(x + 8, x + width - dockThickness - layout.bottomGap);
+    const align = layout.align || 'center';
+    const baseY = align === 'start'
+      ? y + 8
+      : (align === 'end' ? Math.max(y + 8, y + height - dockLength - 8) : y + Math.round((height - dockLength) / 2));
+    const ox = Number(layout.offsetX) || 0;
+    const oy = Number(layout.offsetY) || 0;
     return {
-      x: posX,
-      y: y + Math.round((height - dockLength) / 2),
+      x: Math.max(x, Math.min(Math.max(x, x + width - dockThickness), posX + ox)),
+      y: Math.max(y, Math.min(Math.max(y, y + height - dockLength), baseY + oy)),
       width: dockThickness,
       height: dockLength,
     };
@@ -474,9 +481,15 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
   const posY = !isExpanded && layout.position === 'top'
     ? Math.min(y + height - dockHeight - 8, y + layout.bottomGap)
     : Math.max(y + 8, y + height - dockHeight - layout.bottomGap);
+  const align = layout.align || 'center';
+  const baseX = isExpanded
+    ? x + Math.round((width - dockWidth) / 2)
+    : (align === 'start' ? x + 8 : (align === 'end' ? Math.max(x + 8, x + width - dockWidth - 8) : x + Math.round((width - dockWidth) / 2)));
+  const ox = isExpanded ? 0 : (Number(layout.offsetX) || 0);
+  const oy = isExpanded ? 0 : (Number(layout.offsetY) || 0);
   return {
-    x: x + Math.round((width - dockWidth) / 2),
-    y: posY,
+    x: isExpanded ? baseX : Math.max(x, Math.min(Math.max(x, x + width - dockWidth), baseX + ox)),
+    y: isExpanded ? posY : Math.max(y, Math.min(Math.max(y, y + height - dockHeight), posY + oy)),
     width: dockWidth,
     height: dockHeight,
   };
@@ -1200,6 +1213,44 @@ ipcMain.handle('system-info:battery', async () => {
   catch { return null; }
 });
 
+let prevElectronCpuTotals = null;
+function sampleElectronSystemMonitor() {
+  const cpus = os.cpus() || [];
+  let idle = 0;
+  let total = 0;
+  for (const cpu of cpus) {
+    const t = cpu?.times || {};
+    idle += Number(t.idle) || 0;
+    total += (Number(t.user) || 0) + (Number(t.nice) || 0) + (Number(t.sys) || 0) + (Number(t.irq) || 0) + (Number(t.idle) || 0);
+  }
+  let cpuPercent = 0;
+  if (prevElectronCpuTotals && total > prevElectronCpuTotals.total) {
+    const dTotal = total - prevElectronCpuTotals.total;
+    const dIdle = Math.max(0, idle - prevElectronCpuTotals.idle);
+    cpuPercent = Math.max(0, Math.min(100, Math.round(((dTotal - dIdle) / dTotal) * 100)));
+  }
+  prevElectronCpuTotals = { idle, total };
+  const totalBytes = Math.max(1, os.totalmem());
+  const freeBytes = Math.max(0, os.freemem());
+  const usedBytes = Math.max(0, totalBytes - freeBytes);
+  const gb = 1024 * 1024 * 1024;
+  return {
+    supported: true,
+    cpuPercent,
+    memPercent: Math.max(0, Math.min(100, Math.round((usedBytes / totalBytes) * 100))),
+    memUsedGb: Math.round((usedBytes / gb) * 10) / 10,
+    memTotalGb: Math.round((totalBytes / gb) * 10) / 10,
+    netDownBps: 0,
+    netUpBps: 0,
+  };
+}
+
+ipcMain.handle('system-info:monitor', async () => {
+  if (quitting || powerController?.paused) return { supported: false, cpuPercent: 0, memPercent: 0, memUsedGb: 0, memTotalGb: 0, netDownBps: 0, netUpBps: 0 };
+  try { return sampleElectronSystemMonitor(); }
+  catch { return { supported: false, cpuPercent: 0, memPercent: 0, memUsedGb: 0, memTotalGb: 0, netDownBps: 0, netUpBps: 0 }; }
+});
+
 ipcMain.handle('dock:set-height', (_event, height) => {
   if (_event?.sender && _event.sender === settingsWin?.webContents) return;
   if (!win || win.isDestroyed()) return;
@@ -1266,11 +1317,19 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
   const hasLauncherW = value.launcherWidth !== undefined && value.launcherWidth !== null && value.launcherWidth !== '';
   const launcherW = hasLauncherW ? Number(value.launcherWidth) : NaN;
   const position = ['bottom', 'top', 'left', 'right'].includes(value.position) ? value.position : layout.position;
+  const align = ['start', 'center', 'end'].includes(value.align) ? value.align : (layout.align || 'center');
+  const zOrder = ['topmost', 'normal', 'desktop'].includes(value.zOrder) ? value.zOrder : (layout.zOrder || 'topmost');
+  const rawOx = value.offsetX !== undefined && value.offsetX !== null && value.offsetX !== '' ? Number(value.offsetX) : NaN;
+  const rawOy = value.offsetY !== undefined && value.offsetY !== null && value.offsetY !== '' ? Number(value.offsetY) : NaN;
   layout = {
-    iconSize: Number.isFinite(size) ? Math.max(40, Math.min(72, size)) : layout.iconSize,
-    dockWidth: Number.isFinite(width) ? Math.max(40, Math.min(100, width)) : layout.dockWidth,
-    bottomGap: Number.isFinite(gap) ? Math.max(0, Math.min(32, Math.round(gap))) : layout.bottomGap,
+    iconSize: Number.isFinite(size) ? Math.max(24, Math.min(128, size)) : layout.iconSize,
+    dockWidth: Number.isFinite(width) ? Math.max(30, Math.min(100, width)) : layout.dockWidth,
+    bottomGap: Number.isFinite(gap) ? Math.max(0, Math.min(80, Math.round(gap))) : layout.bottomGap,
     position,
+    align,
+    offsetX: Number.isFinite(rawOx) ? Math.max(-400, Math.min(400, Math.round(rawOx))) : (layout.offsetX || 0),
+    offsetY: Number.isFinite(rawOy) ? Math.max(-400, Math.min(400, Math.round(rawOy))) : (layout.offsetY || 0),
+    zOrder,
     ...(Number.isFinite(launcherW)
       ? { launcherWidth: Math.max(45, Math.min(96, Math.round(launcherW))) }
       : (Number.isFinite(layout.launcherWidth) ? { launcherWidth: layout.launcherWidth } : {})),
@@ -1278,6 +1337,9 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
       ? value.launcherFullscreen
       : Boolean(layout.launcherFullscreen),
   };
+  if (win && !win.isDestroyed()) {
+    try { win.setAlwaysOnTop(layout.zOrder === 'topmost', 'floating'); } catch {}
+  }
   updateDisplayBounds();
   return layout;
 });

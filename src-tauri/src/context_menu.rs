@@ -37,6 +37,8 @@ pub struct ContextMenuDescriptor {
     pub taskbar_hidden: Option<bool>,
     pub clock_style: Option<String>,
     pub clock_position: Option<String>,
+    pub group_expand_mode: Option<String>,
+    pub widget_kind: Option<String>,
     pub lang: Option<String>,
     pub x: Option<f64>,
     pub y: Option<f64>,
@@ -113,10 +115,51 @@ pub fn build_context_menu(
         "group" => {
             add("ctx:open-group", tr("打开分组", "Open Group"))?;
             add("ctx:rename-group", tr("重命名分组…", "Rename Group…"))?;
+            if let Some(mode) = descriptor.group_expand_mode.as_deref() {
+                if mode == "subdock" {
+                    add(
+                        "ctx:toggle-group-expand-mode",
+                        tr("切换为网格弹窗展开", "Switch to Grid Popover"),
+                    )?;
+                } else if mode == "grid" {
+                    add(
+                        "ctx:toggle-group-expand-mode",
+                        tr("切换为子坞条展开 (Sub-Dock)", "Switch to Sub-Dock Strip"),
+                    )?;
+                }
+            }
             add("ctx:ungroup", tr("解散分组（移回程序坞）", "Ungroup (Return to Dock)"))?;
             sep()?;
             add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
             add("ctx:unpin", tr("移除分组", "Remove Group"))?;
+        }
+        "dock-widget" => {
+            let wk = descriptor.widget_kind.as_deref().unwrap_or("cpu");
+            if wk == "weather" {
+                add(
+                    "ctx:open-widget-detail",
+                    tr("查看实时天气详情", "Open Weather Details"),
+                )?;
+                add(
+                    "ctx:refresh-weather",
+                    tr("立即刷新天气", "Refresh Weather Now"),
+                )?;
+            } else {
+                add(
+                    "ctx:open-widget-detail",
+                    tr("查看实时性能曲线", "Open Live Performance Card"),
+                )?;
+                add("ctx:open-taskmgr", tr("打开任务管理器", "Open Task Manager"))?;
+            }
+            sep()?;
+            add(
+                "ctx:open-widget-settings",
+                tr("仪表盘样式与模块设置…", "Widget Style & Settings…"),
+            )?;
+            add(
+                "ctx:hide-widget",
+                tr("隐藏此仪表盘图标", "Hide This Widget"),
+            )?;
         }
         "recycle-bin" => {
             add("ctx:open-recycle-bin", tr("打开回收站", "Open Recycle Bin"))?;

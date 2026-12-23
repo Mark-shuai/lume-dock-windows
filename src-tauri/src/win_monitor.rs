@@ -718,28 +718,95 @@ mod platform {
         true
     }
 
+    static DOCK_Z_ORDER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+    pub fn set_dock_z_order_mode(z: crate::state::DockZOrder) {
+        let code = match z {
+            crate::state::DockZOrder::Topmost => 0,
+            crate::state::DockZOrder::Normal => 1,
+            crate::state::DockZOrder::Desktop => 2,
+        };
+        DOCK_Z_ORDER.store(code, Ordering::SeqCst);
+    }
+
+    fn effective_z_order_for(win: &WebviewWindow) -> crate::state::DockZOrder {
+        if win.label() == "topbar" {
+            return crate::state::DockZOrder::Topmost;
+        }
+        match DOCK_Z_ORDER.load(Ordering::SeqCst) {
+            1 => crate::state::DockZOrder::Normal,
+            2 => crate::state::DockZOrder::Desktop,
+            _ => crate::state::DockZOrder::Topmost,
+        }
+    }
+
+    pub fn apply_window_z_order(win: &WebviewWindow) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE,
+        };
+        let mode = effective_z_order_for(win);
+        let _ = win.set_always_on_top(mode == crate::state::DockZOrder::Topmost);
+        let Ok(raw_hwnd) = win.hwnd() else {
+            return;
+        };
+        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        unsafe {
+            match mode {
+                crate::state::DockZOrder::Topmost => {
+                    let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+                }
+                crate::state::DockZOrder::Normal => {
+                    let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                }
+                crate::state::DockZOrder::Desktop => {
+                    let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                    let _ = SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+                }
+            }
+        }
+    }
+
     /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`,
-    /// preserving `HWND_TOPMOST` without stealing focus. Uses `SWP_NOCOPYBITS` whenever resizing
-    /// so Windows DWM never blits the previous bottom-anchored Dock frame upward onto the new
-    /// window origin (which caused visible vertical jumping on popover expand/collapse).
+    /// preserving the active Z-order mode without stealing focus. Uses `SWP_NOCOPYBITS` whenever
+    /// resizing so Windows DWM never blits the previous bottom-anchored Dock frame upward.
     pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, force_resync: bool) {
         fn apply(win_clone: WebviewWindow, rect: Rect, force_resync: bool) {
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOCOPYBITS,
+                SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+                SWP_NOCOPYBITS,
             };
             let Ok(raw_hwnd) = win_clone.hwnd() else {
                 return;
             };
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            let mode = effective_z_order_for(&win_clone);
+            let insert_after = match mode {
+                crate::state::DockZOrder::Topmost => HWND_TOPMOST,
+                crate::state::DockZOrder::Normal => HWND_NOTOPMOST,
+                crate::state::DockZOrder::Desktop => HWND_BOTTOM,
+            };
             let flags = if force_resync {
                 SWP_NOACTIVATE | SWP_NOCOPYBITS
             } else {
                 SWP_NOACTIVATE
             };
             unsafe {
+                if mode == crate::state::DockZOrder::Desktop {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_NOTOPMOST,
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        flags,
+                    );
+                }
                 let _ = SetWindowPos(
                     hwnd,
-                    HWND_TOPMOST,
+                    insert_after,
                     rect.x,
                     rect.y,
                     rect.width,
@@ -763,7 +830,7 @@ mod platform {
                     unsafe {
                         let _ = SetWindowPos(
                             hwnd,
-                            HWND_TOPMOST,
+                            insert_after,
                             rect.x,
                             rect.y,
                             rect.width,
@@ -827,12 +894,27 @@ mod platform {
             return;
         };
         let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        let mode = effective_z_order_for(win);
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, ShowWindowAsync, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_EX_TOPMOST,
+                SetWindowPos, ShowWindowAsync, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
+                SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+                SW_SHOWNOACTIVATE, WS_EX_TOPMOST,
             };
             let iconic = IsIconic(hwnd).as_bool();
+            if mode != crate::state::DockZOrder::Topmost {
+                if iconic {
+                    let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+                }
+                if force || iconic {
+                    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_SHOWWINDOW;
+                    let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                    if mode == crate::state::DockZOrder::Desktop {
+                        let _ = SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+                    }
+                }
+                return;
+            }
             let already_topmost = (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
             if !force && !iconic && already_topmost {
                 return;
@@ -855,26 +937,31 @@ mod platform {
         let win_clone = win.clone();
         let _ = win.run_on_main_thread(move || {
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSIZE, SWP_SHOWWINDOW,
+                SetForegroundWindow, SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
             };
             let own_hwnd = win_clone
                 .hwnd()
                 .ok()
                 .map(|h| HWND(h.0 as *mut std::ffi::c_void));
+            let mode = effective_z_order_for(&win_clone);
             let prev_fg = unsafe { GetForegroundWindow() };
             let _ = win_clone.show();
             if let Some(own) = own_hwnd {
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
                 unsafe {
-                    let _ = SetWindowPos(
-                        own,
-                        HWND_TOPMOST,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                    );
+                    match mode {
+                        crate::state::DockZOrder::Topmost => {
+                            let _ = SetWindowPos(own, HWND_TOPMOST, 0, 0, 0, 0, flags);
+                        }
+                        crate::state::DockZOrder::Normal => {
+                            let _ = SetWindowPos(own, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                        }
+                        crate::state::DockZOrder::Desktop => {
+                            let _ = SetWindowPos(own, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                            let _ = SetWindowPos(own, HWND_BOTTOM, 0, 0, 0, 0, flags);
+                        }
+                    }
                 }
                 if !prev_fg.0.is_null() && prev_fg != own {
                     unsafe {
@@ -1422,8 +1509,18 @@ pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw
 }
 
 pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    let z_order = state
+        .lock()
+        .map(|g| g.layout.z_order)
+        .unwrap_or_default();
+    #[cfg(windows)]
+    platform::set_dock_z_order_mode(z_order);
     if let Some(main_win) = app.get_webview_window("main") {
         apply_dock_bounds(&main_win, state, app);
+        #[cfg(windows)]
+        platform::apply_window_z_order(&main_win);
+        #[cfg(not(windows))]
+        let _ = main_win.set_always_on_top(z_order == crate::state::DockZOrder::Topmost);
     }
     let mirror_labels: Vec<String> = state
         .lock()
@@ -1432,6 +1529,10 @@ pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) 
     for label in mirror_labels {
         if let Some(w) = app.get_webview_window(&label) {
             apply_dock_bounds(&w, state, app);
+            #[cfg(windows)]
+            platform::apply_window_z_order(&w);
+            #[cfg(not(windows))]
+            let _ = w.set_always_on_top(z_order == crate::state::DockZOrder::Topmost);
         }
     }
     let needs_top_bar_sync = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false)

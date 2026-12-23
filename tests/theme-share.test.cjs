@@ -39,7 +39,34 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     dynamicIcons: true,
     launcherMode: 'fullscreen',
     launcherIconScale: 62,
-    // Private fields that must NEVER enter the share code:
+    dockShape: 'shelf-3d',
+    dockBorderWidth: 2,
+    dockBorderColor: 'accent',
+    dockPaddingX: 24,
+    dockPaddingY: 16,
+    separatorStyle: 'glow',
+    iconColorize: 'mono',
+    labelMode: 'always',
+    indicatorStyle: 'glow-bar',
+    magnifyCurve: 'sharp',
+    attentionEffect: 'shake',
+    hoverSound: 'tick',
+    dockAlign: 'start',
+    dockOffsetX: 60,
+    dockOffsetY: -20,
+    dockZOrder: 'normal',
+    dockWidgetCpu: true,
+    dockWidgetRam: true,
+    dockWidgetNet: false,
+    dockWidgetWeather: true,
+    dockWidgetStyle: 'card',
+    groupExpandMode: 'subdock',
+    groupHoverOpen: true,
+    subDockIconSize: 56,
+    // Private & binary fields that must NEVER enter the share code:
+    weatherCity: 'SecretHomeTown',
+    dockBgImage: 'data:image/png;base64,PRIVATE_IMAGE_PAYLOAD_123456',
+    customClickSoundData: 'data:audio/wav;base64,PRIVATE_AUDIO_PAYLOAD_123456',
     lyricsText: 'secret private note',
     lyricsTitle: 'My Private Track',
     quickBookmarks: '公司内网=https://internal.secret.corp',
@@ -47,8 +74,8 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   };
   const code = encodeThemeCode(input);
   assert.ok(code.startsWith('LUME1:'), 'theme code starts with LUME1: prefix');
-  assert.ok(code.length < 560, `theme code stays compact for social posts (got ${code.length})`);
-  assert.ok(!code.includes('secret') && !code.includes('Alice') && !code.includes('internal'));
+  assert.ok(code.length < 1200, `theme code stays compact for social posts (got ${code.length})`);
+  assert.ok(!code.includes('secret') && !code.includes('SecretHomeTown') && !code.includes('Alice') && !code.includes('internal') && !code.includes('PRIVATE_IMAGE') && !code.includes('PRIVATE_AUDIO'));
 
   const decoded = decodeThemeCode(`  ${code.slice(0, 20)}\n${code.slice(20)}  `);
   assert.equal(decoded.ok, true);
@@ -85,6 +112,33 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.dockClockOffsetY, -6);
   assert.equal(decoded.patch.launcherMode, 'fullscreen');
   assert.equal(decoded.patch.launcherIconScale, 62);
+  assert.equal(decoded.patch.dockShape, 'shelf-3d');
+  assert.equal(decoded.patch.dockBorderWidth, 2);
+  assert.equal(decoded.patch.dockBorderColor, 'accent');
+  assert.equal(decoded.patch.dockPaddingX, 24);
+  assert.equal(decoded.patch.dockPaddingY, 16);
+  assert.equal(decoded.patch.separatorStyle, 'glow');
+  assert.equal(decoded.patch.iconColorize, 'mono');
+  assert.equal(decoded.patch.labelMode, 'always');
+  assert.equal(decoded.patch.indicatorStyle, 'glow-bar');
+  assert.equal(decoded.patch.magnifyCurve, 'sharp');
+  assert.equal(decoded.patch.attentionEffect, 'shake');
+  assert.equal(decoded.patch.hoverSound, 'tick');
+  assert.equal(decoded.patch.dockAlign, 'start');
+  assert.equal(decoded.patch.dockOffsetX, 60);
+  assert.equal(decoded.patch.dockOffsetY, -20);
+  assert.equal(decoded.patch.dockZOrder, 'normal');
+  assert.equal(decoded.patch.dockWidgetCpu, true);
+  assert.equal(decoded.patch.dockWidgetRam, true);
+  assert.equal(decoded.patch.dockWidgetNet, false);
+  assert.equal(decoded.patch.dockWidgetWeather, true);
+  assert.equal(decoded.patch.dockWidgetStyle, 'card');
+  assert.equal(decoded.patch.groupExpandMode, 'subdock');
+  assert.equal(decoded.patch.groupHoverOpen, true);
+  assert.equal(decoded.patch.subDockIconSize, 56);
+  assert.equal(decoded.patch.weatherCity, undefined);
+  assert.equal(decoded.patch.dockBgImage, undefined);
+  assert.equal(decoded.patch.customClickSoundData, undefined);
   assert.equal(decoded.patch.lyricsText, undefined);
   assert.equal(decoded.patch.pinnedPaths, undefined);
 });

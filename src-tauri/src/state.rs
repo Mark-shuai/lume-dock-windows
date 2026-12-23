@@ -19,6 +19,34 @@ impl Default for DockPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockAlign {
+    Start,
+    Center,
+    End,
+}
+
+impl Default for DockAlign {
+    fn default() -> Self {
+        Self::Center
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockZOrder {
+    Topmost,
+    Normal,
+    Desktop,
+}
+
+impl Default for DockZOrder {
+    fn default() -> Self {
+        Self::Topmost
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockLayout {
@@ -26,6 +54,14 @@ pub struct DockLayout {
     pub dock_width: i32,
     pub bottom_gap: i32,
     pub position: DockPosition,
+    #[serde(default)]
+    pub align: DockAlign,
+    #[serde(default)]
+    pub offset_x: i32,
+    #[serde(default)]
+    pub offset_y: i32,
+    #[serde(default)]
+    pub z_order: DockZOrder,
     #[serde(default)]
     pub launcher_width: Option<i32>,
     #[serde(default)]
@@ -43,6 +79,10 @@ impl Default for DockLayout {
             dock_width: 56,
             bottom_gap: 8,
             position: DockPosition::Bottom,
+            align: DockAlign::Center,
+            offset_x: 0,
+            offset_y: 0,
+            z_order: DockZOrder::Topmost,
             launcher_width: None,
             launcher_fullscreen: None,
             launcher_open: None,
@@ -53,10 +93,14 @@ impl Default for DockLayout {
 impl DockLayout {
     pub fn sanitize(self) -> Self {
         Self {
-            icon_size: self.icon_size.clamp(40, 72),
-            dock_width: self.dock_width.clamp(40, 100),
-            bottom_gap: self.bottom_gap.clamp(0, 32),
+            icon_size: self.icon_size.clamp(24, 128),
+            dock_width: self.dock_width.clamp(30, 100),
+            bottom_gap: self.bottom_gap.clamp(0, 80),
             position: self.position,
+            align: self.align,
+            offset_x: self.offset_x.clamp(-400, 400),
+            offset_y: self.offset_y.clamp(-400, 400),
+            z_order: self.z_order,
             launcher_width: self.launcher_width.map(|w| w.clamp(45, 96)),
             launcher_fullscreen: self.launcher_fullscreen,
             launcher_open: self.launcher_open,
@@ -64,7 +108,7 @@ impl DockLayout {
     }
 
     pub fn collapsed_height(&self) -> i32 {
-        (DOCK_HEIGHT as f64 + (self.icon_size - 64) as f64 * 1.7).round() as i32
+        (DOCK_HEIGHT as f64 + (self.icon_size - 64) as f64 * 1.7).round().max(118.0) as i32
     }
 }
 
@@ -248,9 +292,16 @@ pub fn compute_dock_bounds(
             DockPosition::Right => (x + width - dock_thickness - layout.bottom_gap).max(x + 8),
             DockPosition::Bottom | DockPosition::Top => x,
         };
+        let base_y = match layout.align {
+            DockAlign::Start => y + 8,
+            DockAlign::Center => y + ((height - dock_len) / 2),
+            DockAlign::End => (y + height - dock_len - 8).max(y + 8),
+        };
+        let max_x = (x + width - dock_thickness).max(x);
+        let max_y = (y + height - dock_len).max(y);
         return Rect {
-            x: pos_x,
-            y: y + ((height - dock_len) / 2),
+            x: (pos_x + layout.offset_x).clamp(x, max_x),
+            y: (base_y + layout.offset_y).clamp(y, max_y),
             width: dock_thickness,
             height: dock_len,
         };
@@ -290,9 +341,28 @@ pub fn compute_dock_bounds(
     } else {
         (y + height - dock_height - layout.bottom_gap).max(y + 8)
     };
+    let base_x = if expanded {
+        x + ((width - dock_width) / 2)
+    } else {
+        match layout.align {
+            DockAlign::Start => x + 8,
+            DockAlign::Center => x + ((width - dock_width) / 2),
+            DockAlign::End => (x + width - dock_width - 8).max(x + 8),
+        }
+    };
+    let (final_x, final_y) = if expanded {
+        (base_x, pos_y)
+    } else {
+        let max_x = (x + width - dock_width).max(x);
+        let max_y = (y + height - dock_height).max(y);
+        (
+            (base_x + layout.offset_x).clamp(x, max_x),
+            (pos_y + layout.offset_y).clamp(y, max_y),
+        )
+    };
     Rect {
-        x: x + ((width - dock_width) / 2),
-        y: pos_y,
+        x: final_x,
+        y: final_y,
         width: dock_width,
         height: dock_height,
     }
@@ -301,7 +371,7 @@ pub fn compute_dock_bounds(
 /// Computes the visible glass pill rect (excluding transparent magnification
 /// headroom and 96px side gutters) in DIP coordinates for Smart Dodge overlap.
 pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
-    let icon_size = layout.icon_size.clamp(40, 72);
+    let icon_size = layout.icon_size.clamp(24, 128);
     let pill_thickness = (icon_size + 36).min(
         match layout.position {
             DockPosition::Bottom | DockPosition::Top => bounds.height,
@@ -1301,5 +1371,56 @@ mod tests {
             false,
             false
         ));
+    }
+
+    #[test]
+    fn dock_layout_supports_nexus_range_alignment_offset_and_z_order() {
+        let wa = Rect { x: 0, y: 0, width: 1920, height: 1040 };
+        let clean = DockLayout {
+            icon_size: 160,
+            dock_width: 20,
+            bottom_gap: 120,
+            position: DockPosition::Bottom,
+            align: DockAlign::Start,
+            offset_x: -999,
+            offset_y: 999,
+            z_order: DockZOrder::Desktop,
+            ..Default::default()
+        }
+        .sanitize();
+        assert_eq!(clean.icon_size, 128);
+        assert_eq!(clean.dock_width, 30);
+        assert_eq!(clean.bottom_gap, 80);
+        assert_eq!(clean.offset_x, -400);
+        assert_eq!(clean.offset_y, 400);
+        assert_eq!(clean.z_order, DockZOrder::Desktop);
+
+        let left_aligned = compute_dock_bounds(
+            wa,
+            &DockLayout {
+                align: DockAlign::Start,
+                offset_x: 40,
+                offset_y: -30,
+                ..Default::default()
+            },
+            false,
+            600,
+            false,
+        );
+        assert_eq!(left_aligned.x, 48);
+        let centered = compute_dock_bounds(wa, &DockLayout::default(), false, 600, false);
+        assert_eq!(left_aligned.y, centered.y - 30);
+
+        let right_aligned = compute_dock_bounds(
+            wa,
+            &DockLayout {
+                align: DockAlign::End,
+                ..Default::default()
+            },
+            false,
+            600,
+            false,
+        );
+        assert_eq!(right_aligned.x + right_aligned.width, 1920 - 8);
     }
 }

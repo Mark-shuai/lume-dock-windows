@@ -50,13 +50,42 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
     return [{ label: L('移除分隔线', 'Remove Divider'), click: pick('remove-separator') }];
   }
   if (kind === 'group') {
-    return [
+    const mode = descriptor?.groupExpandMode;
+    const rows = [
       { label: L('打开分组', 'Open Group'), click: pick('open-group') },
       { label: L('重命名分组…', 'Rename Group…'), click: pick('rename-group') },
+    ];
+    if (mode === 'grid' || mode === 'subdock') {
+      rows.push({
+        label: mode === 'subdock' ? L('切换为网格弹窗展开', 'Switch to Grid Popover') : L('切换为子坞条展开 (Sub-Dock)', 'Switch to Sub-Dock Strip'),
+        click: pick('toggle-group-expand-mode'),
+      });
+    }
+    rows.push(
       { label: L('解散分组（移回程序坞）', 'Ungroup (Return to Dock)'), click: pick('ungroup') },
       { type: 'separator' },
       { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
       { label: L('移除分组', 'Remove Group'), click: pick('unpin') },
+    );
+    return rows;
+  }
+  if (kind === 'dock-widget') {
+    const wk = descriptor?.widgetKind || 'cpu';
+    if (wk === 'weather') {
+      return [
+        { label: L('查看实时天气详情', 'Open Weather Details'), click: pick('open-widget-detail') },
+        { label: L('立即刷新天气', 'Refresh Weather Now'), click: pick('refresh-weather') },
+        { type: 'separator' },
+        { label: L('仪表盘样式与模块设置…', 'Widget Style & Settings…'), click: pick('open-widget-settings') },
+        { label: L('隐藏此仪表盘图标', 'Hide This Widget'), click: pick('hide-widget') },
+      ];
+    }
+    return [
+      { label: L('查看实时性能曲线', 'Open Live Performance Card'), click: pick('open-widget-detail') },
+      { label: L('打开任务管理器', 'Open Task Manager'), click: pick('open-taskmgr') },
+      { type: 'separator' },
+      { label: L('仪表盘样式与模块设置…', 'Widget Style & Settings…'), click: pick('open-widget-settings') },
+      { label: L('隐藏此仪表盘图标', 'Hide This Widget'), click: pick('hide-widget') },
     ];
   }
   if (kind === 'recycle-bin') {

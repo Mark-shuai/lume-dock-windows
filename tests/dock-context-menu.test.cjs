@@ -171,4 +171,21 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     labels: ['Open Recycle Bin', 'Empty Recycle Bin…', '---', 'Change Icon…'],
     actions: ['open-recycle-bin', 'empty-recycle-bin', 'edit-icon'],
   });
+  // Phase 2: Group expand mode toggle & Dock live widgets context menus
+  assert.deepEqual(collect({ kind: 'group', name: '开发工具', groupExpandMode: 'grid' }), {
+    labels: ['打开分组', '重命名分组…', '切换为子坞条展开 (Sub-Dock)', '解散分组（移回程序坞）', '---', '更换图标…', '移除分组'],
+    actions: ['open-group', 'rename-group', 'toggle-group-expand-mode', 'ungroup', 'edit-icon', 'unpin'],
+  });
+  assert.deepEqual(collect({ kind: 'group', name: 'Dev', groupExpandMode: 'subdock', lang: 'en-US' }), {
+    labels: ['Open Group', 'Rename Group…', 'Switch to Grid Popover', 'Ungroup (Return to Dock)', '---', 'Change Icon…', 'Remove Group'],
+    actions: ['open-group', 'rename-group', 'toggle-group-expand-mode', 'ungroup', 'edit-icon', 'unpin'],
+  });
+  assert.deepEqual(collect({ kind: 'dock-widget', widgetKind: 'cpu' }), {
+    labels: ['查看实时性能曲线', '打开任务管理器', '---', '仪表盘样式与模块设置…', '隐藏此仪表盘图标'],
+    actions: ['open-widget-detail', 'open-taskmgr', 'open-widget-settings', 'hide-widget'],
+  });
+  assert.deepEqual(collect({ kind: 'dock-widget', widgetKind: 'weather', lang: 'en-US' }), {
+    labels: ['Open Weather Details', 'Refresh Weather Now', '---', 'Widget Style & Settings…', 'Hide This Widget'],
+    actions: ['open-widget-detail', 'refresh-weather', 'open-widget-settings', 'hide-widget'],
+  });
 });

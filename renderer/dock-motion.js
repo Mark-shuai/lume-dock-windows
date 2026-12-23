@@ -21,6 +21,7 @@ window.createDockMotion = function createDockMotion(row) {
   let speedPct = 100;
   let liftPx = 0;
   let spring = false;
+  let curve = 'gaussian';
   const dock = row.closest('.dock');
   function isVertical() {
     const pos = document.body?.dataset?.dockPosition;
@@ -123,7 +124,13 @@ window.createDockMotion = function createDockMotion(row) {
     let total = 0;
     for (let index = 0; index < cells.length; index++) {
       const distance = center === null || !canMove || metrics[index].separator ? Infinity : Math.abs(center - metrics[index].center);
-      wanted[index] = 1 + (maxScale - 1) * Math.exp(-Math.pow(distance / radius, 2));
+      const norm = distance / radius;
+      const falloff = !Number.isFinite(norm)
+        ? 0
+        : (curve === 'wide'
+          ? Math.exp(-Math.pow(norm * 0.85, 1.55))
+          : (curve === 'sharp' ? Math.exp(-Math.pow(norm * 1.28, 2.8)) : Math.exp(-Math.pow(norm, 2))));
+      wanted[index] = 1 + (maxScale - 1) * falloff;
       extra[index] = (wanted[index] - 1) * metrics[index].span;
       total += extra[index];
     }
@@ -266,13 +273,13 @@ window.createDockMotion = function createDockMotion(row) {
     setMaxScale(scale) {
       const num = Number(scale);
       if (!Number.isFinite(num)) return;
-      maxScale = Math.max(1.2, Math.min(2.0, num));
+      maxScale = Math.max(1.1, Math.min(2.5, num));
       schedule();
     },
     setMotionOptions(opts = {}) {
       if (!opts || typeof opts !== 'object') return;
       if (Number.isFinite(Number(opts.maxScale))) {
-        maxScale = Math.max(1.2, Math.min(2.0, Number(opts.maxScale)));
+        maxScale = Math.max(1.1, Math.min(2.5, Number(opts.maxScale)));
       }
       if (Number.isFinite(Number(opts.rangePct))) {
         const nextRange = Math.max(60, Math.min(160, Number(opts.rangePct)));
@@ -287,6 +294,9 @@ window.createDockMotion = function createDockMotion(row) {
       if (typeof opts.spring === 'boolean') {
         spring = opts.spring;
         if (!spring) velocities.fill(0);
+      }
+      if (['gaussian', 'wide', 'sharp'].includes(opts.curve)) {
+        curve = opts.curve;
       }
       schedule();
     },
