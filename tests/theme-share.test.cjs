@@ -59,7 +59,12 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     dockWidgetRam: true,
     dockWidgetNet: false,
     dockWidgetWeather: true,
+    dockWidgetBattery: true,
+    dockWidgetVolume: true,
+    dockWidgetDisk: true,
+    dockWidgetClock: true,
     dockWidgetStyle: 'card',
+    folderStackView: 'fan',
     groupExpandMode: 'subdock',
     groupHoverOpen: true,
     subDockIconSize: 56,
@@ -132,7 +137,12 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.dockWidgetRam, true);
   assert.equal(decoded.patch.dockWidgetNet, false);
   assert.equal(decoded.patch.dockWidgetWeather, true);
+  assert.equal(decoded.patch.dockWidgetBattery, true);
+  assert.equal(decoded.patch.dockWidgetVolume, true);
+  assert.equal(decoded.patch.dockWidgetDisk, true);
+  assert.equal(decoded.patch.dockWidgetClock, true);
   assert.equal(decoded.patch.dockWidgetStyle, 'card');
+  assert.equal(decoded.patch.folderStackView, 'fan');
   assert.equal(decoded.patch.groupExpandMode, 'subdock');
   assert.equal(decoded.patch.groupHoverOpen, true);
   assert.equal(decoded.patch.subDockIconSize, 56);

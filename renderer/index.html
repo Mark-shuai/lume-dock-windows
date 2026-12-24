@@ -315,6 +315,7 @@
             <div class="stack-view" role="group" aria-label="视图模式">
               <button class="stack-view-btn" data-stack-view="grid" type="button" aria-pressed="true">网格</button>
               <button class="stack-view-btn" data-stack-view="list" type="button" aria-pressed="false">列表</button>
+              <button class="stack-view-btn" data-stack-view="fan" type="button" aria-pressed="false">扇形</button>
             </div>
             <div class="stack-sort" role="group" aria-label="排序方式">
               <button class="stack-sort-btn" data-stack-sort="recent" type="button" aria-pressed="true">最近修改</button>
@@ -441,11 +442,25 @@
           <!-- TAB 1: 外观与皮肤 -->
           <div class="settings-tab-pane" data-tab-pane="appearance" role="tabpanel">
             <div class="panel-column">
+              <div class="mini-preview-stage" id="settingsMiniPreviewStage" aria-label="程序坞外观实时迷你预览">
+                <div class="mini-preview-meta">
+                  <span class="mini-preview-badge" id="miniPreviewSummary">悬浮胶囊 · 经典磨砂</span>
+                  <span class="mini-preview-hint" id="miniPreviewCompareHint">悬停下方预设即可瞬时对比</span>
+                </div>
+                <div class="mini-preview-dock" id="settingsMiniDock" aria-hidden="true">
+                  <span class="mini-dock-item is-mini-running"><img src="./assets/macos/browser.png" alt="" /></span>
+                  <span class="mini-dock-item"><img src="./assets/macos/files.png" alt="" /></span>
+                  <span class="mini-dock-item is-mini-running"><img src="./assets/macos/terminal.png" alt="" /></span>
+                  <span class="mini-dock-sep"></span>
+                  <span class="mini-dock-item"><img src="./assets/macos/music.png" alt="" /></span>
+                  <span class="mini-dock-item"><img src="./assets/macos/settings.png" alt="" /></span>
+                </div>
+              </div>
               <div class="material-section preset-section" role="group" aria-labelledby="presetTitle">
                 <div class="section-heading material-heading">
                   <div>
                     <p class="section-title" id="presetTitle">外观预设（15 套）</p>
-                    <p class="section-description">一键切换成套风格，或用主题分享码 1 秒复刻同款桌搭（不含隐私路径）</p>
+                    <p class="section-description">一键切换成套风格，或用主题分享码 1 秒复刻同款桌搭</p>
                   </div>
                   <div class="heading-actions">
                     <button class="text-button" id="themeShowcaseBtn" type="button" title="前往 GitHub 主题分享码广场浏览与分享桌搭方案">主题广场 ↗</button>
@@ -469,6 +484,50 @@
                   <button class="preset-card" type="button" data-preset="shelf-3d-glass" aria-pressed="false"><span class="preset-swatch swatch-shelf3d" aria-hidden="true"></span><span>3D 立体台面</span></button>
                   <button class="preset-card" type="button" data-preset="mono-minimal" aria-pressed="false"><span class="preset-swatch swatch-mono" aria-hidden="true"></span><span>极简单色</span></button>
                   <button class="preset-card" type="button" data-preset="neon-full-bar" aria-pressed="false"><span class="preset-swatch swatch-neonbar" aria-hidden="true"></span><span>流光贴边条</span></button>
+                </div>
+              </div>
+              <div class="material-section saved-themes-section" id="savedThemesSection" aria-labelledby="savedThemesTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="savedThemesTitle">我的收藏主题</p>
+                    <p class="section-description">把精心调好的桌搭存成专属槽位（最多 16 套），支持一键切换与分享</p>
+                  </div>
+                  <button class="text-button primary-link" id="saveCustomThemeBtn" type="button">+ 保存当前外观</button>
+                </div>
+                <div class="saved-themes-list" id="savedThemesList" role="list" aria-label="已保存的自定义主题"></div>
+                <p class="saved-themes-empty" id="savedThemesEmpty">还没有收藏主题，调好外观后点右上角「+ 保存当前外观」即可沉淀专属方案</p>
+              </div>
+              <div class="material-section day-night-section" id="dayNightThemeSection" aria-labelledby="dayNightThemeTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="dayNightThemeTitle">昼夜智能外观切换</p>
+                    <p class="section-description">白天自动切浅色桌搭、夜晚自动切深色或霓虹方案，全天候省心</p>
+                  </div>
+                </div>
+                <label class="setting-row">
+                  <span><strong>启用昼夜自动切换主题</strong><small>可选择跟随 Windows 深浅色或按自定义日出 / 日落时间自动切换</small></span>
+                  <input class="switch" id="autoDayNightThemeToggle" type="checkbox" />
+                </label>
+                <div class="day-night-config" id="dayNightThemeConfig" hidden>
+                  <label class="setting-row theme-setting">
+                    <span><strong>触发方式</strong><small>跟随系统深浅色变化，或按早晚整点自动切换</small></span>
+                    <select id="dayNightModeSelect" aria-label="昼夜切换触发方式">
+                      <option value="system">跟随 Windows 系统深浅色</option>
+                      <option value="schedule">按自定义昼夜时间段</option>
+                    </select>
+                  </label>
+                  <label class="setting-row theme-setting">
+                    <span><strong>白天使用方案</strong><small>日间或系统浅色模式自动应用</small></span>
+                    <select id="dayThemeIdSelect" aria-label="白天使用方案"></select>
+                  </label>
+                  <label class="setting-row theme-setting">
+                    <span><strong>夜间使用方案</strong><small>夜晚或系统深色模式自动应用</small></span>
+                    <select id="nightThemeIdSelect" aria-label="夜间使用方案"></select>
+                  </label>
+                  <div class="day-night-hours" id="dayNightHoursRow" hidden>
+                    <label>白天起 <select id="dayStartHourSelect" aria-label="白天开始小时"><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option></select></label>
+                    <label>夜间起 <select id="nightStartHourSelect" aria-label="夜间开始小时"><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option></select></label>
+                  </div>
                 </div>
               </div>
               <div class="material-section accent-section" role="group" aria-label="强调色">
@@ -527,7 +586,7 @@
                   <input class="switch" id="hideDockBackgroundToggle" type="checkbox" />
                 </label>
                 <label class="setting-row theme-setting">
-                  <span><strong>底座形态结构</strong><small>经典悬浮胶囊、紧贴屏幕边缘长条，或经典 3D 透视玻璃台面</small></span>
+                  <span><strong>底座形态结构</strong><small>悬浮胶囊、贴边通栏或 3D 立体台面</small></span>
                   <select id="dockShapeSelect" aria-label="底座形态结构">
                     <option value="pill">悬浮胶囊（默认）</option>
                     <option value="bar">贴边长条（底边平贴）</option>
@@ -1064,6 +1123,22 @@
                   <span><strong>实时天气图标（按需联网）</strong><small>在程序坞中显示实时温度与晴雨天气图标；共用下方城市与温标设置</small></span>
                   <input class="switch" id="dockWidgetWeatherToggle" type="checkbox" />
                 </label>
+                <label class="setting-row">
+                  <span><strong>电量与充电仪表盘图标</strong><small>笔记本专属环形电量表盘，充电时亮起闪电标识，低电量自动红黄预警</small></span>
+                  <input class="switch" id="dockWidgetBatteryToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>音量滚轮旋钮图标</strong><small>在图标上直接滚动滚轮调音量、中键静音、左键展开应用独立混音器</small></span>
+                  <input class="switch" id="dockWidgetVolumeToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>系统磁盘空间仪表盘图标</strong><small>实时显示系统盘（C:）剩余容量与占用环形表盘，左键直开系统盘</small></span>
+                  <input class="switch" id="dockWidgetDiskToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>模拟指针时钟图标</strong><small>每秒走针的精致表盘图标，左键同样可弹出农历迷你月历</small></span>
+                  <input class="switch" id="dockWidgetClockToggle" type="checkbox" />
+                </label>
                 <label class="setting-row theme-setting">
                   <span><strong>仪表盘表盘风格</strong><small>可选经典环形玻璃表盘、炫彩渐变瓷贴或极简透底浮空风格</small></span>
                   <select id="dockWidgetStyleSelect" aria-label="仪表盘表盘风格">
@@ -1425,6 +1500,7 @@
           </div>
           <label class="field-label">名称<input name="name" required maxlength="20" placeholder="例如：工作文件夹" /></label>
           <label class="field-label">打开位置<input name="target" required placeholder="文件夹路径或 https:// 链接" /></label>
+          <label class="field-label" id="addArgsField">启动参数（可选）<input name="launchArgs" maxlength="1024" placeholder="例如：--incognito 或 -windowed（仅对程序有效）" autocomplete="off" spellcheck="false" /></label>
           <div class="web-preset-bar" id="webPresetBar" hidden>
             <button class="web-preset-chip" type="button" data-web-name="哔哩哔哩" data-web-url="https://www.bilibili.com">B站</button>
             <button class="web-preset-chip" type="button" data-web-name="GitHub" data-web-url="https://github.com">GitHub</button>

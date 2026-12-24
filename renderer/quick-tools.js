@@ -811,13 +811,186 @@
     });
   }
 
+  function generateUuidV4() {
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+      return globalThis.crypto.randomUUID();
+    }
+    const bytes = new Uint8Array(16);
+    if (typeof globalThis.crypto?.getRandomValues === 'function') {
+      globalThis.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  function generateStrongPassword(len = 16) {
+    const size = Math.max(8, Math.min(64, Math.floor(Number(len) || 16)));
+    const sets = [
+      'ABCDEFGHJKLMNPQRSTUVWXYZ',
+      'abcdefghijkmnopqrstuvwxyz',
+      '23456789',
+      '!@#$%&*_-+=?',
+    ];
+    const all = sets.join('');
+    const pick = (pool) => {
+      if (typeof globalThis.crypto?.getRandomValues === 'function') {
+        const arr = new Uint32Array(1);
+        globalThis.crypto.getRandomValues(arr);
+        return pool[arr[0] % pool.length];
+      }
+      return pool[Math.floor(Math.random() * pool.length)];
+    };
+    const chars = sets.map(pick);
+    while (chars.length < size) chars.push(pick(all));
+    for (let i = chars.length - 1; i > 0; i--) {
+      let j = Math.floor(Math.random() * (i + 1));
+      if (typeof globalThis.crypto?.getRandomValues === 'function') {
+        const arr = new Uint32Array(1);
+        globalThis.crypto.getRandomValues(arr);
+        j = arr[0] % (i + 1);
+      }
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+  }
+
+  function utf8ToBase64(text) {
+    if (typeof Buffer !== 'undefined') return Buffer.from(text, 'utf8').toString('base64');
+    const bytes = new TextEncoder().encode(text);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function base64ToUtf8(b64) {
+    const clean = String(b64 || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    const padded = clean + '==='.slice((clean.length + 3) % 4);
+    if (typeof Buffer !== 'undefined') return Buffer.from(padded, 'base64').toString('utf8');
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  }
+
+  function matchDevUtility(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    if (/^uuid$/i.test(text)) {
+      const val = generateUuidV4();
+      return {
+        id: 'quick-dev-uuid',
+        title: val,
+        subtitle: '随机 UUID v4 · 按 Enter 或点击直接复制',
+        action: 'copy-text',
+        copyText: val,
+        resultText: val,
+        badge: 'UUID',
+      };
+    }
+    const pwdMatch = /^(?:pwd|pass|password|密码)(?:\s+(\d{1,3}))?$/i.exec(text);
+    if (pwdMatch) {
+      const len = pwdMatch[1] ? Math.max(8, Math.min(64, Number(pwdMatch[1]))) : 16;
+      const val = generateStrongPassword(len);
+      return {
+        id: 'quick-dev-pwd',
+        title: val,
+        subtitle: `${len} 位高强度随机密码（含大小写/数字/符号）· 按 Enter 复制`,
+        action: 'copy-text',
+        copyText: val,
+        resultText: val,
+        badge: 'PWD',
+      };
+    }
+    const b64Enc = /^(?:b64|base64)\s+(.+)$/i.exec(text);
+    if (b64Enc) {
+      try {
+        const out = utf8ToBase64(b64Enc[1]);
+        return {
+          id: 'quick-dev-b64e',
+          title: out.length > 56 ? `${out.slice(0, 55)}…` : out,
+          subtitle: `Base64 编码结果（${out.length} 字符）· 按 Enter 复制`,
+          action: 'copy-text',
+          copyText: out,
+          resultText: out,
+          badge: 'B64',
+        };
+      } catch { return null; }
+    }
+    const b64Dec = /^(?:b64d|unb64|base64d)\s+([A-Za-z0-9+/_=-]{4,})$/i.exec(text);
+    if (b64Dec) {
+      try {
+        const out = base64ToUtf8(b64Dec[1]);
+        return {
+          id: 'quick-dev-b64d',
+          title: out.length > 56 ? `${out.slice(0, 55)}…` : out,
+          subtitle: 'Base64 解码结果 · 按 Enter 复制',
+          action: 'copy-text',
+          copyText: out,
+          resultText: out,
+          badge: 'DEC',
+        };
+      } catch { return null; }
+    }
+    const urlEnc = /^(?:url|urlencode)\s+(.+)$/i.exec(text);
+    if (urlEnc) {
+      const out = encodeURIComponent(urlEnc[1]);
+      return {
+        id: 'quick-dev-urle',
+        title: out.length > 56 ? `${out.slice(0, 55)}…` : out,
+        subtitle: 'URL 编码结果 · 按 Enter 复制',
+        action: 'copy-text',
+        copyText: out,
+        resultText: out,
+        badge: 'URL',
+      };
+    }
+    const urlDec = /^(?:urld|urldecode)\s+(.+)$/i.exec(text);
+    if (urlDec) {
+      try {
+        const out = decodeURIComponent(urlDec[1]);
+        return {
+          id: 'quick-dev-urld',
+          title: out.length > 56 ? `${out.slice(0, 55)}…` : out,
+          subtitle: 'URL 解码结果 · 按 Enter 复制',
+          action: 'copy-text',
+          copyText: out,
+          resultText: out,
+          badge: 'URL',
+        };
+      } catch { return null; }
+    }
+    const lenMatch = /^(?:len|count|字数)\s+(.+)$/i.exec(text);
+    if (lenMatch) {
+      const body = lenMatch[1];
+      const chars = [...body].length;
+      const nonSpace = [...body.replace(/\s+/g, '')].length;
+      const bytes = typeof Buffer !== 'undefined' ? Buffer.byteLength(body, 'utf8') : new TextEncoder().encode(body).length;
+      const summary = `${chars} 字符（不含空格 ${nonSpace}） · ${bytes} 字节`;
+      return {
+        id: 'quick-dev-len',
+        title: summary,
+        subtitle: '字数与 UTF-8 字节统计 · 按 Enter 复制字符数',
+        action: 'copy-text',
+        copyText: String(chars),
+        resultText: summary,
+        badge: 'LEN',
+      };
+    }
+    return null;
+  }
+
   function resolveQuickTools(raw, options = {}) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
     const webSearch = calc || url ? null : matchWebSearch(raw, options?.customSearchEngines || '');
     const convert = calc || url || webSearch
       ? null
-      : (matchUnitConversion(raw) || matchBaseConversion(raw) || matchColorConversion(raw) || matchTimestampConversion(raw) || matchShutdownCommand(raw));
+      : (matchDevUtility(raw) || matchUnitConversion(raw) || matchBaseConversion(raw) || matchColorConversion(raw) || matchTimestampConversion(raw) || matchShutdownCommand(raw));
     const winExplicit = calc || url || webSearch || convert ? null : matchWindowQuery(raw);
     const snipExplicit = calc || url || webSearch || convert || winExplicit ? null : matchSnippetQuery(raw);
     const bmExplicit = calc || url || webSearch || convert || winExplicit || snipExplicit ? null : matchBookmarkQuery(raw);
@@ -859,7 +1032,7 @@
     matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks,
     matchSnippetQuery, parseQuickSnippets, matchQuickSnippets,
     matchWindowQuery, matchOpenWindows,
-    matchUnitConversion, matchBaseConversion, matchColorConversion, matchTimestampConversion, matchShutdownCommand,
+    matchDevUtility, matchUnitConversion, matchBaseConversion, matchColorConversion, matchTimestampConversion, matchShutdownCommand,
     parseCustomSearchEngines, matchSystemCommands, resolveQuickTools,
     SYSTEM_COMMANDS, WEB_SEARCH_ENGINES,
   };

@@ -402,11 +402,117 @@
     const match = functionalIcons.get(String(item.name || '').toLocaleLowerCase());
     return `${base}${match || 'generic'}.png`;
   }
+  function widgetBatteryDataUrl({ level = 100, charging = false, supported = true, style = 'ring', dark = true } = {}) {
+    const pct = supported ? Math.max(0, Math.min(100, Math.round(Number(level) || 0))) : 100;
+    const r = 39;
+    const circ = +(2 * Math.PI * r).toFixed(1);
+    const dash = +((circ * pct) / 100).toFixed(1);
+    const tone = charging ? '#34d399' : pct <= 20 ? '#fb7185' : pct <= 45 ? '#fbbf24' : '#22c55e';
+    const cardC1 = charging ? '#10b981' : pct <= 20 ? '#f43f5e' : '#16a34a';
+    const cardC2 = charging ? '#047857' : pct <= 20 ? '#9f1239' : '#15803d';
+    const isCard = style === 'card';
+    const ringColor = isCard ? '#ffffff' : tone;
+    const trackColor = isCard ? '#ffffff33' : (dark ? '#ffffff1a' : '#0f172a14');
+    const ink = isCard ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+    const sub = isCard ? '#ffffffcc' : (dark ? '#94a3b8' : '#475569');
+    const bolt = charging ? `<path d="M66 34 L56 50 H64 L61 62 L73 46 H65 Z" fill="${isCard ? '#fef08a' : '#fbbf24'}"/>` : '';
+    const textY = charging ? 79 : 69;
+    const labelY = charging ? 94 : 88;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      ${widgetSurfaceBg(style, dark, cardC1, cardC2)}
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${trackColor}" stroke-width="10"/>
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${ringColor}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 64 64)"/>
+      ${bolt}
+      <text x="64" y="${textY}" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="${charging ? 24 : 28}" font-weight="800" fill="${ink}">${supported ? `${pct}%` : 'AC'}</text>
+      <text x="64" y="${labelY}" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="12" font-weight="700" letter-spacing="1" fill="${sub}">${charging ? 'CHG' : 'BAT'}</text>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function widgetVolumeDataUrl({ percent = 50, muted = false, style = 'ring', dark = true } = {}) {
+    const pct = muted ? 0 : Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const r = 39;
+    const circ = +(2 * Math.PI * r).toFixed(1);
+    const dash = +((circ * pct) / 100).toFixed(1);
+    const tone = muted ? '#94a3b8' : pct >= 85 ? '#f59e0b' : '#38bdf8';
+    const cardC1 = muted ? '#64748b' : '#0ea5e9';
+    const cardC2 = muted ? '#334155' : '#2563eb';
+    const isCard = style === 'card';
+    const ringColor = isCard ? '#ffffff' : tone;
+    const trackColor = isCard ? '#ffffff33' : (dark ? '#ffffff1a' : '#0f172a14');
+    const ink = isCard ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+    const sub = isCard ? '#ffffffcc' : (dark ? '#94a3b8' : '#475569');
+    const spk = muted
+      ? `<path d="M49 48 H56 L66 40 V57 L56 49 H49 Z" fill="${ink}" opacity="0.65"/><line x1="71" y1="43" x2="80" y2="52" stroke="#fb7185" stroke-width="3.6" stroke-linecap="round"/><line x1="80" y1="43" x2="71" y2="52" stroke="#fb7185" stroke-width="3.6" stroke-linecap="round"/>`
+      : `<path d="M49 47 H56 L65 40 V57 L56 50 H49 Z" fill="${ink}"/><path d="M70 43.5 A8.5 8.5 0 0 1 70 53.5" fill="none" stroke="${ringColor}" stroke-width="3.4" stroke-linecap="round"/><path d="M75.5 39.5 A14.5 14.5 0 0 1 75.5 57.5" fill="none" stroke="${ringColor}" stroke-width="3" stroke-linecap="round" opacity="${pct >= 45 ? 0.9 : 0.28}"/>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      ${widgetSurfaceBg(style, dark, cardC1, cardC2)}
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${trackColor}" stroke-width="10"/>
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${ringColor}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 64 64)"/>
+      ${spk}
+      <text x="64" y="80" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="21" font-weight="800" fill="${ink}">${muted ? '静音' : `${pct}%`}</text>
+      <text x="64" y="94" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8" fill="${sub}">VOL</text>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function widgetDiskDataUrl({ percent = 0, freeGb = 0, drive = 'C:', style = 'ring', dark = true } = {}) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const r = 39;
+    const circ = +(2 * Math.PI * r).toFixed(1);
+    const dash = +((circ * pct) / 100).toFixed(1);
+    const tone = pct >= 90 ? '#fb7185' : pct >= 75 ? '#fbbf24' : '#818cf8';
+    const cardC1 = pct >= 90 ? '#e11d48' : pct >= 75 ? '#d97706' : '#6366f1';
+    const cardC2 = pct >= 90 ? '#881337' : pct >= 75 ? '#92400e' : '#4338ca';
+    const isCard = style === 'card';
+    const ringColor = isCard ? '#ffffff' : tone;
+    const trackColor = isCard ? '#ffffff33' : (dark ? '#ffffff1a' : '#0f172a14');
+    const ink = isCard ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+    const sub = isCard ? '#ffffffcc' : (dark ? '#94a3b8' : '#475569');
+    const cleanDrive = escapeSvgText(String(drive || 'C:').slice(0, 3));
+    const freeLabel = freeGb >= 1000 ? `${(freeGb / 1024).toFixed(1)}T` : freeGb > 0 ? `${Math.round(freeGb)}G` : `${pct}%`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      ${widgetSurfaceBg(style, dark, cardC1, cardC2)}
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${trackColor}" stroke-width="10"/>
+      <circle cx="64" cy="64" r="${r}" fill="none" stroke="${ringColor}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 64 64)"/>
+      <text x="64" y="67" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="24" font-weight="800" fill="${ink}">${escapeSvgText(freeLabel)}</text>
+      <text x="64" y="89" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="15" font-weight="700" letter-spacing="0.5" fill="${sub}">${cleanDrive} 剩</text>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function widgetClockDataUrl({ now = new Date(), style = 'ring', dark = true } = {}) {
+    if (style === 'card') {
+      return dynamicClockDataUrl(now, false);
+    }
+    if (style === 'minimal') {
+      const sec = now.getSeconds();
+      const min = now.getMinutes() + sec / 60;
+      const hr = (now.getHours() % 12) + min / 60;
+      const hrDeg = (hr * 30).toFixed(1);
+      const minDeg = (min * 6).toFixed(1);
+      const secDeg = (sec * 6).toFixed(1);
+      const ink = dark ? '#f8fafc' : '#0f172a';
+      const ring = dark ? '#ffffff44' : '#0f172a33';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+        ${widgetSurfaceBg('minimal', dark, '#1e293b', '#0f172a')}
+        <circle cx="64" cy="64" r="44" fill="none" stroke="${ring}" stroke-width="3"/>
+        <line x1="64" y1="64" x2="64" y2="39" stroke="${ink}" stroke-width="5.2" stroke-linecap="round" transform="rotate(${hrDeg} 64 64)"/>
+        <line x1="64" y1="64" x2="64" y2="27" stroke="${ink}" stroke-width="3.6" stroke-linecap="round" transform="rotate(${minDeg} 64 64)"/>
+        <line x1="64" y1="74" x2="64" y2="24" stroke="#f97316" stroke-width="2.2" stroke-linecap="round" transform="rotate(${secDeg} 64 64)"/>
+        <circle cx="64" cy="64" r="4.2" fill="#f97316"/>
+      </svg>`;
+      return svgDataUrl(svg);
+    }
+    return dynamicClockDataUrl(now, dark);
+  }
+
   window.dockIcons = {
     preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl,
     actionIconDataUrl, webBadgeDataUrl, removableDriveIconDataUrl, SYSTEM_ACTION_CATALOG,
     GROUP_COVER_CATALOG, groupCoverDataUrl,
     widgetCpuDataUrl, widgetRamDataUrl, widgetNetDataUrl, widgetWeatherDataUrl,
+    widgetBatteryDataUrl, widgetVolumeDataUrl, widgetDiskDataUrl, widgetClockDataUrl,
     asset: (name) => `${base}${name}.png`,
     previewApps: ['apps', 'browser', 'files', 'terminal', 'music', 'notes', 'calendar', 'downloads', 'calculator', 'photos', 'mail', 'maps', 'clock', 'reminders', 'settings']
       .map((id, index) => ({ id, name: ['全部应用', '浏览器', '文件', '终端', '音乐', '便签', '日历', '下载', '计算器', '照片', '邮件', '地图', '时钟', '提醒事项', '设置'][index], target: `preview:${id}`, icon: null, source: '外观预览' })),

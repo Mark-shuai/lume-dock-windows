@@ -188,4 +188,20 @@ test('buildDockContextMenuTemplate constructs exact actions for all Dock entry t
     labels: ['Open Weather Details', 'Refresh Weather Now', '---', 'Widget Style & Settings…', 'Hide This Widget'],
     actions: ['open-widget-detail', 'refresh-weather', 'open-widget-settings', 'hide-widget'],
   });
+  assert.deepEqual(collect({ kind: 'dock-widget', widgetKind: 'volume' }), {
+    labels: ['展开音量与混音器', '静音 / 取消静音', '---', '仪表盘样式与模块设置…', '隐藏此仪表盘图标'],
+    actions: ['open-widget-detail', 'toggle-mute', 'open-widget-settings', 'hide-widget'],
+  });
+  assert.deepEqual(collect({ kind: 'dock-widget', widgetKind: 'battery' }), {
+    labels: ['电源与电池设置', '---', '仪表盘样式与模块设置…', '隐藏此仪表盘图标'],
+    actions: ['open-power-settings', 'open-widget-settings', 'hide-widget'],
+  });
+  assert.deepEqual(collect({ kind: 'dock-widget', widgetKind: 'disk' }), {
+    labels: ['打开系统盘', '查看实时性能曲线', '---', '仪表盘样式与模块设置…', '隐藏此仪表盘图标'],
+    actions: ['open-this-pc', 'open-widget-detail', 'open-widget-settings', 'hide-widget'],
+  });
+  assert.deepEqual(collect({ kind: 'dock-widget', widgetKind: 'clock', lang: 'en-US' }), {
+    labels: ['Open Mini Lunar Calendar', 'Windows Date & Time Settings', '---', 'Widget Style & Settings…', 'Hide This Widget'],
+    actions: ['open-widget-detail', 'open-date-settings', 'open-widget-settings', 'hide-widget'],
+  });
 });

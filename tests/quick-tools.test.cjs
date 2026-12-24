@@ -192,3 +192,34 @@ test('window switcher and text snippets work in explicit and direct launcher que
   assert.equal(directW.actions[0].hwnd, '1003');
   assert.equal(resolveQuickTools('w excel', { openWindows: wins }).windowMode, true);
 });
+
+test('developer & productivity utilities (uuid, pwd, b64, url, len) resolve offline safely', () => {
+  const { matchDevUtility, resolveQuickTools } = require('../renderer/quick-tools.js');
+  const u = matchDevUtility('uuid');
+  assert.ok(u && u.action === 'copy-text');
+  assert.match(u.copyText, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+  const pwDefault = matchDevUtility('pwd');
+  assert.equal(pwDefault.copyText.length, 16);
+  const pw24 = matchDevUtility('pwd 24');
+  assert.equal(pw24.copyText.length, 24);
+  const pwClamped = matchDevUtility('pwd 200');
+  assert.equal(pwClamped.copyText.length, 64);
+
+  const enc = matchDevUtility('b64 你好 Lume');
+  assert.equal(enc.copyText, Buffer.from('你好 Lume', 'utf8').toString('base64'));
+  const dec = matchDevUtility(`b64d ${enc.copyText}`);
+  assert.equal(dec.copyText, '你好 Lume');
+  assert.equal(matchDevUtility('b64d !!!invalid!!!'), null);
+
+  const ue = matchDevUtility('url 桌面 图标&test=1');
+  assert.equal(ue.copyText, encodeURIComponent('桌面 图标&test=1'));
+  const ud = matchDevUtility(`urld ${ue.copyText}`);
+  assert.equal(ud.copyText, '桌面 图标&test=1');
+
+  const ln = matchDevUtility('len Lume Dock 好用');
+  assert.equal(ln.copyText, '12');
+  assert.ok(ln.title.includes('12 字符'));
+  assert.equal(resolveQuickTools('uuid').actions[0].badge, 'UUID');
+  assert.equal(resolveQuickTools('b64 hello').actions[0].copyText, 'aGVsbG8=');
+});

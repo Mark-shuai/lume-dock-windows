@@ -8,6 +8,7 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-windows-ui-'
 require('../main');
 
 const launches = [];
+const launchCalls = [];
 const windowActions = [];
 const dodgeChanges = [];
 let mockContextAction = null;
@@ -39,7 +40,7 @@ for (const name of [
 ipcMain.handle('scan-desktop', () => ({ items: [] }));
 ipcMain.handle('list-apps', () => ({ items: [], warnings: [] }));
 ipcMain.handle('get-icon', () => null);
-ipcMain.handle('open-target', (_event, target) => { launches.push(target); return { ok: true }; });
+ipcMain.handle('open-target', (_event, target, args) => { launches.push(target); launchCalls.push({ target, args }); return { ok: true }; });
 ipcMain.handle('dock:running-targets', (_event, targets) => ({
   targets: (targets || []).filter(t => /Code\.lnk$/i.test(t)),
   resolved: { 'C:\\Desktop\\Code.lnk': 'c:\\apps\\vscode\\code.exe' },
@@ -53,11 +54,21 @@ ipcMain.handle('dock:window-action', (_event, payload) => {
     mockWindows = mockWindows.filter(w => w.hwnd !== payload.hwnd);
   }
   if (payload?.action === 'reveal-app') {
-    const matched = /traywechat/i.test(String(payload?.target || ''));
+    const t = String(payload?.target || '');
+    if (/hoyoplay/i.test(t)) return { ok: false, action: 'tray_hint', message: '该应用以管理员权限驻留系统托盘，请直接点击托盘图标唤醒' };
+    const matched = /traywechat/i.test(t);
     return matched ? { ok: true, action: 'revealed' } : { ok: false };
+  }
+  if (payload?.action === 'activate' && payload?.hwnd === '7777') {
+    return { ok: false, action: 'uipi_blocked', message: '该应用以管理员权限运行，为避免重复弹 UAC 请从托盘或任务栏切换' };
   }
   if (payload?.action === 'toggle-topmost') {
     return { ok: true, action: payload?.pinned ? 'unpinned' : 'pinned' };
+  }
+  if (payload?.action === 'set-opacity') {
+    const target = mockWindows.find(w => w.hwnd === payload.hwnd);
+    if (target) target.opacity = payload.opacity;
+    return { ok: true, action: 'opacity', opacity: payload.opacity };
   }
   return { ok: true, action: payload?.action };
 });
@@ -405,7 +416,7 @@ app.whenReady().then(async () => {
     ]); renderDock(); void refreshOpenWindows(true);`);
     await until(`document.querySelector('.dock-item[data-id="vscode"].is-running') !== null`, 'vscode running ready for snap toolbar test');
     await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="vscode"]')))`);
-    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-tool-btn').length === 8 && !document.querySelector('#windowPopoverTile').hidden`, 'window popover renders snap/pin tool buttons and multi-window tile button');
+    await until(`!document.querySelector('#windowPopover').hidden && document.querySelectorAll('#windowPopoverList .window-tool-btn').length === 18 && !document.querySelector('#windowPopoverTile').hidden`, 'window popover renders snap/quadrant/pin/opacity tool buttons and multi-window tile button');
     await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').click()`);
     await until(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="toggle-topmost"]').classList.contains('is-pinned')`, 'toggle-topmost pins window card live');
     assert.equal(windowActions.at(-1).action, 'toggle-topmost');
@@ -489,7 +500,66 @@ app.whenReady().then(async () => {
     })()`);
     assert.equal(multiTrayCount, 2, 'multi-account QQ tray entries stay individually visible');
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & snap/pin toolbar, pin-from-running, smart dodge toggle, Dock Profiles & Auto-Profile, Virtual App Groups, bilingual i18n, badges, Liquid Glass, wheel cycle, side scroll, zero-flicker popover & multi-account QQ.');
+    // 19. v0.27.0: HoYoPlay tray_hint & elevated uipi_blocked never fall through to open-target (prevents repeated UAC prompts)
+    const launchesBeforeUac = launches.length;
+    await js(`(() => {
+      commitItems([{ id: 'hoyo', name: '米哈游启动器', target: 'C:\\\\Games\\\\HoYoPlay\\\\launcher.exe', color: 'blue', glyph: 'H', pinned: true }]);
+      renderDock();
+    })()`);
+    mockWindows = [];
+    await js(`void refreshOpenWindows(true)`);
+    await pause(80);
+    await js(`openItem('hoyo')`);
+    await pause(100);
+    assert.equal(launches.length, launchesBeforeUac, 'tray_hint from reveal-app must NOT fall through to open-target');
+
+    mockWindows = [{
+      hwnd: '7777', pid: 7777, title: '米哈游启动器',
+      exe: 'C:\\Games\\HoYoPlay\\launcher.exe', exeKey: 'c:\\games\\hoyoplay\\launcher.exe',
+      appName: 'HoYoPlay', minimized: true, active: false, topmostExternal: false, opacity: 100,
+    }];
+    await js(`void refreshOpenWindows(true)`);
+    await until(`openWindowsByExe.has('c:\\\\games\\\\hoyoplay\\\\launcher.exe')`, 'elevated HoYoPlay window loaded');
+    await js(`openItem('hoyo')`);
+    await pause(100);
+    assert.equal(launches.length, launchesBeforeUac, 'uipi_blocked from activate must NOT fall through to open-target');
+
+    // 20. v0.27.0: Window Preview Popover Quadrant Snap (snap-tl / snap-br) + Opacity Cycle (100 -> 85 -> 70)
+    await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="hoyo"]')))`);
+    await until(`!document.querySelector('#windowPopover').hidden`, 'open popover for quadrant snap & opacity');
+    await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="set-opacity"]').click()`);
+    await pause(80);
+    assert.deepEqual(windowActions.at(-1), { action: 'set-opacity', hwnd: '7777', opacity: 85 });
+    assert.equal(await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="set-opacity"]').textContent`), '85%');
+    await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="snap-tl"]').click()`);
+    await until(`document.querySelector('#windowPopover').hidden`, 'quadrant snap closes popover');
+    assert.deepEqual(windowActions.at(-1), { action: 'snap-tl', hwnd: '7777' });
+
+    // 21. v0.27.0: Sub-Dock member drag-reorder + external file drop into open Sub-Dock + custom launchArgs forwarding
+    await js(`(() => {
+      commitItems([
+        { id: 'dev-grp', type: 'group', name: '开发组', children: [
+          { id: 'c1', name: 'App1', target: 'C:\\\\Tools\\\\App1.exe', color: 'blue', glyph: '1', pinned: true, launchArgs: '--incognito' },
+          { id: 'c2', name: 'App2', target: 'C:\\\\Tools\\\\App2.exe', color: 'mint', glyph: '2', pinned: true },
+        ] },
+        { id: 'arg-app', name: 'Chrome工作', target: 'C:\\\\Chrome\\\\chrome.exe', color: 'amber', glyph: 'C', pinned: true, launchArgs: '--profile-directory="Work"' },
+      ]);
+      renderDock();
+      openGroupPopover('dev-grp');
+    })()`);
+    await until(`!document.querySelector('#groupPopover').hidden`, 'group popover opened');
+    assert.equal(await js(`reorderGroupChild('dev-grp', 'c2', 'c1')`), true);
+    assert.deepEqual(await js(`items.find(i => i.id === 'dev-grp').children.map(c => c.id)`), ['c2', 'c1']);
+    await js(`handleExternalFileDrop(document.querySelector('#groupPopover'), ['C:\\\\Tools\\\\App3.exe'])`);
+    await pause(80);
+    assert.equal(await js(`items.find(i => i.id === 'dev-grp').children.length`), 3, 'dropping external file onto open Sub-Dock adds it to the group');
+    await js(`closeGroupPopover()`);
+    mockWindows = [];
+    await js(`void openItem('arg-app', { forceNew: true })`);
+    await pause(80);
+    assert.deepEqual(launchCalls.at(-1), { target: 'C:\\Chrome\\chrome.exe', args: '--profile-directory="Work"' });
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs & multi-account QQ.');
     app.exit(0);
   } catch (error) {
     console.error(error);

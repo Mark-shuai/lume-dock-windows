@@ -808,10 +808,24 @@ app.on('before-quit', (event) => {
   }).finally(() => app.exit(0));
 });
 
-ipcMain.handle('open-target', async (_event, target) => {
+function parseCustomLaunchArgs(raw) {
+  if (typeof raw !== 'string') return [];
+  const cleaned = raw.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 1024);
+  if (!cleaned) return [];
+  const out = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(cleaned)) !== null && out.length < 32) {
+    out.push(m[1] ?? m[2] ?? m[3]);
+  }
+  return out;
+}
+
+ipcMain.handle('open-target', async (_event, target, rawArgs = '') => {
   if (quitting) return { ok: false, message: '程序坞正在退出' };
   if (typeof target !== 'string' || !target.trim()) return { ok: false, message: '没有设置打开目标' };
   target = target.trim();
+  const extraArgs = parseCustomLaunchArgs(rawArgs);
   try {
     if (target.startsWith('apps-folder:')) {
       const appId = target.slice('apps-folder:'.length);
@@ -828,7 +842,9 @@ ipcMain.handle('open-target', async (_event, target) => {
     } else if (process.platform === 'win32' && /^(wt|wt\.exe|cmd|cmd\.exe|powershell|powershell\.exe|pwsh|pwsh\.exe|explorer|explorer\.exe|notepad|notepad\.exe|taskmgr|taskmgr\.exe|control|control\.exe|calc|calc\.exe)$/i.test(target)) {
       // shell.openPath cannot resolve a command that lives on PATH. Spawn it
       // detached so the dock stays responsive while the app remains open.
-      await launchDetached(target);
+      await launchDetached(target, extraArgs);
+    } else if (extraArgs.length && /\.(?:exe|com|bat|cmd)$/i.test(target)) {
+      await launchDetached(target, extraArgs);
     } else {
       const result = await shell.openPath(target);
       if (result) return { ok: false, message: result };
@@ -1234,6 +1250,22 @@ function sampleElectronSystemMonitor() {
   const freeBytes = Math.max(0, os.freemem());
   const usedBytes = Math.max(0, totalBytes - freeBytes);
   const gb = 1024 * 1024 * 1024;
+  let diskPercent = 0;
+  let diskFreeGb = 0;
+  let diskTotalGb = 0;
+  const diskDrive = process.platform === 'win32' ? ((process.env.SystemDrive || 'C:').toUpperCase()) : '/';
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const st = fs.statfsSync(process.platform === 'win32' ? `${diskDrive}\\` : '/');
+      const dTotal = Number(st.blocks) * Number(st.bsize);
+      const dFree = Number(st.bavail) * Number(st.bsize);
+      if (dTotal > 0) {
+        diskTotalGb = Math.round((dTotal / gb) * 10) / 10;
+        diskFreeGb = Math.round((Math.min(dFree, dTotal) / gb) * 10) / 10;
+        diskPercent = Math.max(0, Math.min(100, Math.round(((dTotal - Math.min(dFree, dTotal)) / dTotal) * 100)));
+      }
+    }
+  } catch {}
   return {
     supported: true,
     cpuPercent,
@@ -1242,13 +1274,18 @@ function sampleElectronSystemMonitor() {
     memTotalGb: Math.round((totalBytes / gb) * 10) / 10,
     netDownBps: 0,
     netUpBps: 0,
+    diskPercent,
+    diskFreeGb,
+    diskTotalGb,
+    diskDrive,
   };
 }
 
 ipcMain.handle('system-info:monitor', async () => {
-  if (quitting || powerController?.paused) return { supported: false, cpuPercent: 0, memPercent: 0, memUsedGb: 0, memTotalGb: 0, netDownBps: 0, netUpBps: 0 };
+  const empty = { supported: false, cpuPercent: 0, memPercent: 0, memUsedGb: 0, memTotalGb: 0, netDownBps: 0, netUpBps: 0, diskPercent: 0, diskFreeGb: 0, diskTotalGb: 0, diskDrive: 'C:' };
+  if (quitting || powerController?.paused) return empty;
   try { return sampleElectronSystemMonitor(); }
-  catch { return { supported: false, cpuPercent: 0, memPercent: 0, memUsedGb: 0, memTotalGb: 0, netDownBps: 0, netUpBps: 0 }; }
+  catch { return empty; }
 });
 
 ipcMain.handle('dock:set-height', (_event, height) => {

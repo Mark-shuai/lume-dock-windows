@@ -135,21 +135,54 @@ pub fn build_context_menu(
         }
         "dock-widget" => {
             let wk = descriptor.widget_kind.as_deref().unwrap_or("cpu");
-            if wk == "weather" {
-                add(
-                    "ctx:open-widget-detail",
-                    tr("查看实时天气详情", "Open Weather Details"),
-                )?;
-                add(
-                    "ctx:refresh-weather",
-                    tr("立即刷新天气", "Refresh Weather Now"),
-                )?;
-            } else {
-                add(
-                    "ctx:open-widget-detail",
-                    tr("查看实时性能曲线", "Open Live Performance Card"),
-                )?;
-                add("ctx:open-taskmgr", tr("打开任务管理器", "Open Task Manager"))?;
+            match wk {
+                "weather" => {
+                    add(
+                        "ctx:open-widget-detail",
+                        tr("查看实时天气详情", "Open Weather Details"),
+                    )?;
+                    add(
+                        "ctx:refresh-weather",
+                        tr("立即刷新天气", "Refresh Weather Now"),
+                    )?;
+                }
+                "volume" => {
+                    add(
+                        "ctx:open-widget-detail",
+                        tr("展开音量与混音器", "Open Volume & App Mixer"),
+                    )?;
+                    add("ctx:toggle-mute", tr("静音 / 取消静音", "Toggle Mute"))?;
+                }
+                "battery" => {
+                    add(
+                        "ctx:open-power-settings",
+                        tr("电源与电池设置", "Power & Battery Settings"),
+                    )?;
+                }
+                "disk" => {
+                    add("ctx:open-this-pc", tr("打开系统盘", "Open System Drive"))?;
+                    add(
+                        "ctx:open-widget-detail",
+                        tr("查看实时性能曲线", "Open Live Performance Card"),
+                    )?;
+                }
+                "clock" => {
+                    add(
+                        "ctx:open-widget-detail",
+                        tr("打开农历迷你月历", "Open Mini Lunar Calendar"),
+                    )?;
+                    add(
+                        "ctx:open-date-settings",
+                        tr("系统日期与时间设置", "Windows Date & Time Settings"),
+                    )?;
+                }
+                _ => {
+                    add(
+                        "ctx:open-widget-detail",
+                        tr("查看实时性能曲线", "Open Live Performance Card"),
+                    )?;
+                    add("ctx:open-taskmgr", tr("打开任务管理器", "Open Task Manager"))?;
+                }
             }
             sep()?;
             add(

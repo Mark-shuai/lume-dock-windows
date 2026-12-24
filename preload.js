@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
     ipcRenderer.on('settings:preview', listener);
     return () => ipcRenderer.removeListener('settings:preview', listener);
   },
-  openTarget: (target) => ipcRenderer.invoke('open-target', target),
+  openTarget: (target, args) => ipcRenderer.invoke('open-target', target, args),
   openTargetWith: (target, paths) => ipcRenderer.invoke('open-target-with', target, paths),
   revealTarget: (target) => ipcRenderer.invoke('reveal-target', target),
   listFolder: (target, options) => ipcRenderer.invoke('dock:list-folder', target, options),

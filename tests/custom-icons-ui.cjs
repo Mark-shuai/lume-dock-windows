@@ -111,7 +111,7 @@ app.whenReady().then(async () => {
     for (const theme of ['dark','light']) {
       await js(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
       const colors=await js(`(()=>{const c=getComputedStyle(launcherPanel);return {background:c.backgroundImage,ink:c.getPropertyValue('--ink'),muted:c.getPropertyValue('--muted')}})()`);
-      assert.ok(colors.background.includes(theme==='dark'?'102, 103, 107':'228, 229, 232'));
+      assert.ok(colors.background.includes(theme==='dark'?'92, 94, 100':'232, 234, 238'));
       assert.equal(await js(`getComputedStyle(document.querySelector('.launcher-header')).marginBottom`),'12px');
     }
     await pause(300);fs.writeFileSync(path.join(__dirname,'../docs/launcher-0.12.9-light.png'),(await win.capturePage()).toPNG());

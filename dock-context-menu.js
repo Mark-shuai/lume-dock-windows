@@ -80,6 +80,41 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
         { label: L('隐藏此仪表盘图标', 'Hide This Widget'), click: pick('hide-widget') },
       ];
     }
+    if (wk === 'volume') {
+      return [
+        { label: L('展开音量与混音器', 'Open Volume & App Mixer'), click: pick('open-widget-detail') },
+        { label: L('静音 / 取消静音', 'Toggle Mute'), click: pick('toggle-mute') },
+        { type: 'separator' },
+        { label: L('仪表盘样式与模块设置…', 'Widget Style & Settings…'), click: pick('open-widget-settings') },
+        { label: L('隐藏此仪表盘图标', 'Hide This Widget'), click: pick('hide-widget') },
+      ];
+    }
+    if (wk === 'battery') {
+      return [
+        { label: L('电源与电池设置', 'Power & Battery Settings'), click: pick('open-power-settings') },
+        { type: 'separator' },
+        { label: L('仪表盘样式与模块设置…', 'Widget Style & Settings…'), click: pick('open-widget-settings') },
+        { label: L('隐藏此仪表盘图标', 'Hide This Widget'), click: pick('hide-widget') },
+      ];
+    }
+    if (wk === 'disk') {
+      return [
+        { label: L('打开系统盘', 'Open System Drive'), click: pick('open-this-pc') },
+        { label: L('查看实时性能曲线', 'Open Live Performance Card'), click: pick('open-widget-detail') },
+        { type: 'separator' },
+        { label: L('仪表盘样式与模块设置…', 'Widget Style & Settings…'), click: pick('open-widget-settings') },
+        { label: L('隐藏此仪表盘图标', 'Hide This Widget'), click: pick('hide-widget') },
+      ];
+    }
+    if (wk === 'clock') {
+      return [
+        { label: L('打开农历迷你月历', 'Open Mini Lunar Calendar'), click: pick('open-widget-detail') },
+        { label: L('系统日期与时间设置', 'Windows Date & Time Settings'), click: pick('open-date-settings') },
+        { type: 'separator' },
+        { label: L('仪表盘样式与模块设置…', 'Widget Style & Settings…'), click: pick('open-widget-settings') },
+        { label: L('隐藏此仪表盘图标', 'Hide This Widget'), click: pick('hide-widget') },
+      ];
+    }
     return [
       { label: L('查看实时性能曲线', 'Open Live Performance Card'), click: pick('open-widget-detail') },
       { label: L('打开任务管理器', 'Open Task Manager'), click: pick('open-taskmgr') },

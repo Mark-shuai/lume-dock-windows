@@ -253,8 +253,16 @@ mod platform {
     }
 
     pub fn open_target(target: &str) -> BasicResult {
+        open_target_with_args(target, None)
+    }
+
+    pub fn open_target_with_args(target: &str, args: Option<&str>) -> BasicResult {
         let _com = ComStaGuard::enter();
         let trimmed = target.trim();
+        let clean_args = args
+            .map(|a| a.chars().filter(|c| !c.is_control()).collect::<String>())
+            .map(|a| a.trim().chars().take(1024).collect::<String>())
+            .filter(|a| !a.is_empty());
         if trimmed.is_empty() {
             return BasicResult {
                 ok: false,
@@ -316,12 +324,13 @@ mod platform {
             .map(|d| PCWSTR(d.as_ptr()))
             .unwrap_or(PCWSTR::null());
 
-        let mut code = shell_execute_path(&effective, None, dir_ptr, None);
+        let arg_ref = clean_args.as_deref();
+        let mut code = shell_execute_path(&effective, arg_ref, dir_ptr, None);
         if code <= 32 {
-            code = shell_execute_path(&effective, None, dir_ptr, Some("open"));
+            code = shell_execute_path(&effective, arg_ref, dir_ptr, Some("open"));
         }
         if code <= 32 && supports_uac_runas_fallback(&effective) {
-            code = shell_execute_path(&effective, None, dir_ptr, Some("runas"));
+            code = shell_execute_path(&effective, arg_ref, dir_ptr, Some("runas"));
         }
         if code > 32 {
             BasicResult { ok: true, message: None, count: None, canceled: None }
@@ -1024,12 +1033,17 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
-    get_battery, open_recycle_bin, open_target, open_target_with, query_media_state,
-    query_recycle_bin, reveal_target, set_desktop_integration, set_login_item, trash_files,
+    get_battery, open_recycle_bin, open_target, open_target_with, open_target_with_args,
+    query_media_state, query_recycle_bin, reveal_target, set_desktop_integration, set_login_item,
+    trash_files,
 };
 
 #[cfg(not(windows))]
 pub fn open_target(_target: &str) -> BasicResult {
+    BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn open_target_with_args(_target: &str, _args: Option<&str>) -> BasicResult {
     BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
 }
 #[cfg(not(windows))]

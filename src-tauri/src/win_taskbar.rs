@@ -887,7 +887,7 @@ mod platform {
         })
     }
 
-    fn apply_work_area_rect(rect: WorkAreaRect) -> bool {
+    fn apply_work_area_rect(rect: WorkAreaRect, silent_without_explorer: bool) -> bool {
         with_per_monitor_dpi(|| {
             let mut rc = RECT {
                 left: rect.left,
@@ -895,15 +895,24 @@ mod platform {
                 right: rect.right,
                 bottom: rect.bottom,
             };
-            unsafe {
+            let flags = if silent_without_explorer {
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)
+            } else {
+                SPIF_SENDCHANGE
+            };
+            let ok = unsafe {
                 SystemParametersInfoW(
                     SPI_SETWORKAREA,
                     0,
                     Some(&mut rc as *mut RECT as *mut std::ffi::c_void),
-                    SPIF_SENDCHANGE,
+                    flags,
                 )
                 .is_ok()
+            };
+            if ok && silent_without_explorer {
+                notify_work_area_changed_without_explorer();
             }
+            ok
         })
     }
 
@@ -1002,7 +1011,9 @@ mod platform {
         let (rec, maybe_next) =
             compute_top_bar_reserved_work_area(actual_mon, cur_work, existing, bar_height_phys)?;
         if let Some(next_work) = maybe_next {
-            if apply_work_area_rect(next_work) {
+            // Apply silently without broadcasting SPIF_SENDCHANGE to Explorer (which caused
+            // maximized Chromium/Edge frames to bounce when Settings + TopBar were open together).
+            if apply_work_area_rect(next_work, true) {
                 nudge_maximized_windows_for_work_area(actual_mon, cur_work.top, next_work);
             }
         }
@@ -1014,7 +1025,7 @@ mod platform {
             return;
         };
         if let Some(restored) = compute_top_bar_restored_work_area(cur_work, reserve) {
-            if apply_work_area_rect(restored) {
+            if apply_work_area_rect(restored, false) {
                 nudge_maximized_windows_for_work_area(actual_mon, cur_work.top, restored);
             }
         }

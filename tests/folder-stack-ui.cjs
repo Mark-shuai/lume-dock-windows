@@ -68,11 +68,13 @@ app.whenReady().then(async () => {
     const nameOrder = await js('[...document.querySelectorAll("#folderStackGrid .stack-name")].map(n => n.textContent)');
     assert.deepEqual(nameOrder, ['SubDocs', 'alpha.txt', 'recent-photo.png']);
 
-    // 2b. Switching view mode between grid and list persists cleanly.
+    // 2b. Switching view mode between grid, list, and macOS fan persists cleanly.
     await js('document.querySelector(\'[data-stack-view="list"]\').click()');
     await until(() => js('document.querySelector("#folderStackGrid").classList.contains("view-list") && settings.folderStackView === "list"'), 'list view enabled');
+    await js('document.querySelector(\'[data-stack-view="fan"]\').click()');
+    await until(() => js('document.querySelector("#folderStackPanel").classList.contains("is-fan-mode") && document.querySelector("#folderStackGrid").classList.contains("view-fan") && settings.folderStackView === "fan" && Boolean(document.querySelector("#folderStackGrid .stack-entry")?.style.getPropertyValue("--fan-rot"))'), 'fan curved view enabled');
     await js('document.querySelector(\'[data-stack-view="grid"]\').click()');
-    await until(() => js('!document.querySelector("#folderStackGrid").classList.contains("view-list") && settings.folderStackView === "grid"'), 'grid view restored');
+    await until(() => js('!document.querySelector("#folderStackGrid").classList.contains("view-list") && !document.querySelector("#folderStackPanel").classList.contains("is-fan-mode") && settings.folderStackView === "grid"'), 'grid view restored');
 
     // 3. Clicking subfolder drills down and reveals back button.
     await js('document.querySelector("#folderStackGrid .stack-entry[data-dir=\'1\']").click()');

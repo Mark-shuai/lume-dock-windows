@@ -49,9 +49,9 @@ use win_monitor::{
 };
 use win_shell::{
     adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
-    get_battery, open_recycle_bin, open_target, open_target_with, query_media_state,
-    query_recycle_bin, reveal_target, set_desktop_integration, set_login_item, trash_files,
-    BasicResult, BatteryState, MediaState, RecycleBinInfo, TrashResult,
+    get_battery, open_recycle_bin, open_target, open_target_with, open_target_with_args,
+    query_media_state, query_recycle_bin, reveal_target, set_desktop_integration, set_login_item,
+    trash_files, BasicResult, BatteryState, MediaState, RecycleBinInfo, TrashResult,
 };
 use win_sysmon::{query_system_monitor, SystemMonitorSnapshot};
 use win_updater::{
@@ -61,8 +61,8 @@ use win_updater::{
 use win_windows::{
     activate_window, capture_window_thumbnail, close_window, get_running_targets,
     list_windows_with_attention, minimize_other_windows, minimize_window, reveal_hidden_app_window,
-    snap_window, tile_windows, toggle_window_topmost, RunningTargetsResult, WindowActionPayload,
-    WindowActionResult, WindowListResult,
+    set_window_opacity, snap_window, tile_windows, toggle_window_topmost, RunningTargetsResult,
+    WindowActionPayload, WindowActionResult, WindowListResult,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -456,8 +456,8 @@ fn cmd_notify_shared_state(
 }
 
 #[tauri::command]
-async fn cmd_open_target(target: String) -> BasicResult {
-    tauri::async_runtime::spawn_blocking(move || open_target(&target))
+async fn cmd_open_target(target: String, args: Option<String>) -> BasicResult {
+    tauri::async_runtime::spawn_blocking(move || open_target_with_args(&target, args.as_deref()))
         .await
         .unwrap_or(BasicResult {
             ok: false,
@@ -1846,10 +1846,22 @@ async fn cmd_window_action(
         }
         "minimize" => minimize_window(payload.hwnd.as_deref().unwrap_or("")),
         "close" => close_window(payload.hwnd.as_deref().unwrap_or("")),
-        "snap-left" | "snap-right" | "snap-center" => {
+        "snap-left"
+        | "snap-right"
+        | "snap-center"
+        | "snap-top"
+        | "snap-bottom"
+        | "snap-tl"
+        | "snap-tr"
+        | "snap-bl"
+        | "snap-br" => {
             snap_window(payload.hwnd.as_deref().unwrap_or(""), payload.action.as_str())
         }
         "toggle-topmost" => toggle_window_topmost(payload.hwnd.as_deref().unwrap_or("")),
+        "set-opacity" => set_window_opacity(
+            payload.hwnd.as_deref().unwrap_or(""),
+            payload.opacity.unwrap_or(100),
+        ),
         "tile" => {
             let hwnds = payload.hwnds.unwrap_or_default();
             tile_windows(&hwnds)

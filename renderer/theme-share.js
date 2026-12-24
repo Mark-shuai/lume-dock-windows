@@ -83,10 +83,15 @@
     ['dockWidgetRam', 'wr'],
     ['dockWidgetNet', 'wn'],
     ['dockWidgetWeather', 'ww'],
+    ['dockWidgetBattery', 'wb'],
+    ['dockWidgetVolume', 'wv'],
+    ['dockWidgetDisk', 'wd'],
+    ['dockWidgetClock', 'wck'],
     ['dockWidgetStyle', 'ws'],
     ['groupExpandMode', 'gm'],
     ['groupHoverOpen', 'gho'],
     ['subDockIconSize', 'sds'],
+    ['folderStackView', 'fsv'],
     ['dynamicIcons', 'di'],
     ['launcherMode', 'lm'],
     ['launcherGridMode', 'lgm'],
@@ -173,9 +178,10 @@
     dockClockPosition: new Set(['right', 'before-tray', 'left', 'float-right', 'float-left']),
     dockWidgetStyle: new Set(['ring', 'card', 'minimal']),
     groupExpandMode: new Set(['grid', 'subdock']),
+    folderStackView: new Set(['grid', 'list', 'fan']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'groupHoverOpen', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
   const COLOR_KEYWORDS = {
     dockBorderColor: new Set(['auto', 'accent']),
     labelColor: new Set(['auto']),

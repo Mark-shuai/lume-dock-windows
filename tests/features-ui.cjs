@@ -100,7 +100,7 @@ app.whenReady().then(async () => {
           const b=await js('(function(){const r=document.activeElement.querySelector("img").getBoundingClientRect(),c=dockRow.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:innerWidth,height:innerHeight,clipLeft:c.left,clipRight:c.right,scrollable:dockRow.classList.contains("is-scrollable")};})()');
           assert.ok(b.left>=-.5&&b.right<=b.width+.5&&b.top>=0&&b.bottom<=b.height,JSON.stringify({size,width,index,b}));
           if(b.scrollable) assert.ok(b.left>=b.clipLeft-.5&&b.right<=b.clipRight+.5,JSON.stringify({size,width,index,b}));
-          assert.equal(await js('getComputedStyle(document.querySelector(".is-running"),"::after").width'),'5px');
+          assert.equal(await js('getComputedStyle(document.querySelector(".is-running"),"::after").width'),'4px');
           assert.equal(await js('Number(document.querySelector(".dock-separator").style.getPropertyValue("--dock-scale"))'),1);
         }
       }

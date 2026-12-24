@@ -15,6 +15,23 @@ pub struct SystemMonitorSnapshot {
     pub mem_total_gb: f32,
     pub net_down_bps: u64,
     pub net_up_bps: u64,
+    pub disk_percent: u8,
+    pub disk_free_gb: f32,
+    pub disk_total_gb: f32,
+    pub disk_drive: String,
+}
+
+/// Computes `(used_percent, free_gb, total_gb)` from raw disk byte counts.
+pub fn compute_disk_usage(free_bytes: u64, total_bytes: u64) -> (u8, f32, f32) {
+    if total_bytes == 0 {
+        return (0, 0.0, 0.0);
+    }
+    let gb = 1024.0 * 1024.0 * 1024.0;
+    let total_gb = (((total_bytes as f64 / gb) * 10.0).round() / 10.0) as f32;
+    let free_gb = (((free_bytes.min(total_bytes) as f64 / gb) * 10.0).round() / 10.0) as f32;
+    let used = total_bytes.saturating_sub(free_bytes.min(total_bytes));
+    let pct = ((used as f64 / total_bytes as f64) * 100.0).round().clamp(0.0, 100.0) as u8;
+    (pct, free_gb, total_gb)
 }
 
 /// Computes CPU utilization percentage (0..=100) between two `GetSystemTimes` snapshots.
@@ -87,8 +104,10 @@ mod platform {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::Instant;
+    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{FILETIME, NO_ERROR};
     use windows::Win32::NetworkManagement::IpHelper::{GetIfTable, MIB_IFTABLE};
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::GetSystemTimes;
 
@@ -101,7 +120,59 @@ mod platform {
         last_cpu: u8,
     }
 
+    struct DiskCache {
+        at: Instant,
+        drive: String,
+        percent: u8,
+        free_gb: f32,
+        total_gb: f32,
+    }
+
     static PREV_SAMPLE: OnceLock<Mutex<Option<PrevSample>>> = OnceLock::new();
+    static DISK_CACHE: OnceLock<Mutex<Option<DiskCache>>> = OnceLock::new();
+
+    fn query_system_disk_cached(now: Instant) -> (String, u8, f32, f32) {
+        let slot = DISK_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = slot.lock() {
+            if let Some(c) = guard.as_ref() {
+                if now.duration_since(c.at).as_secs() < 15 {
+                    return (c.drive.clone(), c.percent, c.free_gb, c.total_gb);
+                }
+            }
+        }
+        let drive = std::env::var("SystemDrive")
+            .ok()
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| s.len() == 2 && s.ends_with(':'))
+            .unwrap_or_else(|| "C:".to_string());
+        let root = format!("{drive}\\");
+        let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+        let (mut free_avail, mut total_bytes, mut _total_free) = (0u64, 0u64, 0u64);
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                PCWSTR(wide.as_ptr()),
+                Some(&mut free_avail),
+                Some(&mut total_bytes),
+                Some(&mut _total_free),
+            )
+            .is_ok()
+        };
+        let (percent, free_gb, total_gb) = if ok {
+            compute_disk_usage(free_avail, total_bytes)
+        } else {
+            (0, 0.0, 0.0)
+        };
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some(DiskCache {
+                at: now,
+                drive: drive.clone(),
+                percent,
+                free_gb,
+                total_gb,
+            });
+        }
+        (drive, percent, free_gb, total_gb)
+    }
 
     fn ft_to_u64(ft: FILETIME) -> u64 {
         ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
@@ -229,6 +300,8 @@ mod platform {
             }
         }
 
+        let (disk_drive, disk_percent, disk_free_gb, disk_total_gb) = query_system_disk_cached(now);
+
         SystemMonitorSnapshot {
             supported: true,
             cpu_percent,
@@ -237,6 +310,10 @@ mod platform {
             mem_total_gb,
             net_down_bps,
             net_up_bps,
+            disk_percent,
+            disk_free_gb,
+            disk_total_gb,
+            disk_drive,
         }
     }
 }
@@ -271,5 +348,12 @@ mod tests {
         assert!(!is_countable_nic(24, "Software Loopback Interface 1"));
         assert!(!is_countable_nic(6, "Intel Ethernet-WFP Native MAC Layer LightWeight Filter-0000"));
         assert!(!is_countable_nic(131, "Microsoft Teredo Tunneling Adapter"));
+
+        let (dp, free_gb, total_gb) =
+            compute_disk_usage(128 * 1024 * 1024 * 1024, 512 * 1024 * 1024 * 1024);
+        assert_eq!(dp, 75);
+        assert_eq!(free_gb, 128.0);
+        assert_eq!(total_gb, 512.0);
+        assert_eq!(compute_disk_usage(0, 0), (0, 0.0, 0.0));
     }
 }

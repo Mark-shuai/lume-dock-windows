@@ -1390,8 +1390,13 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             continue;
         };
         let mon_rect = display_phys_work_rect(disp);
+        let existing_base = crate::win_taskbar::top_bar_reserved_base_top_phys(mon_rect);
         let base_top_phys = if should_hide_fs {
-            crate::win_taskbar::top_bar_reserved_base_top_phys(mon_rect)
+            existing_base
+        } else if let Some(base) = existing_base {
+            // Already reserved for this monitor — avoid redundant SPI_SETWORKAREA calls while
+            // dragging sliders in Settings so maximized Edge/Chromium never flickers.
+            Some(base)
         } else {
             let bar_base_phys = (32.0 * disp.scale_factor.max(0.5)).round() as i32;
             crate::win_taskbar::reserve_top_bar_work_area(&data_dir, mon_rect, bar_base_phys)
@@ -1805,9 +1810,9 @@ pub fn spawn_background_monitor(
                 let fg_changed = fg_seq != last_fg_seq;
                 let list_changed = list_seq != last_list_seq;
 
-                // Push OS-driven window list invalidations to all Dock windows (throttled to 180ms
+                // Push OS-driven window list invalidations to all Dock windows (throttled to 350ms
                 // so noisy games/emulators like LOL + MuMu cannot flood the UI thread).
-                if list_changed && last_dirty_emit.elapsed() >= Duration::from_millis(180) {
+                if list_changed && last_dirty_emit.elapsed() >= Duration::from_millis(350) {
                     last_list_seq = list_seq;
                     last_dirty_emit = Instant::now();
                     let _ = app.emit("dock:windows-dirty", list_seq);
@@ -1824,8 +1829,12 @@ pub fn spawn_background_monitor(
                 {
                     let fresh = platform::enumerate_displays();
                     if !fresh.is_empty() {
-                        let topology_changed = fresh.len() != cached_displays.len()
-                            || fresh.iter().zip(cached_displays.iter()).any(|(a, b)| a.id != b.id || a.bounds != b.bounds);
+                        let topology_changed = !cached_displays.is_empty()
+                            && (fresh.len() != cached_displays.len()
+                                || fresh.iter().zip(cached_displays.iter()).any(|(a, b)| a.id != b.id || a.bounds != b.bounds));
+                        let work_area_changed = !cached_displays.is_empty()
+                            && (fresh.len() != cached_displays.len()
+                                || fresh.iter().zip(cached_displays.iter()).any(|(a, b)| a.work_area != b.work_area));
                         cached_displays = fresh;
                         last_displays_at = Instant::now();
                         if topology_changed && display_mode == "all" {
@@ -1834,6 +1843,11 @@ pub fn spawn_background_monitor(
                             tauri::async_runtime::spawn_blocking(move || {
                                 sync_mirror_dock_windows(&app_c, &state_c);
                             });
+                        }
+                        // Re-anchor Dock cleanly whenever work area changes (e.g. after closing
+                        // fullscreen games/emulators like LOL + MuMu) so the Dock never stays shifted.
+                        if (topology_changed || work_area_changed) && !expanded {
+                            apply_all_dock_bounds(&app, &state);
                         }
                     }
                 }

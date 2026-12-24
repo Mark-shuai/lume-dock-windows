@@ -16,10 +16,32 @@ pub struct WindowRecord {
     pub topmost_external: bool,
     #[serde(default)]
     pub topmost: bool,
+    #[serde(default = "default_opacity")]
+    pub opacity: u8,
     #[serde(default)]
     pub attention: bool,
     #[serde(default)]
     pub unread_count: u32,
+}
+
+fn default_opacity() -> u8 {
+    100
+}
+
+/// Converts a user-facing window opacity percentage (`30..=100`) to a Win32 byte alpha (`77..=255`).
+pub fn opacity_percent_to_alpha(percent: u8) -> u8 {
+    let clamped = percent.clamp(30, 100);
+    if clamped >= 100 {
+        255
+    } else {
+        ((clamped as f64 / 100.0) * 255.0).round().clamp(76.0, 255.0) as u8
+    }
+}
+
+/// Returns true only for modern Chromium/Electron QQNT windows where async `reveal_hwnd_async`
+/// is safe as a last-resort fallback (never raw-showing legacy Qt/TXGuiFoundation windows).
+pub fn is_qqnt_chromium_class(class_name: &str) -> bool {
+    class_name.trim().starts_with("Chrome_WidgetWin_")
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -52,6 +74,25 @@ pub fn compute_snap_rect(
         "snap-right" => {
             let half = w / 2;
             Some((left + half, top, w - half, h))
+        }
+        "snap-top" => Some((left, top, w, h / 2)),
+        "snap-bottom" => {
+            let half = h / 2;
+            Some((left, top + half, w, h - half))
+        }
+        "snap-tl" => Some((left, top, w / 2, h / 2)),
+        "snap-tr" => {
+            let hw = w / 2;
+            Some((left + hw, top, w - hw, h / 2))
+        }
+        "snap-bl" => {
+            let hh = h / 2;
+            Some((left, top + hh, w / 2, h - hh))
+        }
+        "snap-br" => {
+            let hw = w / 2;
+            let hh = h / 2;
+            Some((left + hw, top + hh, w - hw, h - hh))
         }
         "snap-center" => {
             let cw = ((w as f64) * 0.72).round() as i32;
@@ -116,6 +157,7 @@ pub struct WindowActionPayload {
     pub hwnd: Option<String>,
     pub hwnds: Option<Vec<String>>,
     pub target: Option<String>,
+    pub opacity: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1306,7 +1348,7 @@ mod platform {
     use std::sync::Mutex;
     use windows::core::{Interface, GUID, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{
-        BOOL, CloseHandle, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM,
+        BOOL, CloseHandle, COLORREF, E_ACCESSDENIED, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::{
@@ -1336,6 +1378,9 @@ mod platform {
         CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, TreeScope_Descendants,
         UIA_ButtonControlTypeId, UIA_InvokePatternId,
     };
+    use windows::Win32::UI::HiDpi::{
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, IsWindowEnabled, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
         KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
@@ -1346,16 +1391,18 @@ mod platform {
     use windows::Win32::UI::Shell::{IShellItem2, IShellLinkW, SHCreateItemFromParsingName, ShellLink};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, FindWindowW,
-        GetClassNameW, GetCursorPos, GetForegroundWindow, GetLastActivePopup, GetWindow,
-        GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
-        PostMessageW, SendMessageTimeoutW, SetCursorPos, SetForegroundWindow, SetWindowPos,
-        ShowWindow, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST,
-        HWND_TOPMOST, SC_CLOSE, SC_RESTORE, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE,
-        SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL, WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE, WM_NULL,
-        WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        GetClassNameW, GetCursorPos, GetForegroundWindow, GetLastActivePopup,
+        GetLayeredWindowAttributes, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
+        IsWindow, IsWindowVisible, PostMessageW, SendMessageTimeoutW, SetCursorPos,
+        SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow,
+        ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, SC_CLOSE, SC_RESTORE, SMTO_ABORTIFHUNG,
+        SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL,
+        WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CLOSE, WM_NULL, WM_SYSCOMMAND, WS_CAPTION,
+        WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
@@ -1596,8 +1643,11 @@ mod platform {
                     }
                 }
             }
+            if IsHungAppWindow(hwnd).as_bool() || is_cloaked(hwnd) {
+                return BOOL(1);
+            }
             let title_len = GetWindowTextLengthW(hwnd);
-            if title_len <= 0 || is_cloaked(hwnd) {
+            if title_len <= 0 {
                 return BOOL(1);
             }
             let mut cls_buf = [0u16; 256];
@@ -1652,6 +1702,23 @@ mod platform {
             let unread_count = extract_unread_count_from_title(&title);
             let is_flashing = !active && ctx.flashing_hwnds.contains(&(hwnd.0 as usize));
             let attention = is_flashing || unread_count > 0;
+            let mut opacity = 100u8;
+            if (ex & WS_EX_LAYERED.0) != 0 {
+                let mut cr = COLORREF(0);
+                let mut alpha = 255u8;
+                let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                if GetLayeredWindowAttributes(
+                    hwnd,
+                    Some(&mut cr),
+                    Some(&mut alpha),
+                    Some(&mut flags),
+                )
+                .is_ok()
+                    && (flags.0 & LWA_ALPHA.0) != 0
+                {
+                    opacity = ((alpha as f64 / 255.0) * 100.0).round().clamp(30.0, 100.0) as u8;
+                }
+            }
             ctx.results.push(WindowRecord {
                 hwnd: (hwnd.0 as usize).to_string(),
                 pid: eff_pid,
@@ -1663,6 +1730,7 @@ mod platform {
                 active,
                 topmost_external,
                 topmost: (ex & WS_EX_TOPMOST.0) != 0,
+                opacity,
                 attention,
                 unread_count,
             });
@@ -1828,17 +1896,45 @@ mod platform {
             };
             if still_blocked {
                 let exe = query_process_path(pid);
-                if !exe.is_empty()
-                    && is_single_instance_elevated_tool(&exe)
-                    && crate::win_shell::open_target(&exe).ok
-                {
-                    return WindowActionResult {
-                        ok: true,
-                        action: Some("activated".into()),
-                        closed: None,
-                        total: None,
-                        message: None,
-                    };
+                if !exe.is_empty() {
+                    // First try waking via explorer.exe's real tray icon (zero UAC even for High-IL apps like HoYoPlay!).
+                    let own_exe = std::env::current_exe()
+                        .ok()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let target_key = executable_key(&exe);
+                    let candidates = build_tray_match_candidates(&target_key, "");
+                    let (woke_vis, chev) =
+                        try_wake_visible_tray_uia(std::process::id(), &own_exe, &target_key, &candidates);
+                    if woke_vis.is_some()
+                        || try_wake_overflow_via_shell(
+                            std::process::id(),
+                            &own_exe,
+                            &target_key,
+                            &candidates,
+                            chev,
+                        )
+                        .is_some()
+                    {
+                        return WindowActionResult {
+                            ok: true,
+                            action: Some("activated".into()),
+                            closed: None,
+                            total: None,
+                            message: None,
+                        };
+                    }
+                    if is_single_instance_elevated_tool(&exe)
+                        && crate::win_shell::open_target(&exe).ok
+                    {
+                        return WindowActionResult {
+                            ok: true,
+                            action: Some("activated".into()),
+                            closed: None,
+                            total: None,
+                            message: None,
+                        };
+                    }
                 }
                 return WindowActionResult {
                     ok: false,
@@ -1846,7 +1942,7 @@ mod platform {
                     closed: None,
                     total: None,
                     message: Some(
-                        "该窗口以管理员权限运行，受 Windows UIPI 保护无法直接拉起；已尝试重新唤起或请按 Alt+Tab 切换"
+                        "该窗口以管理员权限运行，受 Windows UIPI 保护已跳过重开以防重复弹 UAC；请按 Alt+Tab 或右键原托盘唤起"
                             .into(),
                     ),
                 };
@@ -2279,7 +2375,11 @@ mod platform {
             return (None, None);
         };
         unsafe {
+            let prev_dpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             if !is_taskbar_truly_visible(tray_hwnd) {
+                if !prev_dpi.0.is_null() {
+                    let _ = SetThreadDpiAwarenessContext(prev_dpi);
+                }
                 return (None, None);
             }
             let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
@@ -2293,8 +2393,10 @@ mod platform {
                     scan_tray_container_uia(&automation, tray_hwnd, candidates, true);
                 if let Some((cx, cy, invoked)) = matched {
                     if invoked {
+                        // Give Electron/CEF apps (QQNT, Steam, HoYoPlay) enough time to paint
+                        // so we never prematurely fire a second click that toggles them hidden again.
                         if let Some(woke) =
-                            wait_for_visible_app_window(own_pid, own_exe, target_exe, 150)
+                            wait_for_visible_app_window(own_pid, own_exe, target_exe, 380)
                         {
                             return (Some(woke), chevron);
                         }
@@ -2303,14 +2405,14 @@ mod platform {
                     let saved = GetCursorPos(&mut orig).is_ok().then_some(orig);
                     click_screen_point_and_restore_cursor(cx, cy, false, saved);
                     if let Some(woke) =
-                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 240)
+                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 360)
                     {
                         return (Some(woke), chevron);
                     }
                     // Classic tray apps (e.g. classic QQ / NetEase Music) require a left double-click.
                     click_screen_point_and_restore_cursor(cx, cy, true, saved);
                     if let Some(woke) =
-                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 260)
+                        wait_for_visible_app_window(own_pid, own_exe, target_exe, 360)
                     {
                         return (Some(woke), chevron);
                     }
@@ -2319,6 +2421,9 @@ mod platform {
             })();
             if com_ok {
                 CoUninitialize();
+            }
+            if !prev_dpi.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev_dpi);
             }
             res
         }
@@ -2446,6 +2551,7 @@ mod platform {
         }
         let tray_hwnd = find_window_by_class("Shell_TrayWnd");
         unsafe {
+            let prev_dpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let mut orig = POINT::default();
             let saved = GetCursorPos(&mut orig).is_ok().then_some(orig);
             let was_hidden = tray_hwnd
@@ -2466,17 +2572,17 @@ mod platform {
                 let try_click_match = |matched: (i32, i32, bool)| -> Option<HWND> {
                     let (cx, cy, invoked) = matched;
                     if invoked {
-                        if let Some(w) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 160) {
+                        if let Some(w) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 380) {
                             return Some(w);
                         }
                     }
                     click_screen_point_and_restore_cursor(cx, cy, false, None);
-                    if let Some(w) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 220) {
+                    if let Some(w) = wait_for_visible_app_window(own_pid, own_exe, target_exe, 360) {
                         return Some(w);
                     }
                     // Classic QQ / QQNT / Steam / elevated launchers often require a real double-click.
                     click_screen_point_and_restore_cursor(cx, cy, true, None);
-                    wait_for_visible_app_window(own_pid, own_exe, target_exe, 280)
+                    wait_for_visible_app_window(own_pid, own_exe, target_exe, 360)
                 };
 
                 // If taskbar was hidden (full-hide), first check if the icon sits directly on Shell_TrayWnd.
@@ -2561,6 +2667,9 @@ mod platform {
             }
             if let Some(pt) = saved {
                 let _ = SetCursorPos(pt.x, pt.y);
+            }
+            if !prev_dpi.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev_dpi);
             }
             woke
         }
@@ -2680,7 +2789,10 @@ mod platform {
 
         unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let ctx = &mut *(lparam.0 as *mut Ctx);
-            if IsWindowVisible(hwnd).as_bool() || !IsWindowEnabled(hwnd).as_bool() {
+            if IsWindowVisible(hwnd).as_bool()
+                || !IsWindowEnabled(hwnd).as_bool()
+                || IsHungAppWindow(hwnd).as_bool()
+            {
                 return BOOL(1);
             }
             let mut pid = 0u32;
@@ -2798,6 +2910,22 @@ mod platform {
         let target_is_elevated = is_any_matching_process_elevated(own_pid, &target_exe);
         let target_base = exe_basename(&target_exe);
 
+        // Path 0 (Steam fast protocol wake): wakes Steam from tray in ~50ms with zero tray flicker.
+        if target_base == "steam.exe" && crate::win_shell::open_target("steam://open/main").ok {
+            if let Some(woke) = wait_for_visible_app_window(own_pid, own_exe, &target_exe, 460) {
+                unsafe {
+                    focus_hwnd(woke);
+                }
+                return WindowActionResult {
+                    ok: true,
+                    action: Some("revealed".into()),
+                    closed: None,
+                    total: None,
+                    message: None,
+                };
+            }
+        }
+
         // Path 1: Click the app's own visible notification area icon via UIA (zero flicker;
         // skipped automatically when native taskbar is auto-hidden or fully hidden).
         let (woke_visible, chevron_pos) =
@@ -2882,6 +3010,32 @@ mod platform {
                 total: None,
                 message: None,
             };
+        }
+
+        // Path 4b: Safe last-resort Win32 reveal for modern Chromium/Electron QQNT (`Chrome_WidgetWin_*`)
+        // when the user customized QQ's hotkey and Explorer tray UIA could not locate the icon.
+        if !target_is_elevated
+            && is_qq_executable(&target_exe)
+            && is_qqnt_chromium_class(hidden_cls)
+        {
+            if let Some((_, best_hwnd, _, _)) = ctx.best {
+                unsafe {
+                    reveal_hwnd_async(best_hwnd);
+                }
+                if let Some(woke) = wait_for_visible_app_window(own_pid, own_exe, &target_exe, 240)
+                {
+                    unsafe {
+                        focus_hwnd(woke);
+                    }
+                    return WindowActionResult {
+                        ok: true,
+                        action: Some("revealed".into()),
+                        closed: None,
+                        total: None,
+                        message: None,
+                    };
+                }
+            }
         }
 
         // Path 5: Zero-injection single-instance re-activation via ShellExecuteW("open").
@@ -3324,6 +3478,46 @@ mod platform {
         WindowActionResult {
             ok: true,
             action: Some(if currently_topmost { "unpinned" } else { "pinned" }.into()),
+            closed: None,
+            total: None,
+            message: None,
+        }
+    }
+
+    pub fn set_window_opacity(raw: &str, raw_percent: u8) -> WindowActionResult {
+        let Some(hwnd) = parse_hwnd(raw) else {
+            return WindowActionResult {
+                ok: false,
+                action: None,
+                closed: None,
+                total: None,
+                message: Some("窗口已关闭".into()),
+            };
+        };
+        let percent = raw_percent.clamp(30, 100);
+        let alpha = opacity_percent_to_alpha(percent);
+        unsafe {
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_LAYERED.0) == 0 {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED.0) as i32);
+            }
+            if SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA).is_err() {
+                return WindowActionResult {
+                    ok: false,
+                    action: None,
+                    closed: None,
+                    total: None,
+                    message: Some("该窗口以管理员权限运行或不支持调节透明度".into()),
+                };
+            }
+            if percent >= 100 {
+                let latest_ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (latest_ex & !WS_EX_LAYERED.0) as i32);
+            }
+        }
+        WindowActionResult {
+            ok: true,
+            action: Some(format!("opacity:{percent}")),
             closed: None,
             total: None,
             message: None,
@@ -4027,6 +4221,9 @@ mod platform {
             let cls_len = GetClassNameW(hwnd, &mut cls_buf);
             let cls = String::from_utf16_lossy(&cls_buf[..cls_len.max(0) as usize]);
 
+            if IsHungAppWindow(hwnd).as_bool() {
+                return BOOL(1);
+            }
             let title_len = GetWindowTextLengthW(hwnd);
             if title_len <= 0 {
                 return BOOL(1);
@@ -4247,8 +4444,8 @@ pub use platform::{
     list_windows_with_attention, minimize_other_windows, minimize_window,
     prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app,
     quit_tray_app_with_pid, resolve_lnk_app_id, resolve_lnk_details, reveal_hidden_app_window,
-    reveal_hidden_app_window_with_hint, reveal_hidden_app_window_with_hint_and_pid, snap_window,
-    tile_windows, toggle_window_topmost,
+    reveal_hidden_app_window_with_hint, reveal_hidden_app_window_with_hint_and_pid,
+    set_window_opacity, snap_window, tile_windows, toggle_window_topmost,
 };
 
 #[cfg(not(windows))]
@@ -4335,6 +4532,17 @@ pub fn toggle_window_topmost(_raw: &str) -> WindowActionResult {
         closed: None,
         total: None,
         message: Some("窗口置顶仅支持 Windows".into()),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_window_opacity(_raw: &str, _percent: u8) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("窗口透明度调节仅支持 Windows".into()),
     }
 }
 
@@ -4652,6 +4860,17 @@ mod tests {
     fn compute_snap_rect_splits_and_centers_work_area() {
         assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-left"), Some((0, 0, 960, 1040)));
         assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-right"), Some((960, 0, 960, 1040)));
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-top"), Some((0, 0, 1920, 520)));
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-bottom"), Some((0, 520, 1920, 520)));
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-tl"), Some((0, 0, 960, 520)));
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-tr"), Some((960, 0, 960, 520)));
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-bl"), Some((0, 520, 960, 520)));
+        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-br"), Some((960, 520, 960, 520)));
+        assert_eq!(opacity_percent_to_alpha(100), 255);
+        assert_eq!(opacity_percent_to_alpha(50), 128);
+        assert_eq!(opacity_percent_to_alpha(10), 77);
+        assert!(is_qqnt_chromium_class("Chrome_WidgetWin_1"));
+        assert!(!is_qqnt_chromium_class("TXGuiFoundation"));
         let center = compute_snap_rect(100, 40, 2020, 1080, "snap-center").unwrap();
         assert_eq!(center.2, 1382);
         assert_eq!(center.3, 853);

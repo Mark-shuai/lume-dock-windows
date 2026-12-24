@@ -49,7 +49,7 @@
       void invoke('cmd_set_language', { lang: String(lang || 'zh-CN') }).catch(() => {});
     },
     onSettingsPreview: (cb) => subscribe('settings:preview', () => cb()),
-    openTarget: (target) => invoke('cmd_open_target', { target }),
+    openTarget: (target, args) => invoke('cmd_open_target', args ? { target, args: String(args) } : { target }),
     openTargetWith: (target, paths) => invoke('cmd_open_target_with', { target, paths }),
     revealTarget: (target) => invoke('cmd_reveal_target', { target }),
     listFolder: (target, options) => invoke('cmd_list_folder', { target, options: options || null }),
