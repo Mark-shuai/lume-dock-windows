@@ -319,7 +319,6 @@ fn store() -> &'static Mutex<ClipboardStore> {
 
 #[cfg(windows)]
 mod platform {
-    use super::*;
     use std::sync::OnceLock;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};

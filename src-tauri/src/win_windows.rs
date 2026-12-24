@@ -4828,6 +4828,15 @@ pub fn compute_workspace_layout_rects(
 }
 
 #[cfg(windows)]
+fn parse_hwnd_str(raw: &str) -> Option<usize> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 24 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<usize>().ok().filter(|&v| v != 0)
+}
+
+#[cfg(windows)]
 pub fn apply_workspace_layout(layout_id: &str, own_pid: u32, own_exe: &str) -> WindowActionResult {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Gdi::{

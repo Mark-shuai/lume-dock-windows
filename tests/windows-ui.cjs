@@ -614,11 +614,13 @@ app.whenReady().then(async () => {
     await until(`document.querySelectorAll('#launcherQuick .quick-card').length >= 4 && document.querySelector('#launcherQuick').textContent.includes('65%')`, 'launcher layout command renders workspace templates');
     await js(`document.querySelector('#launcherQuick .quick-card').click()`);
     await until(() => appliedLayouts.includes('code-browse'), 'clicking workspace layout card calls applyWorkspaceLayout IPC');
+    await until('!launcher.isOpen()', 'launcher closes after workspace layout completes');
 
     await js(`(async () => { await launcher.open(); const s = document.querySelector('#appSearch'); s.value = '高性能'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(`document.querySelector('#launcherQuick .quick-card')?.textContent.includes('高性能')`, 'launcher power plan query renders high performance card');
     await js(`document.querySelector('#launcherQuick .quick-card').click()`);
     await until(() => powerPlans.includes('high'), 'clicking power plan card calls setPowerPlan IPC');
+    await until('!launcher.isOpen()', 'launcher closes after power plan switch completes');
 
     await js(`(async () => { await launcher.open(); const s = document.querySelector('#appSearch'); s.value = 'tz tokyo'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(`document.querySelector('#launcherQuick .quick-card')?.textContent.includes('东京')`, 'launcher tz query renders Tokyo time');
