@@ -5,7 +5,7 @@ const { safeCaptureToFile } = require('./safe-capture.cjs');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'lume-settings-')));
 require('../main');
 let stage = 'startup';
-setTimeout(() => { console.error('Settings test watchdog', stage, BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), loading: win.webContents.isLoading() }))); app.exit(1); }, 45000).unref();
+setTimeout(() => { console.error('Settings test watchdog', stage, BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), loading: win.webContents.isLoading() }))); app.exit(1); }, 60000).unref();
 let scans = 0, batteries = 0, pendingReads = 0, diagnosticPayloads = [], openedTargets = [], shortcutCalls = [], mediaControls = [];
 for (const key of ['scan-desktop', 'system-info:battery', 'desktop-integration:pending', 'get-icon', 'list-apps', 'diagnostics:export', 'open-target', 'dock:set-shortcut', 'app:check-update', 'media:set-enabled', 'media:control', 'dock:list-windows']) ipcMain.removeHandler(key);
 ipcMain.handle('list-apps', () => ({ items: [] }));
@@ -46,6 +46,27 @@ ipcMain.handle('dock:health-check', () => ({
     { id: 'taskbar', status: 'warn', title: '系统任务栏未隐藏', detail: '建议开启任务栏联动隐藏', fixAction: 'taskbar-full-hide', fixLabel: '一键彻底隐藏' },
   ],
 }));
+let wsLayoutCalls = [], wsSnapshotRestores = [], winSnapHotkeyCalls = [], clipShortcutCalls = [];
+let mockClipEntries = [
+  { id: 101, kind: 'text', pinned: false, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
+  { id: 102, kind: 'image', pinned: false, text: '', preview: '图片 1920×1080', imageDataUrl: tinyPngDataUrl, width: 1920, height: 1080, timestampMs: Date.now() - 1000, length: 0 },
+];
+let mockPackStore = null;
+for (const key of [
+  'dock:apply-workspace-layout', 'dock:capture-window-snapshot', 'dock:restore-window-snapshot',
+  'dock:set-window-snap-hotkeys', 'dock:set-clipboard-shortcut', 'dock:list-clipboard-history',
+  'dock:pin-clipboard-entry', 'dock:clear-clipboard-history', 'dock:export-lume-pack', 'dock:import-lume-pack',
+]) ipcMain.removeHandler(key);
+ipcMain.handle('dock:apply-workspace-layout', (_e, id) => { wsLayoutCalls.push(id); return { ok: true, action: id, closed: 2, total: 2, message: `已排版 ${id}` }; });
+ipcMain.handle('dock:capture-window-snapshot', () => [{ exeKey: 'c:\\apps\\code.exe', appName: 'VS Code', title: 'app.js', x: 10, y: 20, width: 1100, height: 800, maximized: false }]);
+ipcMain.handle('dock:restore-window-snapshot', (_e, entries) => { wsSnapshotRestores.push(entries); return { ok: true, action: 'restore-snapshot', closed: entries.length, total: entries.length, message: '已恢复快照' }; });
+ipcMain.handle('dock:set-window-snap-hotkeys', (_e, enabled) => { winSnapHotkeyCalls.push(Boolean(enabled)); return { ok: true, message: enabled ? '已开启分屏热键' : '已关闭分屏热键' }; });
+ipcMain.handle('dock:set-clipboard-shortcut', (_e, acc) => { clipShortcutCalls.push(acc); return { ok: true, accelerator: acc, registered: Boolean(acc) }; });
+ipcMain.handle('dock:list-clipboard-history', () => [...mockClipEntries].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.timestampMs - a.timestampMs));
+ipcMain.handle('dock:pin-clipboard-entry', (_e, id, pinned) => { const it = mockClipEntries.find(x => x.id === Number(id)); if (it) it.pinned = Boolean(pinned); return Boolean(it); });
+ipcMain.handle('dock:clear-clipboard-history', () => { mockClipEntries = mockClipEntries.filter(x => x.pinned); return { ok: true }; });
+ipcMain.handle('dock:export-lume-pack', (_e, payload) => { mockPackStore = payload; return { ok: true, path: 'C:\\Users\\Demo\\Desktop\\test.lumepack', bytes: 2048 }; });
+ipcMain.handle('dock:import-lume-pack', () => mockPackStore ? { ok: true, ...mockPackStore } : { ok: false, canceled: true });
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 const near = (actual, expected, tol = 2, label = '') => assert.ok(Math.abs(actual - expected) <= tol, `${label ? label + ': ' : ''}expected ${actual} within ±${tol} of ${expected}`);
 const boundsNear = (actual, expected, tol = 2, label = '') => {
@@ -608,9 +629,9 @@ app.whenReady().then(async () => {
     ipcMain.handle('dock:list-tray-icons', () => ({ supported: true, hasOverflow: false, items: [] }));
     await js('void refreshDockTray(true)');
 
-    // v0.24.2: Theme showcase direct entry from Settings opens official GitHub Theme Showcase Issue #2.
-    await prefs('document.querySelector("#themeShowcaseBtn").click()');
-    await until(() => openedTargets.includes('https://github.com/Mark-shuai/lume-dock-windows/issues/2'), 'Theme Showcase button opens GitHub theme gallery');
+    // v0.24.2 / v0.28.0: Theme showcase link inside built-in gallery opens official GitHub Theme Showcase Issue #2.
+    await prefs('document.querySelector("#themeGallerySubmitLink").click()');
+    await until(() => openedTargets.includes('https://github.com/Mark-shuai/lume-dock-windows/issues/2'), 'Theme Showcase link opens GitHub theme gallery');
 
     // v0.25.7: Customizable Dock Clock Tile (3 display styles, 5 positions incl. independent floating glass island, radius/size/font/opacity/gap/offsetY sliders, and reset).
     assert.equal(await prefs('document.querySelector("#showDockClockToggle").checked === false && document.querySelector("#dockClockConfig").hidden === true'), true, 'dock clock tile defaults off and hides config section');
@@ -734,8 +755,75 @@ app.whenReady().then(async () => {
       renderMediaBar();
     })()`);
     await until(() => js('!document.querySelector("#dynamicIslandHud").hidden && document.querySelector("#dynamicIslandHud").classList.contains("is-media-playing") && !document.querySelector("#islandArtImg").hidden && document.querySelector("#islandTitle").textContent === "夜曲"'), 'Dynamic Island HUD pops with real album art and animated equalizer');
-    await js('hideDynamicIsland(); mediaState = { available: false, active: false, title: "", artist: "", status: "Idle" }; renderMediaBar();');
 
+    // v0.29.0: Dynamic Island 2.0 click-to-expand card + WASAPI audio beat EQ + Floating Desktop Lyrics capsule
+    await until(() => js('document.querySelector("#dynamicIslandHud").classList.contains("is-audio-reactive") && document.querySelector("#dynamicIslandHud").style.getPropertyValue("--eq1").endsWith("%")'), 'WASAPI audio meter drives live Dynamic Island EQ bars');
+    await js('document.querySelector("#dynamicIslandHud").click()');
+    await until(() => js('document.querySelector("#dynamicIslandHud").classList.contains("is-expanded") && !document.querySelector("#islandExpandedDrawer").hidden'), 'clicking Dynamic Island expands big playback card');
+    await js('document.querySelector("#islandCollapseBtn").click()');
+    await until(() => js('!document.querySelector("#dynamicIslandHud").classList.contains("is-expanded") && document.querySelector("#islandExpandedDrawer").hidden'), 'collapse button shrinks Dynamic Island card');
+
+    await prefs('document.querySelector("#floatingLyricsToggle").click()');
+    await until(() => js('settings.floatingLyrics === true && !document.querySelector("#floatingLyricsBar").hidden && document.querySelector("#floatingLyricsText").textContent.includes("夜曲")'), 'floating lyrics capsule renders playing track above Dock');
+    await prefs('(() => { const s = document.querySelector("#floatingLyricsSize"); s.value = "22"; s.dispatchEvent(new Event("input", { bubbles: true })); const o = document.querySelector("#floatingLyricsOpacity"); o.value = "70"; o.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(() => js('getComputedStyle(document.documentElement).getPropertyValue("--flyrics-size").trim() === "22px" && getComputedStyle(document.documentElement).getPropertyValue("--flyrics-opacity").trim() === "0.70"'), 'floating lyrics size & opacity sync live');
+    await js('document.querySelector("#floatingLyricsLockBtn").click()');
+    await until(() => js('document.querySelector("#floatingLyricsBar").classList.contains("is-locked")'), 'lock button enables click-through mode on floating lyrics');
+    await prefs('document.querySelector("#floatingLyricsToggle").click()');
+    await until(() => js('settings.floatingLyrics === false && document.querySelector("#floatingLyricsBar").hidden'), 'disabling floating lyrics hides capsule');
+    await js('hideDynamicIsland({ immediate: true }); mediaState = { available: false, active: false, title: "", artist: "", status: "Idle" }; renderMediaBar();');
+
+    // v0.29.0: Minimal Desktop Widgets Layer (Clock / Synced Quick Notes / Live Perf)
+    await js(`saveQuickNotes([{ id: 'n1', text: '验收 v0.29.0 桌面小组件', done: false }]); recordPerfSample({ supported: true, cpuPercent: 27, memPercent: 58, gpuPercent: 14, netDownBps: 0, netUpBps: 0 });`);
+    await prefs('document.querySelector("#desktopWidgetsToggle").click()');
+    await until(() => js('settings.desktopWidgets === true && !document.querySelector("#desktopWidgetsLayer").hidden && document.querySelector("#dwidgetNotesList").textContent.includes("验收 v0.29.0") && document.querySelector("#dwidgetCpuVal").textContent === "27%" && document.querySelector("#dwidgetGpuVal").textContent === "14%"'), 'desktop widgets layer renders synced notes and live CPU/RAM/GPU metrics');
+    await prefs('document.querySelector("#desktopWidgetsToggle").click()');
+    await until(() => js('settings.desktopWidgets === false && document.querySelector("#desktopWidgetsLayer").hidden'), 'disabling desktop widgets hides layer cleanly');
+
+    // v0.29.0: Standalone Clipboard 2.0 Popover (image thumbnail, pin/unpin, filter tabs, clear unpinned)
+    await js('void openClipboardPopover()');
+    await until(() => js('!document.querySelector("#clipboardPopover").hidden && document.querySelectorAll("#clipboardPopoverList .clip-row").length === 2 && Boolean(document.querySelector("#clipboardPopoverList .clip-thumb"))'), 'Clipboard 2.0 popover renders text and image thumbnail entries');
+    await js('document.querySelector("#clipboardPopoverList .clip-row .clip-act-btn[aria-pressed]").click()');
+    await until(() => js('document.querySelectorAll("#clipboardPopoverList .clip-row.is-pinned").length === 1'), 'pinning clipboard item marks it pinned');
+    await js('document.querySelector(\'#clipboardFilterTabs [data-clip-tab="image"]\').click()');
+    await until(() => js('document.querySelectorAll("#clipboardPopoverList .clip-row").length === 1 && Boolean(document.querySelector("#clipboardPopoverList .clip-thumb"))'), 'image tab filters to image entries only');
+    await js('document.querySelector(\'#clipboardFilterTabs [data-clip-tab="all"]\').click(); document.querySelector("#clipboardClearUnpinnedBtn").click();');
+    await until(() => js('document.querySelectorAll("#clipboardPopoverList .clip-row").length === 1 && document.querySelector("#clipboardPopoverList .clip-row").classList.contains("is-pinned")'), 'clearing unpinned clipboard entries preserves pinned favorites');
+    await js('closeAllStatusFlyouts()');
+
+    // v0.29.0: Workspace Layouts, Window Position Snapshots, Global Snap Hotkeys & Clipboard Shortcut
+    await prefs('window.selectSettingsTab("position")');
+    await prefs('document.querySelector(\'#settingsWsLayoutRow [data-ws-layout="code-browse"]\').click()');
+    await until(() => wsLayoutCalls.includes('code-browse'), 'workspace layout button invokes applyWorkspaceLayout IPC');
+    await prefs('document.querySelector("#captureSnapshotBtn").click()');
+    await until(() => prefs('document.querySelectorAll("#windowSnapshotsList .ws-snapshot-row").length === 1 && document.querySelector("#windowSnapshotsEmpty").hidden'), 'capturing window snapshot adds row to list');
+    await prefs('document.querySelector("#windowSnapshotsList .ws-snapshot-row .primary-link").click()');
+    await until(() => wsSnapshotRestores.length === 1 && wsSnapshotRestores[0][0].appName === 'VS Code', 'restoring window snapshot passes captured geometry to IPC');
+    await prefs('document.querySelectorAll("#windowSnapshotsList .ws-snapshot-row button")[1].click()');
+    await until(() => prefs('document.querySelectorAll("#windowSnapshotsList .ws-snapshot-row").length === 0 && !document.querySelector("#windowSnapshotsEmpty").hidden'), 'deleting window snapshot removes row cleanly');
+    await prefs('document.querySelector("#winSnapHotkeysToggle").click()');
+    await until(() => winSnapHotkeyCalls.includes(true) && js('settings.winSnapHotkeys === true'), 'global snap hotkeys toggle syncs live');
+    await prefs('document.querySelector("#winSnapHotkeysToggle").click()');
+    await prefs('(() => { const s = document.querySelector("#clipboardShortcutSelect"); s.value = "Alt+V"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => clipShortcutCalls.includes('Alt+V') && js('settings.clipboardShortcut === "Alt+V"'), 'clipboard shortcut select syncs live');
+    await prefs('(() => { const s = document.querySelector("#clipboardShortcutSelect"); s.value = ""; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+
+    // v0.29.0: .lumepack Full Skin Bundle Export & Import (zero personal paths) + Full en-US i18n check
+    await prefs('window.selectSettingsTab("appearance")');
+    await prefs('document.querySelector(\'[data-preset="cyber-neon"]\').click()');
+    await until(() => js('settings.accentColor === "#00F5D4" || settings.glassTexture === "cyber"'), 'cyber-neon preset active before .lumepack export');
+    await prefs('document.querySelector("#exportLumePackBtn").click()');
+    await until(() => Boolean(mockPackStore && mockPackStore.themeSettings && !JSON.stringify(mockPackStore).includes('C:\\\\Users')), '.lumepack export captures visual bundle without leaking personal paths');
+    await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
+    await until(() => js('document.documentElement.dataset.theme === "light"'), 'switched to light theme before .lumepack import');
+    await prefs('document.querySelector("#importLumePackBtn").click()');
+    await until(() => js('document.documentElement.dataset.theme === "dark" && settings.glassTexture === "cyber"'), 'importing .lumepack restores exported theme seamlessly');
+    await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "en-US"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => prefs('document.querySelector("#exportLumePackBtn").textContent === "Export .lumepack" && document.querySelector("#captureSnapshotBtn").textContent === "Save Current Layout"'), 'en-US localization translates v0.29.0 controls cleanly');
+    await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "zh-CN"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => prefs('document.querySelector("#exportLumePackBtn").textContent === "导出 .lumepack"'), 'switching back to zh-CN restores Chinese labels');
+
+    await prefs('window.selectSettingsTab("modules")');
     await prefs('(() => { const sel = document.querySelector("#topBarStyleSelect"); sel.value = "floating"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
     await until(() => js('settings.topBarStyle === "floating" && document.documentElement.dataset.topbarStyle === "floating"'), 'floating segmented topBarStyle syncs live');
     await prefs('(() => { const sel = document.querySelector("#topBarStyleSelect"); sel.value = "classic"; sel.dispatchEvent(new Event("change", { bubbles: true })); window.selectSettingsTab("appearance"); })()');
@@ -771,5 +859,5 @@ app.whenReady().then(async () => {
     assert.deepEqual(errors, []);
     console.log('Floating settings passed: movable/resizable native window, live Dock preview, auto-hide suspension, shared items/preferences/recent state, single polling owner, close/reopen and persisted reload.');
     app.exit(0);
-  } catch(error) { console.error(error); app.exit(1); }
+  } catch(error) { console.error('[stage=' + stage + ']', error, 'rendererErrors=', errors); app.exit(1); }
 });

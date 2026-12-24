@@ -33,11 +33,21 @@ let mockWindows = [
 for (const name of [
   'scan-desktop', 'get-icon', 'list-apps', 'dock:running-targets', 'open-target',
   'dock:list-windows', 'dock:window-action', 'dock:set-dodge-window', 'dock:context-menu',
-  'dock:list-processes', 'dock:kill-process',
+  'dock:list-processes', 'dock:kill-process', 'dock:apply-workspace-layout', 'dock:set-power-plan',
 ]) {
   ipcMain.removeHandler(name);
 }
 const killedPids = [];
+const appliedLayouts = [];
+const powerPlans = [];
+ipcMain.handle('dock:apply-workspace-layout', (_event, layoutId) => {
+  appliedLayouts.push(layoutId);
+  return { ok: true, action: layoutId, closed: 2, total: 2, message: `已排版 ${layoutId}` };
+});
+ipcMain.handle('dock:set-power-plan', (_event, planId) => {
+  powerPlans.push(planId);
+  return { supported: true, activeId: planId, activeName: planId === 'high' ? '高性能' : '平衡模式', message: `已切换电源计划 ${planId}` };
+});
 ipcMain.handle('dock:list-processes', () => [
   { pid: 4321, name: 'chrome.exe', title: 'Google Chrome', exe: 'C:\\Chrome\\chrome.exe' },
   { pid: 4322, name: 'notepad.exe', title: '记事本', exe: 'C:\\Windows\\notepad.exe' },
@@ -97,7 +107,7 @@ app.whenReady().then(async () => {
   const pause = (ms = 80) => new Promise(resolve => setTimeout(resolve, ms));
   async function until(expr, label) {
     for (let i = 0; i < 80; i++) {
-      if (await js(expr)) return;
+      if (typeof expr === 'function' ? await expr() : await js(expr)) return;
       await pause(30);
     }
     assert.fail('Timed out waiting for: ' + label);
@@ -597,11 +607,30 @@ app.whenReady().then(async () => {
     await js(`(() => { const s = document.querySelector('#appSearch'); s.value = 'kill chrome'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(`document.querySelector('#launcherQuick .quick-card-kill')?.textContent.includes('4321')`, 'launcher kill command lists matching user process');
     await js(`document.querySelector('#launcherQuick .quick-card-kill').click()`);
-    await pause(120);
-    assert.equal(killedPids.includes(4321), true, 'clicking kill card calls killProcess IPC');
+    await until(() => killedPids.includes(4321), 'clicking kill card calls killProcess IPC');
+
+    // 23. v0.29.0: Launcher Workspace Layout, Power Plan, Offline Timezone, Emoji & Custom Actions
+    await js(`(() => { settings.customActions = '工作终端=wt.exe=-d C:\\\\Code'; const s = document.querySelector('#appSearch'); s.value = 'layout'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelectorAll('#launcherQuick .quick-card').length >= 4 && document.querySelector('#launcherQuick').textContent.includes('65%')`, 'launcher layout command renders workspace templates');
+    await js(`document.querySelector('#launcherQuick .quick-card').click()`);
+    await until(() => appliedLayouts.includes('code-browse'), 'clicking workspace layout card calls applyWorkspaceLayout IPC');
+
+    await js(`(async () => { await launcher.open(); const s = document.querySelector('#appSearch'); s.value = '高性能'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelector('#launcherQuick .quick-card')?.textContent.includes('高性能')`, 'launcher power plan query renders high performance card');
+    await js(`document.querySelector('#launcherQuick .quick-card').click()`);
+    await until(() => powerPlans.includes('high'), 'clicking power plan card calls setPowerPlan IPC');
+
+    await js(`(async () => { await launcher.open(); const s = document.querySelector('#appSearch'); s.value = 'tz tokyo'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelector('#launcherQuick .quick-card')?.textContent.includes('东京')`, 'launcher tz query renders Tokyo time');
+    await js(`(() => { const s = document.querySelector('#appSearch'); s.value = 'emoji 火'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelector('#launcherQuick .quick-card')?.textContent.includes('🔥')`, 'launcher emoji query renders fire emoji');
+    await js(`(() => { const s = document.querySelector('#appSearch'); s.value = 'cmd 工作终端'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelector('#launcherQuick .quick-card')?.textContent.includes('工作终端')`, 'launcher custom action renders user command');
+    await js(`document.querySelector('#launcherQuick .quick-card').click()`);
+    await until(() => launchCalls.some(c => c.target === 'wt.exe' && c.args === '-d C:\\Code'), 'clicking custom action passes target and args');
     await js(`launcher.close();`);
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ & v0.28.0 Stack-to-Group/DropShelf/kill/stats.');
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ, v0.28.0 & v0.29.0 Launcher/Workspace/PowerPlan suites.');
     app.exit(0);
   } catch (error) {
     console.error(error);

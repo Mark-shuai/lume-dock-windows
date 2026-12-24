@@ -1073,29 +1073,235 @@
     });
   }
 
+  // === v0.29.0: Workspace Layouts, Offline World Timezones, Emoji Picker, Power Plans & Custom Actions ===
+  const WORKSPACE_LAYOUTS = [
+    { id: 'code-browse', title: '工作区排版：左 65% + 右 35%（代码 + 浏览器）', subtitle: '自动将前 2 个可见窗口按 65/35 黄金比例排布', badge: '65/35' },
+    { id: 'thirds', title: '工作区排版：带鱼屏三等分（33% × 3）', subtitle: '将前 3 个可见窗口横向均分铺满屏幕', badge: '3-COL' },
+    { id: 'quad', title: '工作区排版：四宫格监控（2×2）', subtitle: '将前 4 个可见窗口整齐排列为四象限网格', badge: '2×2' },
+    { id: 'focus-center', title: '工作区排版：居中大屏专注（最小化其余窗口）', subtitle: '主窗口居中 74%×86%，其余窗口一键收入后台', badge: 'FOCUS' },
+  ];
+
+  function matchWorkspaceLayoutQuery(raw, savedSnapshots = []) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    const m = /^(?:layout|workspace|排版|布局|工作区)(?:\s+(.*))?$/i.exec(text);
+    if (!m) return null;
+    const q = (m[1] || '').trim().toLowerCase();
+    const out = [];
+    for (const l of WORKSPACE_LAYOUTS) {
+      if (!q || `${l.id} ${l.title} ${l.badge}`.toLowerCase().includes(q)) {
+        out.push({
+          id: `quick-layout-${l.id}`,
+          title: l.title,
+          subtitle: l.subtitle,
+          action: 'apply-layout',
+          layoutId: l.id,
+          badge: l.badge,
+        });
+      }
+    }
+    if (!q || '保存 快照 save snapshot'.includes(q)) {
+      out.push({
+        id: 'quick-layout-capture',
+        title: '保存当前桌面窗口布局快照',
+        subtitle: '记住当前所有可见窗口的位置与大小，随时一键还原',
+        action: 'capture-snapshot',
+        badge: 'SAVE',
+      });
+    }
+    const snaps = Array.isArray(savedSnapshots) ? savedSnapshots : [];
+    for (const s of snaps.slice(0, 4)) {
+      const list = Array.isArray(s?.entries) ? s.entries : (Array.isArray(s?.windows) ? s.windows : null);
+      if (!s || !s.name || !list || !list.length) continue;
+      if (!q || s.name.toLowerCase().includes(q)) {
+        out.push({
+          id: `quick-snap-${s.id}`,
+          title: `恢复布局快照：${s.name} (${list.length} 窗)`,
+          subtitle: '一键把已运行窗口归位到快照记录的屏幕坐标',
+          action: 'restore-snapshot',
+          snapshotId: s.id,
+          snapshotEntries: list,
+          snapshotName: s.name,
+          badge: 'SNAP',
+        });
+      }
+    }
+    return out;
+  }
+
+  const WORLD_CITIES = [
+    { id: 'beijing', name: '北京 / 上海', tz: 'Asia/Shanghai', keys: ['beijing', 'shanghai', 'cn', 'china', 'bj', 'sh', '北京', '上海', '中国'] },
+    { id: 'tokyo', name: '东京 Tokyo', tz: 'Asia/Tokyo', keys: ['tokyo', 'jp', 'japan', 'jst', '东京', '日本'] },
+    { id: 'seoul', name: '首尔 Seoul', tz: 'Asia/Seoul', keys: ['seoul', 'kr', 'korea', 'kst', '首尔', '韩国'] },
+    { id: 'singapore', name: '新加坡 Singapore', tz: 'Asia/Singapore', keys: ['singapore', 'sg', 'sgt', '新加坡'] },
+    { id: 'sydney', name: '悉尼 Sydney', tz: 'Australia/Sydney', keys: ['sydney', 'au', 'australia', 'aest', '悉尼', '澳洲'] },
+    { id: 'dubai', name: '迪拜 Dubai', tz: 'Asia/Dubai', keys: ['dubai', 'uae', 'gst', '迪拜'] },
+    { id: 'london', name: '伦敦 London', tz: 'Europe/London', keys: ['london', 'uk', 'utc', 'gmt', 'bst', '伦敦', '英国'] },
+    { id: 'berlin', name: '柏林 / 巴黎 CET', tz: 'Europe/Berlin', keys: ['berlin', 'paris', 'eu', 'cet', 'germany', 'france', '柏林', '巴黎', '欧洲'] },
+    { id: 'ny', name: '纽约 New York', tz: 'America/New_York', keys: ['ny', 'nyc', 'newyork', 'est', 'edt', 'us-east', '纽约', '美东'] },
+    { id: 'sf', name: '旧金山 / 洛杉矶', tz: 'America/Los_Angeles', keys: ['sf', 'la', 'pst', 'pdt', 'california', 'silicon', 'us-west', '旧金山', '洛杉矶', '美西', '加州'] },
+  ];
+
+  function matchTimezoneQuery(raw, nowDate = new Date()) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    const m = /^(?:tz|timezone|时区|世界时间)(?:\s+(.*))?$/i.exec(text);
+    if (!m) return null;
+    const q = (m[1] || '').trim().toLowerCase();
+    const matched = q
+      ? WORLD_CITIES.filter(c => c.name.toLowerCase().includes(q) || c.keys.some(k => k.includes(q) || q.includes(k)))
+      : WORLD_CITIES.slice(0, 6);
+    const list = matched.length ? matched.slice(0, 6) : WORLD_CITIES.slice(0, 5);
+    return list.map(c => {
+      let formatted = '--:--';
+      try {
+        formatted = new Intl.DateTimeFormat('zh-CN', {
+          timeZone: c.tz, month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+        }).format(nowDate);
+      } catch {}
+      return {
+        id: `quick-tz-${c.id}`,
+        title: `${c.name} · ${formatted}`,
+        subtitle: `时区 ${c.tz} · 按 Enter 或点击复制当地时间`,
+        action: 'copy-text',
+        copyText: `${c.name} ${formatted}`,
+        badge: 'TZ',
+      };
+    });
+  }
+
+  const EMOJI_CATALOG = [
+    ['🔥', 'fire hot 火 热门 爆'], ['🚀', 'rocket launch ship 火箭 发布 启动'], ['✅', 'check ok done 勾 完成 通过'],
+    ['❌', 'cross fail no 叉 错误 失败'], ['💡', 'idea tip bulb 灵感 点子 提示'], ['🎉', 'party tada congrats 庆祝 派对 恭喜'],
+    ['❤️', 'heart love red 爱心 喜欢 红心'], ['😂', 'joy laugh lol 笑哭 哈哈 开心'], ['👍', 'thumbs up good 赞 厉害 牛'],
+    ['👀', 'eyes look watch 看 围观 关注'], ['✨', 'sparkles magic star 闪光 亮点 精美'], ['⚡', 'zap fast lightning 闪电 极速 快'],
+    ['⭐', 'star fav favorite 星星 收藏 五星'], ['📌', 'pin tack 置顶 固定 钉住'], ['🔒', 'lock secure safe 锁 安全 加密'],
+    ['📂', 'folder dir 文件夹 目录'], ['⏰', 'alarm clock time 闹钟 定时 时间'], ['🍅', 'tomato pomo focus 番茄 专注'],
+    ['☕', 'coffee cafe awake 咖啡 提神 防息屏'], ['🌙', 'moon dark night 月亮 深色 夜晚'], ['☀️', 'sun light day 太阳 浅色 白天'],
+    ['🌈', 'rainbow color 彩虹 渐变'], ['🎯', 'target goal bullseye 目标 精准'], ['📝', 'note memo write 笔记 便签 备忘'],
+    ['🔧', 'wrench tool fix 工具 修复 设置'], ['🛡️', 'shield guard protect 护盾 保护 防误弹'], ['🎨', 'palette theme art 主题 调色 桌搭'],
+    ['🏆', 'trophy win champion 冠军 奖杯 旗舰'], ['🙏', 'pray thanks please 感谢 拜托 谢谢'], ['🤝', 'handshake deal 合作 握手'],
+    ['💬', 'chat message comment 聊天 消息 评论'], ['📸', 'camera screenshot photo 截图 拍照 相机'], ['🎵', 'music note song 音乐 歌曲 旋律'],
+    ['💻', 'laptop code dev 电脑 代码 开发'], ['🐛', 'bug insect debug 虫子 漏洞 调试'], ['📦', 'package box zip 打包 压缩包 安装包'],
+    ['🗑️', 'trash bin delete 回收站 删除 清理'], ['⚠️', 'warning alert 注意 警告 提醒'], ['🤖', 'robot ai bot 机器人 智能'],
+    ['🌸', 'blossom sakura flower 樱花 好看'], ['😎', 'cool sunglasses 酷 帅 墨镜'], ['🤔', 'think hmm 思考 疑问'],
+    ['😭', 'cry sad tears 哭 流泪 委屈'], ['🥳', 'celebrate birthday 欢呼 庆祝'], ['🔋', 'battery power 电池 电量 续航'],
+    ['🖥️', 'desktop monitor screen 显示器 屏幕 桌面'], ['⌨️', 'keyboard shortcut 键盘 快捷键'], ['💎', 'gem diamond 钻石 精品'],
+  ];
+
+  function matchEmojiQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    const m = /^(?:emoji|em|表情)(?:\s+(.*))?$/i.exec(text) || /^:([a-z\u4e00-\u9fa5]{1,16})$/i.exec(text);
+    if (!m) return null;
+    const q = (m[1] || '').trim().toLowerCase();
+    const hits = q
+      ? EMOJI_CATALOG.filter(([, kw]) => kw.toLowerCase().includes(q))
+      : EMOJI_CATALOG.slice(0, 8);
+    if (!hits.length) return [];
+    return hits.slice(0, 8).map(([glyph, kw], idx) => ({
+      id: `quick-emoji-${idx}`,
+      title: `${glyph}  ${kw.split(' ').slice(0, 4).join(' / ')}`,
+      subtitle: '离线 Emoji 速查 · 按 Enter 或点击复制表情',
+      action: 'copy-text',
+      copyText: glyph,
+      badge: glyph,
+    }));
+  }
+
+  function matchPowerPlanQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim().toLowerCase();
+    if (!text) return null;
+    const plans = [
+      { id: 'high', title: '切换 Windows 电源计划：高性能', subtitle: '游戏 / 编译满血释放性能（纯 Win32 powrprof）', badge: '⚡MAX', keys: ['高性能', '性能', 'high', 'power', '电源', '电源计划', 'dyjh'] },
+      { id: 'balanced', title: '切换 Windows 电源计划：平衡模式', subtitle: '日常办公推荐，性能与静音兼顾', badge: '⚖BAL', keys: ['平衡', 'balanced', 'power', '电源', '电源计划', 'dyjh'] },
+      { id: 'saver', title: '切换 Windows 电源计划：节能模式', subtitle: '笔记本外出延长电池续航', badge: '🌿ECO', keys: ['节能', '省电', 'saver', 'eco', 'power', '电源', '电源计划', 'dyjh'] },
+    ];
+    const hits = plans.filter(p => p.keys.some(k => k === text || (text.length >= 2 && (k.includes(text) || text.includes(k)))));
+    if (!hits.length) return null;
+    return hits.map(p => ({
+      id: `quick-power-${p.id}`,
+      title: p.title,
+      subtitle: p.subtitle,
+      action: 'set-power-plan',
+      powerPlan: p.id,
+      badge: p.badge,
+    }));
+  }
+
+  function parseCustomActions(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    const out = [];
+    for (const line of raw.split(/\r?\n/).slice(0, 30)) {
+      const clean = line.trim();
+      if (!clean || clean.startsWith('#')) continue;
+      const parts = clean.split('=');
+      if (parts.length < 2) continue;
+      const name = parts[0].trim().slice(0, 32);
+      const target = parts[1].trim().slice(0, 512);
+      const args = parts.slice(2).join('=').trim().slice(0, 512);
+      if (!name || !target || /^(?:javascript:|data:|vbscript:)/i.test(target)) continue;
+      out.push({ name, target, args });
+    }
+    return out;
+  }
+
+  function matchCustomActions(raw, customRaw = '') {
+    if (typeof raw !== 'string') return [];
+    const q = raw.trim().toLowerCase();
+    if (!q) return [];
+    const list = parseCustomActions(customRaw);
+    if (!list.length) return [];
+    const explicit = /^(?:cmd|run|动作|命令)(?:\s+(.*))?$/i.exec(q);
+    const needle = explicit ? (explicit[1] || '').trim() : q;
+    return list
+      .filter(a => !needle || a.name.toLowerCase().includes(needle) || a.target.toLowerCase().includes(needle))
+      .slice(0, 6)
+      .map((a, idx) => ({
+        id: `quick-custom-act-${idx}`,
+        title: a.name,
+        subtitle: a.args ? `${a.target} ${a.args}` : a.target,
+        target: a.target,
+        launchArgs: a.args,
+        badge: 'CMD',
+      }));
+  }
+
   function resolveQuickTools(raw, options = {}) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
     const webSearch = calc || url ? null : matchWebSearch(raw, options?.customSearchEngines || '');
     const translateActions = calc || url || webSearch ? null : matchTranslateQuery(raw);
     const usageMode = !calc && !url && !webSearch && !translateActions && matchUsageStatsQuery(raw);
-    const convert = calc || url || webSearch || translateActions || usageMode
+    const layoutActions = calc || url || webSearch || translateActions || usageMode ? null : matchWorkspaceLayoutQuery(raw, options?.windowSnapshots || []);
+    const tzActions = calc || url || webSearch || translateActions || usageMode || layoutActions ? null : matchTimezoneQuery(raw, options?.nowDate || new Date());
+    const emojiActions = calc || url || webSearch || translateActions || usageMode || layoutActions || tzActions ? null : matchEmojiQuery(raw);
+    const powerActions = calc || url || webSearch || translateActions || usageMode || layoutActions || tzActions || emojiActions ? null : matchPowerPlanQuery(raw);
+    const blockedSpecial = Boolean(calc || url || webSearch || translateActions || usageMode || layoutActions || tzActions || emojiActions || powerActions);
+    const convert = blockedSpecial
       ? null
       : (matchDevUtility(raw) || matchUnitConversion(raw) || matchBaseConversion(raw) || matchColorConversion(raw) || matchTimestampConversion(raw) || matchShutdownCommand(raw));
-    const winExplicit = calc || url || webSearch || translateActions || usageMode || convert ? null : matchWindowQuery(raw);
-    const snipExplicit = calc || url || webSearch || translateActions || usageMode || convert || winExplicit ? null : matchSnippetQuery(raw);
-    const bmExplicit = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || snipExplicit ? null : matchBookmarkQuery(raw);
+    const winExplicit = blockedSpecial || convert ? null : matchWindowQuery(raw);
+    const snipExplicit = blockedSpecial || convert || winExplicit ? null : matchSnippetQuery(raw);
+    const bmExplicit = blockedSpecial || convert || winExplicit || snipExplicit ? null : matchBookmarkQuery(raw);
 
-    const windows = calc || url || webSearch || translateActions || usageMode || convert || snipExplicit || bmExplicit
+    const customActs = blockedSpecial || convert || winExplicit || snipExplicit || bmExplicit
+      ? []
+      : matchCustomActions(raw, options?.customActions || '');
+    const windows = blockedSpecial || convert || snipExplicit || bmExplicit
       ? []
       : matchOpenWindows(raw, options?.openWindows || [], winExplicit ? 10 : 3);
-    const snippets = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || bmExplicit
+    const snippets = blockedSpecial || convert || winExplicit || bmExplicit
       ? []
       : matchQuickSnippets(raw, options?.quickSnippets || '', snipExplicit ? 10 : 3);
-    const bookmarks = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || snipExplicit
+    const bookmarks = blockedSpecial || convert || winExplicit || snipExplicit
       ? []
       : matchQuickBookmarks(raw, options?.quickBookmarks || '', bmExplicit ? 10 : 4);
-    const commands = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || snipExplicit || bmExplicit ? [] : matchSystemCommands(raw, 4);
+    const commands = blockedSpecial || convert || winExplicit || snipExplicit || bmExplicit ? [] : matchSystemCommands(raw, 4);
     const actions = url
       ? [url]
       : (webSearch
@@ -1104,13 +1310,21 @@
           ? translateActions
           : (usageMode
             ? buildUsageStatsActions(options?.usageStats || [])
-            : (convert
-              ? [convert]
-              : (winExplicit
-                ? windows
-                : (snipExplicit
-                  ? snippets
-                  : (bmExplicit ? bookmarks : [...snippets, ...windows, ...bookmarks, ...commands].slice(0, 6))))))));
+            : (layoutActions
+              ? layoutActions
+              : (tzActions
+                ? tzActions
+                : (emojiActions
+                  ? emojiActions
+                  : (powerActions
+                    ? powerActions
+                    : (convert
+                      ? [convert]
+                      : (winExplicit
+                        ? windows
+                        : (snipExplicit
+                          ? snippets
+                          : (bmExplicit ? bookmarks : [...customActs, ...snippets, ...windows, ...bookmarks, ...commands].slice(0, 6))))))))))));
     return {
       calc,
       actions,
@@ -1120,19 +1334,24 @@
       snippetMode: Boolean(snipExplicit),
       killMode: Boolean(matchKillQuery(raw)),
       usageMode: Boolean(usageMode),
-      isConverted: Boolean(convert || translateActions || usageMode),
+      layoutMode: Boolean(layoutActions),
+      tzMode: Boolean(tzActions),
+      emojiMode: Boolean(emojiActions),
+      powerMode: Boolean(powerActions),
+      isConverted: Boolean(convert || translateActions || usageMode || layoutActions || tzActions || emojiActions || powerActions),
     };
   }
 
   const api = {
     evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, matchFileQuery,
     matchKillQuery, matchTranslateQuery, matchUsageStatsQuery, buildUsageStatsActions, formatUsageMinutes,
+    matchWorkspaceLayoutQuery, matchTimezoneQuery, matchEmojiQuery, matchPowerPlanQuery, parseCustomActions, matchCustomActions,
     matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks,
     matchSnippetQuery, parseQuickSnippets, matchQuickSnippets,
     matchWindowQuery, matchOpenWindows,
     matchDevUtility, matchUnitConversion, matchBaseConversion, matchColorConversion, matchTimestampConversion, matchShutdownCommand,
     parseCustomSearchEngines, matchSystemCommands, resolveQuickTools,
-    SYSTEM_COMMANDS, WEB_SEARCH_ENGINES,
+    SYSTEM_COMMANDS, WEB_SEARCH_ENGINES, WORKSPACE_LAYOUTS,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.launcherQuickTools = api;

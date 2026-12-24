@@ -4770,6 +4770,317 @@ pub fn kill_process_by_pid(pid: u32, own_pid: u32) -> WindowActionResult {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSnapshotItem {
+    pub exe_key: String,
+    pub app_name: String,
+    pub title: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub maximized: bool,
+}
+
+/// Computes target `(x, y, width, height)` rectangles for multi-window workspace layouts.
+pub fn compute_workspace_layout_rects(
+    layout_id: &str,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    count: usize,
+) -> Vec<(i32, i32, i32, i32)> {
+    let w = right - left;
+    let h = bottom - top;
+    if count == 0 || w < 240 || h < 180 {
+        return Vec::new();
+    }
+    match layout_id.trim() {
+        "code-browse" => {
+            let main_w = ((w as f64) * 0.65).round() as i32;
+            if count == 1 {
+                vec![(left, top, w, h)]
+            } else {
+                vec![(left, top, main_w, h), (left + main_w, top, w - main_w, h)]
+            }
+        }
+        "thirds" => {
+            let n = count.min(3);
+            let mut out = Vec::with_capacity(n);
+            let col_w = w / (n as i32);
+            for i in 0..n {
+                let x = left + col_w * (i as i32);
+                let cw = if i + 1 == n { right - x } else { col_w };
+                out.push((x, top, cw, h));
+            }
+            out
+        }
+        "quad" => compute_tile_rects(left, top, right, bottom, count.min(4)),
+        "focus-center" => {
+            let cw = ((w as f64) * 0.74).round() as i32;
+            let ch = ((h as f64) * 0.86).round() as i32;
+            vec![(left + (w - cw) / 2, top + (h - ch) / 2, cw.max(480.min(w)), ch.max(360.min(h)))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(windows)]
+pub fn apply_workspace_layout(layout_id: &str, own_pid: u32, own_exe: &str) -> WindowActionResult {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE,
+    };
+
+    let snap = list_windows(own_pid, own_exe);
+    let visible: Vec<WindowRecord> = snap
+        .windows
+        .into_iter()
+        .filter(|w| !w.minimized)
+        .collect();
+    if visible.is_empty() {
+        return WindowActionResult {
+            ok: false,
+            action: None,
+            closed: None,
+            total: Some(0),
+            message: Some("当前桌面没有可排版的可见窗口".into()),
+        };
+    }
+    let Some(first_hwnd_val) = parse_hwnd_str(&visible[0].hwnd) else {
+        return WindowActionResult {
+            ok: false,
+            action: None,
+            closed: None,
+            total: Some(0),
+            message: Some("无法读取前台窗口句柄".into()),
+        };
+    };
+    let work: RECT = unsafe {
+        let hmon = MonitorFromWindow(HWND(first_hwnd_val as *mut core::ffi::c_void), MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            mi.rcWork
+        } else {
+            RECT { left: 0, top: 0, right: 1920, bottom: 1040 }
+        }
+    };
+    let rects = compute_workspace_layout_rects(
+        layout_id,
+        work.left,
+        work.top,
+        work.right,
+        work.bottom,
+        visible.len(),
+    );
+    if rects.is_empty() {
+        return WindowActionResult {
+            ok: false,
+            action: None,
+            closed: None,
+            total: Some(0),
+            message: Some("不支持的布局模板".into()),
+        };
+    }
+    let mut moved = 0usize;
+    unsafe {
+        for (idx, win) in visible.iter().enumerate() {
+            let Some(hv) = parse_hwnd_str(&win.hwnd) else { continue };
+            let hwnd = HWND(hv as *mut core::ffi::c_void);
+            if idx < rects.len() {
+                let (x, y, rw, rh) = rects[idx];
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                if SetWindowPos(hwnd, HWND::default(), x, y, rw, rh, SWP_NOZORDER | SWP_NOACTIVATE).is_ok() {
+                    moved += 1;
+                }
+            } else if layout_id == "focus-center" {
+                let _ = ShowWindow(hwnd, SW_MINIMIZE);
+            }
+        }
+    }
+    WindowActionResult {
+        ok: moved > 0,
+        action: Some(layout_id.to_string()),
+        closed: Some(moved),
+        total: Some(rects.len()),
+        message: Some(format!("已按「{layout_id}」自动排布 {moved} 个窗口")),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_workspace_layout(layout_id: &str, _own_pid: u32, _own_exe: &str) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: Some(layout_id.to_string()),
+        closed: None,
+        total: None,
+        message: Some("桌面窗口一键排版仅支持 Windows".into()),
+    }
+}
+
+#[cfg(windows)]
+pub fn capture_window_snapshot(own_pid: u32, own_exe: &str) -> Vec<WindowSnapshotItem> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsZoomed};
+
+    let snap = list_windows(own_pid, own_exe);
+    let mut out = Vec::new();
+    for w in snap.windows.into_iter().filter(|w| !w.minimized).take(24) {
+        let Some(hv) = parse_hwnd_str(&w.hwnd) else { continue };
+        let hwnd = HWND(hv as *mut core::ffi::c_void);
+        let mut rc = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rc).is_ok() } {
+            let width = (rc.right - rc.left).max(160);
+            let height = (rc.bottom - rc.top).max(120);
+            let maximized = unsafe { IsZoomed(hwnd).as_bool() };
+            out.push(WindowSnapshotItem {
+                exe_key: w.exe_key,
+                app_name: w.app_name,
+                title: w.title,
+                x: rc.left,
+                y: rc.top,
+                width,
+                height,
+                maximized,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn capture_window_snapshot(_own_pid: u32, _own_exe: &str) -> Vec<WindowSnapshotItem> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+pub fn restore_window_snapshot(
+    entries: &[WindowSnapshotItem],
+    own_pid: u32,
+    own_exe: &str,
+) -> WindowActionResult {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE,
+    };
+
+    let snap = list_windows(own_pid, own_exe);
+    let mut used_hwnds: HashSet<String> = HashSet::new();
+    let mut restored = 0usize;
+    for saved in entries.iter().take(24) {
+        let candidate = snap
+            .windows
+            .iter()
+            .find(|w| !used_hwnds.contains(&w.hwnd) && w.exe_key == saved.exe_key && w.title == saved.title)
+            .or_else(|| {
+                snap.windows
+                    .iter()
+                    .find(|w| !used_hwnds.contains(&w.hwnd) && w.exe_key == saved.exe_key)
+            });
+        let Some(win) = candidate else { continue };
+        used_hwnds.insert(win.hwnd.clone());
+        let Some(hv) = parse_hwnd_str(&win.hwnd) else { continue };
+        let hwnd = HWND(hv as *mut core::ffi::c_void);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            if SetWindowPos(
+                hwnd,
+                HWND::default(),
+                saved.x,
+                saved.y,
+                saved.width.max(160),
+                saved.height.max(120),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .is_ok()
+            {
+                if saved.maximized {
+                    let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+                }
+                restored += 1;
+            }
+        }
+    }
+    WindowActionResult {
+        ok: restored > 0,
+        action: Some("restore-snapshot".into()),
+        closed: Some(restored),
+        total: Some(entries.len()),
+        message: Some(if restored > 0 {
+            format!("已恢复 {restored} 个窗口到快照位置")
+        } else {
+            "当前运行中的窗口与该快照无匹配项".into()
+        }),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn restore_window_snapshot(
+    entries: &[WindowSnapshotItem],
+    _own_pid: u32,
+    _own_exe: &str,
+) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: Some("restore-snapshot".into()),
+        closed: Some(0),
+        total: Some(entries.len()),
+        message: Some("窗口快照恢复仅支持 Windows".into()),
+    }
+}
+
+#[cfg(windows)]
+pub fn snap_foreground_window(mode: &str, own_pid: u32) -> WindowActionResult {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        return WindowActionResult {
+            ok: false,
+            action: None,
+            closed: None,
+            total: None,
+            message: None,
+        };
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+    }
+    if pid == 0 || pid == own_pid {
+        return WindowActionResult {
+            ok: false,
+            action: None,
+            closed: None,
+            total: None,
+            message: None,
+        };
+    }
+    let hwnd_str = (fg.0 as usize).to_string();
+    match mode {
+        "minimize" => minimize_window(&hwnd_str),
+        _ => snap_window(&hwnd_str, mode),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn snap_foreground_window(_mode: &str, _own_pid: u32) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: None,
+    }
+}
+
 #[cfg(windows)]
 pub use platform::{open_task_view, open_winx_menu, switch_virtual_desktop};
 
@@ -5242,5 +5553,21 @@ mod tests {
         let self_blocked = kill_process_by_pid(1234, 1234);
         assert!(!self_blocked.ok);
         assert_eq!(self_blocked.action.as_deref(), Some("blocked"));
+    }
+
+    #[test]
+    fn workspace_layout_solver_computes_65_35_thirds_quad_and_focus_rects() {
+        let cb = compute_workspace_layout_rects("code-browse", 0, 0, 2000, 1000, 3);
+        assert_eq!(cb, vec![(0, 0, 1300, 1000), (1300, 0, 700, 1000)]);
+        let thirds = compute_workspace_layout_rects("thirds", 0, 0, 3000, 1200, 4);
+        assert_eq!(thirds.len(), 3);
+        assert_eq!(thirds[0].0, 0);
+        assert_eq!(thirds[2].0 + thirds[2].2, 3000);
+        let quad = compute_workspace_layout_rects("quad", 0, 0, 1920, 1080, 4);
+        assert_eq!(quad.len(), 4);
+        let focus = compute_workspace_layout_rects("focus-center", 0, 0, 1920, 1080, 2);
+        assert_eq!(focus.len(), 1);
+        assert!(focus[0].0 > 0 && focus[0].1 > 0);
+        assert!(compute_workspace_layout_rects("unknown", 0, 0, 1920, 1080, 2).is_empty());
     }
 }

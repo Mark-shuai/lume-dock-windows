@@ -265,3 +265,46 @@ test('v0.28.0 kill process, translate, and daily usage stats queries resolve saf
   assert.equal(resolveQuickTools('kill notepad').killMode, true);
   assert.equal(resolveQuickTools('tr good morning').actions[0].badge, '译');
 });
+
+test('v0.29.0 workspace layouts, power plans, offline timezones, emoji search & custom actions resolve safely', () => {
+  const {
+    matchWorkspaceLayoutQuery, matchTimezoneQuery, matchEmojiQuery,
+    matchPowerPlanQuery, parseCustomActions, matchCustomActions, resolveQuickTools,
+  } = require('../renderer/quick-tools.js');
+
+  const layoutsAll = matchWorkspaceLayoutQuery('layout', [{ id: 's1', name: '双屏写码', windows: [{ appName: 'Code' }] }]);
+  assert.ok(layoutsAll.some(a => a.action === 'apply-layout' && a.layoutId === 'code-browse'));
+  assert.ok(layoutsAll.some(a => a.action === 'capture-snapshot'));
+  assert.ok(layoutsAll.some(a => a.action === 'restore-snapshot' && a.snapshotId === 's1'));
+  assert.equal(resolveQuickTools('排版 四宫格').layoutMode, true);
+  assert.equal(resolveQuickTools('排版 四宫格').actions[0].layoutId, 'quad');
+
+  const tzTokyo = matchTimezoneQuery('tz tokyo');
+  assert.ok(tzTokyo.length >= 1 && tzTokyo[0].title.includes('东京') && /\d{2}:\d{2}/.test(tzTokyo[0].copyText));
+  assert.equal(matchTimezoneQuery('时区').length >= 6, true);
+  assert.equal(resolveQuickTools('tz london').tzMode, true);
+
+  const emojiFire = matchEmojiQuery('emoji 火');
+  assert.ok(emojiFire.some(a => a.copyText === '🔥'));
+  assert.ok(matchEmojiQuery(':rocket').some(a => a.copyText === '🚀'));
+  assert.equal(resolveQuickTools('表情 笑').emojiMode, true);
+
+  const highPlan = matchPowerPlanQuery('高性能');
+  assert.equal(highPlan.length, 1);
+  assert.equal(highPlan[0].action, 'set-power-plan');
+  assert.equal(highPlan[0].powerPlan, 'high');
+  assert.equal(matchPowerPlanQuery('电源').length, 3);
+  assert.equal(resolveQuickTools('power').powerMode, true);
+
+  const rawActs = [
+    '# comment',
+    '清理DNS=ipconfig=/flushdns',
+    '坏指令=javascript:alert(1)',
+    '工作终端=wt.exe=-d C:\\Code',
+  ].join('\n');
+  const parsedActs = parseCustomActions(rawActs);
+  assert.equal(parsedActs.length, 2);
+  assert.equal(parsedActs[0].args, '/flushdns');
+  assert.equal(matchCustomActions('cmd 终端', rawActs)[0].target, 'wt.exe');
+  assert.equal(resolveQuickTools('清理DNS', { customActions: rawActs }).actions[0].launchArgs, '/flushdns');
+});

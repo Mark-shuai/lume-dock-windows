@@ -141,6 +141,8 @@ struct SharedApp {
     registered_launcher_shortcut: Mutex<Option<String>>,
     registered_boss_shortcut: Mutex<Option<String>>,
     registered_slot_shortcuts: Mutex<Vec<String>>,
+    registered_clipboard_shortcut: Mutex<Option<String>>,
+    registered_win_snap_shortcuts: Mutex<Vec<String>>,
     win_slot_hook: Mutex<win_hotkeys::WinSlotHookManager>,
 }
 
@@ -952,6 +954,363 @@ async fn cmd_kill_process(pid: u32) -> win_windows::WindowActionResult {
             total: None,
             message: Some("结束进程失败".into()),
         })
+}
+
+// === v0.29.0 Commands: WASAPI Audio Meter, Power Plan, Workspace Layouts/Snapshots, Clipboard 2.0, .lumepack ===
+
+#[tauri::command]
+async fn cmd_get_audio_meter() -> win_desktop::AudioMeterSnapshot {
+    tauri::async_runtime::spawn_blocking(win_desktop::get_audio_peak_meter)
+        .await
+        .unwrap_or(win_desktop::AudioMeterSnapshot {
+            supported: false,
+            peak: 0.0,
+            bars: [18, 22, 20, 16],
+        })
+}
+
+#[tauri::command]
+async fn cmd_get_power_plan() -> win_desktop::PowerPlanState {
+    tauri::async_runtime::spawn_blocking(win_desktop::get_power_plan)
+        .await
+        .unwrap_or(win_desktop::PowerPlanState {
+            supported: false,
+            active_id: "balanced".into(),
+            active_name: "平衡模式".into(),
+            message: None,
+        })
+}
+
+#[tauri::command]
+async fn cmd_set_power_plan(plan: String) -> win_desktop::PowerPlanState {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::set_power_plan(&plan))
+        .await
+        .unwrap_or(win_desktop::PowerPlanState {
+            supported: false,
+            active_id: "balanced".into(),
+            active_name: "平衡模式".into(),
+            message: Some("切换电源计划失败".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_apply_workspace_layout(layout_id: String) -> win_windows::WindowActionResult {
+    let own_pid = std::process::id();
+    let own_exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        win_windows::apply_workspace_layout(&layout_id, own_pid, &own_exe)
+    })
+    .await
+    .unwrap_or(win_windows::WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("桌面布局排版失败".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_capture_window_snapshot() -> Vec<win_windows::WindowSnapshotItem> {
+    let own_pid = std::process::id();
+    let own_exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || win_windows::capture_window_snapshot(own_pid, &own_exe))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn cmd_restore_window_snapshot(
+    entries: Vec<win_windows::WindowSnapshotItem>,
+) -> win_windows::WindowActionResult {
+    let own_pid = std::process::id();
+    let own_exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        win_windows::restore_window_snapshot(&entries, own_pid, &own_exe)
+    })
+    .await
+    .unwrap_or(win_windows::WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("恢复窗口快照失败".into()),
+    })
+}
+
+#[tauri::command]
+fn cmd_pin_clipboard_entry(id: u64, pinned: bool) -> bool {
+    win_clipboard::pin_entry(id, pinned)
+}
+
+#[tauri::command]
+fn cmd_copy_clipboard_image(id: u64) -> win_desktop::SystemActionResult {
+    match win_clipboard::copy_image(id) {
+        Ok(()) => win_desktop::SystemActionResult {
+            ok: true,
+            message: Some("已复制图片到剪贴板".into()),
+        },
+        Err(msg) => win_desktop::SystemActionResult {
+            ok: false,
+            message: Some(msg),
+        },
+    }
+}
+
+#[tauri::command]
+async fn cmd_save_clipboard_image(id: u64) -> win_clipboard::ClipboardImageSaveResult {
+    let dest = std::env::var_os("USERPROFILE")
+        .map(|u| PathBuf::from(u).join("Desktop"))
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    tauri::async_runtime::spawn_blocking(move || win_clipboard::save_image_to_dir(id, &dest))
+        .await
+        .unwrap_or(win_clipboard::ClipboardImageSaveResult {
+            ok: false,
+            path: None,
+            message: Some("保存截图失败".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_export_lume_pack(
+    app: AppHandle,
+    payload: win_desktop::LumePackExportPayload,
+) -> win_desktop::LumePackExportResult {
+    let safe_file = payload
+        .name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c > '\u{7f}' { c } else { '-' })
+        .take(36)
+        .collect::<String>();
+    let default_name = format!("{}.lumepack", if safe_file.trim().is_empty() { "lume-theme" } else { safe_file.trim() });
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("导出整套 Lume Dock 桌搭皮肤包 (.lumepack)")
+            .set_file_name(&default_name)
+            .add_filter("Lume Theme Pack", &["lumepack", "zip"])
+            .blocking_save_file()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(file) = picked else {
+        return win_desktop::LumePackExportResult {
+            ok: false,
+            path: None,
+            bytes: 0,
+            canceled: Some(true),
+            message: None,
+        };
+    };
+    let out_path = PathBuf::from(file.to_string());
+    tauri::async_runtime::spawn_blocking(move || match win_desktop::build_lume_pack_bytes(&payload) {
+        Ok(bytes) => match std::fs::write(&out_path, &bytes) {
+            Ok(_) => win_desktop::LumePackExportResult {
+                ok: true,
+                path: Some(out_path.to_string_lossy().to_string()),
+                bytes: bytes.len(),
+                canceled: None,
+                message: None,
+            },
+            Err(e) => win_desktop::LumePackExportResult {
+                ok: false,
+                path: None,
+                bytes: 0,
+                canceled: None,
+                message: Some(format!("写入 .lumepack 失败：{e}")),
+            },
+        },
+        Err(msg) => win_desktop::LumePackExportResult {
+            ok: false,
+            path: None,
+            bytes: 0,
+            canceled: None,
+            message: Some(msg),
+        },
+    })
+    .await
+    .unwrap_or(win_desktop::LumePackExportResult {
+        ok: false,
+        path: None,
+        bytes: 0,
+        canceled: None,
+        message: Some("导出主题包失败".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_import_lume_pack(app: AppHandle) -> win_desktop::LumePackImportResult {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("导入整套 Lume Dock 桌搭皮肤包 (.lumepack)")
+            .add_filter("Lume Theme Pack", &["lumepack", "zip"])
+            .blocking_pick_file()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(file) = picked else {
+        return win_desktop::LumePackImportResult {
+            ok: false,
+            name: None,
+            author: None,
+            theme_settings: None,
+            backdrop_data_url: None,
+            click_sound_data_url: None,
+            hover_sound_data_url: None,
+            custom_icons: Vec::new(),
+            canceled: Some(true),
+            message: None,
+        };
+    };
+    let in_path = PathBuf::from(file.to_string());
+    tauri::async_runtime::spawn_blocking(move || match std::fs::read(&in_path) {
+        Ok(bytes) => win_desktop::parse_lume_pack_bytes(&bytes),
+        Err(_) => win_desktop::LumePackImportResult {
+            ok: false,
+            name: None,
+            author: None,
+            theme_settings: None,
+            backdrop_data_url: None,
+            click_sound_data_url: None,
+            hover_sound_data_url: None,
+            custom_icons: Vec::new(),
+            canceled: None,
+            message: Some("无法读取所选 .lumepack 文件".into()),
+        },
+    })
+    .await
+    .unwrap_or(win_desktop::LumePackImportResult {
+        ok: false,
+        name: None,
+        author: None,
+        theme_settings: None,
+        backdrop_data_url: None,
+        click_sound_data_url: None,
+        hover_sound_data_url: None,
+        custom_icons: Vec::new(),
+        canceled: None,
+        message: Some("解析 .lumepack 失败".into()),
+    })
+}
+
+#[tauri::command]
+fn cmd_set_clipboard_shortcut(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    accelerator: String,
+) -> ShortcutResult {
+    if let Ok(mut prev) = shared.registered_clipboard_shortcut.lock() {
+        if let Some(old) = prev.take() {
+            let _ = app.global_shortcut().unregister(old.as_str());
+        }
+    }
+    let Some(norm) = normalize_accelerator(&accelerator) else {
+        return ShortcutResult {
+            ok: false,
+            accelerator: String::new(),
+            registered: false,
+            disabled: None,
+            message: Some("快捷键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）".into()),
+        };
+    };
+    if norm.is_empty() {
+        return ShortcutResult {
+            ok: true,
+            accelerator: String::new(),
+            registered: false,
+            disabled: Some(true),
+            message: None,
+        };
+    }
+    let combo = norm.replace("CommandOrControl", "CmdOrCtrl");
+    let shared_clone = shared.inner().clone();
+    match app.global_shortcut().on_shortcut(combo.as_str(), move |app_handle, _sc, ev| {
+        if ev.state == ShortcutState::Pressed {
+            show_dock_window(app_handle, &shared_clone, true);
+            let _ = app_handle.emit("dock:open-clipboard", ());
+        }
+    }) {
+        Ok(_) => {
+            if let Ok(mut prev) = shared.registered_clipboard_shortcut.lock() {
+                *prev = Some(combo);
+            }
+            ShortcutResult {
+                ok: true,
+                accelerator: norm,
+                registered: true,
+                disabled: None,
+                message: None,
+            }
+        }
+        Err(_) => ShortcutResult {
+            ok: false,
+            accelerator: norm.clone(),
+            registered: false,
+            disabled: None,
+            message: Some(format!("快捷键 {} 已被其他软件占用", norm.replace("CommandOrControl", "Ctrl"))),
+        },
+    }
+}
+
+#[tauri::command]
+fn cmd_set_window_snap_hotkeys(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> win_desktop::SystemActionResult {
+    if let Ok(mut prev) = shared.registered_win_snap_shortcuts.lock() {
+        for combo in prev.drain(..) {
+            let _ = app.global_shortcut().unregister(combo.as_str());
+        }
+    }
+    if !enabled {
+        return win_desktop::SystemActionResult {
+            ok: true,
+            message: Some("已关闭全局窗口分屏快捷键".into()),
+        };
+    }
+    let specs: [(&str, &'static str); 4] = [
+        ("CmdOrCtrl+Alt+ArrowLeft", "snap-left"),
+        ("CmdOrCtrl+Alt+ArrowRight", "snap-right"),
+        ("CmdOrCtrl+Alt+ArrowUp", "snap-center"),
+        ("CmdOrCtrl+Alt+ArrowDown", "minimize"),
+    ];
+    let own_pid = std::process::id();
+    let mut added = Vec::new();
+    for (combo, mode) in specs {
+        let m = mode;
+        if app
+            .global_shortcut()
+            .on_shortcut(combo, move |_app_handle, _sc, ev| {
+                if ev.state == ShortcutState::Pressed {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = win_windows::snap_foreground_window(m, own_pid);
+                    });
+                }
+            })
+            .is_ok()
+        {
+            added.push(combo.to_string());
+        }
+    }
+    let count = added.len();
+    if let Ok(mut prev) = shared.registered_win_snap_shortcuts.lock() {
+        *prev = added;
+    }
+    win_desktop::SystemActionResult {
+        ok: count > 0,
+        message: Some(format!("已启用全局窗口分屏热键 Ctrl+Alt+←/→/↑/↓（成功注册 {count}/4）")),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2703,6 +3062,8 @@ pub fn run() {
         registered_launcher_shortcut: Mutex::new(None),
         registered_boss_shortcut: Mutex::new(None),
         registered_slot_shortcuts: Mutex::new(Vec::new()),
+        registered_clipboard_shortcut: Mutex::new(None),
+        registered_win_snap_shortcuts: Mutex::new(Vec::new()),
         win_slot_hook: Mutex::new(win_hotkeys::WinSlotHookManager::new()),
     });
 
@@ -3088,11 +3449,24 @@ pub fn run() {
             cmd_pack_shelf_zip,
             cmd_list_processes,
             cmd_kill_process,
+            cmd_get_audio_meter,
+            cmd_get_power_plan,
+            cmd_set_power_plan,
+            cmd_apply_workspace_layout,
+            cmd_capture_window_snapshot,
+            cmd_restore_window_snapshot,
+            cmd_set_window_snap_hotkeys,
             cmd_run_health_check,
             cmd_set_clipboard_history,
             cmd_list_clipboard_history,
             cmd_copy_clipboard_text,
             cmd_clear_clipboard_history,
+            cmd_pin_clipboard_entry,
+            cmd_copy_clipboard_image,
+            cmd_save_clipboard_image,
+            cmd_set_clipboard_shortcut,
+            cmd_export_lume_pack,
+            cmd_import_lume_pack,
             cmd_get_keep_awake,
             cmd_set_keep_awake,
             cmd_sample_cursor_pixel,

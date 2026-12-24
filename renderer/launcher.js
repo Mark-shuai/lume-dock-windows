@@ -3,7 +3,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
   getCustomSearchEngines = () => '', getQuickBookmarks = () => '', getQuickSnippets = () => '',
   getOpenWindows = () => [], refreshOpenWindowsForLauncher = null, focusWindowHwnd = null,
-  getUsageStats = () => [],
+  getUsageStats = () => [], getWindowSnapshots = () => [], getCustomActions = () => '',
   isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
   onToggleMode = null, onFullscreenChange = null, onLauncherVisibility = null,
@@ -450,6 +450,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         quickSnippets: getQuickSnippets?.() || '',
         openWindows: currentWins,
         usageStats: getUsageStats?.() || [],
+        windowSnapshots: getWindowSnapshots?.() || [],
+        customActions: getCustomActions?.() || '',
       }) || { calc: null, actions: [], hasResults: false };
       renderQuickTools();
       const rawTrim = search.value.trim();
@@ -604,13 +606,21 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       const list = Array.isArray(res?.items) ? res.items.slice(0, 8) : [];
       activeQuick.clipboardItems = list;
       activeQuick.actions = list.length
-        ? list.map((entry, i) => ({
+        ? list.map((entry, i) => entry.kind === 'image' ? ({
             id: `clip-${entry.id || i}`,
-            title: entry.preview || entry.text.slice(0, 80),
+            title: `${entry.pinned ? '📌 ' : ''}${entry.preview || `图片 ${entry.width || ''}×${entry.height || ''}`}`,
+            subtitle: '纯内存图片历史 · 点击复制回系统剪贴板（Alt+V 可看缩略图与保存）',
+            action: 'copy-clipboard-image',
+            clipId: entry.id,
+            badge: 'IMG',
+            isClip: true,
+          }) : ({
+            id: `clip-${entry.id || i}`,
+            title: `${entry.pinned ? '📌 ' : ''}${entry.preview || entry.text.slice(0, 80)}`,
             subtitle: `${entry.length || entry.text.length} 字符 · 点击复制回系统剪贴板`,
             action: 'copy-clipboard',
             clipText: entry.text,
-            badge: 'CLIP',
+            badge: entry.pinned ? 'PIN' : 'CLIP',
             isClip: true,
           }))
         : [{
@@ -732,6 +742,35 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       if (res?.ok) close();
       return;
     }
+    if (action.action === 'apply-layout' && action.layoutId) {
+      const res = await window.dockAPI?.applyWorkspaceLayout?.(action.layoutId).catch(() => null);
+      notify(res?.message || '已应用窗口排版布局');
+      if (res?.ok) close();
+      return;
+    }
+    if (action.action === 'capture-snapshot') {
+      onQuickAction?.('capture-snapshot');
+      close();
+      return;
+    }
+    if (action.action === 'restore-snapshot' && Array.isArray(action.snapshotEntries)) {
+      const res = await window.dockAPI?.restoreWindowSnapshot?.(action.snapshotEntries).catch(() => null);
+      notify(res?.message || `已恢复布局快照「${action.snapshotName || ''}」`);
+      if (res?.ok) close();
+      return;
+    }
+    if (action.action === 'set-power-plan' && action.powerPlan) {
+      const res = await window.dockAPI?.setPowerPlan?.(action.powerPlan).catch(() => null);
+      notify(res?.message || '已切换电源计划');
+      if (res?.supported) close();
+      return;
+    }
+    if (action.action === 'copy-clipboard-image' && action.clipId) {
+      const res = await window.dockAPI?.copyClipboardImage?.(action.clipId).catch(() => null);
+      notify(res?.message || '已复制图片到剪贴板');
+      if (res?.ok) close();
+      return;
+    }
     if (action.action === 'copy-clipboard' && typeof action.clipText === 'string') {
       try {
         if (window.dockAPI?.copyClipboardText) {
@@ -783,7 +822,9 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     }
     if (!window.dockAPI?.openTarget) { notify('请在程序坞中运行快捷指令'); return; }
     try {
-      const result = await window.dockAPI.openTarget(action.target);
+      const result = action.launchArgs
+        ? await window.dockAPI.openTarget(action.target, action.launchArgs)
+        : await window.dockAPI.openTarget(action.target);
       if (result?.ok) close();
       else notify(result?.message || `无法打开 ${action.title}`);
     } catch { notify(`无法打开 ${action.title}`); }

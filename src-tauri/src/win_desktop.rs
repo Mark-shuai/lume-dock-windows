@@ -1218,6 +1218,429 @@ pub fn pack_files_to_zip(paths: &[String], dest_dir: &Path) -> PackZipResult {
     }
 }
 
+// === v0.29.0: Real WASAPI Audio Peak Meter, Native Power Plan Switcher & .lumepack Full Theme Bundle ===
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioMeterSnapshot {
+    pub supported: bool,
+    pub peak: f32,
+    pub bars: [u8; 4],
+}
+
+/// Converts a `[0.0..1.0]` WASAPI audio peak and stereo L/R balance into 4 lively equalizer bar
+/// heights (`18..=100`) so the Dynamic Island and spinning vinyl Dock icon pulse to real audio beats.
+pub fn derive_eq_bars(peak: f32, left: f32, right: f32, tick: u32) -> [u8; 4] {
+    let p = peak.clamp(0.0, 1.0);
+    if p < 0.004 {
+        return [18, 22, 20, 16];
+    }
+    let l = left.clamp(0.0, 1.0).max(p * 0.72);
+    let r = right.clamp(0.0, 1.0).max(p * 0.72);
+    let phase = (tick % 8) as f32 * 0.785398;
+    let w0 = (0.78 + 0.22 * phase.sin().abs()) * l;
+    let w1 = (0.88 + 0.12 * (phase + 1.1).sin().abs()) * p;
+    let w2 = (0.86 + 0.14 * (phase + 2.2).sin().abs()) * ((l + r) * 0.5).max(p * 0.85);
+    let w3 = (0.76 + 0.24 * (phase + 3.1).sin().abs()) * r;
+    let to_pct = |v: f32| -> u8 {
+        let boosted = v.powf(0.62);
+        (18.0 + boosted * 82.0).round().clamp(18.0, 100.0) as u8
+    };
+    [to_pct(w0), to_pct(w1), to_pct(w2), to_pct(w3)]
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerPlanState {
+    pub supported: bool,
+    pub active_id: String,
+    pub active_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+pub fn normalize_power_plan_id(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "balanced" | "balance" | "平衡" => Some("balanced"),
+        "high" | "high-performance" | "performance" | "高性能" => Some("high"),
+        "saver" | "power-saver" | "eco" | "节能" => Some("saver"),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LumePackIconRecord {
+    pub keys: Vec<String>,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LumePackExportPayload {
+    pub name: String,
+    #[serde(default)]
+    pub author: String,
+    pub theme_settings: serde_json::Value,
+    #[serde(default)]
+    pub backdrop_data_url: String,
+    #[serde(default)]
+    pub click_sound_data_url: String,
+    #[serde(default)]
+    pub hover_sound_data_url: String,
+    #[serde(default)]
+    pub custom_icons: Vec<LumePackIconRecord>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LumePackExportResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LumePackImportResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme_settings: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop_data_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub click_sound_data_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover_sound_data_url: Option<String>,
+    #[serde(default)]
+    pub custom_icons: Vec<LumePackIconRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canceled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+fn is_safe_pack_image_uri(s: &str) -> bool {
+    let t = s.trim();
+    t.len() <= 2_200_000
+        && (t.starts_with("data:image/png;base64,")
+            || t.starts_with("data:image/webp;base64,")
+            || t.starts_with("data:image/jpeg;base64,"))
+}
+
+fn is_safe_pack_audio_uri(s: &str) -> bool {
+    let t = s.trim();
+    t.len() <= 380_000
+        && (t.starts_with("data:audio/wav;base64,")
+            || t.starts_with("data:audio/mpeg;base64,")
+            || t.starts_with("data:audio/mp3;base64,")
+            || t.starts_with("data:audio/ogg;base64,")
+            || t.starts_with("data:audio/webm;base64,"))
+}
+
+fn append_zip_entry(archive: &mut Vec<u8>, central: &mut Vec<u8>, name: &str, data: &[u8]) {
+    use flate2::write::DeflateEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let crc = crc32_ieee(data);
+    let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+    let compressed = if enc.write_all(data).is_ok() {
+        enc.finish().ok()
+    } else {
+        None
+    };
+    let (method, payload): (u16, &[u8]) = match &compressed {
+        Some(c) if c.len() < data.len() => (8, c.as_slice()),
+        _ => (0, data),
+    };
+    let local_off = archive.len() as u32;
+    let name_bytes = name.as_bytes();
+    archive.extend_from_slice(b"PK\x03\x04");
+    archive.extend_from_slice(&20u16.to_le_bytes());
+    archive.extend_from_slice(&0x0800u16.to_le_bytes());
+    archive.extend_from_slice(&method.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&crc.to_le_bytes());
+    archive.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    archive.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    archive.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(name_bytes);
+    archive.extend_from_slice(payload);
+
+    central.extend_from_slice(b"PK\x01\x02");
+    central.extend_from_slice(&20u16.to_le_bytes());
+    central.extend_from_slice(&20u16.to_le_bytes());
+    central.extend_from_slice(&0x0800u16.to_le_bytes());
+    central.extend_from_slice(&method.to_le_bytes());
+    central.extend_from_slice(&0u16.to_le_bytes());
+    central.extend_from_slice(&0u16.to_le_bytes());
+    central.extend_from_slice(&crc.to_le_bytes());
+    central.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+    central.extend_from_slice(&0u16.to_le_bytes());
+    central.extend_from_slice(&0u16.to_le_bytes());
+    central.extend_from_slice(&0u16.to_le_bytes());
+    central.extend_from_slice(&0u16.to_le_bytes());
+    central.extend_from_slice(&0u32.to_le_bytes());
+    central.extend_from_slice(&local_off.to_le_bytes());
+    central.extend_from_slice(name_bytes);
+}
+
+fn read_zip_entries_map(zip_bytes: &[u8], max_bytes: usize) -> Result<std::collections::HashMap<String, Vec<u8>>, String> {
+    use flate2::read::DeflateDecoder;
+    use std::io::Read;
+
+    if zip_bytes.len() < 22 || zip_bytes.len() > max_bytes {
+        return Err("主题包文件无效或超出体积上限".into());
+    }
+    let search_start = zip_bytes.len().saturating_sub(65_557);
+    let mut eocd = None;
+    let mut i = zip_bytes.len() - 22;
+    loop {
+        if zip_bytes.get(i..i + 4) == Some(b"PK\x05\x06") {
+            eocd = Some(i);
+            break;
+        }
+        if i == search_start {
+            break;
+        }
+        i -= 1;
+    }
+    let Some(eocd_off) = eocd else {
+        return Err("不是有效的 .lumepack 压缩包".into());
+    };
+    let cd_size = read_u32_le(zip_bytes, eocd_off + 12).unwrap_or(0) as usize;
+    let cd_off = read_u32_le(zip_bytes, eocd_off + 16).unwrap_or(0) as usize;
+    if cd_off.saturating_add(cd_size) > zip_bytes.len() {
+        return Err("主题包目录索引损坏".into());
+    }
+    let mut out = std::collections::HashMap::new();
+    let mut pos = cd_off;
+    let cd_end = cd_off + cd_size;
+    while pos + 46 <= cd_end && out.len() < 128 {
+        if zip_bytes.get(pos..pos + 4) != Some(b"PK\x01\x02") {
+            break;
+        }
+        let method = read_u16_le(zip_bytes, pos + 10).unwrap_or(99);
+        let comp_size = read_u32_le(zip_bytes, pos + 20).unwrap_or(0) as usize;
+        let uncomp_size = read_u32_le(zip_bytes, pos + 24).unwrap_or(0) as usize;
+        let name_len = read_u16_le(zip_bytes, pos + 28).unwrap_or(0) as usize;
+        let extra_len = read_u16_le(zip_bytes, pos + 30).unwrap_or(0) as usize;
+        let comment_len = read_u16_le(zip_bytes, pos + 32).unwrap_or(0) as usize;
+        let local_off = read_u32_le(zip_bytes, pos + 42).unwrap_or(0) as usize;
+        let next_pos = pos + 46 + name_len + extra_len + comment_len;
+        if next_pos > cd_end {
+            break;
+        }
+        let raw_name = String::from_utf8_lossy(&zip_bytes[pos + 46..pos + 46 + name_len]).to_string();
+        pos = next_pos;
+        if uncomp_size > 4 * 1024 * 1024 || comp_size > 4 * 1024 * 1024 {
+            continue;
+        }
+        if zip_bytes.get(local_off..local_off + 4) != Some(b"PK\x03\x04") {
+            continue;
+        }
+        let l_name_len = read_u16_le(zip_bytes, local_off + 26).unwrap_or(0) as usize;
+        let l_extra_len = read_u16_le(zip_bytes, local_off + 28).unwrap_or(0) as usize;
+        let data_start = local_off + 30 + l_name_len + l_extra_len;
+        let Some(comp_slice) = zip_bytes.get(data_start..data_start.saturating_add(comp_size)) else {
+            continue;
+        };
+        let bytes = match method {
+            0 => comp_slice.to_vec(),
+            8 => {
+                let dec = DeflateDecoder::new(comp_slice);
+                let mut buf = Vec::with_capacity(uncomp_size.min(2 * 1024 * 1024));
+                if dec.take((4 * 1024 * 1024) as u64).read_to_end(&mut buf).is_ok() {
+                    buf
+                } else {
+                    continue;
+                }
+            }
+            _ => continue,
+        };
+        out.insert(raw_name, bytes);
+    }
+    Ok(out)
+}
+
+/// Builds a privacy-clean `.lumepack` ZIP bundle containing visual settings, optional backdrop,
+/// custom sound effects, and custom icons.
+pub fn build_lume_pack_bytes(payload: &LumePackExportPayload) -> Result<Vec<u8>, String> {
+    let clean_name = payload.name.trim().chars().take(48).collect::<String>();
+    let name = if clean_name.is_empty() { "Lume 精选桌搭".to_string() } else { clean_name };
+    let author = payload.author.trim().chars().take(32).collect::<String>();
+
+    let manifest = serde_json::json!({
+        "format": "lumepack-v1",
+        "name": name,
+        "author": author,
+        "themeSettings": payload.theme_settings,
+    });
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| format!("序列化主题包失败：{e}"))?;
+
+    let mut archive = Vec::new();
+    let mut central = Vec::new();
+    let mut count = 0u16;
+
+    append_zip_entry(&mut archive, &mut central, "manifest.json", &manifest_bytes);
+    count += 1;
+
+    if is_safe_pack_image_uri(&payload.backdrop_data_url) {
+        append_zip_entry(&mut archive, &mut central, "backdrop.uri", payload.backdrop_data_url.trim().as_bytes());
+        count += 1;
+    }
+    if is_safe_pack_audio_uri(&payload.click_sound_data_url) {
+        append_zip_entry(&mut archive, &mut central, "click.audio.uri", payload.click_sound_data_url.trim().as_bytes());
+        count += 1;
+    }
+    if is_safe_pack_audio_uri(&payload.hover_sound_data_url) {
+        append_zip_entry(&mut archive, &mut central, "hover.audio.uri", payload.hover_sound_data_url.trim().as_bytes());
+        count += 1;
+    }
+    let clean_icons: Vec<&LumePackIconRecord> = payload
+        .custom_icons
+        .iter()
+        .filter(|r| !r.keys.is_empty() && r.icon.starts_with("data:image/png;base64,") && r.icon.len() <= 64 * 1024)
+        .take(64)
+        .collect();
+    if !clean_icons.is_empty() {
+        if let Ok(icons_json) = serde_json::to_vec(&clean_icons) {
+            append_zip_entry(&mut archive, &mut central, "icons.json", &icons_json);
+            count += 1;
+        }
+    }
+
+    let cd_off = archive.len() as u32;
+    let cd_size = central.len() as u32;
+    archive.extend_from_slice(&central);
+    archive.extend_from_slice(b"PK\x05\x06");
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&count.to_le_bytes());
+    archive.extend_from_slice(&count.to_le_bytes());
+    archive.extend_from_slice(&cd_size.to_le_bytes());
+    archive.extend_from_slice(&cd_off.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    Ok(archive)
+}
+
+/// Parses and validates a `.lumepack` ZIP archive into safe visual settings & media assets.
+pub fn parse_lume_pack_bytes(zip_bytes: &[u8]) -> LumePackImportResult {
+    let entries = match read_zip_entries_map(zip_bytes, 25 * 1024 * 1024) {
+        Ok(m) => m,
+        Err(msg) => {
+            return LumePackImportResult {
+                ok: false,
+                name: None,
+                author: None,
+                theme_settings: None,
+                backdrop_data_url: None,
+                click_sound_data_url: None,
+                hover_sound_data_url: None,
+                custom_icons: Vec::new(),
+                canceled: None,
+                message: Some(msg),
+            };
+        }
+    };
+    let Some(manifest_raw) = entries.get("manifest.json") else {
+        return LumePackImportResult {
+            ok: false,
+            name: None,
+            author: None,
+            theme_settings: None,
+            backdrop_data_url: None,
+            click_sound_data_url: None,
+            hover_sound_data_url: None,
+            custom_icons: Vec::new(),
+            canceled: None,
+            message: Some("主题包缺少 manifest.json 描述文件".into()),
+        };
+    };
+    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(manifest_raw) else {
+        return LumePackImportResult {
+            ok: false,
+            name: None,
+            author: None,
+            theme_settings: None,
+            backdrop_data_url: None,
+            click_sound_data_url: None,
+            hover_sound_data_url: None,
+            custom_icons: Vec::new(),
+            canceled: None,
+            message: Some("主题包 manifest.json 格式损坏".into()),
+        };
+    };
+    if manifest.get("format").and_then(|v| v.as_str()) != Some("lumepack-v1") {
+        return LumePackImportResult {
+            ok: false,
+            name: None,
+            author: None,
+            theme_settings: None,
+            backdrop_data_url: None,
+            click_sound_data_url: None,
+            hover_sound_data_url: None,
+            custom_icons: Vec::new(),
+            canceled: None,
+            message: Some("不支持的主题包格式版本".into()),
+        };
+    }
+    let name = manifest.get("name").and_then(|v| v.as_str()).unwrap_or("导入的桌搭主题").chars().take(48).collect::<String>();
+    let author = manifest.get("author").and_then(|v| v.as_str()).unwrap_or("").chars().take(32).collect::<String>();
+    let theme_settings = manifest.get("themeSettings").cloned();
+
+    let backdrop_data_url = entries
+        .get("backdrop.uri")
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .filter(|s| is_safe_pack_image_uri(s))
+        .map(|s| s.trim().to_string());
+    let click_sound_data_url = entries
+        .get("click.audio.uri")
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .filter(|s| is_safe_pack_audio_uri(s))
+        .map(|s| s.trim().to_string());
+    let hover_sound_data_url = entries
+        .get("hover.audio.uri")
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .filter(|s| is_safe_pack_audio_uri(s))
+        .map(|s| s.trim().to_string());
+    let custom_icons = entries
+        .get("icons.json")
+        .and_then(|b| serde_json::from_slice::<Vec<LumePackIconRecord>>(b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| !r.keys.is_empty() && r.icon.starts_with("data:image/png;base64,") && r.icon.len() <= 64 * 1024)
+        .take(64)
+        .collect();
+
+    LumePackImportResult {
+        ok: true,
+        name: Some(name),
+        author: Some(author),
+        theme_settings,
+        backdrop_data_url,
+        click_sound_data_url,
+        hover_sound_data_url,
+        custom_icons,
+        canceled: None,
+        message: None,
+    }
+}
+
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     let rf = r as f32 / 255.0;
     let gf = g as f32 / 255.0;
@@ -1359,18 +1782,20 @@ pub fn extract_wallpaper_palette_from_rgb(pixels: &[[u8; 3]]) -> Vec<String> {
 #[cfg(windows)]
 mod platform {
     use super::{
-        brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex,
+        brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex, derive_eq_bars,
         encode_favicon_bytes_to_data_url, extract_display_brightness_percent,
         extract_wallpaper_palette_from_rgb, format_drive_usage, friendly_audio_app_name,
-        merge_audio_sessions, normalize_drive_letter, parse_open_meteo_forecast,
-        parse_open_meteo_geocode, parse_public_favicon_origin, percent_encode_query,
-        AudioSessionItem, AudioSessionsResult, AudioVolumeState, CursorPixelSample,
-        DisplayBrightnessState, EjectDriveResult, FaviconFetchResult, RemovableDriveItem,
-        RemovableDrivesResult, ScheduledShutdownResult, SystemActionResult, SystemThemeState,
-        WallpaperAccentResult, WeatherSnapshot,
+        merge_audio_sessions, normalize_drive_letter, normalize_power_plan_id,
+        parse_open_meteo_forecast, parse_open_meteo_geocode, parse_public_favicon_origin,
+        percent_encode_query, AudioMeterSnapshot, AudioSessionItem, AudioSessionsResult,
+        AudioVolumeState, CursorPixelSample, DisplayBrightnessState, EjectDriveResult,
+        FaviconFetchResult, PowerPlanState, RemovableDriveItem, RemovableDrivesResult,
+        ScheduledShutdownResult, SystemActionResult, SystemThemeState, WallpaperAccentResult,
+        WeatherSnapshot,
     };
     use std::os::windows::process::CommandExt;
-    use windows::core::{IUnknown, Interface, BSTR, HSTRING, PCWSTR, PWSTR, VARIANT};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use windows::core::{IUnknown, Interface, BSTR, GUID, HSTRING, PCWSTR, PWSTR, VARIANT};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_Get_Parent, CM_Request_Device_EjectW, SetupDiDestroyDeviceInfoList,
         SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
@@ -1383,13 +1808,13 @@ mod platform {
         IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS, PHYSICAL_MONITOR,
     };
     use windows::Win32::Foundation::{
-        CloseHandle, BOOL, BOOLEAN, GENERIC_READ, GENERIC_WRITE, HANDLE, HWND, LPARAM, POINT,
-        RECT, S_OK, WPARAM,
+        CloseHandle, LocalFree, BOOL, BOOLEAN, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, HWND,
+        LPARAM, POINT, RECT, S_OK, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetDC, GetPixel, ReleaseDC, HDC, HMONITOR,
     };
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
     use windows::Win32::Media::Audio::{
         eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
         IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
@@ -1418,7 +1843,8 @@ mod platform {
         PREVENT_MEDIA_REMOVAL, STORAGE_DEVICE_NUMBER,
     };
     use windows::Win32::System::Power::{
-        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+        PowerGetActiveScheme, PowerSetActiveScheme, SetThreadExecutionState, ES_CONTINUOUS,
+        ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
     };
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
@@ -1517,6 +1943,137 @@ mod platform {
             percent: percent.unwrap_or(50).min(100),
             muted: muted.unwrap_or(false),
         })
+    }
+
+    static METER_TICK: AtomicU32 = AtomicU32::new(0);
+
+    pub fn get_audio_peak_meter() -> AudioMeterSnapshot {
+        let tick = METER_TICK.fetch_add(1, Ordering::Relaxed);
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let res = (|| -> Option<AudioMeterSnapshot> {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+                let meter: IAudioMeterInformation = device.Activate(CLSCTX_ALL, None).ok()?;
+                let peak = meter.GetPeakValue().ok()?.clamp(0.0, 1.0);
+                let mut left = peak;
+                let mut right = peak;
+                if let Ok(ch_count) = meter.GetMeteringChannelCount() {
+                    if (2..=16).contains(&ch_count) {
+                        let mut vals = vec![0.0f32; ch_count as usize];
+                        if meter.GetChannelsPeakValues(&mut vals).is_ok() {
+                            left = vals[0];
+                            right = vals[1];
+                        }
+                    }
+                }
+                Some(AudioMeterSnapshot {
+                    supported: true,
+                    peak,
+                    bars: derive_eq_bars(peak, left, right, tick),
+                })
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+            res.unwrap_or(AudioMeterSnapshot {
+                supported: false,
+                peak: 0.0,
+                bars: [20, 24, 22, 18],
+            })
+        }
+    }
+
+    const GUID_BALANCED: GUID = GUID {
+        data1: 0x381b4222,
+        data2: 0xf694,
+        data3: 0x41f0,
+        data4: [0x96, 0x85, 0xff, 0x5b, 0xb2, 0x60, 0xdf, 0x2e],
+    };
+    const GUID_HIGH_PERF: GUID = GUID {
+        data1: 0x8c5e7fda,
+        data2: 0xe8bf,
+        data3: 0x4a96,
+        data4: [0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c],
+    };
+    const GUID_POWER_SAVER: GUID = GUID {
+        data1: 0xa1841308,
+        data2: 0x3541,
+        data3: 0x4fab,
+        data4: [0xbc, 0x81, 0xf7, 0x15, 0x56, 0xf2, 0x0b, 0x4a],
+    };
+
+    fn power_plan_info(guid: &GUID) -> (&'static str, &'static str) {
+        if *guid == GUID_HIGH_PERF {
+            ("high", "高性能")
+        } else if *guid == GUID_POWER_SAVER {
+            ("saver", "节能模式")
+        } else if *guid == GUID_BALANCED {
+            ("balanced", "平衡模式")
+        } else {
+            ("custom", "自定义电源计划")
+        }
+    }
+
+    pub fn get_power_plan() -> PowerPlanState {
+        unsafe {
+            let mut ptr: *mut GUID = std::ptr::null_mut();
+            let err = PowerGetActiveScheme(HKEY::default(), &mut ptr);
+            if err.0 == 0 && !ptr.is_null() {
+                let g = *ptr;
+                let _ = LocalFree(HLOCAL(ptr as *mut core::ffi::c_void));
+                let (id, name) = power_plan_info(&g);
+                PowerPlanState {
+                    supported: true,
+                    active_id: id.into(),
+                    active_name: name.into(),
+                    message: None,
+                }
+            } else {
+                PowerPlanState {
+                    supported: false,
+                    active_id: "balanced".into(),
+                    active_name: "平衡模式".into(),
+                    message: None,
+                }
+            }
+        }
+    }
+
+    pub fn set_power_plan(plan: &str) -> PowerPlanState {
+        let Some(norm) = normalize_power_plan_id(plan) else {
+            let cur = get_power_plan();
+            return PowerPlanState {
+                supported: true,
+                active_id: cur.active_id,
+                active_name: cur.active_name,
+                message: Some("不支持的电源计划（支持 balanced / high / saver）".into()),
+            };
+        };
+        let target = match norm {
+            "high" => GUID_HIGH_PERF,
+            "saver" => GUID_POWER_SAVER,
+            _ => GUID_BALANCED,
+        };
+        let err = unsafe { PowerSetActiveScheme(HKEY::default(), Some(&target)) };
+        let (_, label) = power_plan_info(&target);
+        if err.0 == 0 {
+            PowerPlanState {
+                supported: true,
+                active_id: norm.into(),
+                active_name: label.into(),
+                message: Some(format!("已切换 Windows 电源计划为「{label}」")),
+            }
+        } else {
+            let cur = get_power_plan();
+            PowerPlanState {
+                supported: false,
+                active_id: cur.active_id,
+                active_name: cur.active_name,
+                message: Some("当前设备开启了现代待机（S0）或未配置该电源方案，无法切换".into()),
+            }
+        }
     }
 
     pub fn get_system_theme() -> SystemThemeState {
@@ -2968,10 +3525,46 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     eject_removable_drive, extract_wallpaper_accent, fetch_weather, fetch_website_favicon,
-    get_display_brightness, get_system_theme, get_system_volume, list_audio_sessions,
-    list_removable_drives, run_system_action, sample_cursor_pixel, schedule_system_shutdown,
-    set_app_audio_volume, set_display_brightness, set_system_theme, set_system_volume,
+    get_audio_peak_meter, get_display_brightness, get_power_plan, get_system_theme,
+    get_system_volume, list_audio_sessions, list_removable_drives, run_system_action,
+    sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume, set_display_brightness,
+    set_power_plan, set_system_theme, set_system_volume,
 };
+
+#[cfg(not(windows))]
+pub fn get_audio_peak_meter() -> AudioMeterSnapshot {
+    AudioMeterSnapshot {
+        supported: false,
+        peak: 0.0,
+        bars: [18, 22, 20, 16],
+    }
+}
+
+#[cfg(not(windows))]
+pub fn get_power_plan() -> PowerPlanState {
+    PowerPlanState {
+        supported: false,
+        active_id: "balanced".into(),
+        active_name: "平衡模式".into(),
+        message: None,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_power_plan(plan: &str) -> PowerPlanState {
+    let norm = normalize_power_plan_id(plan).unwrap_or("balanced");
+    PowerPlanState {
+        supported: false,
+        active_id: norm.into(),
+        active_name: match norm {
+            "high" => "高性能",
+            "saver" => "节能模式",
+            _ => "平衡模式",
+        }
+        .into(),
+        message: Some("电源计划切换仅支持 Windows".into()),
+    }
+}
 
 #[cfg(not(windows))]
 pub fn get_system_volume() -> AudioVolumeState {
@@ -3351,5 +3944,38 @@ mod tests {
         assert_eq!(res.matched[0].id, "item-code");
         assert!(res.matched[0].icon_data_url.starts_with("data:image/png;base64,"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audio_meter_bars_and_lume_pack_bundle_roundtrip_work() {
+        let quiet = derive_eq_bars(0.0, 0.0, 0.0, 0);
+        assert!(quiet.iter().all(|&b| b <= 25));
+        let loud = derive_eq_bars(0.92, 0.85, 0.95, 3);
+        assert!(loud.iter().all(|&b| b >= 65 && b <= 100));
+        assert_eq!(normalize_power_plan_id("高性能"), Some("high"));
+        assert_eq!(normalize_power_plan_id("saver"), Some("saver"));
+        assert_eq!(normalize_power_plan_id("unknown"), None);
+
+        let payload = LumePackExportPayload {
+            name: "夜空玻璃桌搭".into(),
+            author: "LumeQA".into(),
+            theme_settings: serde_json::json!({ "theme": "dark", "glassStyle": "liquid", "topBarStyle": "floating" }),
+            backdrop_data_url: "data:image/png;base64,iVBORw0KGgo=".into(),
+            click_sound_data_url: "data:audio/wav;base64,UklGRg==".into(),
+            hover_sound_data_url: "javascript:alert(1)".into(),
+            custom_icons: vec![LumePackIconRecord {
+                keys: vec!["item:browser".into()],
+                icon: "data:image/png;base64,iVBORw0KGgo=".into(),
+            }],
+        };
+        let bytes = build_lume_pack_bytes(&payload).unwrap();
+        let parsed = parse_lume_pack_bytes(&bytes);
+        assert!(parsed.ok);
+        assert_eq!(parsed.name.as_deref(), Some("夜空玻璃桌搭"));
+        assert_eq!(parsed.author.as_deref(), Some("LumeQA"));
+        assert!(parsed.backdrop_data_url.as_deref().unwrap().starts_with("data:image/png;base64,"));
+        assert!(parsed.click_sound_data_url.as_deref().unwrap().starts_with("data:audio/wav;base64,"));
+        assert_eq!(parsed.hover_sound_data_url, None, "unsafe audio URI must be stripped");
+        assert_eq!(parsed.custom_icons.len(), 1);
     }
 }

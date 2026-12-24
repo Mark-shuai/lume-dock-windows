@@ -110,6 +110,11 @@ contextBridge.exposeInMainWorld('dockAPI', {
     ipcRenderer.on('dock:dismiss-floating', listener);
     return () => ipcRenderer.removeListener('dock:dismiss-floating', listener);
   },
+  onOpenClipboard: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('dock:open-clipboard', listener);
+    return () => ipcRenderer.removeListener('dock:open-clipboard', listener);
+  },
   setTopBar: (enabled) => ipcRenderer.invoke('dock:set-top-bar', enabled === true),
   setTopBarHeight: (height) => ipcRenderer.invoke('dock:set-top-bar-height', Number(height) || 32),
   openLauncherFromBar: () => ipcRenderer.invoke('dock:open-launcher'),
@@ -141,6 +146,19 @@ contextBridge.exposeInMainWorld('dockAPI', {
   listClipboardHistory: (query = '') => ipcRenderer.invoke('dock:list-clipboard-history', String(query || '')),
   copyClipboardText: (text) => ipcRenderer.invoke('dock:copy-clipboard-text', String(text || '')),
   clearClipboardHistory: () => ipcRenderer.invoke('dock:clear-clipboard-history'),
+  pinClipboardEntry: (id, pinned) => ipcRenderer.invoke('dock:pin-clipboard-entry', Number(id) || 0, Boolean(pinned)),
+  copyClipboardImage: (id) => ipcRenderer.invoke('dock:copy-clipboard-image', Number(id) || 0),
+  saveClipboardImage: (id) => ipcRenderer.invoke('dock:save-clipboard-image', Number(id) || 0),
+  setClipboardShortcut: (accelerator) => ipcRenderer.invoke('dock:set-clipboard-shortcut', String(accelerator || '')),
+  getAudioMeter: () => ipcRenderer.invoke('dock:get-audio-meter'),
+  getPowerPlan: () => ipcRenderer.invoke('dock:get-power-plan'),
+  setPowerPlan: (plan) => ipcRenderer.invoke('dock:set-power-plan', String(plan || 'balanced')),
+  applyWorkspaceLayout: (layoutId) => ipcRenderer.invoke('dock:apply-workspace-layout', String(layoutId || '')),
+  captureWindowSnapshot: () => ipcRenderer.invoke('dock:capture-window-snapshot'),
+  restoreWindowSnapshot: (entries) => ipcRenderer.invoke('dock:restore-window-snapshot', Array.isArray(entries) ? entries : []),
+  setWindowSnapHotkeys: (enabled) => ipcRenderer.invoke('dock:set-window-snap-hotkeys', enabled === true),
+  exportLumePack: (payload) => ipcRenderer.invoke('dock:export-lume-pack', payload || {}),
+  importLumePack: () => ipcRenderer.invoke('dock:import-lume-pack'),
   setBossKey: (accelerator) => ipcRenderer.invoke('dock:set-boss-key', String(accelerator || '')),
   getKeepAwake: () => ipcRenderer.invoke('dock:get-keep-awake'),
   setKeepAwake: (enabled, minutes = 0) => ipcRenderer.invoke('dock:set-keep-awake', { enabled: enabled === true, minutes: Number(minutes) || 0 }),

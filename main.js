@@ -1609,7 +1609,7 @@ ipcMain.handle('dock:set-clipboard-history', (_event, enabled) => {
   if (!mockClipboardEnabled) mockClipboardItems = [];
   else if (!mockClipboardItems.length) {
     mockClipboardItems = [
-      { id: 1, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
+      { id: 1, kind: 'text', pinned: false, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
     ];
   }
   return { ok: true };
@@ -1617,7 +1617,9 @@ ipcMain.handle('dock:set-clipboard-history', (_event, enabled) => {
 ipcMain.handle('dock:list-clipboard-history', (_event, query) => {
   const q = String(query || '').trim().toLowerCase();
   const items = mockClipboardEnabled
-    ? mockClipboardItems.filter(it => !q || it.text.toLowerCase().includes(q))
+    ? mockClipboardItems
+      .filter(it => !q || String(it.text || '').toLowerCase().includes(q) || (it.kind === 'image' && (q === 'img' || q === 'image' || q === '图片')))
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.timestampMs || 0) - (a.timestampMs || 0))
     : [];
   return { enabled: mockClipboardEnabled, supported: true, items };
 });
@@ -1626,16 +1628,80 @@ ipcMain.handle('dock:copy-clipboard-text', (_event, text) => {
   if (!s) return { ok: false, message: '内容为空' };
   try { require('electron').clipboard.writeText(s); } catch {}
   if (mockClipboardEnabled) {
+    const existing = mockClipboardItems.find(it => it.kind !== 'image' && it.text === s);
     mockClipboardItems = [
-      { id: Date.now(), text: s, preview: s.replace(/\s+/g, ' ').slice(0, 120), timestampMs: Date.now(), length: s.length },
-      ...mockClipboardItems.filter(it => it.text !== s),
+      { id: existing?.id || Date.now(), kind: 'text', pinned: Boolean(existing?.pinned), text: s, preview: s.replace(/\s+/g, ' ').slice(0, 120), timestampMs: Date.now(), length: s.length },
+      ...mockClipboardItems.filter(it => it.kind === 'image' || it.text !== s),
     ].slice(0, 30);
   }
   return { ok: true };
 });
 ipcMain.handle('dock:clear-clipboard-history', () => {
-  mockClipboardItems = [];
+  mockClipboardItems = mockClipboardItems.filter(it => it.pinned);
   return { ok: true };
+});
+ipcMain.handle('dock:pin-clipboard-entry', (_event, id, pinned) => {
+  const target = mockClipboardItems.find(it => Number(it.id) === Number(id));
+  if (!target) return false;
+  target.pinned = Boolean(pinned);
+  return true;
+});
+ipcMain.handle('dock:copy-clipboard-image', (_event, id) => {
+  const target = mockClipboardItems.find(it => Number(it.id) === Number(id) && it.kind === 'image');
+  return target ? { ok: true, message: '已复制图片到剪贴板' } : { ok: false, message: '找不到该剪贴板图片记录' };
+});
+ipcMain.handle('dock:save-clipboard-image', (_event, id) => {
+  const target = mockClipboardItems.find(it => Number(it.id) === Number(id) && it.kind === 'image');
+  if (!target) return { ok: false, message: '找不到该剪贴板图片记录' };
+  return { ok: true, path: path.join(os.tmpdir(), `Lume-Clip-${Date.now()}.png`) };
+});
+ipcMain.handle('dock:set-clipboard-shortcut', (_event, accelerator) => {
+  const acc = String(accelerator || '').trim();
+  return { ok: true, accelerator: acc, registered: Boolean(acc), disabled: !acc || undefined };
+});
+let mockPowerPlan = 'balanced';
+ipcMain.handle('dock:get-audio-meter', () => ({ supported: true, peak: 0.58, bars: [52, 78, 66, 48] }));
+ipcMain.handle('dock:get-power-plan', () => ({
+  supported: true,
+  activeId: mockPowerPlan,
+  activeName: mockPowerPlan === 'high' ? '高性能' : (mockPowerPlan === 'saver' ? '节能模式' : '平衡模式'),
+}));
+ipcMain.handle('dock:set-power-plan', (_event, plan) => {
+  const p = ['high', 'saver', 'balanced'].includes(String(plan)) ? String(plan) : 'balanced';
+  mockPowerPlan = p;
+  const activeName = p === 'high' ? '高性能' : (p === 'saver' ? '节能模式' : '平衡模式');
+  return { supported: true, activeId: p, activeName, message: `已切换 Windows 电源计划为「${activeName}」` };
+});
+ipcMain.handle('dock:apply-workspace-layout', (_event, layoutId) => ({
+  ok: true, action: String(layoutId || ''), closed: 2, total: 2, message: `已按「${layoutId}」自动排布窗口`,
+}));
+ipcMain.handle('dock:capture-window-snapshot', () => [
+  { exeKey: 'c:\\apps\\code.exe', appName: 'VS Code', title: 'app.js', x: 0, y: 0, width: 1200, height: 900, maximized: false },
+]);
+ipcMain.handle('dock:restore-window-snapshot', (_event, entries) => ({
+  ok: true, action: 'restore-snapshot', closed: Array.isArray(entries) ? entries.length : 0, total: Array.isArray(entries) ? entries.length : 0, message: `已恢复 ${Array.isArray(entries) ? entries.length : 0} 个窗口到快照位置`,
+}));
+ipcMain.handle('dock:set-window-snap-hotkeys', (_event, enabled) => ({
+  ok: true, message: enabled ? '已启用全局窗口分屏热键 Ctrl+Alt+←/→/↑/↓' : '已关闭全局窗口分屏快捷键',
+}));
+let lastMockLumePack = null;
+ipcMain.handle('dock:export-lume-pack', (_event, payload) => {
+  lastMockLumePack = payload || null;
+  const outPath = path.join(os.tmpdir(), `Lume-Pack-${Date.now()}.lumepack`);
+  return { ok: true, path: outPath, bytes: JSON.stringify(payload || {}).length };
+});
+ipcMain.handle('dock:import-lume-pack', () => {
+  if (!lastMockLumePack) return { ok: false, canceled: true };
+  return {
+    ok: true,
+    name: lastMockLumePack.name || '导入桌搭包',
+    author: lastMockLumePack.author || '',
+    themeSettings: lastMockLumePack.themeSettings || {},
+    backdropDataUrl: lastMockLumePack.backdropDataUrl || undefined,
+    clickSoundDataUrl: lastMockLumePack.clickSoundDataUrl || undefined,
+    hoverSoundDataUrl: lastMockLumePack.hoverSoundDataUrl || undefined,
+    customIcons: Array.isArray(lastMockLumePack.customIcons) ? lastMockLumePack.customIcons : [],
+  };
 });
 ipcMain.handle('dock:set-boss-key', (_event, accelerator) => {
   const acc = String(accelerator || '').trim();

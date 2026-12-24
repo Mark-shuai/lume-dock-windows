@@ -70,9 +70,18 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     subDockIconSize: 56,
     topBarStyle: 'floating',
     dynamicIsland: false,
+    audioReactiveIsland: false,
+    floatingLyrics: true,
+    floatingLyricsSize: 22,
+    floatingLyricsOpacity: 75,
     showDropShelf: true,
+    desktopWidgets: true,
+    desktopWidgetClock: true,
+    desktopWidgetNotes: false,
+    desktopWidgetPerf: true,
     // Private & binary fields that must NEVER enter the share code:
     weatherCity: 'SecretHomeTown',
+    customActions: '内网脚本=C:\\Users\\Alice\\secret.bat',
     dockBgImage: 'data:image/png;base64,PRIVATE_IMAGE_PAYLOAD_123456',
     customClickSoundData: 'data:audio/wav;base64,PRIVATE_AUDIO_PAYLOAD_123456',
     lyricsText: 'secret private note',
@@ -82,7 +91,7 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   };
   const code = encodeThemeCode(input);
   assert.ok(code.startsWith('LUME1:'), 'theme code starts with LUME1: prefix');
-  assert.ok(code.length < 1200, `theme code stays compact for social posts (got ${code.length})`);
+  assert.ok(code.length < 1300, `theme code stays compact for social posts (got ${code.length})`);
   assert.ok(!code.includes('secret') && !code.includes('SecretHomeTown') && !code.includes('Alice') && !code.includes('internal') && !code.includes('PRIVATE_IMAGE') && !code.includes('PRIVATE_AUDIO'));
 
   const decoded = decodeThemeCode(`  ${code.slice(0, 20)}\n${code.slice(20)}  `);
@@ -151,7 +160,16 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.subDockIconSize, 56);
   assert.equal(decoded.patch.topBarStyle, 'floating');
   assert.equal(decoded.patch.dynamicIsland, false);
+  assert.equal(decoded.patch.audioReactiveIsland, false);
+  assert.equal(decoded.patch.floatingLyrics, true);
+  assert.equal(decoded.patch.floatingLyricsSize, 22);
+  assert.equal(decoded.patch.floatingLyricsOpacity, 75);
   assert.equal(decoded.patch.showDropShelf, true);
+  assert.equal(decoded.patch.desktopWidgets, true);
+  assert.equal(decoded.patch.desktopWidgetClock, true);
+  assert.equal(decoded.patch.desktopWidgetNotes, false);
+  assert.equal(decoded.patch.desktopWidgetPerf, true);
+  assert.equal(decoded.patch.customActions, undefined);
   assert.equal(decoded.patch.weatherCity, undefined);
   assert.equal(decoded.patch.dockBgImage, undefined);
   assert.equal(decoded.patch.customClickSoundData, undefined);
