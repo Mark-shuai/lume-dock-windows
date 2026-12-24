@@ -189,6 +189,14 @@ test('Dock preferences and separators survive validation without becoming launch
   const groupCoverItems = read("normalizeItems([{id:'g1',type:'group',name:'游戏',coverIcon:'preset:gaming',children:[]},{id:'g2',type:'group',name:'坏',coverIcon:'javascript:alert(1)',children:[]}])");
   assert.equal(groupCoverItems[0].coverIcon,'preset:gaming');
   assert.equal(groupCoverItems[1].coverIcon,undefined);
+  assert.equal(defaults.dynamicIsland,true);
+  assert.equal(defaults.topBarStyle,'classic');
+  assert.equal(defaults.showDropShelf,false);
+  const v28 = read("normalizeSettings({dynamicIsland:false,topBarStyle:'floating',showDropShelf:true})");
+  assert.equal(v28.dynamicIsland,false);
+  assert.equal(v28.topBarStyle,'floating');
+  assert.equal(v28.showDropShelf,true);
+  assert.equal(read("normalizeSettings({topBarStyle:'bogus'}).topBarStyle"),'classic');
   assert.equal(settings.runningIndicators,false); assert.equal(settings.hideOnFullscreen,false);
   assert.equal(settings.displayMode,'cursor');
   assert.equal(read("normalizeSettings({displayMode:'id:2528732444'}).displayMode"),'id:2528732444');

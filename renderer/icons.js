@@ -59,8 +59,25 @@
     return svgDataUrl(svg);
   }
 
-  function dynamicMediaDiscDataUrl(playing = false, accent = '#0A84FF') {
+  function dynamicMediaDiscDataUrl(playing = false, accent = '#0A84FF', coverDataUrl = '') {
     const safeAccent = /^#[a-f\d]{6}$/i.test(String(accent || '')) ? accent : '#0A84FF';
+    const hasCover = typeof coverDataUrl === 'string' && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]{16,120000}$/i.test(coverDataUrl);
+    if (hasCover) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+        <defs>
+          <clipPath id="coverClip"><circle cx="64" cy="64" r="46"/></clipPath>
+          <radialGradient id="vinylRim" cx="35%" cy="30%" r="72%"><stop offset="0%" stop-color="#3c4252"/><stop offset="55%" stop-color="#171a22"/><stop offset="100%" stop-color="#0a0c10"/></radialGradient>
+          <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${safeAccent}"/><stop offset="100%" stop-color="#64d2ff"/></linearGradient>
+        </defs>
+        <circle cx="64" cy="64" r="56" fill="url(#vinylRim)" stroke="url(#ring)" stroke-width="3.2"/>
+        <circle cx="64" cy="64" r="50" fill="none" stroke="#ffffff20" stroke-width="1.2"/>
+        <image href="${coverDataUrl}" x="18" y="18" width="92" height="92" preserveAspectRatio="xMidYMid slice" clip-path="url(#coverClip)"/>
+        <circle cx="64" cy="64" r="46" fill="none" stroke="#ffffff33" stroke-width="1.5"/>
+        <circle cx="64" cy="64" r="11" fill="#0f172ae6" stroke="#ffffff55" stroke-width="2"/>
+        <circle cx="64" cy="64" r="3.6" fill="${playing ? safeAccent : '#cbd5e1'}"/>
+      </svg>`;
+      return svgDataUrl(svg);
+    }
     const badge = playing
       ? `<rect x="57" y="55" width="4.5" height="18" rx="2" fill="#fff"/><rect x="66.5" y="55" width="4.5" height="18" rx="2" fill="#fff"/>`
       : `<polygon points="59,54 75,64 59,74" fill="#fff"/>`;
@@ -73,6 +90,25 @@
       <circle cx="64" cy="64" r="44" fill="none" stroke="#ffffff18" stroke-width="1.5"/>
       <circle cx="64" cy="64" r="34" fill="none" stroke="#ffffff14" stroke-width="1.5"/>
       <circle cx="64" cy="64" r="22" fill="url(#ring)"/>
+      ${badge}
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
+  function dropShelfDataUrl(count = 0, dark = true) {
+    const n = Math.max(0, Math.min(99, Math.floor(Number(count) || 0)));
+    const bg1 = n > 0 ? '#38bdf8' : (dark ? '#334155' : '#e2e8f0');
+    const bg2 = n > 0 ? '#6366f1' : (dark ? '#1e293b' : '#cbd5e1');
+    const trayFill = n > 0 ? '#ffffff' : (dark ? '#e2e8f0' : '#334155');
+    const badge = n > 0
+      ? `<circle cx="96" cy="32" r="18" fill="#f43f5e" stroke="#ffffff" stroke-width="3"/><text x="96" y="38" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="18" font-weight="800" fill="#fff">${n}</text>`
+      : '';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+      <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#sg)"/>
+      <rect x="8.8" y="8.8" width="110.4" height="110.4" rx="27.2" fill="none" stroke="#ffffff38" stroke-width="1.6"/>
+      <path d="M32 66 H46 L52 78 H76 L82 66 H96 V88 C96 93.5 91.5 98 86 98 H42 C36.5 98 32 93.5 32 88 Z" fill="${trayFill}" opacity="0.95"/>
+      <path d="M64 30 V62 M50 49 L64 63 L78 49" fill="none" stroke="${trayFill}" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
       ${badge}
     </svg>`;
     return svgDataUrl(svg);
@@ -162,12 +198,16 @@
     return svgDataUrl(svg);
   }
 
+  const MUSIC_APP_RE = /(?:cloudmusic|qqmusic|kugou|kwmusic|spotify|applemusic|sodamusic|lx-music|musicbee|foobar2000|aimp|网易云音乐|qq音乐|酷狗|酷我|汽水音乐)/i;
   function dynamicKindFor(item) {
     if (!item || typeof item !== 'object') return null;
     if (item.dynamicKind === 'clock' || item.dynamicKind === 'calendar' || item.dynamicKind === 'media-disc') return item.dynamicKind;
     if (item.id === 'calendar' || item.target === 'ms-calendar:') return 'calendar';
     if (item.id === 'dynamic-clock' || item.target === 'ms-clock:') return 'clock';
     if (item.id === 'dynamic-media-disc' || item.target === 'lume:media-disc') return 'media-disc';
+    if ((window.lumeMediaPlaying || window.lumeMediaCover) && (item.id === 'music' || MUSIC_APP_RE.test(`${item.target || ''} ${item.name || ''}`))) {
+      return 'media-disc';
+    }
     return null;
   }
 
@@ -380,14 +420,16 @@
     if (item.target?.startsWith('lume-action:')) {
       return actionIconDataUrl(item.target.slice('lume-action:'.length));
     }
-    if (item.target?.startsWith('preview:')) return `${base}${item.id}.png`;
     if (item.id === 'recycle-bin') return `${base}${item.full ? 'recycle-bin-full.svg' : 'recycle-bin.svg'}`;
     if (window.lumeDynamicIconsEnabled !== false) {
       const dk = dynamicKindFor(item);
-      if (dk === 'calendar') return dynamicCalendarDataUrl(new Date(), window.lumeI18n?.getCurrentLang?.() || 'zh-CN');
-      if (dk === 'clock') return dynamicClockDataUrl(new Date(), document.documentElement.dataset.theme !== 'light');
-      if (dk === 'media-disc') return dynamicMediaDiscDataUrl(Boolean(window.lumeMediaPlaying), getComputedStyle(document.documentElement).getPropertyValue('--primary').trim());
+      if (dk === 'media-disc') return dynamicMediaDiscDataUrl(Boolean(window.lumeMediaPlaying), getComputedStyle(document.documentElement).getPropertyValue('--primary').trim(), window.lumeMediaCover || '');
+      if (!item.target?.startsWith('preview:')) {
+        if (dk === 'calendar') return dynamicCalendarDataUrl(new Date(), window.lumeI18n?.getCurrentLang?.() || 'zh-CN');
+        if (dk === 'clock') return dynamicClockDataUrl(new Date(), document.documentElement.dataset.theme !== 'light');
+      }
     }
+    if (item.target?.startsWith('preview:')) return `${base}${item.id}.png`;
     if (defaults.has(item.id)) return `${base}${item.id}.png`;
     if (item.icon?.startsWith('data:image/png;base64,')) return item.icon;
     if (/^https?:\/\//i.test(String(item.target || '').trim())) {
@@ -508,7 +550,7 @@
   }
 
   window.dockIcons = {
-    preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl,
+    preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl, dropShelfDataUrl,
     actionIconDataUrl, webBadgeDataUrl, removableDriveIconDataUrl, SYSTEM_ACTION_CATALOG,
     GROUP_COVER_CATALOG, groupCoverDataUrl,
     widgetCpuDataUrl, widgetRamDataUrl, widgetNetDataUrl, widgetWeatherDataUrl,

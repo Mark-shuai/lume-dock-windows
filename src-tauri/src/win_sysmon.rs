@@ -19,6 +19,25 @@ pub struct SystemMonitorSnapshot {
     pub disk_free_gb: f32,
     pub disk_total_gb: f32,
     pub disk_drive: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_percent: Option<u8>,
+}
+
+/// Aggregates per-engine GPU utilization percentages (e.g. from PDH `\GPU Engine(*engtype_3D)`),
+/// clamping finite positive samples to `0..=100` and returning `None` if no valid samples exist.
+pub fn aggregate_gpu_utilization(samples: &[f64]) -> Option<u8> {
+    let mut sum = 0.0f64;
+    let mut valid = 0usize;
+    for &v in samples {
+        if v.is_finite() && v >= 0.0 {
+            sum += v;
+            valid += 1;
+        }
+    }
+    if valid == 0 {
+        return None;
+    }
+    Some(sum.round().clamp(0.0, 100.0) as u8)
 }
 
 /// Computes `(used_percent, free_gb, total_gb)` from raw disk byte counts.
@@ -108,8 +127,91 @@ mod platform {
     use windows::Win32::Foundation::{FILETIME, NO_ERROR};
     use windows::Win32::NetworkManagement::IpHelper::{GetIfTable, MIB_IFTABLE};
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
+    };
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::GetSystemTimes;
+
+    struct GpuPdhSampler {
+        query: isize,
+        counter: isize,
+        primed: bool,
+    }
+
+    static GPU_SAMPLER: OnceLock<Mutex<Option<GpuPdhSampler>>> = OnceLock::new();
+
+    fn init_gpu_pdh() -> Option<GpuPdhSampler> {
+        unsafe {
+            let mut query = PDH_HQUERY::default();
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+                return None;
+            }
+            let path: Vec<u16> = "\\GPU Engine(*engtype_3D)\\Utilization Percentage\0"
+                .encode_utf16()
+                .collect();
+            let mut counter = PDH_HCOUNTER::default();
+            if PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut counter) != 0 {
+                return None;
+            }
+            let _ = PdhCollectQueryData(query);
+            Some(GpuPdhSampler {
+                query: query.0 as isize,
+                counter: counter.0 as isize,
+                primed: true,
+            })
+        }
+    }
+
+    fn query_gpu_percent() -> Option<u8> {
+        let cell = GPU_SAMPLER.get_or_init(|| Mutex::new(init_gpu_pdh()));
+        let mut guard = cell.lock().ok()?;
+        let sampler = guard.as_mut()?;
+        unsafe {
+            let q = PDH_HQUERY(sampler.query as *mut core::ffi::c_void);
+            let c = PDH_HCOUNTER(sampler.counter as *mut core::ffi::c_void);
+            if PdhCollectQueryData(q) != 0 {
+                return None;
+            }
+            if !sampler.primed {
+                sampler.primed = true;
+                return Some(0);
+            }
+            let mut buf_size = 0u32;
+            let mut item_count = 0u32;
+            let st = PdhGetFormattedCounterArrayW(
+                c,
+                PDH_FMT_DOUBLE,
+                &mut buf_size,
+                &mut item_count,
+                None,
+            );
+            if st != PDH_MORE_DATA as u32 || buf_size == 0 || item_count == 0 || buf_size > 2 * 1024 * 1024 {
+                return Some(0);
+            }
+            let mut raw = vec![0u8; buf_size as usize];
+            let ptr = raw.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if PdhGetFormattedCounterArrayW(
+                c,
+                PDH_FMT_DOUBLE,
+                &mut buf_size,
+                &mut item_count,
+                Some(ptr),
+            ) != 0
+            {
+                return None;
+            }
+            let slice = std::slice::from_raw_parts(ptr, item_count as usize);
+            let mut vals = Vec::with_capacity(slice.len());
+            for item in slice {
+                if item.FmtValue.CStatus == 0 {
+                    vals.push(item.FmtValue.Anonymous.doubleValue);
+                }
+            }
+            aggregate_gpu_utilization(&vals).or(Some(0))
+        }
+    }
 
     struct PrevSample {
         at: Instant,
@@ -301,6 +403,7 @@ mod platform {
         }
 
         let (disk_drive, disk_percent, disk_free_gb, disk_total_gb) = query_system_disk_cached(now);
+        let gpu_percent = query_gpu_percent();
 
         SystemMonitorSnapshot {
             supported: true,
@@ -314,6 +417,7 @@ mod platform {
             disk_free_gb,
             disk_total_gb,
             disk_drive,
+            gpu_percent,
         }
     }
 }
@@ -355,5 +459,8 @@ mod tests {
         assert_eq!(free_gb, 128.0);
         assert_eq!(total_gb, 512.0);
         assert_eq!(compute_disk_usage(0, 0), (0, 0.0, 0.0));
+        assert_eq!(aggregate_gpu_utilization(&[]), None);
+        assert_eq!(aggregate_gpu_utilization(&[12.4, 30.2, -1.0, f64::NAN]), Some(43));
+        assert_eq!(aggregate_gpu_utilization(&[80.0, 45.0]), Some(100));
     }
 }

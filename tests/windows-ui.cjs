@@ -33,9 +33,19 @@ let mockWindows = [
 for (const name of [
   'scan-desktop', 'get-icon', 'list-apps', 'dock:running-targets', 'open-target',
   'dock:list-windows', 'dock:window-action', 'dock:set-dodge-window', 'dock:context-menu',
+  'dock:list-processes', 'dock:kill-process',
 ]) {
   ipcMain.removeHandler(name);
 }
+const killedPids = [];
+ipcMain.handle('dock:list-processes', () => [
+  { pid: 4321, name: 'chrome.exe', title: 'Google Chrome', exe: 'C:\\Chrome\\chrome.exe' },
+  { pid: 4322, name: 'notepad.exe', title: '记事本', exe: 'C:\\Windows\\notepad.exe' },
+]);
+ipcMain.handle('dock:kill-process', (_event, pid) => {
+  killedPids.push(Number(pid));
+  return { ok: true, message: `已结束进程 ${pid}` };
+});
 
 ipcMain.handle('scan-desktop', () => ({ items: [] }));
 ipcMain.handle('list-apps', () => ({ items: [], warnings: [] }));
@@ -559,7 +569,40 @@ app.whenReady().then(async () => {
     await pause(80);
     assert.deepEqual(launchCalls.at(-1), { target: 'C:\\Chrome\\chrome.exe', args: '--profile-directory="Work"' });
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs & multi-account QQ.');
+    // 22. v0.28.0: Stack-to-Group merge, Drop Shelf external drop, Launcher kill / tr / stats
+    await js(`(() => {
+      commitItems([
+        { id: 'st-a', name: '浏览器', target: 'C:\\\\Apps\\\\Chrome.exe', color: 'blue', glyph: 'B', pinned: true },
+        { id: 'st-b', name: '终端', target: 'C:\\\\Apps\\\\WT.exe', color: 'slate', glyph: 'T', pinned: true },
+      ]);
+      renderDock();
+    })()`);
+    assert.equal(await js(`createGroupFromStack('st-a', 'st-b')`), true, 'stacking two apps creates a new group atomically');
+    assert.equal(await js(`items.length === 1 && items[0].type === 'group' && items[0].children.length === 2`), true, 'merged group contains both stacked apps');
+
+    await js(`(() => {
+      settings.showDropShelf = true;
+      renderDock();
+      handleExternalFileDrop(document.querySelector('[data-system-id="drop-shelf"]'), ['C:\\\\Temp\\\\draft.docx', 'C:\\\\Temp\\\\slide.pptx']);
+    })()`);
+    assert.equal(await js(`dropShelfItems.length === 2 && items.length === 1`), true, 'dropping files onto Drop Shelf stages them without polluting pinned items');
+
+    await js(`(() => {
+      recordActiveAppUsage({ appName: 'VS Code', exeKey: 'c:\\\\code.exe' }, 600);
+      recordActiveAppUsage({ appName: 'Chrome', exeKey: 'c:\\\\chrome.exe' }, 180);
+    })()`);
+    await js(`(async () => { await launcher.open(); const s = document.querySelector('#appSearch'); s.value = 'stats'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelectorAll('#launcherQuick .quick-card').length >= 2 && document.querySelector('#launcherQuick').textContent.includes('VS Code')`, 'launcher stats command renders daily usage ranking');
+    await js(`(() => { const s = document.querySelector('#appSearch'); s.value = 'tr hello lume'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelector('#launcherQuick .quick-card')?.textContent.includes('hello lume')`, 'launcher tr command resolves translation card');
+    await js(`(() => { const s = document.querySelector('#appSearch'); s.value = 'kill chrome'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelector('#launcherQuick .quick-card-kill')?.textContent.includes('4321')`, 'launcher kill command lists matching user process');
+    await js(`document.querySelector('#launcherQuick .quick-card-kill').click()`);
+    await pause(120);
+    assert.equal(killedPids.includes(4321), true, 'clicking kill card calls killProcess IPC');
+    await js(`launcher.close();`);
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ & v0.28.0 Stack-to-Group/DropShelf/kill/stats.');
     app.exit(0);
   } catch (error) {
     console.error(error);

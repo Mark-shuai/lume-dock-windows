@@ -3,6 +3,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
   getCustomSearchEngines = () => '', getQuickBookmarks = () => '', getQuickSnippets = () => '',
   getOpenWindows = () => [], refreshOpenWindowsForLauncher = null, focusWindowHwnd = null,
+  getUsageStats = () => [],
   isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
   onToggleMode = null, onFullscreenChange = null, onLauncherVisibility = null,
@@ -422,6 +423,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     grid.hidden = false;
     const cbMatch = window.launcherQuickTools?.matchClipboardQuery?.(search.value) || null;
     const fileMatch = cbMatch ? null : (window.launcherQuickTools?.matchFileQuery?.(search.value) || null);
+    const killMatch = cbMatch || fileMatch ? null : (window.launcherQuickTools?.matchKillQuery?.(search.value) || null);
     if (cbMatch) {
       fileQuerySeq++;
       activeQuick = { calc: null, actions: [], clipboardMode: true, clipboardQuery: cbMatch.query, clipboardItems: [], hasResults: true };
@@ -432,6 +434,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       activeQuick = { calc: null, actions: [], fileMode: true, fileQuery: fileMatch.query, hasResults: true };
       renderQuickTools();
       void loadLocalFileQuickItems(fileMatch.query, 8, false);
+    } else if (killMatch) {
+      clipboardQuerySeq++;
+      fileQuerySeq++;
+      activeQuick = { calc: null, actions: [], killMode: true, killQuery: killMatch.query, hasResults: true };
+      renderQuickTools();
+      void loadKillProcessQuickItems(killMatch.query);
     } else {
       clipboardQuerySeq++;
       fileQuerySeq++;
@@ -441,11 +449,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         quickBookmarks: getQuickBookmarks?.() || '',
         quickSnippets: getQuickSnippets?.() || '',
         openWindows: currentWins,
+        usageStats: getUsageStats?.() || [],
       }) || { calc: null, actions: [], hasResults: false };
       renderQuickTools();
       const rawTrim = search.value.trim();
       const isDirectWeb = activeQuick.actions.some(a => a.id?.startsWith('quick-url') || a.id?.startsWith('quick-search-'));
-      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.windowMode && !activeQuick.snippetMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
+      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.windowMode && !activeQuick.snippetMode && !activeQuick.usageMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
         void loadLocalFileQuickItems(rawTrim, 4, true);
       }
     }
@@ -468,7 +477,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       ? '正在读取应用与快捷方式…'
       : issue || (activeQuick.clipboardMode
         ? '纯内存剪贴板历史（按 Enter 或点击复制）'
-        : activeQuick.fileMode
+        : activeQuick.killMode
+          ? '安全进程终结（已屏蔽核心系统进程 · 按 Enter 结束选中进程）'
+          : activeQuick.usageMode
+            ? '今日桌面应用使用时长统计（离线本地记录 · 点击可复制）'
+            : activeQuick.fileMode
           ? '本机文件直搜（桌面 / 文档 / 下载 · 回车打开，点右侧定位目录）'
           : activeQuick.windowMode
             ? '运行中窗口瞬切（按 Enter 或点击立即切换到前台）'
@@ -482,6 +495,50 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
                   : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
     refresh.disabled = Boolean(loading);
     refresh.textContent = loading ? '正在读取…' : '刷新列表';
+  }
+
+  let killQuerySeq = 0;
+  async function loadKillProcessQuickItems(q) {
+    const seq = ++killQuerySeq;
+    let procs = [];
+    try {
+      if (window.dockAPI?.listProcesses) {
+        const res = await window.dockAPI.listProcesses();
+        const arr = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : []);
+        if (arr.length) procs = arr;
+      }
+    } catch {}
+    if (!procs.length) {
+      const wins = launcherWindowsCache.length ? launcherWindowsCache : (getOpenWindows?.() || []);
+      const seen = new Set();
+      for (const w of wins) {
+        const pid = Number(w?.pid);
+        if (!pid || pid <= 4 || seen.has(pid)) continue;
+        seen.add(pid);
+        procs.push({ pid, name: w.appName || '进程', title: w.title || '', exe: w.exe || '' });
+      }
+    }
+    if (seq !== killQuerySeq || !activeQuick.killMode) return;
+    const low = String(q || '').trim().toLowerCase();
+    const matched = procs.filter(p => !low || `${p.name} ${p.title} ${p.exe} ${p.pid}`.toLowerCase().includes(low)).slice(0, 8);
+    activeQuick.actions = matched.length
+      ? matched.map(p => ({
+          id: `kill-pid-${p.pid}`,
+          title: `结束 ${p.name} (PID ${p.pid})`,
+          subtitle: p.title || p.exe || '点击立即结束该进程',
+          action: 'kill-process',
+          pid: p.pid,
+          procName: p.name,
+          badge: 'KILL',
+        }))
+      : [{
+          id: 'kill-empty',
+          title: q ? `未找到匹配“${q}”的可结束进程` : '当前暂无可结束的用户进程',
+          subtitle: '输入 kill <应用名> 筛选，系统核心进程已自动受保护屏蔽',
+          action: 'noop',
+          badge: 'KILL',
+        }];
+    renderQuickTools();
   }
 
   let fileQuerySeq = 0;
@@ -601,7 +658,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     activeQuick.actions.forEach((action, index) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `quick-card${action.isClip ? ' quick-card-clip' : ''}${action.isFile ? ' quick-card-file' : ''}${action.isBookmark ? ' quick-card-bookmark' : ''}${action.isWindow ? ' quick-card-window' : ''}${action.isSnippet ? ' quick-card-snippet' : ''}`;
+      btn.className = `quick-card${action.isClip ? ' quick-card-clip' : ''}${action.isFile ? ' quick-card-file' : ''}${action.isBookmark ? ' quick-card-bookmark' : ''}${action.isWindow ? ' quick-card-window' : ''}${action.isSnippet ? ' quick-card-snippet' : ''}${action.action === 'kill-process' ? ' quick-card-kill' : ''}`;
       btn.dataset.quickKind = 'action';
       btn.dataset.quickIndex = String(index);
       const badge = document.createElement('span');
@@ -646,6 +703,17 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       const ok = focusWindowHwnd ? await focusWindowHwnd(action.hwnd) : false;
       if (ok) close();
       else notify('暂时无法切换到该窗口');
+      return;
+    }
+    if (action.action === 'kill-process' && action.pid) {
+      if (!window.dockAPI?.killProcess) { notify('结束进程仅在桌面端可用'); return; }
+      const res = await window.dockAPI.killProcess(action.pid).catch(() => null);
+      if (res?.ok) {
+        notify(res.message || `已结束 ${action.procName || '进程'} (PID ${action.pid})`);
+        void loadKillProcessQuickItems(activeQuick.killQuery || '');
+      } else {
+        notify(res?.message || `无法结束 ${action.procName || '进程'}`);
+      }
       return;
     }
     if (action.action === 'copy-text' && typeof action.copyText === 'string') {

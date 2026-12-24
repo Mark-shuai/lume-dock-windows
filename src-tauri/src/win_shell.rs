@@ -48,6 +48,8 @@ pub struct MediaState {
     pub title: String,
     pub artist: String,
     pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
 }
 
 impl Default for MediaState {
@@ -58,8 +60,40 @@ impl Default for MediaState {
             title: String::new(),
             artist: String::new(),
             status: "Idle".into(),
+            thumbnail: None,
         }
     }
+}
+
+/// Center-crops and scales raw album artwork bytes (PNG/JPEG/BMP) into a compact 96x96 PNG data URL
+/// suitable for both the Dynamic Island HUD and the spinning vinyl Dock icon.
+pub fn encode_media_thumbnail_png(bytes: &[u8]) -> Option<String> {
+    use base64::Engine as _;
+    use image::imageops::FilterType;
+    use image::ImageFormat;
+    use std::io::Cursor;
+
+    if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    let img = image::load_from_memory(bytes).ok()?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return None;
+    }
+    let side = w.min(h);
+    let x = (w - side) / 2;
+    let y = (h - side) / 2;
+    let cropped = img.crop_imm(x, y, side, side);
+    let resized = cropped.resize_exact(96, 96, FilterType::Triangle);
+    let mut out = Cursor::new(Vec::new());
+    resized.write_to(&mut out, ImageFormat::Png).ok()?;
+    let raw = out.into_inner();
+    if raw.len() > 64 * 1024 {
+        return None;
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(raw);
+    Some(format!("data:image/png;base64,{b64}"))
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -793,21 +827,26 @@ mod platform {
                 title: String::new(),
                 artist: String::new(),
                 status,
+                thumbnail: None,
             };
         }
-        let (title, artist) = session
+        let (title, artist, thumbnail) = session
             .TryGetMediaPropertiesAsync()
             .ok()
             .and_then(|p| p.get().ok())
             .map(|props| {
                 let t = props.Title().map(|s| s.to_string()).unwrap_or_default();
                 let a = props.Artist().map(|s| s.to_string()).unwrap_or_default();
-                (
-                    crate::win_windows::clean_title(&t, 96),
-                    crate::win_windows::clean_title(&a, 64),
-                )
+                let clean_t = crate::win_windows::clean_title(&t, 96);
+                let clean_a = crate::win_windows::clean_title(&a, 64);
+                let thumb = if !clean_t.is_empty() {
+                    read_cached_smtc_thumbnail(&clean_t, &clean_a, &props)
+                } else {
+                    None
+                };
+                (clean_t, clean_a, thumb)
             })
-            .unwrap_or_default();
+            .unwrap_or((String::new(), String::new(), None));
         let active = !title.is_empty();
         MediaState {
             available: true,
@@ -815,7 +854,47 @@ mod platform {
             title,
             artist,
             status,
+            thumbnail,
         }
+    }
+
+    fn read_cached_smtc_thumbnail(
+        title: &str,
+        artist: &str,
+        props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+    ) -> Option<String> {
+        use std::sync::{Mutex, OnceLock};
+        use windows::Storage::Streams::DataReader;
+
+        static THUMB_CACHE: OnceLock<Mutex<(String, Option<String>)>> = OnceLock::new();
+        let key = format!("{title}\u{1f}{artist}");
+        let cache = THUMB_CACHE.get_or_init(|| Mutex::new((String::new(), None)));
+        if let Ok(guard) = cache.lock() {
+            if guard.0 == key {
+                return guard.1.clone();
+            }
+        }
+        let decoded = (|| -> Option<String> {
+            let thumb_ref = props.Thumbnail().ok()?;
+            let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+            let size = stream.Size().ok()?;
+            if size == 0 || size > 4 * 1024 * 1024 {
+                return None;
+            }
+            let input = stream.GetInputStreamAt(0).ok()?;
+            let reader = DataReader::CreateDataReader(&input).ok()?;
+            let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()?;
+            if loaded == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; loaded as usize];
+            reader.ReadBytes(&mut buf).ok()?;
+            encode_media_thumbnail_png(&buf)
+        })();
+        if let Ok(mut guard) = cache.lock() {
+            *guard = (key, decoded.clone());
+        }
+        decoded
     }
 
     fn pick_best_smtc_session(
@@ -913,6 +992,7 @@ mod platform {
                 title,
                 artist,
                 status: if is_playing { "Playing" } else { "Paused" }.into(),
+                thumbnail: None,
             };
         }
 
@@ -1127,5 +1207,18 @@ mod tests {
         assert!(supports_uac_runas_fallback("services.msc"));
         assert!(!supports_uac_runas_fallback("https://example.com"));
         assert!(!supports_uac_runas_fallback("ms-settings:display"));
+    }
+
+    #[test]
+    fn media_thumbnail_encoder_crops_and_encodes_png_data_url() {
+        let img = image::RgbaImage::from_pixel(160, 100, image::Rgba([56, 189, 248, 255]));
+        let mut raw = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut raw), image::ImageFormat::Png)
+            .unwrap();
+        let encoded = encode_media_thumbnail_png(&raw).unwrap();
+        assert!(encoded.starts_with("data:image/png;base64,"));
+        assert!(encode_media_thumbnail_png(&[]).is_none());
+        assert!(encode_media_thumbnail_png(b"not-an-image").is_none());
     }
 }

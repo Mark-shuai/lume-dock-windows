@@ -1523,6 +1523,87 @@ ipcMain.handle('dock:import-icon-pack', (_event, targets) => {
   const list = Array.isArray(targets) ? targets : [];
   return { ok: true, matched: [], scanned: list.length, canceled: true };
 });
+ipcMain.handle('dock:import-icon-pack-zip', (_event, targets) => {
+  const list = Array.isArray(targets) ? targets : [];
+  return { ok: true, matched: [], scanned: list.length, canceled: true };
+});
+ipcMain.handle('dock:pack-shelf-zip', (_event, paths) => {
+  const list = Array.isArray(paths) ? paths.filter(p => typeof p === 'string' && p.trim()) : [];
+  if (!list.length) return { ok: false, count: 0, skipped: 0, message: '暂存架为空' };
+  try {
+    const outPath = path.join(os.tmpdir(), `Lume-Shelf-${Date.now()}.zip`);
+    // Minimal valid empty/stored ZIP archive for Electron test/preview harness
+    const entries = [];
+    const chunks = [];
+    let offset = 0;
+    let count = 0;
+    let skipped = 0;
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[n] = c >>> 0;
+    }
+    const crc32 = (buf) => {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    };
+    for (const raw of list.slice(0, 32)) {
+      try {
+        const st = fs.statSync(raw);
+        if (!st.isFile() || st.size > 50 * 1024 * 1024) { skipped++; continue; }
+        const data = fs.readFileSync(raw);
+        const nameBuf = Buffer.from(path.basename(raw), 'utf8');
+        const crc = crc32(data);
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6);
+        lh.writeUInt16LE(0, 8); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18);
+        lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nameBuf.length, 26);
+        chunks.push(lh, nameBuf, data);
+        entries.push({ nameBuf, crc, size: data.length, offset });
+        offset += lh.length + nameBuf.length + data.length;
+        count++;
+      } catch { skipped++; }
+    }
+    if (!count) return { ok: false, count: 0, skipped, message: '暂存架中没有可打包的本地文件' };
+    const cdChunks = [];
+    let cdSize = 0;
+    for (const e of entries) {
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6);
+      ch.writeUInt16LE(0x0800, 8); ch.writeUInt16LE(0, 10); ch.writeUInt32LE(e.crc, 16);
+      ch.writeUInt32LE(e.size, 20); ch.writeUInt32LE(e.size, 24); ch.writeUInt16LE(e.nameBuf.length, 28);
+      ch.writeUInt32LE(e.offset, 42);
+      cdChunks.push(ch, e.nameBuf);
+      cdSize += ch.length + e.nameBuf.length;
+    }
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(count, 8); eocd.writeUInt16LE(count, 10);
+    eocd.writeUInt32LE(cdSize, 12); eocd.writeUInt32LE(offset, 16);
+    fs.writeFileSync(outPath, Buffer.concat([...chunks, ...cdChunks, eocd]));
+    return { ok: true, zipPath: outPath, count, skipped };
+  } catch (err) {
+    return { ok: false, count: 0, skipped: 0, message: err?.message || '打包 ZIP 失败' };
+  }
+});
+ipcMain.handle('dock:list-processes', () => []);
+ipcMain.handle('dock:kill-process', (_event, pid) => {
+  const num = Number(pid);
+  if (!Number.isFinite(num) || num <= 4) return { ok: false, action: 'blocked', message: '受保护的系统进程不可结束' };
+  return { ok: true, action: 'killed', message: `已结束进程 PID ${Math.round(num)}` };
+});
+ipcMain.handle('dock:health-check', () => ({
+  ok: true,
+  runtime: 'electron',
+  version: app.getVersion(),
+  checks: [
+    { id: 'runtime', title: '桌面引擎状态', status: 'ok', detail: `Electron ${process.versions.electron}（v${app.getVersion()}）` },
+    { id: 'displays', title: '显示器与 DPI 缩放', status: 'ok', detail: `检测到 ${screen.getAllDisplays().length} 台显示器` },
+    { id: 'taskbar', title: 'Windows 任务栏联动', status: 'info', detail: '可在「位置与行为」按需开启自动隐藏或彻底隐藏任务栏', fixAction: 'taskbar-full-hide', fixLabel: '开启彻底隐藏' },
+    { id: 'fullscreen', title: '全屏游戏防误弹', status: 'ok', detail: '全屏隐藏与视角锁防误弹已就绪' },
+  ],
+}));
 ipcMain.handle('dock:set-clipboard-history', (_event, enabled) => {
   mockClipboardEnabled = enabled === true;
   if (!mockClipboardEnabled) mockClipboardItems = [];

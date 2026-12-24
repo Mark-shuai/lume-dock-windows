@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.25.1`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.28.0`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.25.1-x64.exe`（`~4.7 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.25.1-x64.zip`（`~3.2 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.28.0-x64.exe`（`~4.8 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.28.0-x64.zip`（`~3.4 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.27.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.28.0）</strong></summary>
+
+- **`v0.28.0`（灵动岛胶囊 HUD + 悬浮分段顶栏与 GPU 遥测 + 拖叠建组 / 文件暂存中转架 + 内置主题广场与环境体检大版本）**：① **灵动岛胶囊 HUD & SMTC 真实专辑封面旋转唱片**：Rust 原生 SMTC 新增专辑封面缩略图读取与 96×96 居中裁剪 PNG 缓存；切歌、调音量/静音及番茄专注开始/完成时在顶栏或 Dock 上方自动弹出毛玻璃灵动岛（含真实封面、4 柱律动均衡器、播放控制与悬停保活），Dock 上的音乐播放器图标同步变身带圆形专辑封面的旋转黑胶唱片；② **悬浮分段式顶栏（Seelen / Yasb 风格）+ 前台应用菜单 + GPU 遥测**：新增 `topBarStyle: 'classic' | 'floating'`（支持窄屏自适应防碰撞并同步进 `LUME1:` 主题分享码），顶栏左侧前台应用胶囊点击展开 12 格快捷菜单（半屏/四分屏/居中/置顶/透明/专注/最小化/强退）；Rust 性能监控新增按需 Win32 PDH 3D GPU 占用率采集，并修复顶栏电量读数字段兼容；③ **图标拖叠自动建组 + 文件暂存中转架（Drop Shelf）+ 启动台 `kill`/`tr`/`stats`**：拖拽图标悬停于另一应用或分组中心 480ms 自动合并建组或移入分组；新增 Dock 文件暂存图标与中转浮窗，支持拖入文件暂存、打开/定位/一键复制全部路径与纯 Rust 零依赖原生打包 ZIP；启动台新增 `kill <应用名>` 安全强退（内置系统核心进程保护黑名单）、`tr`/`翻译 <文本>` 中英自动方向直达 DeepL/必应/有道，以及 `stats`/`时长` 今日离线应用使用时长排行；④ **内置 12 套精选主题广场 + `.zip` 图标包一键换肤与还原 + 环境体检向导**：设置页内置 5 分类 12 套精选桌搭广场（搜索/悬停迷你 Dock 对比/一键套用/复制码）；支持 `.zip` 图标包解析批量换肤并自动快照备份支持一键还原；新增「环境体检与自修向导」一键检测引擎/多屏 DPI/任务栏/全屏护盾并提供一键修复入口。
 
 - **`v0.27.0`（硬核痛点专修 + 8 枚实时仪表盘 + Sub-Dock 拖拽与扇形栈 + 主题工作室与窗口四分屏透明度大版本）**：① **痛点与稳定性专修**：为 UIA 托盘唤醒显式注入 `PerMonitorV2` DPI 感知并消除二次点击回缩，新增 Steam 协议直唤与 QQNT 安全唤起路径；修复提权应用（如米哈游启动器 HoYoPlay）在 `tray_hint` / `uipi_blocked` 下回落 `openTarget` 反复弹 UAC 的前端根因；在窗口扫描与托盘读取路径加入 `IsHungAppWindow` 防 LOL + MuMu 挂起守卫并将脏事件节流至 `350ms`；独立顶栏工作区预留改用静默更新消除 Edge 最大化跳动；同步修复 ICU 73+（现代 WebView2 / Node 20+）中文拼音检索锚点漂移并加入运行时单调性守卫；② **新增 4 枚实时仪表盘图标（共 8 枚）+ Sub-Dock 进化 + 扇形文件夹栈**：新增电量、音量滚轮旋钮（支持图标上滚轮调音量与中键静音）、磁盘空间（Win32 `GetDiskFreeSpaceExW`）、模拟指针时钟 4 枚实时 SVG 微件；Sub-Dock 子坞条支持成员拖拽重排与直接拖入外部文件（添加入组或“用该应用打开”）；文件夹栈新增 macOS 弧线「扇形（`fan`）」视图与两行紧凑头部栏；③ **主题工作室与昼夜智能切换**：设置页 Tab 1 顶部新增 Dock 实时迷你预览条（悬停任意预设或收藏主题瞬时对比）、本地「我的收藏主题」槽位（最多 16 套，支持一键应用/内联改名/复制 `LUME1:` 分享码/删除）以及「昼夜智能外观切换」（支持跟随 Windows 系统深浅色或按自定义早晚整点自动切换方案）；④ **窗口管理与生产力升级**：窗口预览卡升级两段式工具栏，新增左上/右上/左下/右下四分屏（`◰◳◱◲`）与 4 档窗口透明度循环（`100%/85%/70%/55%`，原生 `WS_EX_LAYERED` + `SetLayeredWindowAttributes`）；应用管理与添加弹窗支持单个应用自定义启动参数（`launchArgs`）；启动台新增离线开发者工具（`uuid`、`pwd [8..64]`、`b64`/`b64d`、`url`/`urld`、`len`）。
 

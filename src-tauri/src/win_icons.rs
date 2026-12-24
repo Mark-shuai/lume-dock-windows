@@ -175,12 +175,11 @@ fn encode_normalized_rgba_png_data_url(width: u32, height: u32, rgba: Vec<u8>) -
     Some(format!("data:image/png;base64,{b64}"))
 }
 
-pub fn decode_custom_icon_file(file_path: &str) -> Result<String, String> {
-    let bytes = std::fs::read(file_path).map_err(|_| "无法读取图标文件".to_string())?;
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("图标文件过大（最大 8 MB）".to_string());
+pub fn decode_custom_icon_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return Err("图标文件大小超出限制（最大 8 MB）".to_string());
     }
-    let decoded = image::load_from_memory(&bytes).map_err(|_| "不支持的图片格式或文件已损坏".to_string())?;
+    let decoded = image::load_from_memory(bytes).map_err(|_| "不支持的图片格式或文件已损坏".to_string())?;
     let (w, h) = (decoded.width(), decoded.height());
     if w == 0 || h == 0 || w > 4096 || h > 4096 {
         return Err("图片尺寸超出限制".to_string());
@@ -192,6 +191,11 @@ pub fn decode_custom_icon_file(file_path: &str) -> Result<String, String> {
         .map_err(|_| "图标编码失败".to_string())?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
     Ok(format!("data:image/png;base64,{b64}"))
+}
+
+pub fn decode_custom_icon_file(file_path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(file_path).map_err(|_| "无法读取图标文件".to_string())?;
+    decode_custom_icon_bytes(&bytes)
 }
 
 #[cfg(windows)]

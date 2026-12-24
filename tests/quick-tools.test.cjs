@@ -223,3 +223,45 @@ test('developer & productivity utilities (uuid, pwd, b64, url, len) resolve offl
   assert.equal(resolveQuickTools('uuid').actions[0].badge, 'UUID');
   assert.equal(resolveQuickTools('b64 hello').actions[0].copyText, 'aGVsbG8=');
 });
+
+test('v0.28.0 kill process, translate, and daily usage stats queries resolve safely', () => {
+  const {
+    matchKillQuery, matchTranslateQuery, matchUsageStatsQuery,
+    buildUsageStatsActions, formatUsageMinutes, resolveQuickTools,
+  } = require('../renderer/quick-tools.js');
+
+  assert.deepEqual(matchKillQuery('kill'), { query: '' });
+  assert.deepEqual(matchKillQuery('kill chrome'), { query: 'chrome' });
+  assert.deepEqual(matchKillQuery('结束 微信'), { query: '微信' });
+  assert.equal(matchKillQuery('killer'), null);
+
+  const enToZh = matchTranslateQuery('tr hello world');
+  assert.ok(Array.isArray(enToZh) && enToZh.length === 3);
+  assert.ok(enToZh[0].target.includes('en/zh/hello%20world') && enToZh[1].target.includes('to=zh-CN'));
+  const zhToEn = matchTranslateQuery('翻译 桌面程序坞');
+  assert.ok(Array.isArray(zhToEn) && zhToEn[0].target.includes('zh/en/') && zhToEn[1].target.includes('to=en'));
+  assert.equal(matchTranslateQuery('translate'), null);
+
+  assert.equal(matchUsageStatsQuery('stats'), true);
+  assert.equal(matchUsageStatsQuery('时长'), true);
+  assert.equal(matchUsageStatsQuery('今日时长'), true);
+  assert.equal(matchUsageStatsQuery('status'), false);
+
+  assert.equal(formatUsageMinutes(45), '45 秒');
+  assert.equal(formatUsageMinutes(720), '12 分钟');
+  assert.equal(formatUsageMinutes(5400), '1 小时 30 分');
+
+  const statsRes = resolveQuickTools('stats', {
+    usageStats: [
+      { name: 'VS Code', seconds: 5400 },
+      { name: 'Chrome', seconds: 1800 },
+    ],
+  });
+  assert.equal(statsRes.usageMode, true);
+  assert.equal(statsRes.actions.length, 2);
+  assert.ok(statsRes.actions[0].title.includes('VS Code') && statsRes.actions[0].title.includes('1 小时 30 分'));
+  assert.equal(buildUsageStatsActions([]).length, 1);
+
+  assert.equal(resolveQuickTools('kill notepad').killMode, true);
+  assert.equal(resolveQuickTools('tr good morning').actions[0].badge, '译');
+});

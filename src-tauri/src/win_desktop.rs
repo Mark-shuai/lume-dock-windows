@@ -829,6 +829,395 @@ pub fn scan_icon_pack_folder(dir: &Path, targets: &[IconPackTarget]) -> IconPack
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackZipResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zip_path: Option<String>,
+    pub count: usize,
+    pub skipped: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
+    let s = buf.get(off..off + 2)?;
+    Some(u16::from_le_bytes([s[0], s[1]]))
+}
+
+fn read_u32_le(buf: &[u8], off: usize) -> Option<u32> {
+    let s = buf.get(off..off + 4)?;
+    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+/// Scans a `.zip` icon pack in memory (Stored or Deflate entries), matches PNG/ICO/JPG/BMP icons
+/// against pinned Dock targets using bilingual aliases, and normalizes matched icons to PNG data URLs.
+pub fn scan_icon_pack_zip_bytes(
+    zip_bytes: &[u8],
+    targets: &[IconPackTarget],
+) -> IconPackImportResult {
+    use flate2::read::DeflateDecoder;
+    use std::io::Read;
+
+    if zip_bytes.len() < 22 || zip_bytes.len() > 40 * 1024 * 1024 {
+        return IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("图标包 ZIP 文件无效或超过 40 MB 限制".into()),
+        };
+    }
+
+    // Locate End of Central Directory (PK\x05\x06)
+    let search_start = zip_bytes.len().saturating_sub(65_557);
+    let mut eocd = None;
+    let mut i = zip_bytes.len() - 22;
+    loop {
+        if zip_bytes.get(i..i + 4) == Some(b"PK\x05\x06") {
+            eocd = Some(i);
+            break;
+        }
+        if i == search_start {
+            break;
+        }
+        i -= 1;
+    }
+    let Some(eocd_off) = eocd else {
+        return IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("无法解析 ZIP 图标包目录结构".into()),
+        };
+    };
+
+    let cd_size = read_u32_le(zip_bytes, eocd_off + 12).unwrap_or(0) as usize;
+    let cd_off = read_u32_le(zip_bytes, eocd_off + 16).unwrap_or(0) as usize;
+    if cd_off.saturating_add(cd_size) > zip_bytes.len() {
+        return IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("ZIP 图标包索引损坏".into()),
+        };
+    }
+
+    struct ZipEntry {
+        stem: String,
+        file_name: String,
+        method: u16,
+        comp_size: usize,
+        uncomp_size: usize,
+        local_off: usize,
+    }
+
+    let mut entries: Vec<ZipEntry> = Vec::new();
+    let mut pos = cd_off;
+    let cd_end = cd_off + cd_size;
+    while pos + 46 <= cd_end && entries.len() < 240 {
+        if zip_bytes.get(pos..pos + 4) != Some(b"PK\x01\x02") {
+            break;
+        }
+        let method = read_u16_le(zip_bytes, pos + 10).unwrap_or(99);
+        let comp_size = read_u32_le(zip_bytes, pos + 20).unwrap_or(0) as usize;
+        let uncomp_size = read_u32_le(zip_bytes, pos + 24).unwrap_or(0) as usize;
+        let name_len = read_u16_le(zip_bytes, pos + 28).unwrap_or(0) as usize;
+        let extra_len = read_u16_le(zip_bytes, pos + 30).unwrap_or(0) as usize;
+        let comment_len = read_u16_le(zip_bytes, pos + 32).unwrap_or(0) as usize;
+        let local_off = read_u32_le(zip_bytes, pos + 42).unwrap_or(0) as usize;
+        let next_pos = pos + 46 + name_len + extra_len + comment_len;
+        if next_pos > cd_end {
+            break;
+        }
+        let raw_name = String::from_utf8_lossy(&zip_bytes[pos + 46..pos + 46 + name_len]);
+        pos = next_pos;
+
+        if raw_name.ends_with('/') || raw_name.starts_with("__MACOSX/") || raw_name.contains("/__MACOSX/") {
+            continue;
+        }
+        let file_name = raw_name
+            .rsplit(|c| c == '/' || c == '\\')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if file_name.is_empty() || file_name.starts_with('.') {
+            continue;
+        }
+        let ext = Path::new(&file_name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "png" | "ico" | "jpg" | "jpeg" | "bmp") {
+            continue;
+        }
+        if (method != 0 && method != 8) || uncomp_size == 0 || uncomp_size > 8 * 1024 * 1024 {
+            continue;
+        }
+        let stem = normalize_icon_token(&file_name);
+        if stem.is_empty() {
+            continue;
+        }
+        entries.push(ZipEntry {
+            stem,
+            file_name,
+            method,
+            comp_size,
+            uncomp_size,
+            local_off,
+        });
+    }
+
+    let scanned = entries.len();
+    if scanned == 0 {
+        return IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("ZIP 图标包中未找到可用的 PNG/ICO/JPG 图标图片".into()),
+        };
+    }
+
+    let extract_entry = |entry: &ZipEntry| -> Option<Vec<u8>> {
+        if entry.local_off + 30 > zip_bytes.len() {
+            return None;
+        }
+        if zip_bytes.get(entry.local_off..entry.local_off + 4) != Some(b"PK\x03\x04") {
+            return None;
+        }
+        let l_name_len = read_u16_le(zip_bytes, entry.local_off + 26)? as usize;
+        let l_extra_len = read_u16_le(zip_bytes, entry.local_off + 28)? as usize;
+        let data_start = entry.local_off + 30 + l_name_len + l_extra_len;
+        let data_end = data_start.checked_add(entry.comp_size)?;
+        let slice = zip_bytes.get(data_start..data_end)?;
+        if entry.method == 0 {
+            Some(slice.to_vec())
+        } else {
+            let dec = DeflateDecoder::new(slice);
+            let mut out = Vec::with_capacity(entry.uncomp_size.min(8 * 1024 * 1024));
+            dec.take((8 * 1024 * 1024 + 1) as u64).read_to_end(&mut out).ok()?;
+            if out.len() <= 8 * 1024 * 1024 { Some(out) } else { None }
+        }
+    };
+
+    let mut matched = Vec::new();
+    let mut decoded_cache: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    let mut used_ids: HashSet<String> = HashSet::new();
+
+    for item in targets {
+        if item.id.trim().is_empty() || !used_ids.insert(item.id.clone()) {
+            continue;
+        }
+        let tokens = build_target_tokens(&item.name, &item.target);
+        if tokens.is_empty() {
+            continue;
+        }
+        let mut best: Option<(u32, usize)> = None;
+        for (idx, entry) in entries.iter().enumerate() {
+            let sc = score_icon_match(&entry.stem, &tokens);
+            if sc > 0 && best.map(|(b, _)| sc > b).unwrap_or(true) {
+                best = Some((sc, idx));
+            }
+        }
+        if let Some((_, idx)) = best {
+            let data_url = if let Some(cached) = decoded_cache.get(&idx) {
+                Some(cached.clone())
+            } else if let Some(raw_bytes) = extract_entry(&entries[idx]) {
+                if let Ok(encoded) = crate::win_icons::decode_custom_icon_bytes(&raw_bytes) {
+                    decoded_cache.insert(idx, encoded.clone());
+                    Some(encoded)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(icon_data_url) = data_url {
+                matched.push(IconPackMatch {
+                    id: item.id.clone(),
+                    icon_data_url,
+                    file_name: entries[idx].file_name.clone(),
+                });
+            }
+        }
+    }
+
+    IconPackImportResult {
+        ok: true,
+        matched,
+        scanned,
+        canceled: None,
+        message: None,
+    }
+}
+
+pub fn scan_icon_pack_zip(zip_path: &Path, targets: &[IconPackTarget]) -> IconPackImportResult {
+    let Ok(bytes) = std::fs::read(zip_path) else {
+        return IconPackImportResult {
+            ok: false,
+            matched: Vec::new(),
+            scanned: 0,
+            canceled: None,
+            message: Some("无法读取所选 ZIP 图标包".into()),
+        };
+    };
+    scan_icon_pack_zip_bytes(&bytes, targets)
+}
+
+/// Packs up to 32 existing local files from the Dock Drop Shelf into a standard Deflate `.zip`
+/// archive inside `dest_dir` using zero external binaries or shell scripts.
+pub fn pack_files_to_zip(paths: &[String], dest_dir: &Path) -> PackZipResult {
+    use flate2::write::DeflateEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let mut archive: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+    let mut used_names: HashSet<String> = HashSet::new();
+    let mut count = 0usize;
+    let mut skipped = 0usize;
+
+    for raw in paths.iter().take(32) {
+        let p = Path::new(raw.trim());
+        let Ok(meta) = std::fs::metadata(p) else {
+            skipped += 1;
+            continue;
+        };
+        if !meta.is_file() || meta.len() > 50 * 1024 * 1024 {
+            skipped += 1;
+            continue;
+        }
+        let Ok(data) = std::fs::read(p) else {
+            skipped += 1;
+            continue;
+        };
+        let base = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("file")
+            .replace(['/', '\\', '\0'], "_");
+        let mut entry_name = base.clone();
+        let mut suffix = 2u32;
+        while !used_names.insert(entry_name.to_ascii_lowercase()) {
+            entry_name = format!("{suffix}_{base}");
+            suffix += 1;
+        }
+        let crc = crc32_ieee(&data);
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
+        let compressed = if enc.write_all(&data).is_ok() {
+            enc.finish().ok()
+        } else {
+            None
+        };
+        let (method, payload): (u16, &[u8]) = match &compressed {
+            Some(c) if c.len() < data.len() => (8, c.as_slice()),
+            _ => (0, data.as_slice()),
+        };
+        let local_off = archive.len() as u32;
+        let name_bytes = entry_name.as_bytes();
+        // Local file header
+        archive.extend_from_slice(b"PK\x03\x04");
+        archive.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        archive.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 flag
+        archive.extend_from_slice(&method.to_le_bytes());
+        archive.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        archive.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        archive.extend_from_slice(&crc.to_le_bytes());
+        archive.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        archive.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        archive.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        archive.extend_from_slice(&0u16.to_le_bytes());
+        archive.extend_from_slice(name_bytes);
+        archive.extend_from_slice(payload);
+
+        // Central directory header
+        central.extend_from_slice(b"PK\x01\x02");
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0x0800u16.to_le_bytes());
+        central.extend_from_slice(&method.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&local_off.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+        count += 1;
+    }
+
+    if count == 0 {
+        return PackZipResult {
+            ok: false,
+            zip_path: None,
+            count: 0,
+            skipped,
+            message: Some("暂存架中没有可打包的本地文件（不支持文件夹或超过 50 MB 的单文件）".into()),
+        };
+    }
+
+    let cd_off = archive.len() as u32;
+    let cd_size = central.len() as u32;
+    archive.extend_from_slice(&central);
+    archive.extend_from_slice(b"PK\x05\x06");
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&(count as u16).to_le_bytes());
+    archive.extend_from_slice(&(count as u16).to_le_bytes());
+    archive.extend_from_slice(&cd_size.to_le_bytes());
+    archive.extend_from_slice(&cd_off.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let out_path = dest_dir.join(format!("Lume-Shelf-{stamp}.zip"));
+    match std::fs::write(&out_path, &archive) {
+        Ok(_) => PackZipResult {
+            ok: true,
+            zip_path: Some(out_path.to_string_lossy().to_string()),
+            count,
+            skipped,
+            message: None,
+        },
+        Err(e) => PackZipResult {
+            ok: false,
+            zip_path: None,
+            count: 0,
+            skipped,
+            message: Some(format!("写出 ZIP 文件失败：{e}")),
+        },
+    }
+}
+
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     let rf = r as f32 / 255.0;
     let gf = g as f32 / 255.0;
@@ -2933,5 +3322,34 @@ mod tests {
         assert_eq!(snap.wind_kmh, 12);
         assert_eq!(snap.condition, "多云");
         assert_eq!(snap.icon, "⛅");
+    }
+
+    #[test]
+    fn pack_files_to_zip_and_scan_icon_pack_zip_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("lume_zip_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let png_path = dir.join("vscode.png");
+        let img = image::RgbaImage::from_pixel(32, 32, image::Rgba([10, 132, 255, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::fs::File::create(&png_path).unwrap(), image::ImageFormat::Png)
+            .unwrap();
+        let packed = pack_files_to_zip(&[png_path.to_string_lossy().to_string()], &dir);
+        assert!(packed.ok);
+        assert_eq!(packed.count, 1);
+        let zip_path = std::path::PathBuf::from(packed.zip_path.unwrap());
+        let res = scan_icon_pack_zip(
+            &zip_path,
+            &[IconPackTarget {
+                id: "item-code".into(),
+                name: "Visual Studio Code".into(),
+                target: "C:\\Apps\\Code.exe".into(),
+            }],
+        );
+        assert!(res.ok);
+        assert_eq!(res.scanned, 1);
+        assert_eq!(res.matched.len(), 1);
+        assert_eq!(res.matched[0].id, "item-code");
+        assert!(res.matched[0].icon_data_url.starts_with("data:image/png;base64,"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

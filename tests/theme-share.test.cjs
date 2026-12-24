@@ -68,6 +68,9 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     groupExpandMode: 'subdock',
     groupHoverOpen: true,
     subDockIconSize: 56,
+    topBarStyle: 'floating',
+    dynamicIsland: false,
+    showDropShelf: true,
     // Private & binary fields that must NEVER enter the share code:
     weatherCity: 'SecretHomeTown',
     dockBgImage: 'data:image/png;base64,PRIVATE_IMAGE_PAYLOAD_123456',
@@ -146,6 +149,9 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.groupExpandMode, 'subdock');
   assert.equal(decoded.patch.groupHoverOpen, true);
   assert.equal(decoded.patch.subDockIconSize, 56);
+  assert.equal(decoded.patch.topBarStyle, 'floating');
+  assert.equal(decoded.patch.dynamicIsland, false);
+  assert.equal(decoded.patch.showDropShelf, true);
   assert.equal(decoded.patch.weatherCity, undefined);
   assert.equal(decoded.patch.dockBgImage, undefined);
   assert.equal(decoded.patch.customClickSoundData, undefined);

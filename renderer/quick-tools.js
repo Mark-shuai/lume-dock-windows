@@ -984,38 +984,133 @@
     return null;
   }
 
+  function matchKillQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    const m = /^(?:kill|杀进程|结束进程|强退)(?:\s+(.*))?$/i.exec(text) || /^结束\s+(.+)$/.exec(text);
+    if (!m) return null;
+    return { query: (m[1] || '').trim() };
+  }
+
+  function matchTranslateQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    const m = /^(?:tr|fy|翻译)\s+(.+)$/i.exec(text);
+    if (!m) return null;
+    const body = m[1].trim();
+    if (!body || body.length > 300) return null;
+    const hasCjk = /[\u4e00-\u9fa5]/.test(body);
+    const enc = encodeURIComponent(body);
+    const dirLabel = hasCjk ? '中 → 英' : '英 → 中';
+    const tl = hasCjk ? 'en' : 'zh-CN';
+    const dlPair = hasCjk ? 'zh/en' : 'en/zh';
+    return [
+      {
+        id: 'quick-tr-deepl',
+        title: `DeepL 翻译 (${dirLabel})：${body.length > 36 ? `${body.slice(0, 35)}…` : body}`,
+        subtitle: '回车在浏览器直达 DeepL 高质量翻译',
+        target: `https://www.deepl.com/translator#${dlPair}/${enc}`,
+        badge: '译',
+      },
+      {
+        id: 'quick-tr-bing',
+        title: `必应词典 / 翻译 (${dirLabel})：${body.length > 34 ? `${body.slice(0, 33)}…` : body}`,
+        subtitle: '国内免梯直连 · 查词与整句翻译',
+        target: `https://cn.bing.com/translator/?text=${enc}&to=${tl}`,
+        badge: 'Bing',
+      },
+      {
+        id: 'quick-tr-youdao',
+        title: `有道词典查词：${body.length > 40 ? `${body.slice(0, 39)}…` : body}`,
+        subtitle: '音标、释义与例句速查',
+        target: `https://dict.youdao.com/result?word=${enc}&lang=en`,
+        badge: '有道',
+      },
+    ];
+  }
+
+  function matchUsageStatsQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    return /^(?:stats|usage|时长|今日时长|统计|今日统计)$/i.test(text);
+  }
+
+  function formatUsageMinutes(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s < 60) return `${s} 秒`;
+    const mins = Math.floor(s / 60);
+    if (mins < 60) return `${mins} 分钟`;
+    const h = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem ? `${h} 小时 ${rem} 分` : `${h} 小时`;
+  }
+
+  function buildUsageStatsActions(usageList = []) {
+    const list = Array.isArray(usageList) ? usageList.filter(u => u && u.seconds > 0).sort((a, b) => b.seconds - a.seconds).slice(0, 8) : [];
+    if (!list.length) {
+      return [{
+        id: 'quick-stats-empty',
+        title: '今日暂无应用使用时长记录',
+        subtitle: '保持程序坞运行，将自动在本地离线统计你最常用的桌面应用',
+        action: 'noop',
+        badge: 'STAT',
+      }];
+    }
+    const total = list.reduce((acc, u) => acc + u.seconds, 0) || 1;
+    return list.map((u, idx) => {
+      const pct = Math.max(1, Math.round((u.seconds / total) * 100));
+      return {
+        id: `quick-stats-${idx}`,
+        title: `#${idx + 1} ${u.name} · ${formatUsageMinutes(u.seconds)}`,
+        subtitle: `今日活跃占比 ${pct}%（仅本机离线保存，零上传）`,
+        action: 'copy-text',
+        copyText: `${u.name}: ${formatUsageMinutes(u.seconds)} (${pct}%)`,
+        badge: `${pct}%`,
+      };
+    });
+  }
+
   function resolveQuickTools(raw, options = {}) {
     const calc = evaluateMath(raw);
     const url = calc ? null : matchWebUrl(raw);
     const webSearch = calc || url ? null : matchWebSearch(raw, options?.customSearchEngines || '');
-    const convert = calc || url || webSearch
+    const translateActions = calc || url || webSearch ? null : matchTranslateQuery(raw);
+    const usageMode = !calc && !url && !webSearch && !translateActions && matchUsageStatsQuery(raw);
+    const convert = calc || url || webSearch || translateActions || usageMode
       ? null
       : (matchDevUtility(raw) || matchUnitConversion(raw) || matchBaseConversion(raw) || matchColorConversion(raw) || matchTimestampConversion(raw) || matchShutdownCommand(raw));
-    const winExplicit = calc || url || webSearch || convert ? null : matchWindowQuery(raw);
-    const snipExplicit = calc || url || webSearch || convert || winExplicit ? null : matchSnippetQuery(raw);
-    const bmExplicit = calc || url || webSearch || convert || winExplicit || snipExplicit ? null : matchBookmarkQuery(raw);
+    const winExplicit = calc || url || webSearch || translateActions || usageMode || convert ? null : matchWindowQuery(raw);
+    const snipExplicit = calc || url || webSearch || translateActions || usageMode || convert || winExplicit ? null : matchSnippetQuery(raw);
+    const bmExplicit = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || snipExplicit ? null : matchBookmarkQuery(raw);
 
-    const windows = calc || url || webSearch || convert || snipExplicit || bmExplicit
+    const windows = calc || url || webSearch || translateActions || usageMode || convert || snipExplicit || bmExplicit
       ? []
       : matchOpenWindows(raw, options?.openWindows || [], winExplicit ? 10 : 3);
-    const snippets = calc || url || webSearch || convert || winExplicit || bmExplicit
+    const snippets = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || bmExplicit
       ? []
       : matchQuickSnippets(raw, options?.quickSnippets || '', snipExplicit ? 10 : 3);
-    const bookmarks = calc || url || webSearch || convert || winExplicit || snipExplicit
+    const bookmarks = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || snipExplicit
       ? []
       : matchQuickBookmarks(raw, options?.quickBookmarks || '', bmExplicit ? 10 : 4);
-    const commands = calc || url || webSearch || convert || winExplicit || snipExplicit || bmExplicit ? [] : matchSystemCommands(raw, 4);
+    const commands = calc || url || webSearch || translateActions || usageMode || convert || winExplicit || snipExplicit || bmExplicit ? [] : matchSystemCommands(raw, 4);
     const actions = url
       ? [url]
       : (webSearch
         ? [webSearch]
-        : (convert
-          ? [convert]
-          : (winExplicit
-            ? windows
-            : (snipExplicit
-              ? snippets
-              : (bmExplicit ? bookmarks : [...snippets, ...windows, ...bookmarks, ...commands].slice(0, 6))))));
+        : (translateActions
+          ? translateActions
+          : (usageMode
+            ? buildUsageStatsActions(options?.usageStats || [])
+            : (convert
+              ? [convert]
+              : (winExplicit
+                ? windows
+                : (snipExplicit
+                  ? snippets
+                  : (bmExplicit ? bookmarks : [...snippets, ...windows, ...bookmarks, ...commands].slice(0, 6))))))));
     return {
       calc,
       actions,
@@ -1023,12 +1118,15 @@
       bookmarkMode: Boolean(bmExplicit),
       windowMode: Boolean(winExplicit),
       snippetMode: Boolean(snipExplicit),
-      isConverted: Boolean(convert),
+      killMode: Boolean(matchKillQuery(raw)),
+      usageMode: Boolean(usageMode),
+      isConverted: Boolean(convert || translateActions || usageMode),
     };
   }
 
   const api = {
     evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, matchFileQuery,
+    matchKillQuery, matchTranslateQuery, matchUsageStatsQuery, buildUsageStatsActions, formatUsageMinutes,
     matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks,
     matchSnippetQuery, parseQuickSnippets, matchQuickSnippets,
     matchWindowQuery, matchOpenWindows,

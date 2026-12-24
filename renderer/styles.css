@@ -748,11 +748,15 @@ body.topbar-window .top-status-bar { position: fixed; top: 0; left: 0; right: 0;
 :root[data-glass-style="liquid"] body.topbar-window .top-status-bar { backdrop-filter: blur(28px) saturate(195%); border-bottom-color: rgb(255 255 255 / .28); }
 :root[data-glass-style="acrylic"] body.topbar-window .top-status-bar { background: rgb(32 36 44 / .72); backdrop-filter: blur(30px) saturate(180%); border-bottom-color: rgb(255 255 255 / .16); }
 :root[data-glass-style="acrylic"][data-theme="light"] body.topbar-window .top-status-bar { background: rgb(245 247 251 / .78); border-bottom-color: rgb(0 0 0 / .09); }
-.topbar-group { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.topbar-left { justify-content: flex-start; }
-.topbar-center { justify-content: center; }
-.topbar-right { justify-content: flex-end; }
-.topbar-chip, .topbar-mini-btn { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.topbar-group { display: flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; }
+.topbar-left { justify-content: flex-start; justify-self: start; }
+.topbar-center { justify-content: center; justify-self: center; }
+.topbar-right { justify-content: flex-end; justify-self: end; }
+.topbar-chip, .topbar-mini-btn { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+@media (max-width: 1420px) {
+  body.topbar-window .top-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  body.topbar-window .topbar-right .topbar-chip { padding: 0 5px; font-size: 11px; }
+}
 .topbar-mini-btn { width: 20px; padding: 0; justify-content: center; font-size: 13px; }
 .topbar-chip:hover, .topbar-mini-btn:hover { background: rgb(255 255 255 / .14); }
 :root[data-theme="light"] .topbar-chip:hover, :root[data-theme="light"] .topbar-mini-btn:hover { background: rgb(0 0 0 / .08); }
@@ -1760,3 +1764,184 @@ body[data-dock-position="right"] .group-popover.is-subdock { right: calc(var(--r
 
 /* Manage List App Custom Args Badge */
 .manage-args-pill { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 5px; background: color-mix(in oklch, var(--primary) 15%, transparent); color: var(--primary); font-size: 10px; font-weight: 600; vertical-align: middle; }
+
+/* ==========================================================================
+   v0.28.0 — Dynamic Island HUD, Floating Segmented Top Bar, Stack-to-Group,
+             Drop Shelf, Built-in Theme Gallery & Health Check Wizard
+   ========================================================================== */
+
+/* 1. Dynamic Island HUD (Works seamlessly in both Top Bar & Main Dock) */
+.dynamic-island {
+  position: fixed;
+  z-index: 12;
+  left: 50%;
+  bottom: calc(var(--row-height) + 18px);
+  transform: translateX(-50%) scale(1);
+  min-width: 248px;
+  max-width: min(390px, calc(100vw - 24px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / .22);
+  background: linear-gradient(180deg, rgb(18 20 28 / .94), rgb(10 12 18 / .96));
+  box-shadow: 0 16px 38px rgb(0 0 0 / .48), inset 0 1px 0 rgb(255 255 255 / .2);
+  backdrop-filter: blur(26px) saturate(180%);
+  color: #f8fafc;
+  animation: island-pop 240ms cubic-bezier(.22, 1.25, .36, 1);
+}
+body.topbar-window .dynamic-island {
+  bottom: auto;
+  top: 38px;
+}
+body[data-dock-position="top"]:not(.topbar-window) .dynamic-island {
+  bottom: auto;
+  top: calc(var(--row-height) + 14px);
+}
+@keyframes island-pop {
+  0% { opacity: 0; transform: translateX(-50%) translateY(6px) scale(.86); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+.island-art-wrap {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--primary), #64d2ff);
+  box-shadow: 0 3px 10px rgb(0 0 0 / .32);
+}
+.island-art { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dynamic-island.is-media-playing .island-art { animation: disc-spin 10s linear infinite; }
+.island-glyph { font-size: 16px; line-height: 1; color: #fff; }
+.island-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.island-title { font-size: 12px; font-weight: 700; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.island-sub { font-size: 10.5px; color: rgb(226 232 240 / .74); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.island-meter { width: 100%; height: 5px; margin-top: 3px; border-radius: 999px; background: rgb(255 255 255 / .16); overflow: hidden; }
+.island-meter-fill { display: block; height: 100%; width: 50%; border-radius: inherit; background: linear-gradient(90deg, var(--primary), #64d2ff); transition: width 120ms ease; }
+.island-eq { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 16px; flex: none; padding: 0 2px; }
+.island-eq span { width: 2.5px; height: 5px; border-radius: 999px; background: var(--primary); }
+.dynamic-island.is-media-playing .island-eq span { animation: eq-bounce 780ms ease-in-out infinite alternate; }
+.dynamic-island.is-media-playing .island-eq span:nth-child(2) { animation-delay: 140ms; }
+.dynamic-island.is-media-playing .island-eq span:nth-child(3) { animation-delay: 280ms; }
+.dynamic-island.is-media-playing .island-eq span:nth-child(4) { animation-delay: 420ms; }
+@keyframes eq-bounce { 0% { height: 4px; opacity: .65; } 100% { height: 15px; opacity: 1; } }
+.island-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.island-btn { width: 24px; height: 24px; border: 0; border-radius: 50%; background: rgb(255 255 255 / .12); color: #fff; font-size: 11px; cursor: pointer; display: grid; place-items: center; transition: background .12s ease; }
+.island-btn:hover { background: rgb(255 255 255 / .26); }
+
+/* 2. Floating Segmented Top Bar (Seelen / Yasb Style) + Active App Menu */
+.topbar-active-app { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; max-width: 170px; }
+.topbar-active-icon { width: 15px; height: 15px; border-radius: 4px; object-fit: contain; flex: none; }
+:root[data-topbar-style="floating"] body.topbar-window .top-status-bar {
+  top: 4px;
+  left: 10px;
+  right: 10px;
+  height: 30px;
+  padding: 0;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-topbar-style="floating"] body.topbar-window .topbar-group {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / .2);
+  background: linear-gradient(180deg, rgb(32 36 46 / .84), rgb(20 24 32 / .86));
+  box-shadow: 0 6px 18px rgb(0 0 0 / .28), inset 0 1px 0 rgb(255 255 255 / .22);
+  backdrop-filter: blur(24px) saturate(175%);
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+}
+:root[data-topbar-style="floating"][data-theme="light"] body.topbar-window .topbar-group {
+  border-color: rgb(0 0 0 / .1);
+  background: linear-gradient(180deg, rgb(250 251 255 / .9), rgb(236 240 247 / .9));
+  box-shadow: 0 6px 16px rgb(0 0 0 / .12), inset 0 1px 0 rgb(255 255 255 / .92);
+}
+.active-app-flyout { left: 12px; right: auto; transform: none; width: 312px; padding: 10px 12px; }
+.active-app-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.active-app-act { padding: 7px 6px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in oklch, var(--ink) 5%, transparent); color: var(--ink); font-size: 11px; font-weight: 600; cursor: pointer; text-align: center; white-space: nowrap; transition: background .12s ease, border-color .12s ease; }
+.active-app-act:hover { background: color-mix(in oklch, var(--primary) 22%, transparent); border-color: color-mix(in oklch, var(--primary) 55%, var(--line)); }
+.active-app-act.is-danger:hover { background: rgb(239 68 68 / .22); border-color: rgb(239 68 68 / .55); color: #f87171; }
+
+/* 3. Stack-to-Group Merge Visual & Drop Shelf Popover */
+.dock-item.is-stack-target .dock-icon {
+  transform: scale(1.16) !important;
+  box-shadow: 0 0 0 3px var(--primary), 0 10px 24px color-mix(in oklch, var(--primary) 42%, transparent) !important;
+  border-radius: 18px;
+}
+.drop-shelf-popover {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: calc(var(--row-height) + 8px);
+  transform: translateX(-50%);
+  width: min(392px, calc(100vw - 24px));
+  max-height: min(244px, calc(100vh - var(--row-height) - 16px));
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px 9px;
+  border: 1px solid rgb(255 255 255 / .22);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgb(36 40 48 / .96), rgb(24 27 34 / .97));
+  box-shadow: 0 18px 42px rgb(0 0 0 / .44), inset 0 1px 0 rgb(255 255 255 / .22);
+  backdrop-filter: blur(24px);
+  color: #f8fafc;
+}
+:root[data-theme="light"] .drop-shelf-popover {
+  border-color: rgb(0 0 0 / .13);
+  background: linear-gradient(180deg, rgb(250 251 255 / .97), rgb(236 240 247 / .97));
+  box-shadow: 0 16px 36px rgb(0 0 0 / .16), inset 0 1px 0 rgb(255 255 255 / .92);
+  color: #1e293b;
+}
+.drop-shelf-popover.is-external-drop { border-color: var(--primary) !important; box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 45%, transparent), 0 18px 42px rgb(0 0 0 / .44) !important; }
+.drop-shelf-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; overflow-y: auto; max-height: 132px; }
+.drop-shelf-empty { margin: 14px 0; text-align: center; font-size: 12px; opacity: .7; }
+.shelf-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; background: color-mix(in oklch, currentColor 6%, transparent); }
+.shelf-row-main { flex: 1 1 auto; min-width: 0; border: 0; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; }
+.shelf-row-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-row-path { font-size: 10px; opacity: .66; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-row-btn { width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: inherit; opacity: .7; cursor: pointer; font-size: 11px; flex: none; display: grid; place-items: center; }
+.shelf-row-btn:hover { opacity: 1; background: color-mix(in oklch, currentColor 12%, transparent); }
+
+/* 4. Built-in Theme Gallery Modal & Health Check Wizard Modal */
+.theme-gallery-dialog { width: min(740px, calc(100vw - 32px)); max-width: 740px; max-height: min(640px, calc(100vh - 36px)); padding: 22px 24px 20px; }
+.gallery-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.gallery-cats { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.gallery-cat-btn { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in oklch, var(--ink) 4%, transparent); color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.gallery-cat-btn[aria-selected="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #fff); }
+.gallery-search { width: 184px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in oklch, var(--ink) 5%, transparent); color: var(--ink); font-size: 12px; }
+.gallery-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-height: 410px; overflow-y: auto; padding-right: 2px; }
+.gallery-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in oklch, var(--ink) 4%, transparent); transition: border-color .14s ease, transform .14s ease; }
+.gallery-card:hover { border-color: color-mix(in oklch, var(--primary) 52%, var(--line)); }
+.gallery-banner { height: 50px; border-radius: 9px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; position: relative; overflow: hidden; }
+.gallery-banner-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; background: rgb(18 22 30 / .56); border: 1px solid rgb(255 255 255 / .3); backdrop-filter: blur(8px); }
+.gallery-banner-dot { width: 11px; height: 11px; border-radius: 3px; }
+.gallery-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.gallery-card-head strong { font-size: 12.5px; }
+.gallery-card-head small { font-size: 10.5px; color: var(--quiet); }
+.gallery-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.gallery-tag { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: color-mix(in oklch, var(--ink) 8%, transparent); color: var(--muted); }
+.gallery-card-actions { display: flex; align-items: center; gap: 6px; margin-top: auto; }
+.gallery-card-actions button { font-size: 11px; padding: 4px 9px; }
+
+.health-check-dialog { width: min(560px, calc(100vw - 32px)); max-width: 560px; padding: 22px 24px 20px; }
+.health-summary { margin: 8px 0 10px; font-size: 12.5px; color: var(--muted); }
+.health-list { display: flex; flex-direction: column; gap: 7px; max-height: 360px; overflow-y: auto; }
+.health-row { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: color-mix(in oklch, var(--ink) 4%, transparent); }
+.health-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.health-dot.is-ok { background: #22c55e; box-shadow: 0 0 8px rgb(34 197 94 / .5); }
+.health-dot.is-warn { background: #f59e0b; box-shadow: 0 0 8px rgb(245 158 11 / .5); }
+.health-dot.is-info { background: #38bdf8; box-shadow: 0 0 8px rgb(56 189 248 / .45); }
+.health-copy { flex: 1 1 auto; min-width: 0; }
+.health-copy strong { display: block; font-size: 12.5px; }
+.health-copy small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); line-height: 1.35; }
+.health-fix-btn { flex: none; font-size: 11px; padding: 5px 10px; border-radius: 7px; border: 1px solid color-mix(in oklch, var(--primary) 58%, var(--line)); background: color-mix(in oklch, var(--primary) 22%, transparent); color: color-mix(in oklch, var(--primary) 55%, #ffffff); font-weight: 600; cursor: pointer; white-space: nowrap; }
+:root[data-theme="light"] .health-fix-btn { color: var(--primary); background: color-mix(in oklch, var(--primary) 12%, transparent); }
+.health-fix-btn:hover { background: var(--primary); color: var(--on-primary, #fff); }

@@ -69,6 +69,9 @@
     ['dockGradEnd', 'dge'],
     ['dockGradAngle', 'dga'],
     ['topBar', 'tb'],
+    ['topBarStyle', 'tbs'],
+    ['dynamicIsland', 'dis'],
+    ['showDropShelf', 'shf'],
     ['showDockClock', 'dc'],
     ['dockClockStyle', 'dcs'],
     ['dockClockPosition', 'dcp'],
@@ -179,9 +182,10 @@
     dockWidgetStyle: new Set(['ring', 'card', 'minimal']),
     groupExpandMode: new Set(['grid', 'subdock']),
     folderStackView: new Set(['grid', 'list', 'fan']),
+    topBarStyle: new Set(['classic', 'floating']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIsland', 'showDropShelf', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
   const COLOR_KEYWORDS = {
     dockBorderColor: new Set(['auto', 'accent']),
     labelColor: new Set(['auto']),

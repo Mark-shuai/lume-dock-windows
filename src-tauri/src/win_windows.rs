@@ -4602,6 +4602,174 @@ pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Op
     None
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessItem {
+    pub pid: u32,
+    pub name: String,
+    pub title: String,
+    pub exe: String,
+}
+
+/// Strictly blocks terminating critical Windows kernel/session/shell processes or Lume Dock itself.
+pub fn is_protected_system_process(exe_or_name: &str) -> bool {
+    let base = exe_or_name
+        .trim()
+        .rsplit(|c| c == '\\' || c == '/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "" | "system"
+            | "registry"
+            | "idle"
+            | "smss.exe"
+            | "csrss.exe"
+            | "wininit.exe"
+            | "services.exe"
+            | "lsass.exe"
+            | "lsaiso.exe"
+            | "winlogon.exe"
+            | "dwm.exe"
+            | "svchost.exe"
+            | "fontdrvhost.exe"
+            | "explorer.exe"
+            | "sihost.exe"
+            | "taskhostw.exe"
+            | "ctfmon.exe"
+            | "runtimebroker.exe"
+            | "audiodg.exe"
+            | "conhost.exe"
+            | "lume-dock.exe"
+            | "lume dock.exe"
+            | "electron.exe"
+    )
+}
+
+#[cfg(windows)]
+pub fn list_killable_processes(own_pid: u32, own_exe: &str) -> Vec<ProcessItem> {
+    let snap = list_windows(own_pid, own_exe);
+    let mut by_pid: std::collections::HashMap<u32, ProcessItem> = std::collections::HashMap::new();
+    for w in snap.windows {
+        if w.pid <= 4 || w.pid == own_pid || is_protected_system_process(&w.exe) {
+            continue;
+        }
+        by_pid.entry(w.pid).or_insert(ProcessItem {
+            pid: w.pid,
+            name: w.app_name,
+            title: w.title,
+            exe: w.exe,
+        });
+    }
+    let mut list: Vec<ProcessItem> = by_pid.into_values().collect();
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list.truncate(40);
+    list
+}
+
+#[cfg(not(windows))]
+pub fn list_killable_processes(_own_pid: u32, _own_exe: &str) -> Vec<ProcessItem> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+pub fn kill_process_by_pid(pid: u32, own_pid: u32) -> WindowActionResult {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
+
+    if pid <= 4 || pid == own_pid {
+        return WindowActionResult {
+            ok: false,
+            action: Some("blocked".into()),
+            closed: None,
+            total: None,
+            message: Some("受保护的系统或本程序进程不可强制结束".into()),
+        };
+    }
+    unsafe {
+        if let Ok(qh) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let mut buf = vec![0u16; 1024];
+            let mut len = buf.len() as u32;
+            let exe = if QueryFullProcessImageNameW(
+                qh,
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok()
+            {
+                String::from_utf16_lossy(&buf[..len as usize])
+            } else {
+                String::new()
+            };
+            let _ = CloseHandle(qh);
+            if is_protected_system_process(&exe) {
+                return WindowActionResult {
+                    ok: false,
+                    action: Some("blocked".into()),
+                    closed: None,
+                    total: None,
+                    message: Some("为防止系统异常，已阻止结束核心系统进程".into()),
+                };
+            }
+        }
+        match OpenProcess(PROCESS_TERMINATE, false, pid) {
+            Ok(h) => {
+                let ok = TerminateProcess(h, 1).is_ok();
+                let _ = CloseHandle(h);
+                if ok {
+                    WindowActionResult {
+                        ok: true,
+                        action: Some("killed".into()),
+                        closed: Some(1),
+                        total: Some(1),
+                        message: Some(format!("已结束进程 PID {pid}")),
+                    }
+                } else {
+                    WindowActionResult {
+                        ok: false,
+                        action: Some("uipi_blocked".into()),
+                        closed: None,
+                        total: None,
+                        message: Some("无法结束该进程（可能为管理员提权进程）".into()),
+                    }
+                }
+            }
+            Err(_) => WindowActionResult {
+                ok: false,
+                action: Some("uipi_blocked".into()),
+                closed: None,
+                total: None,
+                message: Some("权限不足或进程已退出，无法结束".into()),
+            },
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn kill_process_by_pid(pid: u32, own_pid: u32) -> WindowActionResult {
+    if pid <= 4 || pid == own_pid {
+        return WindowActionResult {
+            ok: false,
+            action: Some("blocked".into()),
+            closed: None,
+            total: None,
+            message: Some("受保护进程不可强制结束".into()),
+        };
+    }
+    WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("进程管理仅支持 Windows".into()),
+    }
+}
+
 #[cfg(windows)]
 pub use platform::{open_task_view, open_winx_menu, switch_virtual_desktop};
 
@@ -5058,5 +5226,21 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn protected_system_process_guard_blocks_critical_and_self_processes() {
+        assert!(is_protected_system_process("C:\\Windows\\System32\\csrss.exe"));
+        assert!(is_protected_system_process("lsass.exe"));
+        assert!(is_protected_system_process("explorer.exe"));
+        assert!(is_protected_system_process("Lume Dock.exe"));
+        assert!(!is_protected_system_process("C:\\Apps\\VSCode\\Code.exe"));
+        assert!(!is_protected_system_process("notepad.exe"));
+        let blocked = kill_process_by_pid(4, 1234);
+        assert!(!blocked.ok);
+        assert_eq!(blocked.action.as_deref(), Some("blocked"));
+        let self_blocked = kill_process_by_pid(1234, 1234);
+        assert!(!self_blocked.ok);
+        assert_eq!(self_blocked.action.as_deref(), Some("blocked"));
     }
 }

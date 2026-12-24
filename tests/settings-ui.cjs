@@ -26,6 +26,26 @@ ipcMain.handle('app:install-update', (_event, info) => {
 ipcMain.handle('media:set-enabled', () => ({ available: true, active: false, title: '', artist: '', status: 'Idle' }));
 ipcMain.handle('media:control', (_event, action) => { mediaControls.push(action); return { ok: true }; });
 ipcMain.handle('diagnostics:export', (_event, summary) => { diagnosticPayloads.push(summary); return { ok: true, bytes: 1024 }; });
+let shelfZipCalls = [];
+for (const key of ['dock:import-icon-pack-zip', 'dock:pack-shelf-zip', 'dock:health-check']) ipcMain.removeHandler(key);
+const tinyPngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+ipcMain.handle('dock:import-icon-pack-zip', (_event, targets) => {
+  const first = Array.isArray(targets) && targets[0];
+  return first
+    ? { ok: true, scanned: 5, matched: [{ id: first.id, iconDataUrl: tinyPngDataUrl }] }
+    : { ok: true, scanned: 0, matched: [] };
+});
+ipcMain.handle('dock:pack-shelf-zip', (_event, paths) => {
+  shelfZipCalls.push(paths);
+  return { ok: true, zipPath: 'C:\\Users\\Demo\\Desktop\\Lume-Shelf-test.zip', fileCount: Array.isArray(paths) ? paths.length : 0 };
+});
+ipcMain.handle('dock:health-check', () => ({
+  ok: true,
+  checks: [
+    { id: 'engine', status: 'ok', title: '测试引擎正常', detail: 'Mock Electron 引擎运行正常' },
+    { id: 'taskbar', status: 'warn', title: '系统任务栏未隐藏', detail: '建议开启任务栏联动隐藏', fixAction: 'taskbar-full-hide', fixLabel: '一键彻底隐藏' },
+  ],
+}));
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 const near = (actual, expected, tol = 2, label = '') => assert.ok(Math.abs(actual - expected) <= tol, `${label ? label + ': ' : ''}expected ${actual} within ±${tol} of ${expected}`);
 const boundsNear = (actual, expected, tol = 2, label = '') => {
@@ -672,6 +692,53 @@ app.whenReady().then(async () => {
     await until(() => prefs('Boolean(document.querySelector("#manageList .manage-args-pill"))') && js('items.some(i => i.launchArgs === "--fast-boot")'), 'launchArgs saved and synced with badge');
     await prefs('document.querySelector("#manageList .manage-item .edit-item").click(); (() => { const f = document.querySelector("#addForm"); f.elements.launchArgs.value = ""; f.requestSubmit(); window.selectSettingsTab("appearance"); })()');
     await until(() => js('items.every(i => !i.launchArgs)'), 'clearing launchArgs restores clean item');
+
+    // v0.28.0: Built-in Theme Gallery, .zip Icon Pack + Auto-Backup Rollback, Health Check Wizard, Dynamic Island HUD, Drop Shelf & Floating Top Bar Style.
+    await prefs('document.querySelector("#openThemeGalleryBtn").click()');
+    await until(() => prefs('document.querySelector("#themeGalleryDialog").open && document.querySelectorAll("#themeGalleryGrid .gallery-card").length === 12'), 'built-in theme gallery opens with 12 curated themes');
+    await prefs('document.querySelector("#themeGalleryCats [data-cat=\'classic3d\']").click()');
+    assert.ok(await prefs('document.querySelectorAll("#themeGalleryGrid .gallery-card").length >= 2'), 'category filter narrows gallery cards');
+    await prefs('(() => { const s = document.querySelector("#themeGallerySearch"); s.value = "Nexus"; s.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    assert.equal(await prefs('document.querySelectorAll("#themeGalleryGrid .gallery-card").length'), 1, 'keyword search narrows to Nexus 3D Crystal');
+    await prefs('document.querySelector("#themeGalleryGrid .gallery-card .primary-button").click()');
+    await until(() => prefs('!document.querySelector("#themeGalleryDialog").open') && js('settings.dockShape === "shelf-3d" && settings.iconReflection === true'), 'applying gallery theme syncs live to Dock');
+
+    await prefs('window.selectSettingsTab("icons")');
+    await prefs('document.querySelector("#importIconPackZipBtn").click()');
+    await until(() => prefs('!document.querySelector("#restoreIconPackBtn").hidden && customIconStore.export().length >= 1'), 'zip icon pack applies icons and enables rollback button');
+    await prefs('document.querySelector("#restoreIconPackBtn").click()');
+    await until(() => prefs('document.querySelector("#restoreIconPackBtn").hidden'), 'one-click icon pack rollback restores prior state cleanly');
+
+    await prefs('window.selectSettingsTab("apps")');
+    await prefs('document.querySelector("#runHealthCheckBtn").click()');
+    await until(() => prefs('document.querySelector("#healthCheckDialog").open && document.querySelectorAll("#healthCheckList .health-row").length >= 4'), 'health check wizard renders system and local checks');
+    await prefs('document.querySelector("#healthCheckDialog [data-close-dialog]").click()');
+    await until(() => prefs('!document.querySelector("#healthCheckDialog").open'), 'health check dialog closes cleanly');
+
+    await prefs('window.selectSettingsTab("modules")');
+    await prefs('document.querySelector("#showDropShelfToggle").click()');
+    await until(() => js('settings.showDropShelf === true && Boolean(document.querySelector(\'[data-system-id="drop-shelf"]\'))'), 'enabling Drop Shelf renders Dock shelf icon');
+    await js(`addPathsToDropShelf(['C:\\\\Temp\\\\alpha.txt', 'C:\\\\Temp\\\\beta.png'])`);
+    await js(`document.querySelector('#dropShelfButton').click()`);
+    await until(() => js('!document.querySelector("#dropShelfPopover").hidden && document.querySelectorAll("#dropShelfList .shelf-row").length === 2'), 'clicking Drop Shelf icon opens popover with 2 staged files');
+    await js('document.querySelector("#dropShelfPackZipBtn").click()');
+    await until(() => shelfZipCalls.length === 1 && shelfZipCalls[0].length === 2, 'packing Drop Shelf as ZIP sends all staged file paths');
+    await js('document.querySelector("#dropShelfClearBtn").click(); closeAllStatusFlyouts();');
+    await until(() => js('dropShelfItems.length === 0 && document.querySelector("#dropShelfPopover").hidden'), 'clearing Drop Shelf empties list cleanly');
+    await prefs('document.querySelector("#showDropShelfToggle").click()');
+    await until(() => js('settings.showDropShelf === false && !document.querySelector(\'[data-system-id="drop-shelf"]\')'), 'disabling Drop Shelf removes Dock shelf icon');
+
+    await js(`(() => {
+      const tiny = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      mediaState = { available: true, active: true, title: '夜曲', artist: '周杰伦', status: 'Playing', thumbnail: tiny };
+      renderMediaBar();
+    })()`);
+    await until(() => js('!document.querySelector("#dynamicIslandHud").hidden && document.querySelector("#dynamicIslandHud").classList.contains("is-media-playing") && !document.querySelector("#islandArtImg").hidden && document.querySelector("#islandTitle").textContent === "夜曲"'), 'Dynamic Island HUD pops with real album art and animated equalizer');
+    await js('hideDynamicIsland(); mediaState = { available: false, active: false, title: "", artist: "", status: "Idle" }; renderMediaBar();');
+
+    await prefs('(() => { const sel = document.querySelector("#topBarStyleSelect"); sel.value = "floating"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.topBarStyle === "floating" && document.documentElement.dataset.topbarStyle === "floating"'), 'floating segmented topBarStyle syncs live');
+    await prefs('(() => { const sel = document.querySelector("#topBarStyleSelect"); sel.value = "classic"; sel.dispatchEvent(new Event("change", { bubbles: true })); window.selectSettingsTab("appearance"); })()');
 
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
     await until(() => js('document.documentElement.dataset.theme === "light" && settings.dockShape === "pill" && settings.iconReflection === false'), 'restored macos-light cleanly before screenshot');
