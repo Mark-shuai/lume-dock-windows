@@ -538,9 +538,8 @@ app.whenReady().then(async () => {
     await js(`openWindowPopover(getArticleWindowContext(document.querySelector('.dock-item[data-id="hoyo"]')))`);
     await until(`!document.querySelector('#windowPopover').hidden`, 'open popover for quadrant snap & opacity');
     await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="set-opacity"]').click()`);
-    await pause(80);
+    await until(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="set-opacity"]')?.textContent === '85%'`, 'opacity tool button updates to 85%');
     assert.deepEqual(windowActions.at(-1), { action: 'set-opacity', hwnd: '7777', opacity: 85 });
-    assert.equal(await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="set-opacity"]').textContent`), '85%');
     await js(`document.querySelector('#windowPopoverList .window-tool-btn[data-win-act="snap-tl"]').click()`);
     await until(`document.querySelector('#windowPopover').hidden`, 'quadrant snap closes popover');
     assert.deepEqual(windowActions.at(-1), { action: 'snap-tl', hwnd: '7777' });

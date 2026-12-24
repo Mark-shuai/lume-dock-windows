@@ -129,7 +129,7 @@ mod platform {
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::Win32::System::Performance::{
         PdhAddEnglishCounterW, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
-        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
+        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_MORE_DATA,
     };
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::GetSystemTimes;
@@ -144,21 +144,21 @@ mod platform {
 
     fn init_gpu_pdh() -> Option<GpuPdhSampler> {
         unsafe {
-            let mut query = PDH_HQUERY::default();
+            let mut query: isize = 0;
             if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
                 return None;
             }
             let path: Vec<u16> = "\\GPU Engine(*engtype_3D)\\Utilization Percentage\0"
                 .encode_utf16()
                 .collect();
-            let mut counter = PDH_HCOUNTER::default();
+            let mut counter: isize = 0;
             if PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut counter) != 0 {
                 return None;
             }
             let _ = PdhCollectQueryData(query);
             Some(GpuPdhSampler {
-                query: query.0 as isize,
-                counter: counter.0 as isize,
+                query,
+                counter,
                 primed: true,
             })
         }
@@ -169,9 +169,7 @@ mod platform {
         let mut guard = cell.lock().ok()?;
         let sampler = guard.as_mut()?;
         unsafe {
-            let q = PDH_HQUERY(sampler.query as *mut core::ffi::c_void);
-            let c = PDH_HCOUNTER(sampler.counter as *mut core::ffi::c_void);
-            if PdhCollectQueryData(q) != 0 {
+            if PdhCollectQueryData(sampler.query) != 0 {
                 return None;
             }
             if !sampler.primed {
@@ -181,19 +179,19 @@ mod platform {
             let mut buf_size = 0u32;
             let mut item_count = 0u32;
             let st = PdhGetFormattedCounterArrayW(
-                c,
+                sampler.counter,
                 PDH_FMT_DOUBLE,
                 &mut buf_size,
                 &mut item_count,
                 None,
             );
-            if st != PDH_MORE_DATA as u32 || buf_size == 0 || item_count == 0 || buf_size > 2 * 1024 * 1024 {
+            if st != PDH_MORE_DATA || buf_size == 0 || item_count == 0 || buf_size > 2 * 1024 * 1024 {
                 return Some(0);
             }
             let mut raw = vec![0u8; buf_size as usize];
             let ptr = raw.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
             if PdhGetFormattedCounterArrayW(
-                c,
+                sampler.counter,
                 PDH_FMT_DOUBLE,
                 &mut buf_size,
                 &mut item_count,
