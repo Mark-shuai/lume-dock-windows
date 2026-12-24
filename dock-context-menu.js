@@ -141,8 +141,10 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
   if (kind === 'dock-clock') {
     const cur = descriptor?.clockStyle || 'time-date';
     const curPos = descriptor?.clockPosition || 'right';
+    const curFont = descriptor?.clockFont || 'system';
     const mark = key => (cur === key ? '● ' : '  ');
     const pmark = key => (curPos === key ? '● ' : '  ');
+    const fmark = key => (curFont === key ? '● ' : '  ');
     return [
       { label: L('打开农历迷你月历', 'Open Mini Lunar Calendar'), click: pick('open-calendar') },
       { type: 'separator' },
@@ -159,8 +161,20 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
           { label: `${pmark('float-left')}${L('程序坞外左侧（独立悬浮方块）', 'Floating Left Outside Dock')}`, click: pick('clock-pos:float-left') },
         ],
       },
+      {
+        label: L('切换时钟字体', 'Clock Font'),
+        submenu: [
+          { label: `${fmark('system')}${L('系统默认（Segoe UI）', 'System Default (Segoe UI)')}`, click: pick('clock-font:system') },
+          { label: `${fmark('mono')}${L('极客等宽数字（Mono）', 'Monospace (Cascadia / Consolas)')}`, click: pick('clock-font:mono') },
+          { label: `${fmark('condensed')}${L('修长紧凑表盘（Condensed）', 'Condensed Display (Bahnschrift)')}`, click: pick('clock-font:condensed') },
+          { label: `${fmark('rounded')}${L('圆润现代无衬线（Rounded）', 'Rounded Modern (Trebuchet)')}`, click: pick('clock-font:rounded') },
+          { label: `${fmark('serif')}${L('优雅报刊衬线（Serif）', 'Editorial Serif (Georgia)')}`, click: pick('clock-font:serif') },
+          { label: `${fmark('neon-led')}${L('赛博霓虹数码（Neon LED）', 'Cyber Neon LED')}`, click: pick('clock-font:neon-led') },
+          { label: `${fmark('hand')}${L('手写随笔体（Handwritten）', 'Handwritten Script')}`, click: pick('clock-font:hand') },
+        ],
+      },
       { type: 'separator' },
-      { label: L('调节圆角、大小与位置…', 'Customize Size, Radius & Position…'), click: pick('open-clock-settings') },
+      { label: L('调节圆角、大小、字体与位置…', 'Customize Size, Font & Position…'), click: pick('open-clock-settings') },
       { label: L('系统日期与时间设置', 'Windows Date & Time Settings'), click: pick('open-date-settings') },
       { label: L('隐藏时间方块', 'Hide Dock Clock Tile'), click: pick('hide-dock-clock') },
     ];

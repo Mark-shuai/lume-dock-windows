@@ -37,6 +37,7 @@ pub struct ContextMenuDescriptor {
     pub taskbar_hidden: Option<bool>,
     pub clock_style: Option<String>,
     pub clock_position: Option<String>,
+    pub clock_font: Option<String>,
     pub group_expand_mode: Option<String>,
     pub widget_kind: Option<String>,
     pub lang: Option<String>,
@@ -234,6 +235,7 @@ pub fn build_context_menu(
         "dock-clock" => {
             let cur = descriptor.clock_style.as_deref().unwrap_or("time-date");
             let cur_pos = descriptor.clock_position.as_deref().unwrap_or("right");
+            let cur_font = descriptor.clock_font.as_deref().unwrap_or("system");
             add("ctx:open-calendar", tr("打开农历迷你月历", "Open Mini Lunar Calendar"))?;
             sep()?;
             let mark = |key: &str| if cur == key { "● " } else { "  " };
@@ -268,8 +270,29 @@ pub fn build_context_menu(
                 pos_sub.append(&p_item)?;
             }
             menu.append(&pos_sub)?;
+            let font_sub = Submenu::new(app, tr("切换时钟字体", "Clock Font"), true)?;
+            let fmark = |key: &str| if cur_font == key { "● " } else { "  " };
+            for (key, zh, en) in [
+                ("system", "系统默认（Segoe UI）", "System Default (Segoe UI)"),
+                ("mono", "极客等宽数字（Mono）", "Monospace (Cascadia / Consolas)"),
+                ("condensed", "修长紧凑表盘（Condensed）", "Condensed Display (Bahnschrift)"),
+                ("rounded", "圆润现代无衬线（Rounded）", "Rounded Modern (Trebuchet)"),
+                ("serif", "优雅报刊衬线（Serif）", "Editorial Serif (Georgia)"),
+                ("neon-led", "赛博霓虹数码（Neon LED）", "Cyber Neon LED"),
+                ("hand", "手写随笔体（Handwritten）", "Handwritten Script"),
+            ] {
+                let f_item = MenuItem::with_id(
+                    app,
+                    &format!("ctx:clock-font:{key}"),
+                    format!("{}{}", fmark(key), tr(zh, en)),
+                    true,
+                    None::<&str>,
+                )?;
+                font_sub.append(&f_item)?;
+            }
+            menu.append(&font_sub)?;
             sep()?;
-            add("ctx:open-clock-settings", tr("调节圆角、大小与位置…", "Customize Size, Radius & Position…"))?;
+            add("ctx:open-clock-settings", tr("调节圆角、大小、字体与位置…", "Customize Size, Font & Position…"))?;
             add(
                 "ctx:open-date-settings",
                 tr("系统日期与时间设置", "Windows Date & Time Settings"),

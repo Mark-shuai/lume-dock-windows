@@ -1713,6 +1713,29 @@ ipcMain.handle('dock:save-share-card-png', (_event, payload) => {
   const outPath = path.join(os.tmpdir(), `${String(payload?.suggestedName || 'lume-dock-setup').replace(/[^a-zA-Z0-9_-]/g, '-')}.png`);
   return { ok: true, path: outPath, bytes: Math.round(dataUrl.length * 0.75), message: '已保存高清桌搭分享海报卡片' };
 });
+let mockAudioDevices = [
+  { id: '{mock-dev-1}', name: '扬声器 (Realtek High Definition Audio)', active: true, kind: 'speaker' },
+  { id: '{mock-dev-2}', name: '耳机 (Sony WH-1000XM5 Stereo)', active: false, kind: 'headphones' },
+  { id: '{mock-dev-3}', name: 'LG UltraGear (NVIDIA HDMI)', active: false, kind: 'monitor' },
+];
+ipcMain.handle('dock:list-audio-devices', () => ({ supported: true, devices: mockAudioDevices }));
+ipcMain.handle('dock:set-audio-device', (_event, deviceId) => {
+  const target = String(deviceId || '').trim();
+  const hit = mockAudioDevices.find((d) => d.id === target);
+  if (!hit) return { ok: false, message: '未找到目标音频输出设备' };
+  mockAudioDevices = mockAudioDevices.map((d) => ({ ...d, active: d.id === target }));
+  return { ok: true, message: `已切换音频输出：${hit.name}` };
+});
+ipcMain.handle('dock:open-target-elevated', (_event, payload) => {
+  const target = String(payload?.target || '').trim();
+  if (!target) return { ok: false, message: '无效启动目标' };
+  return { ok: true, message: `已以管理员身份启动 ${path.basename(target)}` };
+});
+ipcMain.handle('dock:run-workspace-scene', (_event, payload) => {
+  const targets = Array.isArray(payload?.targets) ? payload.targets.filter(Boolean) : [];
+  const layoutId = String(payload?.layoutId || 'code-browse');
+  return { ok: true, action: layoutId, closed: targets.length, total: targets.length, message: `已拉起 ${targets.length} 个应用并按「${layoutId}」排布窗口` };
+});
 ipcMain.handle('dock:move-window-to-monitor', (_event, payload) => ({
   ok: true,
   action: 'move-monitor',

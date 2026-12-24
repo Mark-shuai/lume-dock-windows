@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.31.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.0`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.31.0-x64.exe`（`~4.9 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.31.0-x64.zip`（`~3.5 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.0-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.0-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.31.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.0）</strong></summary>
+
+- **`v0.32.0`（macOS 启动台丝滑缩放收拢 + 时钟 2.0 单行秒数与 7+1 字体 + 纯 Win32 耳机/音箱秒切 + 极光律动光带 / 录屏护盾 + 副屏顶栏瘦身与一键工作区场景大版本）**：① **丝滑微交互 & 时钟小方块 2.0**：根治点击启动台窗口外 / `Escape` / 启动应用时连续多次原生 `resize` 引起的闪烁变形，改为以 Dock 启动台图标为圆心的 `185ms` 双向缩放收拢并在动画及合成帧结束后一次性原子收缩窗口，同步补齐文件夹堆叠与分组浮层柔和进场动效；修复横向 Dock 开启「时间 + 实时秒数」时秒数折行截断问题，升级为连续单行 `HH:mm:ss` 自动展宽与下方日期居中；新增 **7 套内置离线时钟字体**（系统默认 / 极客等宽 / 修长紧凑 / 圆润现代 / 优雅衬线 / 赛博霓虹发光 / 手写随笔）与 **本机已安装字体自定义输入**（右键菜单与设置页双入口并同步进 `LUME1:` 分享码）；② **纯 Win32 CoreAudio 音频输出秒切 + 启动台 3.0 开发工具与高阶快捷键**：基于原生 `IMMDeviceEnumerator` + `IPolicyConfig::SetDefaultEndpoint` 实现零进程一键切换耳机 / 音箱 / 显示器音频输出（同时覆盖控制中心浮窗与启动台 `audio`/`耳机`/`音箱`/`声卡`，且优化控制中心防裁切与避让灵动岛）；启动台新增 `Ctrl+Shift+Enter`（`runas` 管理员提权运行）、`Ctrl+Enter`（定位安装目录），以及离线 `json` / `jsonmin` 格式化压缩校验与 `re /正则/标志 文本` 实时匹配测试；③ **Dock 底部音乐极光律动光带 + 一键「纯净录屏 / 演示护盾模式」**：复用零录音权限 WASAPI 电平（游戏模式 0% 占用）在 Dock 玻璃底缘亮起 2.5px 柔光极光波形条；顶栏 `🛡`、设置页或启动台 `演示`/`录屏`/`shield` 一键开启演示护盾，即时隐藏未读红点、桌面私密待办、悬浮/状态栏歌词、剪贴板、暂存架与灵动岛弹窗；④ **副屏顶栏极简瘦身 + 一键「工作区场景」引擎**：新建零 `app.js` 负担的独立 `topbar.html` 专供多屏副顶栏（内存直降约 45%–60%）；新增 `workspace-scenes.js` 与原生 `cmd_run_workspace_scene`，支持将 1～4 个应用与分屏模板/比例打包成最多 8 组场景，在设置页或启动台输 `场景`/`scene` 一键启动并自动铺满窗口。
 
 - **`v0.31.0`（副窗独立极简瘦身 + 真·逐句实时 LRC 歌词与桌面小组件 2.5 + FancyZones 带鱼/竖屏热区与快捷键体检 + 离线时光机/晒图海报 + 贴边唤起专项修复大版本）**：① **底层极致瘦身与模块化**：为桌面小组件与 Shift 分屏热区新建零 `app.js` 负担的独立极简入口 `widgets.html` / `snapzones.html`（副窗 WebView2 内存直降约 40%–60%，热区呼出 <15ms），同步抽离 `lrc-sync.js`、`config-timemachine.js`、`share-card.js` 独立模块；② **真·逐句实时滚动桌面歌词 + 桌面小组件 2.5**：Rust SMTC 接入 `GetTimelineProperties()`（精确读取 `Position`/`EndTime`/`LastUpdatedTime` WinRT 时间戳并配稳定锚点缓存，零多余 IPC 广播），支持本地 `.lrc` 文件夹离线优先匹配与默认关闭的按需 `LRCLIB` 在线同步，驱动悬浮歌词双行高亮（当前行 + 下一句预告）、灵动岛实时歌词与桌面黑胶卡联动；桌面小组件扩至 7 张卡，新增**桌面黑胶唱片控制卡**与**桌面番茄专注卡**以及 **3 套视觉皮肤**（液态玻璃 / 极简无框纯排版 / 赛博霓虹边框）；③ **FancyZones 进阶 + 外接屏快照提醒 + 快捷键冲突体检**：Shift 拖拽热区扩展至 6 套模板（新增带鱼屏 `25/50/25`、竖屏上下二分/三分）并支持 `40%–80%` 自定义主分区占比滑块；外接显示器热插拔拓扑变化时自动弹出「一键恢复窗口快照」横幅（智能避让双行悬浮歌词）；设置页新增 5 组全局快捷键实时冲突状态体检面板（`已生效` / `有冲突` / `未启用`）；④ **离线配置时光机 + 一键桌搭分享海报卡 + 全量双语**：切换预设/导入主题或 `.lumepack` 前自动留存最近 5 份回滚点支持 1 秒回滚；内置 `1200×630` 高清桌搭分享海报 Canvas 生成器（含实时 Dock 预览、色板、徽章与 `LUME1:` 码，原生另存 PNG）；补齐全量 `en-US` 双语译文；⑤ **关键修复：隐藏 Dock 贴边唤起全面加固**：彻底修复 `200%` 高分屏（4K/2.8K/2.5K）底/右边 DPI 舍入越界、隐藏任务栏后最大化无边框应用（QQNT/微信/Steam/Discord/Electron）被误判全屏游戏、`QUNS_BUSY`（勿扰模式/Wallpaper Engine）全局误杀贴边、以及 `GetClipCursor` 缺 DPI 感知与多屏误判，并将触边响应带扩至 6 DIP、支持停靠侧全边快速唤起。
 

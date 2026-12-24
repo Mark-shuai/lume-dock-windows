@@ -31,6 +31,7 @@
     { id: 'sys-awake', title: '防息屏咖啡因模式', subtitle: '切换系统防休眠防息屏状态', action: 'toggle-keep-awake', badge: 'AWAKE', keywords: ['防息屏', '防休眠', '咖啡因', 'fxp', 'fxm', 'kfy', 'keep awake', 'caffeine', 'awake'] },
     { id: 'sys-eyedropper', title: '屏幕像素取色器', subtitle: '实时拾取屏幕任意颜色并复制 #HEX', action: 'open-color-picker', badge: 'PICK', keywords: ['取色', '吸管', '颜色', 'qs', 'xg', 'color picker', 'eyedropper', 'hex'] },
     { id: 'sys-pomodoro', title: '番茄专注钟 / 随手便签', subtitle: '打开内置专注倒计时与离线备忘便签', action: 'open-focus-hub', badge: 'FOCUS', keywords: ['番茄', '番茄钟', '专注', '倒计时', '便签', '待办', 'fqz', 'zz', 'bq', 'db', 'pomodoro', 'timer', 'notes', 'todo'] },
+    { id: 'sys-presentation', title: '纯净录屏 / 演示护盾模式', subtitle: '一键隐藏未读红点、私密待办、歌词与剪贴板浮窗', action: 'toggle-presentation-mode', badge: 'SHIELD', keywords: ['演示', '录屏', '护盾', '纯净', '投屏', '共享屏幕', 'ys', 'lp', 'present', 'presentation', 'shield', 'record'] },
     { id: 'dock-settings', title: '程序坞设置', subtitle: '外观、多屏与固定项', action: 'open-settings', badge: 'DOCK', keywords: ['程序坞设置', 'cxwsz', 'dock settings', 'lume settings'] },
   ];
 
@@ -981,6 +982,115 @@
         badge: 'LEN',
       };
     }
+    const jsonMatch = /^(json|jsonmin)\s+([\s\S]+)$/i.exec(text);
+    if (jsonMatch) {
+      const minify = jsonMatch[1].toLowerCase() === 'jsonmin';
+      const src = jsonMatch[2].trim();
+      if (src.length <= 16_000) {
+        try {
+          const parsed = JSON.parse(src);
+          const formatted = minify ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2);
+          const preview = formatted.replace(/\s+/g, ' ').slice(0, 62);
+          return {
+            id: minify ? 'quick-dev-jsonmin' : 'quick-dev-json',
+            title: preview + (formatted.length > 62 ? '…' : ''),
+            subtitle: minify
+              ? `JSON 压缩成功（${formatted.length} 字符）· 按 Enter 复制`
+              : `JSON 校验通过并格式化（${formatted.split('\n').length} 行）· 按 Enter 复制`,
+            action: 'copy-text',
+            copyText: formatted,
+            resultText: formatted,
+            badge: 'JSON',
+          };
+        } catch (err) {
+          return {
+            id: 'quick-dev-json-err',
+            title: `JSON 语法有误：${String(err?.message || '解析失败').slice(0, 56)}`,
+            subtitle: '请检查引号、逗号或括号匹配',
+            action: 'noop',
+            badge: 'ERR',
+          };
+        }
+      }
+    }
+    const reMatch = /^(?:re|regex|正则)\s+\/((?:\\.|[^/\\\r\n])+)\/([gimsuy]{0,6})\s+([\s\S]+)$/i.exec(text);
+    if (reMatch) {
+      const [, pat, flagsRaw, sample] = reMatch;
+      if (pat.length <= 200 && sample.length <= 2000) {
+        try {
+          const uniqueFlags = [...new Set(flagsRaw.replace(/[^gimsuy]/g, ''))].join('');
+          const rx = new RegExp(pat, uniqueFlags);
+          const hits = uniqueFlags.includes('g')
+            ? [...sample.matchAll(rx)].slice(0, 12).map((m) => m[0])
+            : (() => {
+                const m = rx.exec(sample);
+                return m ? [m[0], ...m.slice(1).filter((v) => v !== undefined)] : [];
+              })();
+          const hitText = hits.length ? hits.join(' | ') : '未命中任何匹配';
+          return {
+            id: 'quick-dev-regex',
+            title: hits.length ? `命中 ${hits.length} 项：${hitText.slice(0, 56)}` : '正则未匹配到目标文本',
+            subtitle: `/${pat}/${uniqueFlags} · ${hits.length ? '按 Enter 复制命中结果' : '调整表达式实时测试'}`,
+            action: hits.length ? 'copy-text' : 'noop',
+            copyText: hits.length ? hitText : '',
+            resultText: hitText,
+            badge: 'REG',
+          };
+        } catch (err) {
+          return {
+            id: 'quick-dev-regex-err',
+            title: `正则表达式无效：${String(err?.message || '').slice(0, 56)}`,
+            subtitle: '示例：re /\\d{4}-\\d{2}/ 2026-12-24',
+            action: 'noop',
+            badge: 'ERR',
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  function matchAudioDeviceQuery(raw) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    const m = /^(?:audio|sound|output|声卡|音频输出|切换音频|耳机|音箱)(?:\s+(.*))?$/i.exec(text);
+    if (!m) return null;
+    const keyword = (m[1] || '').trim();
+    const implicitFilter = /^(?:耳机|音箱)$/.test(text) ? text : keyword;
+    return { query: implicitFilter };
+  }
+
+  function matchWorkspaceSceneQuery(raw, scenes = []) {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    if (!text) return null;
+    const list = Array.isArray(scenes) ? scenes.filter((s) => s && s.name && Array.isArray(s.targets) && s.targets.length) : [];
+    const m = /^(?:scene|scenes|场景|工作区场景)(?:\s+(.*))?$/i.exec(text);
+    if (m) {
+      const q = (m[1] || '').trim().toLowerCase();
+      const matched = list.filter((s) => !q || s.name.toLowerCase().includes(q));
+      if (!matched.length) {
+        return [{
+          id: 'quick-scene-empty',
+          title: list.length ? `未找到匹配“${m[1]}”的工作区场景` : '暂未配置工作区场景',
+          subtitle: '前往「设置 → 位置与快捷键 → 工作区场景」创建一键拉起并自动分屏的场景',
+          action: 'open-settings',
+          badge: 'SCENE',
+        }];
+      }
+      return matched.slice(0, 6).map((s) => ({
+        id: `quick-scene-${s.id}`,
+        title: `启动场景：${s.name}`,
+        subtitle: `${s.targets.length} 个应用 · 自动「${s.layoutId}」排版 · 按 Enter 一键启动`,
+        action: 'run-workspace-scene',
+        sceneTargets: s.targets,
+        sceneLayout: s.layoutId,
+        sceneRatio: s.ratio || 65,
+        sceneName: s.name,
+        badge: 'SCENE',
+      }));
+    }
     return null;
   }
 
@@ -1306,11 +1416,12 @@
     const webSearch = calc || url ? null : matchWebSearch(raw, options?.customSearchEngines || '');
     const translateActions = calc || url || webSearch ? null : matchTranslateQuery(raw);
     const usageMode = !calc && !url && !webSearch && !translateActions && matchUsageStatsQuery(raw);
-    const layoutActions = calc || url || webSearch || translateActions || usageMode ? null : matchWorkspaceLayoutQuery(raw, options?.windowSnapshots || []);
-    const tzActions = calc || url || webSearch || translateActions || usageMode || layoutActions ? null : matchTimezoneQuery(raw, options?.nowDate || new Date());
-    const emojiActions = calc || url || webSearch || translateActions || usageMode || layoutActions || tzActions ? null : matchEmojiQuery(raw);
-    const powerActions = calc || url || webSearch || translateActions || usageMode || layoutActions || tzActions || emojiActions ? null : matchPowerPlanQuery(raw);
-    const blockedSpecial = Boolean(calc || url || webSearch || translateActions || usageMode || layoutActions || tzActions || emojiActions || powerActions);
+    const sceneActions = calc || url || webSearch || translateActions || usageMode ? null : matchWorkspaceSceneQuery(raw, options?.workspaceScenes || []);
+    const layoutActions = calc || url || webSearch || translateActions || usageMode || sceneActions ? null : matchWorkspaceLayoutQuery(raw, options?.windowSnapshots || []);
+    const tzActions = calc || url || webSearch || translateActions || usageMode || sceneActions || layoutActions ? null : matchTimezoneQuery(raw, options?.nowDate || new Date());
+    const emojiActions = calc || url || webSearch || translateActions || usageMode || sceneActions || layoutActions || tzActions ? null : matchEmojiQuery(raw);
+    const powerActions = calc || url || webSearch || translateActions || usageMode || sceneActions || layoutActions || tzActions || emojiActions ? null : matchPowerPlanQuery(raw);
+    const blockedSpecial = Boolean(calc || url || webSearch || translateActions || usageMode || sceneActions || layoutActions || tzActions || emojiActions || powerActions);
     const convert = blockedSpecial
       ? null
       : (matchDevUtility(raw) || matchUnitConversion(raw) || matchBaseConversion(raw) || matchColorConversion(raw) || matchTimestampConversion(raw) || matchShutdownCommand(raw));
@@ -1339,21 +1450,24 @@
           ? translateActions
           : (usageMode
             ? buildUsageStatsActions(options?.usageStats || [])
-            : (layoutActions
-              ? layoutActions
-              : (tzActions
-                ? tzActions
-                : (emojiActions
-                  ? emojiActions
-                  : (powerActions
-                    ? powerActions
-                    : (convert
-                      ? [convert]
-                      : (winExplicit
-                        ? windows
-                        : (snipExplicit
-                          ? snippets
-                          : (bmExplicit ? bookmarks : [...customActs, ...snippets, ...windows, ...bookmarks, ...commands].slice(0, 6))))))))))));
+            : (sceneActions
+              ? sceneActions
+              : (layoutActions
+                ? layoutActions
+                : (tzActions
+                  ? tzActions
+                  : (emojiActions
+                    ? emojiActions
+                    : (powerActions
+                      ? powerActions
+                      : (convert
+                        ? [convert]
+                        : (winExplicit
+                          ? windows
+                          : (snipExplicit
+                            ? snippets
+                            : (bmExplicit ? bookmarks : [...customActs, ...snippets, ...windows, ...bookmarks, ...commands].slice(0, 6)))))))))))));
+    const audioMatch = matchAudioDeviceQuery(raw);
     return {
       calc,
       actions,
@@ -1362,18 +1476,22 @@
       windowMode: Boolean(winExplicit),
       snippetMode: Boolean(snipExplicit),
       killMode: Boolean(matchKillQuery(raw)),
+      audioMode: Boolean(audioMatch),
+      audioQuery: audioMatch ? audioMatch.query : '',
+      sceneMode: Boolean(sceneActions),
       usageMode: Boolean(usageMode),
       layoutMode: Boolean(layoutActions),
       tzMode: Boolean(tzActions),
       emojiMode: Boolean(emojiActions),
       powerMode: Boolean(powerActions),
-      isConverted: Boolean(convert || translateActions || usageMode || layoutActions || tzActions || emojiActions || powerActions),
+      isConverted: Boolean(convert || translateActions || usageMode || sceneActions || layoutActions || tzActions || emojiActions || powerActions),
     };
   }
 
   const api = {
     evaluateMath, matchWebUrl, matchWebSearch, matchClipboardQuery, matchFileQuery,
-    matchKillQuery, matchTranslateQuery, matchUsageStatsQuery, buildUsageStatsActions, formatUsageMinutes,
+    matchKillQuery, matchAudioDeviceQuery, matchWorkspaceSceneQuery,
+    matchTranslateQuery, matchUsageStatsQuery, buildUsageStatsActions, formatUsageMinutes,
     matchWorkspaceLayoutQuery, matchTimezoneQuery, matchEmojiQuery, matchPowerPlanQuery, parseCustomActions, matchCustomActions,
     matchBookmarkQuery, parseQuickBookmarks, matchQuickBookmarks,
     matchSnippetQuery, parseQuickSnippets, matchQuickSnippets,

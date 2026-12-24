@@ -72,6 +72,7 @@
     ['topBarStyle', 'tbs'],
     ['dynamicIsland', 'dis'],
     ['audioReactiveIsland', 'ari'],
+    ['audioReactiveDock', 'ard'],
     ['floatingLyrics', 'fly'],
     ['floatingLyricsSize', 'fls'],
     ['floatingLyricsOpacity', 'flo'],
@@ -90,6 +91,7 @@
     ['showDockClock', 'dc'],
     ['dockClockStyle', 'dcs'],
     ['dockClockPosition', 'dcp'],
+    ['dockClockFont', 'dcn'],
     ['dockClockRadius', 'dcr'],
     ['dockClockWidth', 'dcw'],
     ['dockClockHeight', 'dch'],
@@ -198,6 +200,7 @@
     launcherGridMode: new Set(['auto', 'custom']),
     dockClockStyle: new Set(['time-date', 'time-seconds', 'time-only']),
     dockClockPosition: new Set(['right', 'before-tray', 'left', 'float-right', 'float-left']),
+    dockClockFont: new Set(['system', 'mono', 'condensed', 'rounded', 'serif', 'neon-led', 'hand']),
     dockWidgetStyle: new Set(['ring', 'card', 'minimal']),
     groupExpandMode: new Set(['grid', 'subdock']),
     folderStackView: new Set(['grid', 'list', 'fan']),
@@ -205,7 +208,7 @@
     desktopWidgetSkin: new Set(['glass', 'minimal', 'neon']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIsland', 'audioReactiveIsland', 'audioReactiveDock', 'floatingLyrics', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
   const COLOR_KEYWORDS = {
     dockBorderColor: new Set(['auto', 'accent']),
     labelColor: new Set(['auto']),

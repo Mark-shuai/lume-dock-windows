@@ -149,10 +149,13 @@
     const prevDir = settings.localLyricsDir || '';
     settings = readSettings();
     applyTheme();
+    document.documentElement.dataset.presentationMode = settings.presentationMode === true ? 'on' : 'off';
     layerEl.hidden = !settings.desktopWidgets;
     updateClock();
     ctrl.reloadLayout();
     ctrl.render(settings);
+    const notesCard = document.getElementById('dwidgetNotesCard');
+    if (notesCard && settings.presentationMode === true) notesCard.hidden = true;
     if ((prevOnline !== Boolean(settings.onlineLyricsEnabled) || prevDir !== (settings.localLyricsDir || '')) && mediaState?.active) {
       lastLrcTrackKey = '';
       void syncLyricsForMedia().then(() => ctrl.renderMedia());

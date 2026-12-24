@@ -1659,6 +1659,115 @@ async fn cmd_move_window_to_monitor(
 }
 
 #[tauri::command]
+async fn cmd_list_audio_devices() -> win_desktop::AudioOutputDevicesResult {
+    tauri::async_runtime::spawn_blocking(win_desktop::list_audio_output_devices)
+        .await
+        .unwrap_or(win_desktop::AudioOutputDevicesResult {
+            supported: false,
+            devices: Vec::new(),
+        })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AudioDeviceSwitchResponse {
+    ok: bool,
+    supported: bool,
+    devices: Vec<win_desktop::AudioOutputDevice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[tauri::command]
+async fn cmd_set_audio_device(device_id: String) -> AudioDeviceSwitchResponse {
+    tauri::async_runtime::spawn_blocking(move || {
+        let act = win_desktop::set_default_audio_output_device(&device_id);
+        let list = win_desktop::list_audio_output_devices();
+        AudioDeviceSwitchResponse {
+            ok: act.ok,
+            supported: list.supported,
+            devices: list.devices,
+            message: act.message,
+        }
+    })
+    .await
+    .unwrap_or(AudioDeviceSwitchResponse {
+        ok: false,
+        supported: false,
+        devices: Vec::new(),
+        message: Some("切换音频输出设备失败".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_open_target_elevated(
+    target: String,
+    launch_args: Option<String>,
+) -> win_shell::BasicResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        win_shell::open_target_elevated(&target, launch_args.as_deref())
+    })
+    .await
+    .unwrap_or(win_shell::BasicResult {
+        ok: false,
+        message: Some("管理员提权启动失败".into()),
+        count: None,
+        canceled: None,
+    })
+}
+
+#[tauri::command]
+async fn cmd_run_workspace_scene(
+    targets: Vec<String>,
+    layout_id: String,
+    ratio: Option<u8>,
+) -> win_windows::WindowActionResult {
+    let own_pid = std::process::id();
+    let own_exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let clean_targets: Vec<String> = targets
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty() && t.len() <= 2048 && !t.chars().any(|c| c.is_control()))
+        .take(4)
+        .collect();
+    let clamped_ratio = ratio.unwrap_or(65).clamp(40, 80);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut launched = 0usize;
+        for t in &clean_targets {
+            let res = win_shell::open_target(t);
+            if res.ok {
+                launched += 1;
+            }
+        }
+        if launched > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(750));
+        }
+        let mut layout_res =
+            win_windows::apply_workspace_layout_with_ratio(&layout_id, clamped_ratio, own_pid, &own_exe);
+        if launched > 0 && layout_res.ok {
+            layout_res.message = Some(format!(
+                "已拉起 {} 个应用并按「{}」排布窗口",
+                launched, layout_id
+            ));
+        } else if launched > 0 && !layout_res.ok {
+            layout_res.ok = true;
+            layout_res.message = Some(format!("已启动 {} 个场景应用", launched));
+        }
+        layout_res
+    })
+    .await
+    .unwrap_or(win_windows::WindowActionResult {
+        ok: false,
+        action: Some("workspace-scene".into()),
+        closed: None,
+        total: None,
+        message: Some("工作区场景启动失败".into()),
+    })
+}
+
+#[tauri::command]
 async fn cmd_fetch_community_themes() -> win_desktop::CommunityThemesResult {
     tauri::async_runtime::spawn_blocking(win_desktop::fetch_community_themes)
         .await
@@ -3819,6 +3928,10 @@ pub fn run() {
             cmd_get_shortcut_status,
             cmd_fetch_synced_lyrics,
             cmd_save_share_card_png,
+            cmd_list_audio_devices,
+            cmd_set_audio_device,
+            cmd_open_target_elevated,
+            cmd_run_workspace_scene,
             cmd_move_window_to_monitor,
             cmd_fetch_community_themes,
             cmd_run_health_check,

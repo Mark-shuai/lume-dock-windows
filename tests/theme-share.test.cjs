@@ -29,6 +29,8 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     showDockClock: true,
     dockClockStyle: 'time-seconds',
     dockClockPosition: 'float-right',
+    dockClockFont: 'neon-led',
+    dockClockCustomFont: 'PrivateFontName',
     dockClockRadius: 24,
     dockClockWidth: 112,
     dockClockHeight: 68,
@@ -71,6 +73,8 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     topBarStyle: 'floating',
     dynamicIsland: false,
     audioReactiveIsland: false,
+    audioReactiveDock: true,
+    presentationMode: true,
     floatingLyrics: true,
     floatingLyricsSize: 22,
     floatingLyricsOpacity: 75,
@@ -128,6 +132,8 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.showDockClock, true);
   assert.equal(decoded.patch.dockClockStyle, 'time-seconds');
   assert.equal(decoded.patch.dockClockPosition, 'float-right');
+  assert.equal(decoded.patch.dockClockFont, 'neon-led');
+  assert.equal(decoded.patch.dockClockCustomFont, undefined);
   assert.equal(decoded.patch.dockClockRadius, 24);
   assert.equal(decoded.patch.dockClockWidth, 112);
   assert.equal(decoded.patch.dockClockHeight, 68);
@@ -169,6 +175,8 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.topBarStyle, 'floating');
   assert.equal(decoded.patch.dynamicIsland, false);
   assert.equal(decoded.patch.audioReactiveIsland, false);
+  assert.equal(decoded.patch.audioReactiveDock, true);
+  assert.equal(decoded.patch.presentationMode, undefined);
   assert.equal(decoded.patch.floatingLyrics, true);
   assert.equal(decoded.patch.floatingLyricsSize, 22);
   assert.equal(decoded.patch.floatingLyricsOpacity, 75);

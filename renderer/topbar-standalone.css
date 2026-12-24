@@ -1,0 +1,120 @@
+:root {
+  --accent: #0A84FF;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  user-select: none;
+  color: #f4f6fa;
+}
+.top-status-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: linear-gradient(180deg, rgb(28 31 39 / .84), rgb(20 22 29 / .80));
+  backdrop-filter: blur(22px) saturate(165%);
+  border-bottom: 1px solid rgb(255 255 255 / .12);
+  font-size: 12px;
+  line-height: 1;
+}
+:root[data-theme="light"] .top-status-bar {
+  background: linear-gradient(180deg, rgb(247 249 252 / .90), rgb(232 236 243 / .88));
+  border-bottom-color: rgb(0 0 0 / .10);
+  color: #1b2029;
+}
+:root[data-glass-style="liquid"] .top-status-bar {
+  backdrop-filter: blur(28px) saturate(195%);
+  border-bottom-color: rgb(255 255 255 / .28);
+}
+:root[data-glass-style="acrylic"] .top-status-bar {
+  background: rgb(32 36 44 / .74);
+  backdrop-filter: blur(30px) saturate(180%);
+}
+:root[data-glass-style="acrylic"][data-theme="light"] .top-status-bar {
+  background: rgb(245 247 251 / .82);
+}
+
+/* Seelen / Yasb Floating Segmented Pills Style */
+:root[data-topbar-style="floating"] .top-status-bar {
+  background: transparent !important;
+  border-bottom-color: transparent !important;
+  backdrop-filter: none !important;
+  padding: 3px 10px 0;
+  height: 32px;
+}
+:root[data-topbar-style="floating"] .topbar-group {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgb(32 36 46 / .86), rgb(22 25 34 / .82));
+  border: 1px solid rgb(255 255 255 / .16);
+  box-shadow: 0 3px 10px rgb(0 0 0 / .24), inset 0 1px 0 rgb(255 255 255 / .18);
+  backdrop-filter: blur(20px) saturate(165%);
+}
+:root[data-theme="light"][data-topbar-style="floating"] .topbar-group {
+  background: linear-gradient(180deg, rgb(252 253 255 / .92), rgb(236 240 247 / .88));
+  border-color: rgb(0 0 0 / .11);
+  box-shadow: 0 3px 10px rgb(0 0 0 / .10), inset 0 1px 0 rgb(255 255 255 / .92);
+}
+@media (max-width: 1180px) {
+  .top-status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+}
+
+.topbar-group { display: flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; overflow: hidden; }
+.topbar-left { justify-content: flex-start; justify-self: start; }
+.topbar-center { justify-content: center; justify-self: center; }
+.topbar-right { justify-content: flex-end; justify-self: end; }
+.topbar-chip, .topbar-mini-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.topbar-mini-btn { width: 20px; padding: 0; justify-content: center; font-size: 13px; }
+.topbar-chip:hover, .topbar-mini-btn:hover { background: rgb(255 255 255 / .14); }
+:root[data-theme="light"] .topbar-chip:hover, :root[data-theme="light"] .topbar-mini-btn:hover { background: rgb(0 0 0 / .08); }
+.topbar-brand { font-size: 13px; font-weight: 700; }
+.topbar-active-app { font-weight: 700; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.topbar-desktop-nav { display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; border-radius: 6px; background: rgb(255 255 255 / .06); }
+:root[data-theme="light"] .topbar-desktop-nav { background: rgb(0 0 0 / .05); }
+.topbar-clock { font-weight: 600; font-variant-numeric: tabular-nums; }
+.topbar-media { display: inline-flex; align-items: center; gap: 2px; max-width: 190px; padding: 0 4px; border-radius: 6px; background: rgb(255 255 255 / .07); }
+.topbar-media[hidden], .topbar-sysmon[hidden] { display: none !important; }
+.topbar-media-title { font-size: 11px; max-width: 115px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .9; }
+.topbar-sysmon { font-variant-numeric: tabular-nums; font-size: 11px; opacity: .9; }
+.topbar-present-btn[aria-pressed="true"] {
+  background: rgb(16 185 129 / .26);
+  color: #6ee7b7;
+  box-shadow: inset 0 0 0 1px rgb(16 185 129 / .48);
+}
+:root[data-theme="light"] .topbar-present-btn[aria-pressed="true"] {
+  background: rgb(16 185 129 / .18);
+  color: #047857;
+}
+:root[data-presentation-mode="on"] #tbMediaChip { display: none !important; }

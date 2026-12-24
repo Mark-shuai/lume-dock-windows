@@ -20,6 +20,7 @@ html, body {
 }
 .desktop-widgets-layer[hidden] { display: none !important; }
 .desktop-widgets-layer.is-widgets-locked .dwidget-card { pointer-events: none !important; cursor: default; }
+:root[data-presentation-mode="on"] #dwidgetNotesCard { display: none !important; }
 .dwidget-card {
   position: fixed;
   pointer-events: auto;

@@ -187,6 +187,17 @@ contextBridge.exposeInMainWorld('dockAPI', {
     dataUrl: String(dataUrl || ''),
     suggestedName: String(suggestedName || 'lume-dock-setup'),
   }),
+  listAudioDevices: () => ipcRenderer.invoke('dock:list-audio-devices'),
+  setAudioDevice: (deviceId) => ipcRenderer.invoke('dock:set-audio-device', String(deviceId || '')),
+  openTargetElevated: (target, launchArgs = '') => ipcRenderer.invoke('dock:open-target-elevated', {
+    target: String(target || ''),
+    launchArgs: String(launchArgs || ''),
+  }),
+  runWorkspaceScene: (targets = [], layoutId = 'code-browse', ratio = 65) => ipcRenderer.invoke('dock:run-workspace-scene', {
+    targets: Array.isArray(targets) ? targets.map((t) => String(t || '')).filter(Boolean).slice(0, 4) : [],
+    layoutId: String(layoutId || 'code-browse'),
+    ratio: Math.max(40, Math.min(80, Math.round(Number(ratio) || 65))),
+  }),
   moveWindowToMonitor: (direction = 1, hwnd = '') => ipcRenderer.invoke('dock:move-window-to-monitor', { direction: Number(direction) < 0 ? -1 : 1, hwnd: String(hwnd || '') }),
   fetchCommunityThemes: () => ipcRenderer.invoke('dock:fetch-community-themes'),
   exportLumePack: (payload) => ipcRenderer.invoke('dock:export-lume-pack', payload || {}),

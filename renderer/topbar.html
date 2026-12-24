@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lume Top Bar</title>
+  <link rel="stylesheet" href="./topbar-standalone.css" />
+</head>
+<body class="topbar-standalone">
+  <header class="top-status-bar" id="topStatusBar" aria-label="极简副屏顶部状态栏">
+    <div class="topbar-group topbar-left">
+      <button class="topbar-chip topbar-brand" id="tbWinXBtn" type="button" title="Windows 快捷菜单 (Win+X)">⊞</button>
+      <button class="topbar-chip topbar-active-app" id="tbActiveAppBtn" type="button" title="当前前台应用">
+        <span id="tbActiveApp">桌面</span>
+      </button>
+      <div class="topbar-desktop-nav" aria-label="虚拟桌面切换">
+        <button class="topbar-mini-btn" id="tbPrevDesktopBtn" type="button" title="上一个虚拟桌面">‹</button>
+        <button class="topbar-chip" id="tbTaskViewBtn" type="button" title="任务视图 (Win+Tab)">多桌面</button>
+        <button class="topbar-mini-btn" id="tbNextDesktopBtn" type="button" title="下一个虚拟桌面">›</button>
+      </div>
+    </div>
+    <div class="topbar-group topbar-center">
+      <button class="topbar-chip topbar-clock" id="tbClockBtn" type="button" title="日期与时间">--:--</button>
+    </div>
+    <div class="topbar-group topbar-right">
+      <div class="topbar-media" id="tbMediaChip" hidden>
+        <button class="topbar-mini-btn" id="tbMediaPrev" type="button" title="上一首">‹</button>
+        <button class="topbar-mini-btn" id="tbMediaPlay" type="button" title="播放 / 暂停">▶</button>
+        <button class="topbar-mini-btn" id="tbMediaNext" type="button" title="下一首">›</button>
+        <span class="topbar-media-title" id="tbMediaTitle"></span>
+      </div>
+      <button class="topbar-chip topbar-sysmon" id="tbSysMonBtn" type="button" hidden title="点击打开任务管理器">CPU --%</button>
+      <button class="topbar-chip topbar-present-btn" id="tbPresentBtn" type="button" aria-pressed="false" title="纯净录屏 / 演示护盾模式">🛡</button>
+      <button class="topbar-chip" id="tbSettingsBtn" type="button" title="打开 Lume Dock 设置">⚙</button>
+    </div>
+  </header>
+  <script src="./tauri-bridge.js"></script>
+  <script src="./topbar-page.js"></script>
+</body>
+</html>

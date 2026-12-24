@@ -218,6 +218,17 @@
       percent: percent === null || percent === undefined ? null : Math.max(0, Math.min(100, Math.round(Number(percent) || 0))),
       muted: typeof muted === 'boolean' ? muted : null,
     }),
+    listAudioDevices: () => invoke('cmd_list_audio_devices'),
+    setAudioDevice: (deviceId) => invoke('cmd_set_audio_device', { deviceId: String(deviceId || '') }),
+    openTargetElevated: (target, launchArgs = '') => invoke('cmd_open_target_elevated', {
+      target: String(target || ''),
+      launchArgs: launchArgs ? String(launchArgs) : null,
+    }),
+    runWorkspaceScene: (targets = [], layoutId = 'code-browse', ratio = 65) => invoke('cmd_run_workspace_scene', {
+      targets: Array.isArray(targets) ? targets.map((t) => String(t || '')).filter(Boolean).slice(0, 4) : [],
+      layoutId: String(layoutId || 'code-browse'),
+      ratio: Math.max(40, Math.min(80, Math.round(Number(ratio) || 65))),
+    }),
     listRemovableDrives: () => invoke('cmd_list_removable_drives'),
     ejectRemovableDrive: (letter) => invoke('cmd_eject_removable_drive', { letter: String(letter || '') }),
     fetchWebsiteFavicon: (url) => invoke('cmd_fetch_website_favicon', { url: String(url || '') }),

@@ -1795,7 +1795,7 @@ mod platform {
     };
     use std::os::windows::process::CommandExt;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use windows::core::{IUnknown, Interface, BSTR, GUID, HSTRING, PCWSTR, PWSTR, VARIANT};
+    use windows::core::{IUnknown, IUnknown_Vtbl, Interface, BSTR, GUID, HRESULT, HSTRING, PCWSTR, PWSTR, VARIANT};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_Get_Parent, CM_Request_Device_EjectW, SetupDiDestroyDeviceInfoList,
         SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
@@ -1816,9 +1816,9 @@ mod platform {
     };
     use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
     use windows::Win32::Media::Audio::{
-        eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
-        IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
-        MMDeviceEnumerator,
+        eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateActive,
+        AudioSessionStateExpired, ERole, IAudioSessionControl2, IAudioSessionManager2,
+        IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
@@ -1834,8 +1834,9 @@ mod platform {
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoTaskMemFree, CoUninitialize,
         CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, EOAC_NONE,
-        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, STGM_READ,
     };
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
     use windows::Win32::System::IO::DeviceIoControl;
     use windows::Win32::System::Ioctl::{
         FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, GUID_DEVINTERFACE_DISK,
@@ -3579,6 +3580,135 @@ mod platform {
             message: Some("未在 LRCLIB 找到匹配的同步歌词".into()),
         }
     }
+
+    pub fn list_audio_output_devices() -> super::AudioOutputDevicesResult {
+        const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+            pid: 14,
+        };
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let result = (|| -> Option<super::AudioOutputDevicesResult> {
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                let default_id = enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .ok()
+                    .and_then(|d| {
+                        let pw = d.GetId().ok()?;
+                        let s = pw.to_string().ok();
+                        CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
+                        s
+                    })
+                    .unwrap_or_default();
+                let collection = enumerator
+                    .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+                    .ok()?;
+                let count = collection.GetCount().unwrap_or(0).min(24);
+                let mut raw_list = Vec::with_capacity(count as usize);
+                for i in 0..count {
+                    let Ok(dev) = collection.Item(i) else { continue };
+                    let Ok(pw) = dev.GetId() else { continue };
+                    let id = pw.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
+                    if id.trim().is_empty() {
+                        continue;
+                    }
+                    let friendly = dev
+                        .OpenPropertyStore(STGM_READ)
+                        .ok()
+                        .and_then(|store| store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME).ok())
+                        .map(|pv| pv.to_string())
+                        .unwrap_or_default();
+                    let name = if friendly.trim().is_empty() {
+                        format!("音频输出设备 {}", i + 1)
+                    } else {
+                        friendly.trim().to_string()
+                    };
+                    let active = !default_id.is_empty() && id.eq_ignore_ascii_case(&default_id);
+                    raw_list.push((id, name, active));
+                }
+                Some(super::AudioOutputDevicesResult {
+                    supported: true,
+                    devices: super::normalize_audio_output_devices(raw_list),
+                })
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+            result.unwrap_or(super::AudioOutputDevicesResult {
+                supported: false,
+                devices: Vec::new(),
+            })
+        }
+    }
+
+    pub fn set_default_audio_output_device(device_id: &str) -> SystemActionResult {
+        const CLSID_POLICY_CONFIG: GUID =
+            GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+        const IID_IPOLICY_CONFIG: GUID =
+            GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+
+        #[repr(C)]
+        struct PolicyConfigVtbl {
+            base: IUnknown_Vtbl,
+            _pad: [*const core::ffi::c_void; 10],
+            set_default_endpoint: unsafe extern "system" fn(
+                this: *mut core::ffi::c_void,
+                wsz_device_id: PCWSTR,
+                role: ERole,
+            ) -> HRESULT,
+        }
+
+        let clean_id = device_id.trim();
+        if clean_id.is_empty() || clean_id.len() > 260 || clean_id.chars().any(|c| c.is_control()) {
+            return SystemActionResult {
+                ok: false,
+                message: Some("无效的音频设备 ID".into()),
+            };
+        }
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let switched = (|| -> bool {
+                let Ok(unk): windows::core::Result<IUnknown> =
+                    CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
+                else {
+                    return false;
+                };
+                let mut raw_pc: *mut core::ffi::c_void = core::ptr::null_mut();
+                let qi = (unk.vtable().QueryInterface)(
+                    unk.as_raw(),
+                    &IID_IPOLICY_CONFIG,
+                    &mut raw_pc,
+                );
+                if qi.is_err() || raw_pc.is_null() {
+                    return false;
+                }
+                let vtbl = *(raw_pc as *const *const PolicyConfigVtbl);
+                let wid = wide_nul(clean_id);
+                let p = PCWSTR(wid.as_ptr());
+                let hr1 = ((*vtbl).set_default_endpoint)(raw_pc, p, eConsole);
+                let _ = ((*vtbl).set_default_endpoint)(raw_pc, p, eMultimedia);
+                let _ = ((*vtbl).set_default_endpoint)(raw_pc, p, eCommunications);
+                ((*vtbl).base.Release)(raw_pc);
+                hr1.is_ok()
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+            if switched {
+                SystemActionResult {
+                    ok: true,
+                    message: Some("已切换默认音频输出设备".into()),
+                }
+            } else {
+                SystemActionResult {
+                    ok: false,
+                    message: Some("切换音频输出设备失败，请确认设备已连接".into()),
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3856,13 +3986,77 @@ pub fn fetch_synced_lyrics(
     }
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputDevice {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputDevicesResult {
+    pub supported: bool,
+    pub devices: Vec<AudioOutputDevice>,
+}
+
+pub fn classify_audio_device_kind(name: &str) -> &'static str {
+    let low = name.to_ascii_lowercase();
+    if low.contains("headphone")
+        || low.contains("headset")
+        || low.contains("earphone")
+        || low.contains("airpod")
+        || low.contains("buds")
+        || low.contains("蓝牙")
+        || name.contains("耳机")
+        || name.contains("耳麦")
+    {
+        "headphones"
+    } else if low.contains("hdmi")
+        || low.contains("displayport")
+        || low.contains("monitor")
+        || name.contains("显示器")
+    {
+        "monitor"
+    } else {
+        "speaker"
+    }
+}
+
+pub fn normalize_audio_output_devices(
+    raw: Vec<(String, String, bool)>,
+) -> Vec<AudioOutputDevice> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (id, name, active) in raw {
+        let cid = id.trim().to_string();
+        let cname: String = name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(96).collect();
+        if cid.is_empty() || cname.is_empty() || !seen.insert(cid.to_ascii_lowercase()) {
+            continue;
+        }
+        let kind = classify_audio_device_kind(&cname).to_string();
+        out.push(AudioOutputDevice {
+            id: cid,
+            name: cname,
+            active,
+            kind,
+        });
+    }
+    out.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
+    out.truncate(16);
+    out
+}
+
 #[cfg(windows)]
 pub use platform::{
     eject_removable_drive, extract_wallpaper_accent, fetch_community_themes, fetch_weather,
     fetch_website_favicon, get_audio_peak_meter, get_display_brightness, get_power_plan,
-    get_system_theme, get_system_volume, list_audio_sessions, list_removable_drives,
-    run_system_action, sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume,
-    set_display_brightness, set_power_plan, set_system_theme, set_system_volume,
+    get_system_theme, get_system_volume, list_audio_output_devices, list_audio_sessions,
+    list_removable_drives, run_system_action, sample_cursor_pixel, schedule_system_shutdown,
+    set_app_audio_volume, set_default_audio_output_device, set_display_brightness, set_power_plan,
+    set_system_theme, set_system_volume,
 };
 
 #[cfg(not(windows))]
@@ -4039,6 +4233,22 @@ pub fn set_app_audio_volume(
     AudioSessionsResult {
         supported: false,
         sessions: Vec::new(),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn list_audio_output_devices() -> AudioOutputDevicesResult {
+    AudioOutputDevicesResult {
+        supported: false,
+        devices: Vec::new(),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_default_audio_output_device(_device_id: &str) -> SystemActionResult {
+    SystemActionResult {
+        ok: false,
+        message: Some("切换音频输出设备仅支持 Windows".into()),
     }
 }
 
@@ -4366,5 +4576,19 @@ mod tests {
         let parsed = parse_lrclib_response(&arr_json).unwrap();
         assert!(parsed.ok && parsed.source == "lrclib");
         assert!(parsed.synced_lyrics.unwrap().contains("Hello synced"));
+    }
+
+    #[test]
+    fn audio_output_devices_normalizer_deduplicates_classifies_and_prioritizes_active() {
+        let list = normalize_audio_output_devices(vec![
+            ("{id-2}".into(), "扬声器 (Realtek Audio)".into(), false),
+            ("{id-1}".into(), "耳机 (Sony WH-1000XM5)".into(), true),
+            ("{ID-1}".into(), "Duplicate".into(), false),
+            ("{id-3}".into(), "LG UltraGear (NVIDIA HDMI)".into(), false),
+        ]);
+        assert_eq!(list.len(), 3);
+        assert!(list[0].active && list[0].kind == "headphones");
+        assert!(list.iter().any(|d| d.kind == "monitor"));
+        assert!(list.iter().any(|d| d.kind == "speaker"));
     }
 }

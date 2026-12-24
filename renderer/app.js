@@ -57,7 +57,7 @@ const defaultSettings = {
   hoverEffect: 'magnify', magnifyCurve: 'gaussian', magnifyRange: 100, hoverSpeed: 100, hoverLift: 0, hoverSpring: false,
   dockAlign: 'center', dockOffsetX: 0, dockOffsetY: 0, dockZOrder: 'topmost',
   windowPreview: 'off',
-  topBar: false, topBarStyle: 'classic', topBarAllDisplays: false, dynamicIsland: true, audioReactiveIsland: true, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, onlineLyricsEnabled: false, localLyricsDir: '', showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
+  topBar: false, topBarStyle: 'classic', topBarAllDisplays: false, dynamicIsland: true, audioReactiveIsland: true, audioReactiveDock: false, presentationMode: false, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, onlineLyricsEnabled: false, localLyricsDir: '', showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockFont: 'system', dockClockCustomFont: '', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
   dockWidgetCpu: false, dockWidgetRam: false, dockWidgetNet: false, dockWidgetWeather: false, dockWidgetBattery: false, dockWidgetVolume: false, dockWidgetDisk: false, dockWidgetClock: false, dockWidgetStyle: 'ring',
   desktopWidgets: false, desktopWidgetClock: true, desktopWidgetNotes: true, desktopWidgetPerf: true, desktopWidgetWeather: false, desktopWidgetCalendar: false, desktopWidgetMedia: false, desktopWidgetPomo: false, desktopWidgetSkin: 'glass', desktopWidgetsLocked: false, desktopWidgetScale: 100, desktopWidgetOpacity: 85,
   autoDayNightTheme: false, dayNightMode: 'system', dayThemeId: 'macos-light', nightThemeId: 'macos-dark', dayStartHour: 7, nightStartHour: 19,
@@ -302,6 +302,8 @@ function normalizeSettings(value) {
   result.topBarAllDisplays = source.topBarAllDisplays === true;
   result.dynamicIsland = source.dynamicIsland !== false;
   result.audioReactiveIsland = source.audioReactiveIsland !== false;
+  result.audioReactiveDock = source.audioReactiveDock === true;
+  result.presentationMode = source.presentationMode === true;
   result.floatingLyrics = source.floatingLyrics === true;
   result.floatingLyricsLocked = source.floatingLyricsLocked === true;
   result.floatingLyricsX = source.floatingLyricsX !== null && source.floatingLyricsX !== undefined && source.floatingLyricsX !== '' && Number.isFinite(Number(source.floatingLyricsX))
@@ -316,6 +318,10 @@ function normalizeSettings(value) {
   result.showDockClock = source.showDockClock === true;
   result.dockClockStyle = ['time-date', 'time-seconds', 'time-only'].includes(source.dockClockStyle) ? source.dockClockStyle : 'time-date';
   result.dockClockPosition = ['right', 'before-tray', 'left', 'float-right', 'float-left'].includes(source.dockClockPosition) ? source.dockClockPosition : 'right';
+  result.dockClockFont = ['system', 'mono', 'condensed', 'rounded', 'serif', 'neon-led', 'hand', 'custom'].includes(source.dockClockFont) ? source.dockClockFont : 'system';
+  result.dockClockCustomFont = typeof source.dockClockCustomFont === 'string'
+    ? source.dockClockCustomFont.replace(/[\x00-\x1f\x7f"'\\;{}<>]/g, '').trim().slice(0, 64)
+    : '';
   result.dynamicIcons = source.dynamicIcons !== false;
   result.wheelSwitchDesktop = source.wheelSwitchDesktop === true;
   result.clipboardHistory = source.clipboardHistory === true;
@@ -907,10 +913,27 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   root.setProperty('--clock-opacity', (clockOpacity / 100).toFixed(2));
   root.setProperty('--clock-gap', `${clockGap}px`);
   root.setProperty('--clock-offset-y', `${clockOffsetY}px`);
+  const clockFontPreset = settings.dockClockFont || 'system';
+  document.documentElement.dataset.clockFont = clockFontPreset;
+  if (clockFontPreset === 'custom' && settings.dockClockCustomFont) {
+    root.setProperty('--clock-custom-font', `"${settings.dockClockCustomFont}"`);
+  } else {
+    root.removeProperty('--clock-custom-font');
+  }
+  document.documentElement.dataset.audioReactiveDock = settings.audioReactiveDock === true ? 'on' : 'off';
+  document.documentElement.dataset.presentationMode = settings.presentationMode === true ? 'on' : 'off';
+  const tbPresentBtn = document.querySelector('#tbPresentBtn');
+  if (tbPresentBtn) {
+    tbPresentBtn.setAttribute('aria-pressed', String(settings.presentationMode === true));
+    tbPresentBtn.title = settings.presentationMode === true
+      ? '演示护盾已开启（点击恢复未读角标、便签与歌词）'
+      : '纯净录屏 / 演示护盾模式（一键隐藏未读角标、私密待办、桌面歌词与剪贴板）';
+  }
   root.setProperty('--flyrics-size', `${Number.isFinite(Number(settings.floatingLyricsSize)) ? settings.floatingLyricsSize : 18}px`);
   root.setProperty('--flyrics-opacity', ((Number.isFinite(Number(settings.floatingLyricsOpacity)) ? settings.floatingLyricsOpacity : 88) / 100).toFixed(2));
   root.setProperty('--subdock-icon-size', `${Number.isFinite(Number(settings.subDockIconSize)) ? settings.subDockIconSize : 48}px`);
   document.documentElement.dataset.clockTransparent = clockOpacity === 0 ? 'on' : 'off';
+  if (typeof syncAudioMeterTimer === 'function') syncAudioMeterTimer();
   if (typeof renderFloatingLyrics === 'function') renderFloatingLyrics();
   if (typeof renderDesktopWidgets === 'function') renderDesktopWidgets();
   if (typeof groupPopoverState !== 'undefined' && groupPopoverState && typeof applyGroupPopoverMode === 'function') {
@@ -1464,7 +1487,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarAllDisplays', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarAllDisplays', 'dynamicIsland', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -1528,12 +1551,21 @@ function syncPreferenceControls() {
   const dockClockConfig = document.querySelector('#dockClockConfig');
   const dockClockPositionSelect = document.querySelector('#dockClockPositionSelect');
   const dockClockStyleSelect = document.querySelector('#dockClockStyleSelect');
+  const dockClockFontSelect = document.querySelector('#dockClockFontSelect');
+  const dockClockCustomFontRow = document.querySelector('#dockClockCustomFontRow');
+  const dockClockCustomFontInput = document.querySelector('#dockClockCustomFontInput');
   const dockClockGapRow = document.querySelector('#dockClockGapRow');
   const clockPos = settings.dockClockPosition || 'right';
+  const clockFontVal = settings.dockClockFont || 'system';
   if (dockClockToggle) dockClockToggle.checked = settings.showDockClock === true;
   if (dockClockConfig) dockClockConfig.hidden = !settings.showDockClock;
   if (dockClockPositionSelect) dockClockPositionSelect.value = clockPos;
   if (dockClockStyleSelect) dockClockStyleSelect.value = settings.dockClockStyle || 'time-date';
+  if (dockClockFontSelect) dockClockFontSelect.value = clockFontVal;
+  if (dockClockCustomFontRow) dockClockCustomFontRow.hidden = clockFontVal !== 'custom';
+  if (dockClockCustomFontInput && document.activeElement !== dockClockCustomFontInput) {
+    dockClockCustomFontInput.value = settings.dockClockCustomFont || '';
+  }
   if (dockClockGapRow) dockClockGapRow.hidden = clockPos !== 'float-right' && clockPos !== 'float-left';
   const hiddenTrayCount = Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0;
   const hiddenTrayRow = document.querySelector('#hiddenTraySummaryRow');
@@ -1575,6 +1607,7 @@ function syncPreferenceControls() {
   const clipShortcutSelect = document.querySelector('#clipboardShortcutSelect');
   if (clipShortcutSelect) clipShortcutSelect.value = settings.clipboardShortcut || '';
   if (typeof renderWindowSnapshots === 'function') renderWindowSnapshots();
+  if (typeof renderWorkspaceScenes === 'function') renderWorkspaceScenes();
   const glassTextureSelect = document.querySelector('#glassTextureSelect');
   if (glassTextureSelect) glassTextureSelect.value = settings.glassTexture || 'none';
   const customGradRow = document.querySelector('#customGradRow');
@@ -2726,7 +2759,7 @@ function formatDockClockParts(now = new Date()) {
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
   const ss = String(now.getSeconds()).padStart(2, '0');
-  const timeText = `${hh}:${mm}`;
+  const hmText = `${hh}:${mm}`;
   const weekdayZh = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
   const shortDate = isEn
     ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(now)
@@ -2736,20 +2769,30 @@ function formatDockClockParts(now = new Date()) {
     : `${now.getMonth() + 1}/${now.getDate()} ${weekdayZh}`;
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const clockWidth = Number.isFinite(Number(settings.dockClockWidth)) ? settings.dockClockWidth : 84;
+  const clockHeight = Number.isFinite(Number(settings.dockClockHeight)) ? settings.dockClockHeight : 60;
   const compact = vertical || clockWidth < 74;
   const style = settings.dockClockStyle || 'time-date';
+  let timeText = hmText;
   let subText = '';
+  let subIsSeconds = false;
   if (style === 'time-seconds') {
-    subText = compact ? `:${ss}` : `:${ss} ${isEn ? shortDate : weekdayZh}`;
+    if (vertical) {
+      timeText = hmText;
+      subText = `:${ss}`;
+      subIsSeconds = true;
+    } else {
+      timeText = `${hh}:${mm}:${ss}`;
+      subText = clockHeight < 46 ? '' : (compact ? shortDate : dateWeekday);
+    }
   } else if (style === 'time-date') {
     subText = compact ? shortDate : dateWeekday;
   }
   const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now);
   const labelText = isEn ? shortDate : `${now.getMonth() + 1}月${now.getDate()}日 ${weekdayZh}`;
   const titleText = isEn
-    ? `${fullDate} ${timeText}:${ss} · Click for mini calendar · Right-click for styles`
-    : `${fullDate} ${timeText}:${ss} · 左键弹出农历迷你月历 / 右键切换样式`;
-  return { style, timeText, subText, labelText, titleText, dateWeekday, fullDate };
+    ? `${fullDate} ${hmText}:${ss} · Click for mini calendar · Right-click for styles & fonts`
+    : `${fullDate} ${hmText}:${ss} · 左键弹出农历迷你月历 / 右键切换样式与字体`;
+  return { style, hmText, timeText, subText, subIsSeconds, labelText, titleText, dateWeekday, fullDate };
 }
 
 function updateSystemTime() {
@@ -2757,7 +2800,7 @@ function updateSystemTime() {
   const locale = activeLocale();
   const isEn = locale === 'en-US';
   const clock = formatDockClockParts(now);
-  const formatted = `${clock.dateWeekday} ${clock.timeText}`;
+  const formatted = `${clock.dateWeekday} ${clock.hmText}`;
   if (systemTime) systemTime.textContent = formatted;
   const tbClockBtn = document.querySelector('#tbClockBtn');
   if (tbClockBtn) tbClockBtn.textContent = formatted;
@@ -2770,7 +2813,11 @@ function updateSystemTime() {
     const subEl = document.querySelector('#dockClockSub');
     const labelEl = document.querySelector('#dockClockLabel');
     if (timeEl && timeEl.textContent !== clock.timeText) timeEl.textContent = clock.timeText;
-    if (subEl && subEl.textContent !== clock.subText) subEl.textContent = clock.subText;
+    if (subEl) {
+      if (subEl.textContent !== clock.subText) subEl.textContent = clock.subText;
+      subEl.hidden = !clock.subText;
+      subEl.classList.toggle('is-seconds', Boolean(clock.subIsSeconds));
+    }
     if (labelEl && labelEl.textContent !== clock.labelText) labelEl.textContent = clock.labelText;
     dockClockBtn.setAttribute('aria-label', clock.titleText);
     const tileEl = dockClockBtn.closest('.dock-clock-item');
@@ -3211,6 +3258,13 @@ function clearAudioReactiveVars() {
   document.querySelectorAll('.dock-item.is-media-spinning').forEach(el => {
     el.style.setProperty('--media-beat', '0');
   });
+  if (dock) {
+    dock.classList.remove('is-aurora-playing');
+    dock.style.removeProperty('--dock-aurora-level');
+    dock.style.removeProperty('--dock-aurora-bass');
+    dock.style.removeProperty('--dock-aurora-mid');
+    dock.style.removeProperty('--dock-aurora-high');
+  }
 }
 
 async function pollAudioMeterTick() {
@@ -3220,7 +3274,7 @@ async function pollAudioMeterTick() {
     const snap = await window.dockAPI.getAudioMeter();
     if (!snap?.supported || !Array.isArray(snap.bars) || snap.bars.length < 4) return;
     const hud = document.querySelector('#dynamicIslandHud');
-    if (hud && !hud.hidden && hud.classList.contains('is-media-playing')) {
+    if (hud && !hud.hidden && hud.classList.contains('is-media-playing') && settings.audioReactiveIsland !== false) {
       hud.classList.add('is-audio-reactive');
       for (let i = 0; i < 4; i++) {
         const pct = Math.max(16, Math.min(100, Math.round(Number(snap.bars[i]) || 20)));
@@ -3228,9 +3282,21 @@ async function pollAudioMeterTick() {
       }
     }
     const beat = Math.max(0, Math.min(1, Number(snap.peak) || 0));
-    document.querySelectorAll('.dock-item.is-media-spinning').forEach(el => {
-      el.style.setProperty('--media-beat', beat.toFixed(3));
-    });
+    if (settings.audioReactiveIsland !== false) {
+      document.querySelectorAll('.dock-item.is-media-spinning').forEach(el => {
+        el.style.setProperty('--media-beat', beat.toFixed(3));
+      });
+    }
+    if (dock && !isSettingsWindow && !isTopBarWindow && settings.audioReactiveDock === true) {
+      const playing = Boolean(window.lumeMediaPlaying) || beat > 0.02;
+      dock.classList.toggle('is-aurora-playing', playing);
+      if (playing) {
+        dock.style.setProperty('--dock-aurora-level', beat.toFixed(3));
+        dock.style.setProperty('--dock-aurora-bass', (Math.max(0, Math.min(100, Number(snap.bars[0]) || 0)) / 100).toFixed(3));
+        dock.style.setProperty('--dock-aurora-mid', (Math.max(0, Math.min(100, Number(snap.bars[1]) || 0)) / 100).toFixed(3));
+        dock.style.setProperty('--dock-aurora-high', (Math.max(0, Math.min(100, Number(snap.bars[3]) || 0)) / 100).toFixed(3));
+      }
+    }
   } catch {}
   finally { audioMeterPending = false; }
 }
@@ -3241,11 +3307,12 @@ function syncAudioMeterTimer() {
   const hud = document.querySelector('#dynamicIslandHud');
   const hudPlaying = Boolean(hud && !hud.hidden && hud.classList.contains('is-media-playing'));
   const dockVinylSpinning = Boolean(!isSettingsWindow && !isTopBarWindow && document.querySelector('.dock-item.is-media-spinning'));
+  const dockAuroraActive = Boolean(!isSettingsWindow && !isTopBarWindow && settings.audioReactiveDock === true && Boolean(window.lumeMediaPlaying));
+  const islandActive = settings.audioReactiveIsland !== false && (hudPlaying || (Boolean(window.lumeMediaPlaying) && dockVinylSpinning));
   const shouldPoll = !isSettingsWindow
-    && settings.audioReactiveIsland !== false
     && isForegroundActive()
     && typeof window.dockAPI?.getAudioMeter === 'function'
-    && (hudPlaying || (Boolean(window.lumeMediaPlaying) && dockVinylSpinning));
+    && (islandActive || dockAuroraActive);
   if (!shouldPoll) {
     clearAudioReactiveVars();
     return;
@@ -3336,7 +3403,7 @@ function syncSyncedLrcTicker() {
 function renderFloatingLyrics() {
   const bar = document.querySelector('#floatingLyricsBar');
   if (!bar) return;
-  const visible = Boolean(!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settings.floatingLyrics);
+  const visible = Boolean(!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settings.floatingLyrics && !settings.presentationMode);
   bar.hidden = !visible;
   if (!visible) {
     scheduleReportHitRects();
@@ -3473,7 +3540,7 @@ function hideDynamicIsland({ immediate = false } = {}) {
 }
 
 function showDynamicIsland({ mode = 'info', title = '', sub = '', cover = '', glyph = '✦', playing = false, percent = null, durationMs = 3200 } = {}) {
-  if (isSettingsWindow || !settings.dynamicIsland) return;
+  if (isSettingsWindow || !settings.dynamicIsland || settings.presentationMode === true) return;
   if (!isTopBarWindow && settings.topBar) return; // When standalone Top Bar is active, Top Bar owns the Dynamic Island
   const hud = document.querySelector('#dynamicIslandHud');
   if (!hud) return;
@@ -3611,7 +3678,7 @@ document.querySelector('#mediaPrevBtn')?.addEventListener('click', () => void wi
 document.querySelector('#mediaPlayBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('play-pause'));
 document.querySelector('#mediaNextBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('next'));
 function needsMediaPolling() {
-  return Boolean(settings.mediaBar || settings.dynamicIsland || settings.topBar || settings.floatingLyrics || (settings.desktopWidgets && settings.desktopWidgetMedia));
+  return Boolean(settings.mediaBar || settings.dynamicIsland || settings.audioReactiveDock || settings.topBar || settings.floatingLyrics || (settings.desktopWidgets && settings.desktopWidgetMedia));
 }
 mediaBarToggle?.addEventListener('change', () => {
   settings.mediaBar = mediaBarToggle.checked;
@@ -4955,7 +5022,7 @@ function renderDock() {
     const tileMarkup = `<article class="dock-item dock-clock-item is-style-${escapeHtml(clock.style)}" data-system-id="dock-clock" data-dock-clock="1" title="${escapeHtml(clock.titleText)}">
     <button class="dock-icon dock-clock-btn" id="dockClockBtn" type="button" aria-label="${escapeHtml(clock.titleText)}">
       <span class="dock-clock-time" id="dockClockTime">${escapeHtml(clock.timeText)}</span>
-      ${clock.subText ? `<span class="dock-clock-sub${clock.style === 'time-seconds' ? ' is-seconds' : ''}" id="dockClockSub">${escapeHtml(clock.subText)}</span>` : ''}
+      <span class="dock-clock-sub${clock.subIsSeconds ? ' is-seconds' : ''}" id="dockClockSub"${clock.subText ? '' : ' hidden'}>${escapeHtml(clock.subText)}</span>
     </button>
     <span class="dock-label" id="dockClockLabel">${escapeHtml(clock.labelText)}</span>
   </article>`;
@@ -5100,7 +5167,7 @@ function renderFloatClock() {
   dockFloatClock.title = clock.titleText;
   dockFloatClock.innerHTML = `<button class="dock-clock-btn dock-float-clock-btn" id="dockClockBtn" type="button" aria-label="${escapeHtml(clock.titleText)}">
     <span class="dock-clock-time" id="dockClockTime">${escapeHtml(clock.timeText)}</span>
-    ${clock.subText ? `<span class="dock-clock-sub${clock.style === 'time-seconds' ? ' is-seconds' : ''}" id="dockClockSub">${escapeHtml(clock.subText)}</span>` : ''}
+    <span class="dock-clock-sub${clock.subIsSeconds ? ' is-seconds' : ''}" id="dockClockSub"${clock.subText ? '' : ' hidden'}>${escapeHtml(clock.subText)}</span>
   </button>`;
   positionFloatClock();
   requestAnimationFrame(positionFloatClock);
@@ -6388,6 +6455,26 @@ function applyDockClockAction(action) {
     }
     return true;
   }
+  if (action.startsWith('clock-font:')) {
+    const nextFont = action.slice('clock-font:'.length);
+    if (['system', 'mono', 'condensed', 'rounded', 'serif', 'neon-led', 'hand'].includes(nextFont)) {
+      settings.dockClockFont = nextFont;
+      persistPreferences();
+      syncPreferenceControls();
+      applyDockPreferences();
+      const labels = {
+        system: '系统默认',
+        mono: '极客等宽数字',
+        condensed: '修长紧凑表盘',
+        rounded: '圆润现代无衬线',
+        serif: '优雅报刊衬线',
+        'neon-led': '赛博霓虹数码',
+        hand: '手写随笔体',
+      };
+      showToast(`时钟字体已切换为：${labels[nextFont]}`);
+    }
+    return true;
+  }
   if (action === 'open-date-settings') {
     void window.dockAPI?.openTarget?.('ms-settings:dateandtime');
     return true;
@@ -6420,6 +6507,7 @@ async function handleDockClockContextMenu(x, y) {
       kind: 'dock-clock',
       clockStyle: settings.dockClockStyle || 'time-date',
       clockPosition: settings.dockClockPosition || 'right',
+      clockFont: settings.dockClockFont || 'system',
       x,
       y,
     };
@@ -6471,7 +6559,7 @@ dockRow.addEventListener('contextmenu', async event => {
     if (!item) return;
     descriptor = { kind: 'separator', x, y };
   } else if (isDockClock) {
-    descriptor = { kind: 'dock-clock', clockStyle: settings.dockClockStyle || 'time-date', clockPosition: settings.dockClockPosition || 'right', x, y };
+    descriptor = { kind: 'dock-clock', clockStyle: settings.dockClockStyle || 'time-date', clockPosition: settings.dockClockPosition || 'right', clockFont: settings.dockClockFont || 'system', x, y };
     iconTarget = null;
   } else if (widgetKind) {
     descriptor = { kind: 'dock-widget', widgetKind, x, y };
@@ -8528,12 +8616,12 @@ function dismissFloatingSurfaces() {
   const hadGroup = !isTopBarWindow && Boolean(groupPopover && !groupPopover.hidden);
   const hadWindowPopover = !isTopBarWindow && Boolean(windowPopover && !windowPopover.hidden);
   if (!hadLauncher && !hadFolder && !hadGroup && !hadWindowPopover && !hadFlyout) return false;
-  if (hadLauncher) launcher.close(false);
+  if (hadLauncher) launcher.close(true);
   if (!isTopBarWindow) closeWindowPopover({ notify: false });
   if (hadFolder) closeFolderStack({ restoreHeight: false });
   if (hadGroup) closeGroupPopover({ restoreHeight: false });
   if (hadFlyout) closeAllStatusFlyouts({ restoreWindow: true });
-  if (!isTopBarWindow && !settingsPanel.classList.contains('is-open')) {
+  if (!hadLauncher && !isTopBarWindow && !settingsPanel.classList.contains('is-open')) {
     void window.dockAPI?.setHeight?.(collapsedHeight());
     syncRunningTimer();
   }
@@ -8555,6 +8643,7 @@ const launcher = window.createLauncher({
   getQuickSnippets: () => settings.quickSnippets || '',
   getCustomActions: () => settings.customActions || '',
   getWindowSnapshots: () => (typeof readWindowSnapshots === 'function' ? readWindowSnapshots() : []),
+  getWorkspaceScenes: () => (window.lumeWorkspaceScenes ? window.lumeWorkspaceScenes.listScenes() : []),
   getUsageStats: () => readTodayUsageStats(),
   getOpenWindows: () => [...openWindowsByExe.values()].flatMap(g => (g.windows || []).map(w => ({ ...w, appName: g.appName, exe: g.exe }))),
   refreshOpenWindowsForLauncher: async () => {
@@ -8585,6 +8674,7 @@ const launcher = window.createLauncher({
     else if (act === 'open-focus-hub') void openFocusHubFlyout('pomo');
     else if (act === 'capture-snapshot') void captureAndSaveWindowSnapshot();
     else if (act === 'open-clipboard-popover') void openClipboardPopover();
+    else if (act === 'toggle-presentation-mode') togglePresentationMode();
   },
   onLauncherVisibility: (active) => {
     launcherOpenState = active === true;
@@ -8602,10 +8692,25 @@ const launcher = window.createLauncher({
         dockWidth: settings.dockWidth,
         bottomGap: settings.dockBottomGap,
         position: settings.dockPosition,
+        align: settings.dockAlign || 'center',
+        offsetX: Number(settings.dockOffsetX) || 0,
+        offsetY: Number(settings.dockOffsetY) || 0,
+        zOrder: settings.dockZOrder || 'topmost',
         launcherWidth: settings.launcherWidth,
         launcherFullscreen: next,
         launcherOpen: launcherOpenState,
       });
+    }
+  },
+  onCloseComplete: ({ restore } = {}) => {
+    launcherOpenState = false;
+    launcherFullscreenActive = false;
+    if (isSettingsWindow) return;
+    lastAppliedLayoutKey = '';
+    applyDockPreferences({ forceLayout: true });
+    if (restore && !settingsPanel.classList.contains('is-open')) {
+      void window.dockAPI?.setHeight?.(collapsedHeight());
+      syncRunningTimer();
     }
   },
   onToggleMode: () => {
@@ -9105,6 +9210,31 @@ document.querySelector('#audioReactiveIslandToggle')?.addEventListener('change',
   persistPreferences();
   syncAudioMeterTimer();
   showToast(settings.audioReactiveIsland ? '已开启 WASAPI 真实音频节拍频谱联动（零录音权限）' : '已关闭音频节拍联动，使用轻量动画');
+});
+function togglePresentationMode(forceValue) {
+  const next = typeof forceValue === 'boolean' ? forceValue : !settings.presentationMode;
+  settings.presentationMode = next;
+  if (next) {
+    hideDynamicIsland({ immediate: true });
+    if (typeof closeAllStatusFlyouts === 'function') closeAllStatusFlyouts({ restoreWindow: true });
+  }
+  applyDockPreferences();
+  syncPreferenceControls();
+  renderFloatingLyrics();
+  renderDock();
+  persistPreferences();
+  showToast(next ? '🛡 已开启纯净录屏 / 演示护盾模式（角标、便签、歌词与剪贴板已隐藏）' : '已关闭演示护盾模式，恢复日常显示');
+}
+document.querySelector('#audioReactiveDockToggle')?.addEventListener('change', event => {
+  settings.audioReactiveDock = event.currentTarget.checked;
+  applyDockPreferences();
+  persistPreferences();
+  if (!isSettingsWindow && !isMirrorDock) void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
+  syncAudioMeterTimer();
+  showToast(settings.audioReactiveDock ? '已开启 Dock 底部音乐极光律动光带' : '已关闭 Dock 底部音乐极光光带');
+});
+document.querySelector('#presentationModeToggle')?.addEventListener('change', event => {
+  togglePresentationMode(event.currentTarget.checked);
 });
 document.querySelector('#floatingLyricsToggle')?.addEventListener('change', event => {
   settings.floatingLyrics = event.currentTarget.checked;
@@ -9803,6 +9933,162 @@ document.querySelector('#tbSaveSnapBtn')?.addEventListener('click', () => {
   void captureAndSaveWindowSnapshot();
 });
 renderWindowSnapshots();
+
+// === v0.32.0: One-Click Workspace Scenes Engine ===
+let scenePickedTargets = [];
+function renderWorkspaceScenePicker() {
+  const picker = document.querySelector('#wsSceneTargetPicker');
+  if (!picker) return;
+  const pinned = flattenPinnedApps(items).filter(app => app && app.target);
+  picker.replaceChildren();
+  if (!pinned.length) {
+    const empty = document.createElement('small');
+    empty.className = 'ws-scene-pick-hint';
+    empty.textContent = activeLocale() === 'en-US' ? 'Pin apps to Dock first to add them to a scene.' : '请先在程序坞固定常用应用后再创建场景。';
+    picker.appendChild(empty);
+    return;
+  }
+  for (const app of pinned) {
+    const idx = scenePickedTargets.indexOf(app.target);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `ws-scene-chip${idx >= 0 ? ' is-selected' : ''}`;
+    chip.dataset.sceneTarget = app.target;
+    chip.setAttribute('aria-pressed', String(idx >= 0));
+    if (idx >= 0) {
+      const badge = document.createElement('span');
+      badge.className = 'ws-scene-chip-idx';
+      badge.textContent = String(idx + 1);
+      chip.appendChild(badge);
+    }
+    const label = document.createElement('span');
+    label.textContent = app.name || app.target;
+    chip.appendChild(label);
+    chip.addEventListener('click', () => {
+      const cur = scenePickedTargets.indexOf(app.target);
+      if (cur >= 0) {
+        scenePickedTargets.splice(cur, 1);
+      } else {
+        if (scenePickedTargets.length >= 4) {
+          showToast(activeLocale() === 'en-US' ? 'Select up to 4 apps per scene' : '每个场景最多绑定 4 个应用');
+          return;
+        }
+        scenePickedTargets.push(app.target);
+      }
+      renderWorkspaceScenePicker();
+    });
+    picker.appendChild(chip);
+  }
+}
+
+async function runWorkspaceSceneById(id) {
+  if (!window.lumeWorkspaceScenes) return;
+  const scene = window.lumeWorkspaceScenes.listScenes().find(s => s.id === id);
+  if (!scene) { showToast('未找到该工作区场景'); return; }
+  if (!window.dockAPI?.runWorkspaceScene) {
+    showToast(`场景「${scene.name}」仅在桌面客户端可用`);
+    return;
+  }
+  const res = await window.dockAPI.runWorkspaceScene(scene.targets, scene.layoutId, scene.ratio).catch(() => null);
+  showToast(res?.message || `已启动工作区场景「${scene.name}」`);
+}
+
+function renderWorkspaceScenes() {
+  const listEl = document.querySelector('#workspaceScenesList');
+  const emptyEl = document.querySelector('#workspaceScenesEmpty');
+  if (!listEl || !window.lumeWorkspaceScenes) return;
+  const scenes = window.lumeWorkspaceScenes.listScenes();
+  listEl.replaceChildren();
+  if (emptyEl) emptyEl.hidden = scenes.length > 0;
+  const isEn = activeLocale() === 'en-US';
+  const pinnedByTarget = new Map(flattenPinnedApps(items).map(a => [a.target, a.name]));
+  for (const scene of scenes) {
+    const row = document.createElement('div');
+    row.className = 'ws-scene-row';
+    row.setAttribute('role', 'listitem');
+    const info = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = scene.name;
+    const names = scene.targets.map(t => pinnedByTarget.get(t) || t.split(/[\\/]/).pop() || t).slice(0, 4).join(' + ');
+    const ratioNote = (scene.layoutId === 'code-browse' || scene.layoutId === 'stack-2') ? ` ${scene.ratio}%` : '';
+    const meta = document.createElement('small');
+    meta.textContent = `${window.lumeWorkspaceScenes.layoutLabel(scene.layoutId, isEn)}${ratioNote} · ${names}`;
+    info.append(title, meta);
+    const acts = document.createElement('div');
+    acts.className = 'ws-scene-acts';
+    const runBtn = document.createElement('button');
+    runBtn.type = 'button';
+    runBtn.className = 'text-button primary-link';
+    runBtn.textContent = isEn ? 'Launch' : '一键启动';
+    runBtn.addEventListener('click', () => void runWorkspaceSceneById(scene.id));
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'text-button';
+    delBtn.textContent = isEn ? 'Delete' : '删除';
+    delBtn.addEventListener('click', () => {
+      window.lumeWorkspaceScenes.removeScene(scene.id);
+      renderWorkspaceScenes();
+      showToast(`已删除工作区场景「${scene.name}」`);
+    });
+    acts.append(runBtn, delBtn);
+    row.append(info, acts);
+    listEl.appendChild(row);
+  }
+}
+
+(() => {
+  const form = document.querySelector('#workspaceSceneForm');
+  const toggleBtn = document.querySelector('#toggleSceneComposerBtn');
+  const cancelBtn = document.querySelector('#wsSceneCancelBtn');
+  const nameInput = document.querySelector('#wsSceneNameInput');
+  const layoutSelect = document.querySelector('#wsSceneLayoutSelect');
+  const ratioWrap = document.querySelector('#wsSceneRatioWrap');
+  const ratioInput = document.querySelector('#wsSceneRatioInput');
+  const ratioVal = document.querySelector('#wsSceneRatioVal');
+  if (!form || !toggleBtn) return;
+  const syncRatioVisibility = () => {
+    const val = layoutSelect?.value || 'code-browse';
+    if (ratioWrap) ratioWrap.hidden = val !== 'code-browse' && val !== 'stack-2';
+    if (ratioVal && ratioInput) ratioVal.textContent = `${ratioInput.value}%`;
+  };
+  toggleBtn.addEventListener('click', () => {
+    const opening = form.hidden;
+    form.hidden = !opening;
+    if (opening) {
+      scenePickedTargets = flattenPinnedApps(items).slice(0, 2).map(a => a.target).filter(Boolean);
+      if (nameInput) { nameInput.value = ''; nameInput.focus(); }
+      syncRatioVisibility();
+      renderWorkspaceScenePicker();
+    }
+  });
+  cancelBtn?.addEventListener('click', () => { form.hidden = true; });
+  layoutSelect?.addEventListener('change', syncRatioVisibility);
+  ratioInput?.addEventListener('input', syncRatioVisibility);
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (!window.lumeWorkspaceScenes) return;
+    const name = String(nameInput?.value || '').trim();
+    if (!name) {
+      showToast(activeLocale() === 'en-US' ? 'Please enter a scene name' : '请先输入场景名称');
+      nameInput?.focus();
+      return;
+    }
+    if (!scenePickedTargets.length) {
+      showToast(activeLocale() === 'en-US' ? 'Select at least 1 app for this scene' : '请至少勾选 1 个应用');
+      return;
+    }
+    window.lumeWorkspaceScenes.upsertScene({
+      name,
+      layoutId: layoutSelect?.value || 'code-browse',
+      ratio: Number(ratioInput?.value) || 65,
+      targets: [...scenePickedTargets],
+    });
+    form.hidden = true;
+    renderWorkspaceScenes();
+    showToast(`已保存工作区场景「${name}」（可在启动台输入「场景」一键唤起）`);
+  });
+})();
+renderWorkspaceScenes();
 
 // === v0.31.0: Offline Config Time Machine (5-Slot Auto Rollback) & Desk Setup Share Poster ===
 function recordTimeMachineAuto(label = '自动备份') {
@@ -10625,6 +10911,19 @@ document.querySelector('#dockClockStyleSelect')?.addEventListener('change', even
   renderDock();
   syncSystemInfoTimers();
 });
+document.querySelector('#dockClockFontSelect')?.addEventListener('change', event => {
+  const font = ['system', 'mono', 'condensed', 'rounded', 'serif', 'neon-led', 'hand', 'custom'].includes(event.currentTarget.value) ? event.currentTarget.value : 'system';
+  settings.dockClockFont = font;
+  persistPreferences();
+  syncPreferenceControls();
+  applyDockPreferences();
+  if (font === 'custom') document.querySelector('#dockClockCustomFontInput')?.focus();
+});
+document.querySelector('#dockClockCustomFontInput')?.addEventListener('input', event => {
+  settings.dockClockCustomFont = String(event.currentTarget.value || '').replace(/[\x00-\x1f\x7f"'\\;{}<>]/g, '').trim().slice(0, 64);
+  applyDockPreferences();
+  persistPreferences();
+});
 for (const [id, unit] of [['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px']]) {
   const input = document.querySelector(`#${id}`);
   if (!input) continue;
@@ -10644,6 +10943,8 @@ for (const [id, unit] of [['dockClockRadius', 'px'], ['dockClockWidth', 'px'], [
 document.querySelector('#resetDockClock')?.addEventListener('click', () => {
   settings.dockClockPosition = defaultSettings.dockClockPosition;
   settings.dockClockStyle = defaultSettings.dockClockStyle;
+  settings.dockClockFont = defaultSettings.dockClockFont;
+  settings.dockClockCustomFont = defaultSettings.dockClockCustomFont;
   settings.dockClockRadius = defaultSettings.dockClockRadius;
   settings.dockClockWidth = defaultSettings.dockClockWidth;
   settings.dockClockHeight = defaultSettings.dockClockHeight;
@@ -10656,7 +10957,7 @@ document.querySelector('#resetDockClock')?.addEventListener('click', () => {
   applyDockPreferences();
   renderDock();
   syncSystemInfoTimers();
-  showToast('已恢复时间方块默认样式与位置');
+  showToast('已恢复时间方块默认样式、字体与位置');
 });
 for (const key of ['dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', (event) => {
@@ -10870,6 +11171,7 @@ window.addEventListener('storage', event => {
   if (event.key === WEATHER_CACHE_KEY) { paintWeatherUI(readCachedWeather()); return; }
   if (event.key === DROP_SHELF_KEY) { dropShelfItems = readDropShelfItems(); updateDropShelfIcon(); renderDropShelfPopover(); return; }
   if (event.key === WINDOW_SNAPSHOTS_KEY) { renderWindowSnapshots(); return; }
+  if (event.key === (window.lumeWorkspaceScenes?.SCENES_KEY || 'lume-dock-workspace-scenes-v1')) { renderWorkspaceScenes(); return; }
   if (event.key === QUICK_NOTES_KEY) { renderQuickNotes(); renderDesktopWidgetsNotes(); return; }
   if (event.key === (window.lumeDesktopWidgets?.WIDGET_LAYOUT_KEY || 'lume-dock-widget-layout-v1')) { desktopWidgetsCtrl?.reloadLayout?.(); renderDesktopWidgets(); return; }
   if (event.key !== null && !savedState.has(event.key) && event.key !== window.customIcons.STORAGE_KEY) return;
@@ -10980,6 +11282,8 @@ function syncSharedState(hint = null) {
   const clockLayoutChanged = previous.showDockClock !== settings.showDockClock
     || previous.dockClockStyle !== settings.dockClockStyle
     || previous.dockClockPosition !== settings.dockClockPosition
+    || previous.dockClockFont !== settings.dockClockFont
+    || previous.dockClockCustomFont !== settings.dockClockCustomFont
     || (settings.showDockClock && (previous.dockPosition !== settings.dockPosition || previous.iconSize !== settings.iconSize || previous.language !== settings.language));
   const clockMetricChanged = settings.showDockClock && (
     previous.dockClockWidth !== settings.dockClockWidth
@@ -10987,6 +11291,15 @@ function syncSharedState(hint = null) {
     || previous.dockClockGap !== settings.dockClockGap
     || previous.dockClockOffsetY !== settings.dockClockOffsetY
   );
+  if (previous.presentationMode !== settings.presentationMode) {
+    if (settings.presentationMode) hideDynamicIsland({ immediate: true });
+    renderFloatingLyrics();
+    renderDock();
+  }
+  if (previous.audioReactiveDock !== settings.audioReactiveDock) {
+    syncAudioMeterTimer();
+    if (!isSettingsWindow && !isMirrorDock) void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
+  }
   if (clockLayoutChanged) {
     renderDock();
     syncSystemInfoTimers();
@@ -11565,10 +11878,65 @@ document.querySelector('#ccMixerList')?.addEventListener('click', async (event) 
   if (res?.supported && Array.isArray(res.sessions)) renderControlCenterMixer(res.sessions);
 });
 
+const audioDeviceKindIcon = (kind) => ({ headphones: '🎧', bluetooth: 'ᛒ', monitor: '🖥', usb: '🔌' }[kind] || '🔊');
+
+function renderControlCenterAudioDevices(devices) {
+  const wrap = document.querySelector('#ccAudioDevicesWrap');
+  const listEl = document.querySelector('#ccAudioDeviceList');
+  const countEl = document.querySelector('#ccAudioDevicesCount');
+  if (!wrap || !listEl) return;
+  const rows = Array.isArray(devices) ? devices.slice(0, 8) : [];
+  if (!rows.length) {
+    wrap.hidden = true;
+    listEl.innerHTML = '';
+    if (countEl) countEl.textContent = '0';
+    return;
+  }
+  wrap.hidden = false;
+  if (countEl) countEl.textContent = String(rows.length);
+  listEl.innerHTML = rows.map(d => `<button class="cc-audio-dev-btn${d.isDefault ? ' is-active' : ''}" type="button" role="listitem" data-audio-dev-id="${escapeHtml(d.id)}" aria-pressed="${Boolean(d.isDefault)}" title="${escapeHtml(d.name)}">
+    <span class="cc-audio-dev-ico" aria-hidden="true">${audioDeviceKindIcon(d.kind)}</span>
+    <span class="cc-audio-dev-name">${escapeHtml(d.name)}</span>
+    ${d.isDefault ? '<span class="cc-audio-dev-check" aria-hidden="true">✓</span>' : ''}
+  </button>`).join('');
+}
+
+async function refreshControlCenterAudioDevices() {
+  const wrap = document.querySelector('#ccAudioDevicesWrap');
+  if (!wrap || !window.dockAPI?.listAudioDevices) { if (wrap) wrap.hidden = true; return; }
+  try {
+    const res = await window.dockAPI.listAudioDevices();
+    if (res?.supported && Array.isArray(res.devices) && res.devices.length) {
+      renderControlCenterAudioDevices(res.devices);
+    } else {
+      renderControlCenterAudioDevices([]);
+    }
+  } catch {
+    renderControlCenterAudioDevices([]);
+  }
+}
+
+document.querySelector('#ccAudioDeviceList')?.addEventListener('click', async (event) => {
+  const btn = event.target.closest('[data-audio-dev-id]');
+  if (!btn || !window.dockAPI?.setAudioDevice) return;
+  const id = btn.dataset.audioDevId;
+  if (!id) return;
+  const res = await window.dockAPI.setAudioDevice(id).catch(() => null);
+  if (res?.supported && Array.isArray(res.devices)) {
+    renderControlCenterAudioDevices(res.devices);
+    void refreshSystemVolumeUI();
+    const active = res.devices.find(d => d.isDefault);
+    showToast(active ? `已切换音频输出：${active.name}` : '已切换默认音频输出设备');
+  } else {
+    showToast(res?.message || '切换音频输出设备失败');
+  }
+});
+
 async function toggleVolumeFlyout() {
-  if (!(await openStatusFlyout(volumePopover, 460))) return;
+  if (!(await openStatusFlyout(volumePopover, 580))) return;
   void refreshSystemVolumeUI();
   void refreshControlCenterBrightness();
+  void refreshControlCenterAudioDevices();
   void refreshControlCenterMixer();
   void refreshKeepAwakeUI();
   const themeTile = document.querySelector('#ccTileTheme span');
@@ -12445,6 +12813,11 @@ if (isTopBarWindow) {
       void Promise.resolve(window.dockAPI.adjustVolume(0, true)).then(() => void refreshSystemVolumeUI());
     }
   });
+  const tbPresentBtn = document.querySelector('#tbPresentBtn');
+  if (tbPresentBtn) {
+    tbPresentBtn.setAttribute('aria-pressed', String(settings.presentationMode === true));
+    tbPresentBtn.addEventListener('click', () => togglePresentationMode());
+  }
   const tbThemeBtn = document.querySelector('#tbThemeToggleBtn');
   if (tbThemeBtn) {
     tbThemeBtn.textContent = document.documentElement.dataset.theme === 'dark' ? '☾' : '☀';

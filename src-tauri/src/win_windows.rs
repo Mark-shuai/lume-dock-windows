@@ -4783,9 +4783,11 @@ pub struct WindowSnapshotItem {
     pub maximized: bool,
 }
 
-/// Computes target `(x, y, width, height)` rectangles for multi-window workspace layouts.
-pub fn compute_workspace_layout_rects(
+/// Computes target `(x, y, width, height)` rectangles for multi-window workspace layouts,
+/// respecting an optional primary split ratio (40–80%) for `code-browse` and `stack-2`.
+pub fn compute_workspace_layout_rects_with_ratio(
     layout_id: &str,
+    primary_ratio_pct: u8,
     left: i32,
     top: i32,
     right: i32,
@@ -4797,9 +4799,10 @@ pub fn compute_workspace_layout_rects(
     if count == 0 || w < 240 || h < 180 {
         return Vec::new();
     }
+    let ratio = (primary_ratio_pct.clamp(40, 80) as f64) / 100.0;
     match layout_id.trim() {
         "code-browse" => {
-            let main_w = ((w as f64) * 0.65).round() as i32;
+            let main_w = ((w as f64) * ratio).round() as i32;
             if count == 1 {
                 vec![(left, top, w, h)]
             } else {
@@ -4828,11 +4831,11 @@ pub fn compute_workspace_layout_rects(
             slots.into_iter().take(count.min(3)).collect()
         }
         "stack-2" => {
-            let half_h = h / 2;
+            let top_h = ((h as f64) * ratio).round() as i32;
             if count == 1 {
                 vec![(left, top, w, h)]
             } else {
-                vec![(left, top, w, half_h), (left, top + half_h, w, h - half_h)]
+                vec![(left, top, w, top_h), (left, top + top_h, w, h - top_h)]
             }
         }
         "quad" => compute_tile_rects(left, top, right, bottom, count.min(4)),
@@ -4843,6 +4846,18 @@ pub fn compute_workspace_layout_rects(
         }
         _ => Vec::new(),
     }
+}
+
+pub fn compute_workspace_layout_rects(
+    layout_id: &str,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    count: usize,
+) -> Vec<(i32, i32, i32, i32)> {
+    let default_ratio = if layout_id.trim() == "stack-2" { 50 } else { 65 };
+    compute_workspace_layout_rects_with_ratio(layout_id, default_ratio, left, top, right, bottom, count)
 }
 
 #[cfg(windows)]
@@ -4856,6 +4871,17 @@ fn parse_hwnd_str(raw: &str) -> Option<usize> {
 
 #[cfg(windows)]
 pub fn apply_workspace_layout(layout_id: &str, own_pid: u32, own_exe: &str) -> WindowActionResult {
+    let default_ratio = if layout_id.trim() == "stack-2" { 50 } else { 65 };
+    apply_workspace_layout_with_ratio(layout_id, default_ratio, own_pid, own_exe)
+}
+
+#[cfg(windows)]
+pub fn apply_workspace_layout_with_ratio(
+    layout_id: &str,
+    primary_ratio_pct: u8,
+    own_pid: u32,
+    own_exe: &str,
+) -> WindowActionResult {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
@@ -4900,8 +4926,9 @@ pub fn apply_workspace_layout(layout_id: &str, own_pid: u32, own_exe: &str) -> W
             RECT { left: 0, top: 0, right: 1920, bottom: 1040 }
         }
     };
-    let rects = compute_workspace_layout_rects(
+    let rects = compute_workspace_layout_rects_with_ratio(
         layout_id,
+        primary_ratio_pct,
         work.left,
         work.top,
         work.right,
@@ -4944,6 +4971,16 @@ pub fn apply_workspace_layout(layout_id: &str, own_pid: u32, own_exe: &str) -> W
 
 #[cfg(not(windows))]
 pub fn apply_workspace_layout(layout_id: &str, _own_pid: u32, _own_exe: &str) -> WindowActionResult {
+    apply_workspace_layout_with_ratio(layout_id, 65, _own_pid, _own_exe)
+}
+
+#[cfg(not(windows))]
+pub fn apply_workspace_layout_with_ratio(
+    layout_id: &str,
+    _primary_ratio_pct: u8,
+    _own_pid: u32,
+    _own_exe: &str,
+) -> WindowActionResult {
     WindowActionResult {
         ok: false,
         action: Some(layout_id.to_string()),

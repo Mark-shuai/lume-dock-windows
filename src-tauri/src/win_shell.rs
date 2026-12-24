@@ -401,6 +401,77 @@ mod platform {
         }
     }
 
+    /// Launches a local executable / shortcut explicitly with the Win32 `"runas"` UAC elevation verb.
+    pub fn open_target_elevated(target: &str, args: Option<&str>) -> BasicResult {
+        let _com = ComStaGuard::enter();
+        let trimmed = target.trim();
+        let clean_args = args
+            .map(|a| a.chars().filter(|c| !c.is_control()).collect::<String>())
+            .map(|a| a.trim().chars().take(1024).collect::<String>())
+            .filter(|a| !a.is_empty());
+        if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_control()) {
+            return BasicResult {
+                ok: false,
+                message: Some("无效的启动目标".into()),
+                count: None,
+                canceled: None,
+            };
+        }
+        let low_raw = trimmed.to_ascii_lowercase();
+        if low_raw.starts_with("apps-folder:")
+            || low_raw.starts_with("http://")
+            || low_raw.starts_with("https://")
+            || low_raw.starts_with("ms-settings:")
+        {
+            return BasicResult {
+                ok: false,
+                message: Some("网址、设置页或 UWP 商店应用不支持管理员提权启动".into()),
+                count: None,
+                canceled: None,
+            };
+        }
+        let sys_root = std::env::var("SystemRoot")
+            .or_else(|_| std::env::var("WINDIR"))
+            .ok();
+        let candidate = resolve_known_system_tool_path(trimmed, sys_root.as_deref());
+        let effective = if candidate != trimmed && Path::new(&candidate).exists() {
+            candidate
+        } else {
+            expand_windows_env_vars(trimmed)
+        };
+        let wide_dir = Path::new(&effective)
+            .parent()
+            .filter(|p| p.is_dir())
+            .map(|p| HSTRING::from(p.as_os_str()));
+        let dir_ptr = wide_dir
+            .as_ref()
+            .map(|d| PCWSTR(d.as_ptr()))
+            .unwrap_or(PCWSTR::null());
+        let code = shell_execute_path(&effective, clean_args.as_deref(), dir_ptr, Some("runas"));
+        if code > 32 {
+            BasicResult {
+                ok: true,
+                message: Some("已请求以管理员身份启动".into()),
+                count: None,
+                canceled: None,
+            }
+        } else if code == 5 || code == 1223 {
+            BasicResult {
+                ok: false,
+                message: Some("已取消管理员提权授权".into()),
+                count: None,
+                canceled: Some(true),
+            }
+        } else {
+            BasicResult {
+                ok: false,
+                message: Some("无法以管理员身份启动该目标".into()),
+                count: None,
+                canceled: None,
+            }
+        }
+    }
+
     pub fn open_target_with(target: &str, files: &[String]) -> BasicResult {
         let _com = ComStaGuard::enter();
         let clean_files: Vec<String> = files
@@ -1189,9 +1260,9 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
-    get_battery, open_recycle_bin, open_target, open_target_with, open_target_with_args,
-    query_media_state, query_recycle_bin, reveal_target, set_desktop_integration, set_login_item,
-    trash_files,
+    get_battery, open_recycle_bin, open_target, open_target_elevated, open_target_with,
+    open_target_with_args, query_media_state, query_recycle_bin, reveal_target,
+    set_desktop_integration, set_login_item, trash_files,
 };
 
 #[cfg(not(windows))]
@@ -1201,6 +1272,10 @@ pub fn open_target(_target: &str) -> BasicResult {
 #[cfg(not(windows))]
 pub fn open_target_with_args(_target: &str, _args: Option<&str>) -> BasicResult {
     BasicResult { ok: false, message: Some("仅支持 Windows".into()), count: None, canceled: None }
+}
+#[cfg(not(windows))]
+pub fn open_target_elevated(_target: &str, _args: Option<&str>) -> BasicResult {
+    BasicResult { ok: false, message: Some("管理员提权启动仅支持 Windows".into()), count: None, canceled: None }
 }
 #[cfg(not(windows))]
 pub fn open_target_with(_target: &str, _files: &[String]) -> BasicResult {

@@ -727,7 +727,43 @@ app.whenReady().then(async () => {
     assert.deepEqual(snapErrors, [], 'standalone snapzones.html boots with zero console errors');
     snapWin.destroy();
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ, v0.28.0–v0.31.0 Launcher/Workspace/PowerPlan/CrossMonitor/IncrementalPatch/HotplugBanner/StandalonePages suites.');
+    // 27. v0.32.0: Ultra-Light Standalone topbar.html Smoke Verification (0 console errors, zero app.js weight, Presentation Shield sync)
+    await js(`(() => {
+      const s = JSON.parse(localStorage.getItem('lume-dock-settings-v1') || '{}');
+      Object.assign(s, { theme: 'dark', topBarStyle: 'floating', showSystemMonitor: true, presentationMode: false });
+      localStorage.setItem('lume-dock-settings-v1', JSON.stringify(s));
+    })()`);
+    const topbarWin = new BrowserWindow({
+      width: 1280, height: 42, show: false,
+      webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false },
+    });
+    const topbarErrors = [];
+    topbarWin.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) topbarErrors.push(msg); });
+    await topbarWin.loadFile(path.join(__dirname, '../renderer/topbar.html'));
+    await topbarWin.webContents.executeJavaScript('window.topbarReady');
+    topbarWin.webContents.send('dock:media-state', { active: true, title: '稻香', artist: '周杰伦', status: 'Playing' });
+    await pause(120);
+    const tbBefore = await topbarWin.webContents.executeJavaScript(`({
+      noAppJs: typeof openSettings === 'undefined',
+      style: document.documentElement.dataset.topbarStyle,
+      mediaVisible: !document.querySelector('#tbMediaChip').hidden,
+      mediaTitle: document.querySelector('#tbMediaTitle').textContent,
+      shield: document.querySelector('#tbPresentBtn').getAttribute('aria-pressed'),
+    })`);
+    assert.deepEqual(tbBefore, { noAppJs: true, style: 'floating', mediaVisible: true, mediaTitle: '稻香 · 周杰伦', shield: 'false' });
+    await topbarWin.webContents.executeJavaScript(`document.querySelector('#tbPresentBtn').click()`);
+    await pause(80);
+    const tbAfter = await topbarWin.webContents.executeJavaScript(`({
+      shield: document.querySelector('#tbPresentBtn').getAttribute('aria-pressed'),
+      presAttr: document.documentElement.dataset.presentationMode,
+      mediaHidden: document.querySelector('#tbMediaChip').hidden,
+      persisted: JSON.parse(localStorage.getItem('lume-dock-settings-v1') || '{}').presentationMode === true,
+    })`);
+    assert.deepEqual(tbAfter, { shield: 'true', presAttr: 'on', mediaHidden: true, persisted: true });
+    assert.deepEqual(topbarErrors, [], 'standalone topbar.html boots with zero console errors');
+    topbarWin.destroy();
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ, v0.28.0–v0.32.0 Launcher/Workspace/PowerPlan/CrossMonitor/IncrementalPatch/HotplugBanner/StandalonePages suites.');
     app.exit(0);
   } catch (error) {
     console.error(error);

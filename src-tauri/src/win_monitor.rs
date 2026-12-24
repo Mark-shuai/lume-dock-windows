@@ -1599,7 +1599,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 let b = tauri::WebviewWindowBuilder::new(
                     app,
                     &lbl,
-                    tauri::WebviewUrl::App("index.html?view=topbar&mirror=1".into()),
+                    tauri::WebviewUrl::App("topbar.html".into()),
                 )
                 .title("Lume Dock Status Bar")
                 .inner_size(s_dip.width as f64, s_dip.height as f64)

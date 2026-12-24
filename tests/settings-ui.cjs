@@ -48,6 +48,11 @@ ipcMain.handle('dock:health-check', () => ({
 }));
 let wsLayoutCalls = [], wsSnapshotRestores = [], winSnapHotkeyCalls = [], clipShortcutCalls = [];
 let desktopWidgetsWinCalls = [], topBarAllDisplaysCalls = [], snapZonesCalls = [], shareCardSaveCalls = [];
+let audioDeviceSwitchCalls = [], workspaceSceneCalls = [];
+let mockAudioDevices = [
+  { id: 'spk-1', name: 'Realtek 桌面音箱', kind: 'speakers', isDefault: true },
+  { id: 'hp-2', name: 'AirPods Max 耳机', kind: 'headphones', isDefault: false },
+];
 let mockClipEntries = [
   { id: 101, kind: 'text', pinned: false, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
   { id: 102, kind: 'image', pinned: false, text: '', preview: '图片 1920×1080', imageDataUrl: tinyPngDataUrl, width: 1920, height: 1080, timestampMs: Date.now() - 1000, length: 0 },
@@ -60,7 +65,18 @@ for (const key of [
   'dock:pin-clipboard-entry', 'dock:clear-clipboard-history', 'dock:export-lume-pack', 'dock:import-lume-pack',
   'dock:set-desktop-widgets-window', 'dock:set-top-bar-all-displays', 'dock:set-snap-zones', 'dock:fetch-community-themes',
   'dock:get-shortcut-status', 'dock:fetch-synced-lyrics', 'dock:save-share-card-png',
+  'dock:list-audio-devices', 'dock:set-audio-device', 'dock:run-workspace-scene',
 ]) ipcMain.removeHandler(key);
+ipcMain.handle('dock:list-audio-devices', () => ({ supported: true, devices: mockAudioDevices }));
+ipcMain.handle('dock:set-audio-device', (_e, id) => {
+  audioDeviceSwitchCalls.push(id);
+  mockAudioDevices = mockAudioDevices.map(d => ({ ...d, isDefault: d.id === id }));
+  return { ok: true, supported: true, devices: mockAudioDevices, message: '已切换默认音频输出设备' };
+});
+ipcMain.handle('dock:run-workspace-scene', (_e, payload) => {
+  workspaceSceneCalls.push(payload);
+  return { ok: true, message: '已启动工作区场景并排版' };
+});
 ipcMain.handle('system-info:monitor', () => ({ supported: true, cpuPercent: 27, memPercent: 58, gpuPercent: 14, memUsedGb: 9.3, memTotalGb: 16, netDownBps: 1024, netUpBps: 512 }));
 ipcMain.handle('dock:apply-workspace-layout', (_e, id) => { wsLayoutCalls.push(id); return { ok: true, action: id, closed: 2, total: 2, message: `已排版 ${id}` }; });
 ipcMain.handle('dock:capture-window-snapshot', () => [{ exeKey: 'c:\\apps\\code.exe', appName: 'VS Code', title: 'app.js', x: 10, y: 20, width: 1100, height: 800, maximized: false }]);
@@ -699,11 +715,15 @@ app.whenReady().then(async () => {
     await js('closeAllStatusFlyouts()');
     await until(() => js('document.querySelector("#calendarPopover").hidden'), 'mini lunar calendar closes cleanly');
     await prefs('(() => { const s = document.querySelector("#dockClockStyleSelect"); s.value = "time-seconds"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
-    await until(() => js('settings.dockClockStyle === "time-seconds" && /^:\\d{2}/.test(document.querySelector("#dockClockSub")?.textContent || "") && document.querySelector("#dockClockSub").classList.contains("is-seconds")'), 'time-seconds style shows live seconds subtext');
+    await until(() => js('settings.dockClockStyle === "time-seconds" && /^\\d{2}:\\d{2}:\\d{2}$/.test(document.querySelector("#dockClockTime")?.textContent || "") && !document.querySelector("#dockClockSub")?.classList.contains("is-seconds")'), 'time-seconds renders continuous single-line HH:mm:ss on horizontal Dock');
+    await prefs('(() => { const f = document.querySelector("#dockClockFontSelect"); f.value = "neon-led"; f.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.dockClockFont === "neon-led" && document.documentElement.dataset.clockFont === "neon-led"'), 'clock font preset syncs live to Dock');
+    await prefs('(() => { const f = document.querySelector("#dockClockFontSelect"); f.value = "custom"; f.dispatchEvent(new Event("change", { bubbles: true })); const inp = document.querySelector("#dockClockCustomFontInput"); inp.value = "JetBrains Mono;bad"; inp.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(() => js('settings.dockClockFont === "custom" && settings.dockClockCustomFont === "JetBrains Monobad" && document.documentElement.style.getPropertyValue("--clock-custom-font").includes("JetBrains Monobad")'), 'custom clock font sanitizes input and syncs CSS variable');
     await prefs('(() => { const s = document.querySelector("#dockClockStyleSelect"); s.value = "time-only"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
-    await until(() => js('settings.dockClockStyle === "time-only" && document.querySelector("#dockFloatClock")?.classList.contains("is-style-time-only") && document.querySelector("#dockClockSub") === null'), 'time-only style renders extra-large time without subtext');
+    await until(() => js('settings.dockClockStyle === "time-only" && document.querySelector("#dockFloatClock")?.classList.contains("is-style-time-only") && (!document.querySelector("#dockClockSub") || document.querySelector("#dockClockSub").hidden)'), 'time-only style renders extra-large time without subtext');
     await prefs('document.querySelector("#resetDockClock").click()');
-    await until(() => js('settings.dockClockPosition === "right" && settings.dockClockStyle === "time-date" && settings.dockClockRadius === 15 && settings.dockClockWidth === 84 && settings.dockClockHeight === 60 && settings.dockClockFontSize === 20 && settings.dockClockOpacity === 42 && settings.dockClockOffsetY === 0 && document.querySelector("#dockFloatClock").hidden === true && Boolean(document.querySelector("#dockRow .dock-clock-item"))'), 'reset button restores all default clock styles and inline right position');
+    await until(() => js('settings.dockClockPosition === "right" && settings.dockClockStyle === "time-date" && settings.dockClockFont === "system" && settings.dockClockCustomFont === "" && settings.dockClockRadius === 15 && settings.dockClockWidth === 84 && settings.dockClockHeight === 60 && settings.dockClockFontSize === 20 && settings.dockClockOpacity === 42 && settings.dockClockOffsetY === 0 && document.querySelector("#dockFloatClock").hidden === true && Boolean(document.querySelector("#dockRow .dock-clock-item"))'), 'reset button restores all default clock styles, font, and inline right position');
     await prefs('document.querySelector("#showDockClockToggle").click()');
     await until(() => js('settings.showDockClock === false && document.querySelector("#dockClockBtn") === null && document.querySelector("#dockFloatClock").hidden === true'), 'disabling dock clock tile removes it cleanly');
 
@@ -957,6 +977,37 @@ app.whenReady().then(async () => {
     await prefs('(() => { const sk = document.querySelector("#desktopWidgetSkinSelect"); sk.value = "glass"; sk.dispatchEvent(new Event("change", { bubbles: true })); })()');
     await prefs('document.querySelector("#desktopWidgetMediaToggle").click(); document.querySelector("#desktopWidgetPomoToggle").click(); document.querySelector("#desktopWidgetsToggle").click(); document.querySelector("#onlineLyricsEnabledToggle").click(); document.querySelector("#floatingLyricsToggle").click();');
     await until(() => js('settings.desktopWidgets === false && settings.floatingLyrics === false'), 'v0.31.0 lyrics & widgets clean up cleanly');
+
+    // v0.32.0: Control Center Audio Output Switcher, Dock Music Aurora Bar, Presentation / Recording Shield, Workspace Scenes Engine & en-US i18n
+    await js('void toggleVolumeFlyout()');
+    await until(() => js('!document.querySelector("#volumePopover").hidden && !document.querySelector("#ccAudioDevicesWrap").hidden && document.querySelectorAll("#ccAudioDeviceList .cc-audio-dev-btn").length === 2'), 'Control Center renders Audio Output Switcher devices');
+    await js('document.querySelectorAll("#ccAudioDeviceList .cc-audio-dev-btn")[1].click()');
+    await until(() => audioDeviceSwitchCalls.includes('hp-2') && js('document.querySelectorAll("#ccAudioDeviceList .cc-audio-dev-btn")[1].classList.contains("is-active")'), 'clicking Audio Output Switcher switches default device live');
+    await js('closeAllStatusFlyouts()');
+
+    await prefs('document.querySelector("#audioReactiveDockToggle").click()');
+    await js(`(() => { mediaState = { available: true, active: true, title: 'Aurora Beat', artist: 'Lume', status: 'Playing' }; renderMediaBar(); })()`);
+    await until(() => js('settings.audioReactiveDock === true && document.documentElement.dataset.audioReactiveDock === "on" && document.querySelector("#dock").classList.contains("is-aurora-playing")'), 'Dock bottom Music Aurora Bar activates on playback');
+
+    await prefs('document.querySelector("#floatingLyricsToggle").click(); document.querySelector("#presentationModeToggle").click();');
+    await until(() => js('settings.presentationMode === true && document.documentElement.dataset.presentationMode === "on" && document.querySelector("#floatingLyricsBar").hidden && document.querySelector("#dynamicIslandHud").hidden'), 'Presentation Shield hides floating lyrics and Dynamic Island');
+    await prefs('document.querySelector("#presentationModeToggle").click(); document.querySelector("#floatingLyricsToggle").click(); document.querySelector("#audioReactiveDockToggle").click();');
+    await js('mediaState = { available: false, active: false, title: "", artist: "", status: "Idle" }; renderMediaBar();');
+    await until(() => js('settings.presentationMode === false && settings.audioReactiveDock === false && !document.querySelector("#dock").classList.contains("is-aurora-playing")'), 'disabling Presentation Shield and Aurora Bar restores clean state');
+
+    await prefs('window.selectSettingsTab("position")');
+    await prefs('document.querySelector("#toggleSceneComposerBtn").click()');
+    await until(() => prefs('!document.querySelector("#workspaceSceneForm").hidden && document.querySelectorAll("#wsSceneTargetPicker .ws-scene-chip").length >= 1'), 'Workspace Scene composer opens with pinned app chips');
+    await prefs('(() => { document.querySelector("#wsSceneNameInput").value = "全栈写码台"; document.querySelector("#workspaceSceneForm").requestSubmit(); })()');
+    await until(() => prefs('document.querySelectorAll("#workspaceScenesList .ws-scene-row").length === 1 && document.querySelector("#workspaceScenesEmpty").hidden'), 'saving Workspace Scene adds row to list');
+    await prefs('document.querySelector("#workspaceScenesList .ws-scene-row .primary-link").click()');
+    await until(() => workspaceSceneCalls.length === 1 && workspaceSceneCalls[0].targets.length >= 1, 'launching Workspace Scene invokes dock:run-workspace-scene IPC');
+    await prefs('document.querySelectorAll("#workspaceScenesList .ws-scene-row button")[1].click()');
+    await until(() => prefs('document.querySelectorAll("#workspaceScenesList .ws-scene-row").length === 0 && !document.querySelector("#workspaceScenesEmpty").hidden'), 'deleting Workspace Scene cleans list');
+
+    await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "en-US"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => prefs('document.querySelector("#workspaceScenesTitle").textContent === "One-Click Workspace Scenes (Launch + Snap)" && document.querySelector("#dockClockFontSelect option[value=\\"neon-led\\"]").textContent === "Cyber Neon LED"'), 'en-US translates v0.32.0 controls cleanly');
+    await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "zh-CN"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
 
     await prefs('window.selectSettingsTab("appearance")');
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');

@@ -45,6 +45,7 @@
           <button class="topbar-chip" id="tbSoundBtn" type="button" title="点击调节系统音量（滚轮微调、中键静音）">🔊 音频</button>
           <span class="topbar-chip topbar-battery" id="tbBatteryChip" hidden></span>
           <button class="topbar-chip topbar-tray-btn" id="tbTrayProxyBtn" type="button" title="系统托盘聚合图标（左键激活 / 右键呼出原菜单）">⌃ 托盘</button>
+          <button class="topbar-chip topbar-present-btn" id="tbPresentBtn" type="button" aria-pressed="false" title="纯净录屏 / 演示护盾模式（一键隐藏未读角标、私密待办、桌面歌词与剪贴板）">🛡</button>
           <button class="topbar-chip" id="tbThemeToggleBtn" type="button" title="一键同步切换 Windows 与程序坞深浅色模式">☾</button>
           <button class="topbar-chip" id="tbSettingsBtn" type="button" title="打开 Lume Dock 设置">⚙</button>
         </div>
@@ -83,6 +84,7 @@
           <span class="status-copy" id="statusCopy">已固定 7 个应用</span>
         </div>
         <div class="dock-row" id="dockRow" aria-label="固定应用"></div>
+        <div class="dock-aurora-bar" id="dockAuroraBar" aria-hidden="true"></div>
         <div class="drop-hint" id="dropHint" role="status" aria-live="polite" hidden>释放以添加到程序坞</div>
       </section>
       <div class="dock-float-clock" id="dockFloatClock" hidden></div>
@@ -324,6 +326,10 @@
         <div class="cc-brightness-wrap" id="ccBrightnessWrap" hidden>
           <div class="cc-row-head"><span id="ccBrightnessLabel">☀ 屏幕亮度</span><output class="flyout-meta" id="ccBrightnessVal">--%</output></div>
           <input class="vol-range" id="ccBrightnessSlider" type="range" min="0" max="100" step="1" value="70" aria-label="屏幕亮度（外接屏与笔记本）" />
+        </div>
+        <div class="cc-audio-devices-wrap" id="ccAudioDevicesWrap" hidden>
+          <div class="cc-row-head"><span id="ccAudioDevicesTitle">🎧 音频输出设备</span><span class="flyout-meta" id="ccAudioDevicesCount">0</span></div>
+          <div class="cc-audio-devices-list" id="ccAudioDeviceList" role="list" aria-label="音频输出设备"></div>
         </div>
         <div class="cc-mixer-wrap" id="ccMixerWrap" hidden>
           <div class="cc-row-head"><span id="ccMixerTitle">🎚 应用混音器</span><span class="flyout-meta" id="ccMixerCount">0</span></div>
@@ -1350,6 +1356,42 @@
                 <div class="ws-snapshots-list" id="windowSnapshotsList" role="list"></div>
                 <p class="section-description" id="windowSnapshotsEmpty">暂无已保存快照，点击右上角「+ 保存当前布局」即可记录当前桌面窗口坐标。</p>
               </div>
+              <div class="material-section" id="workspaceScenesSection" aria-labelledby="workspaceScenesTitle">
+                <div class="section-heading material-heading">
+                  <div>
+                    <p class="section-title" id="workspaceScenesTitle">一键「工作区场景」引擎（启动 + 排版）</p>
+                    <p class="section-description">将 1～4 个常用应用与分屏模板打包为一个场景，设置页或启动台输「场景」一键启动并自动铺好窗口</p>
+                  </div>
+                  <button class="text-button primary-link" id="toggleSceneComposerBtn" type="button">+ 新建场景</button>
+                </div>
+                <form class="ws-scene-composer" id="workspaceSceneForm" hidden>
+                  <div class="ws-scene-form-row">
+                    <input id="wsSceneNameInput" type="text" maxlength="32" placeholder="场景名称（如：全栈写码 / 摸鱼追剧）" autocomplete="off" />
+                    <select id="wsSceneLayoutSelect" aria-label="场景分屏布局">
+                      <option value="code-browse">◧ 双栏分屏</option>
+                      <option value="thirds">▥ 三等分</option>
+                      <option value="ultrawide-3">◫ 带鱼三栏</option>
+                      <option value="quad">⊞ 四宫格</option>
+                      <option value="stack-2">⬓ 上下二分</option>
+                      <option value="focus-center">▣ 居中专注</option>
+                    </select>
+                    <label class="ws-scene-ratio-pill" id="wsSceneRatioWrap" title="主栏占比">
+                      <span id="wsSceneRatioVal">65%</span>
+                      <input id="wsSceneRatioInput" type="range" min="40" max="80" step="5" value="65" aria-label="场景主栏比例" />
+                    </label>
+                  </div>
+                  <div class="ws-scene-targets-wrap">
+                    <small class="ws-scene-pick-hint" id="wsScenePickHint">点选 1～4 个已固定应用（按顺序落入对应分屏槽位）：</small>
+                    <div class="ws-scene-target-chips" id="wsSceneTargetPicker" role="group" aria-label="选择场景应用"></div>
+                  </div>
+                  <div class="ws-scene-form-actions">
+                    <button class="text-button" id="wsSceneCancelBtn" type="button">取消</button>
+                    <button class="text-button primary-link" id="wsSceneSaveBtn" type="submit">保存场景</button>
+                  </div>
+                </form>
+                <div class="ws-scenes-list" id="workspaceScenesList" role="list"></div>
+                <p class="section-description" id="workspaceScenesEmpty">暂无工作区场景，点击右上角「+ 新建场景」组合应用与分屏布局。</p>
+              </div>
             </div>
           </div>
 
@@ -1448,12 +1490,29 @@
                     </select>
                   </label>
                   <label class="setting-row theme-setting" id="dockClockStyleRow">
-                    <span><strong>显示内容</strong><small>可选时间+日期星期、时间+实时秒数，或超大号纯时间</small></span>
+                    <span><strong>显示内容</strong><small>可选时间+日期星期、单行时间含秒（HH:mm:ss），或超大号纯时间</small></span>
                     <select id="dockClockStyleSelect" aria-label="时间方块显示内容">
                       <option value="time-date">时间 + 日期星期（默认）</option>
-                      <option value="time-seconds">时间 + 实时秒数</option>
+                      <option value="time-seconds">时间 + 实时秒数（单行）</option>
                       <option value="time-only">大字纯时间</option>
                     </select>
+                  </label>
+                  <label class="setting-row theme-setting" id="dockClockFontRow">
+                    <span><strong>时钟数字字体</strong><small>内置 7 套离线精选表盘字体，也可直接填写 Windows 本机已安装的任意字体名称</small></span>
+                    <select id="dockClockFontSelect" aria-label="时钟数字字体">
+                      <option value="system">系统默认（Segoe UI）</option>
+                      <option value="mono">极客等宽数字（Mono）</option>
+                      <option value="condensed">修长紧凑表盘（Condensed）</option>
+                      <option value="rounded">圆润现代无衬线（Rounded）</option>
+                      <option value="serif">优雅报刊衬线（Serif）</option>
+                      <option value="neon-led">赛博霓虹数码（Neon LED）</option>
+                      <option value="hand">手写随笔体（Handwritten）</option>
+                      <option value="custom">自定义本机字体…</option>
+                    </select>
+                  </label>
+                  <label class="setting-row theme-setting" id="dockClockCustomFontRow" hidden>
+                    <span><strong>本机字体名称</strong><small>输入 Windows 已安装的英文或中文家族名（如 JetBrains Mono、DIN Alternate、得意黑）</small></span>
+                    <input class="dodge-exclude-input" id="dockClockCustomFontInput" type="text" maxlength="64" placeholder="例如：JetBrains Mono" autocomplete="off" />
                   </label>
                   <label class="range-row"><span>方块圆角 <output id="dockClockRadiusValue">15px</output></span><input id="dockClockRadius" type="range" min="0" max="36" step="1" /></label>
                   <label class="range-row"><span>方块宽度 <output id="dockClockWidthValue">84px</output></span><input id="dockClockWidth" type="range" min="56" max="180" step="2" /></label>
@@ -1486,6 +1545,14 @@
                 <label class="setting-row">
                   <span><strong>真实音频节拍频谱联动（WASAPI 零录音权限）</strong><small>按需读取系统实时输出电平，让灵动岛均衡器与 Dock 黑胶光环随真实音乐节拍跳动</small></span>
                   <input class="switch" id="audioReactiveIslandToggle" type="checkbox" checked />
+                </label>
+                <label class="setting-row">
+                  <span><strong>Dock 底部音乐极光律动光带</strong><small>放歌时在程序坞底缘亮起 2.5px 柔光极光波形条，随 WASAPI 真实节拍呼吸（游戏模式零占用）</small></span>
+                  <input class="switch" id="audioReactiveDockToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>纯净录屏 / 演示护盾模式（一键防社死）</strong><small>开启后即刻隐藏所有未读红点角标、桌面私密待办、悬浮歌词、剪贴板、暂存架与灵动岛切歌弹窗</small></span>
+                  <input class="switch" id="presentationModeToggle" type="checkbox" />
                 </label>
                 <label class="setting-row">
                   <span><strong>独立悬浮桌面歌词胶囊</strong><small>在程序坞上方展示可自定义字号、透明度并可锁定鼠标穿透的极简歌词条</small></span>
@@ -2081,6 +2148,7 @@
     <script src="./share-card.js"></script>
     <script src="./desktop-widgets.js"></script>
     <script src="./welcome-studio.js"></script>
+    <script src="./workspace-scenes.js"></script>
     <script src="./launcher.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>

@@ -3,10 +3,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
   getCustomSearchEngines = () => '', getQuickBookmarks = () => '', getQuickSnippets = () => '',
   getOpenWindows = () => [], refreshOpenWindowsForLauncher = null, focusWindowHwnd = null,
-  getUsageStats = () => [], getWindowSnapshots = () => [], getCustomActions = () => '',
+  getUsageStats = () => [], getWindowSnapshots = () => [], getWorkspaceScenes = () => [], getCustomActions = () => '',
   isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
-  onToggleMode = null, onFullscreenChange = null, onLauncherVisibility = null,
+  onToggleMode = null, onFullscreenChange = null, onLauncherVisibility = null, onCloseComplete = null,
   openDesktopImport = null, getHiddenKeys = null, hideEntry = null, restoreEntry = null }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
@@ -43,6 +43,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let totalPages = 1;
   let activeAspectGrid = null;
   let lastWheelTurnAt = 0;
+  let closing = false;
+  let closeTimer = null;
+  let closeRaf = null;
+  const CLOSE_ANIM_MS = 185;
   const nameOrder = new Intl.Collator('zh-CN', { numeric: true });
   const iconCache = new Map();
   const iconPending = new Map();
@@ -424,25 +428,36 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     const cbMatch = window.launcherQuickTools?.matchClipboardQuery?.(search.value) || null;
     const fileMatch = cbMatch ? null : (window.launcherQuickTools?.matchFileQuery?.(search.value) || null);
     const killMatch = cbMatch || fileMatch ? null : (window.launcherQuickTools?.matchKillQuery?.(search.value) || null);
+    const audioMatch = cbMatch || fileMatch || killMatch ? null : (window.launcherQuickTools?.matchAudioDeviceQuery?.(search.value) || null);
     if (cbMatch) {
       fileQuerySeq++;
+      audioQuerySeq++;
       activeQuick = { calc: null, actions: [], clipboardMode: true, clipboardQuery: cbMatch.query, clipboardItems: [], hasResults: true };
       renderQuickTools();
       void loadClipboardQuickItems(cbMatch.query);
     } else if (fileMatch) {
       clipboardQuerySeq++;
+      audioQuerySeq++;
       activeQuick = { calc: null, actions: [], fileMode: true, fileQuery: fileMatch.query, hasResults: true };
       renderQuickTools();
       void loadLocalFileQuickItems(fileMatch.query, 8, false);
     } else if (killMatch) {
       clipboardQuerySeq++;
       fileQuerySeq++;
+      audioQuerySeq++;
       activeQuick = { calc: null, actions: [], killMode: true, killQuery: killMatch.query, hasResults: true };
       renderQuickTools();
       void loadKillProcessQuickItems(killMatch.query);
+    } else if (audioMatch) {
+      clipboardQuerySeq++;
+      fileQuerySeq++;
+      activeQuick = { calc: null, actions: [], audioMode: true, audioQuery: audioMatch.query, hasResults: true };
+      renderQuickTools();
+      void loadAudioDeviceQuickItems(audioMatch.query);
     } else {
       clipboardQuerySeq++;
       fileQuerySeq++;
+      audioQuerySeq++;
       const currentWins = launcherWindowsCache.length ? launcherWindowsCache : (getOpenWindows?.() || []);
       activeQuick = window.launcherQuickTools?.resolveQuickTools?.(search.value, {
         customSearchEngines: getCustomSearchEngines?.() || '',
@@ -451,12 +466,13 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         openWindows: currentWins,
         usageStats: getUsageStats?.() || [],
         windowSnapshots: getWindowSnapshots?.() || [],
+        workspaceScenes: getWorkspaceScenes?.() || [],
         customActions: getCustomActions?.() || '',
       }) || { calc: null, actions: [], hasResults: false };
       renderQuickTools();
       const rawTrim = search.value.trim();
       const isDirectWeb = activeQuick.actions.some(a => a.id?.startsWith('quick-url') || a.id?.startsWith('quick-search-'));
-      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.windowMode && !activeQuick.snippetMode && !activeQuick.usageMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
+      if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.windowMode && !activeQuick.snippetMode && !activeQuick.usageMode && !activeQuick.sceneMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
         void loadLocalFileQuickItems(rawTrim, 4, true);
       }
     }
@@ -479,6 +495,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       ? '正在读取应用与快捷方式…'
       : issue || (activeQuick.clipboardMode
         ? '纯内存剪贴板历史（按 Enter 或点击复制）'
+        : activeQuick.audioMode
+          ? '音频输出设备秒切（按 Enter 或点击一键切换耳机 / 音箱）'
+          : activeQuick.sceneMode
+            ? '工作区一键场景（按 Enter 拉起应用并自动排布窗口）'
         : activeQuick.killMode
           ? '安全进程终结（已屏蔽核心系统进程 · 按 Enter 结束选中进程）'
           : activeQuick.usageMode
@@ -494,7 +514,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
                 : activeQuick.calc
                   ? `快捷计算：${activeQuick.calc.expression} = ${activeQuick.calc.formatted}`
                   : filter === 'hidden' && !query.text ? `已隐藏 ${filtered.length} 个${label}（点击 ↩ 可恢复到列表）`
-                  : query.text ? `${label}中找到 ${filtered.length} 个结果` : `${filtered.length} 个${label}`);
+                  : query.text ? `${label}中找到 ${filtered.length} 个结果 · Ctrl+Enter 定位目录 · Ctrl+Shift+Enter 管理员启动` : `${filtered.length} 个${label} · Ctrl+Enter 定位目录 · Ctrl+Shift+Enter 管理员启动`);
     refresh.disabled = Boolean(loading);
     refresh.textContent = loading ? '正在读取…' : '刷新列表';
   }
@@ -540,6 +560,40 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
           action: 'noop',
           badge: 'KILL',
         }];
+    renderQuickTools();
+  }
+
+  let audioQuerySeq = 0;
+  async function loadAudioDeviceQuickItems(q) {
+    const seq = ++audioQuerySeq;
+    let devices = [];
+    try {
+      const res = await window.dockAPI?.listAudioDevices?.();
+      if (Array.isArray(res?.devices)) devices = res.devices;
+    } catch {}
+    if (seq !== audioQuerySeq || !activeQuick.audioMode) return;
+    const low = String(q || '').trim().toLowerCase();
+    const matched = devices.filter(d => !low || String(d.name || '').toLowerCase().includes(low) || (low === '耳机' && d.kind === 'headphones') || (low === '音箱' && d.kind === 'speaker'));
+    const kindGlyph = (k) => (k === 'headphones' ? '🎧' : (k === 'monitor' ? '🖥' : '🔊'));
+    activeQuick.actions = matched.length
+      ? matched.map(d => ({
+          id: `audio-dev-${d.id}`,
+          title: `${d.active ? '✓ ' : ''}${kindGlyph(d.kind)} ${d.name}`,
+          subtitle: d.active ? '当前默认音频输出设备' : '按 Enter 或点击切换为此输出设备',
+          action: 'set-audio-device',
+          deviceId: d.id,
+          deviceName: d.name,
+          badge: d.active ? 'ON' : 'OUT',
+        }))
+      : [{
+          id: 'audio-empty',
+          title: q ? `未找到匹配“${q}”的音频输出设备` : '未检测到可用音频输出设备',
+          subtitle: '插入耳机、蓝牙音频或音箱后输入 audio 即可秒切',
+          action: 'noop',
+          badge: 'OUT',
+        }];
+    activeQuick.hasResults = true;
+    empty.hidden = true;
     renderQuickTools();
   }
 
@@ -765,6 +819,23 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       if (res?.ok) close();
       return;
     }
+    if (action.action === 'set-audio-device' && action.deviceId) {
+      const res = await window.dockAPI?.setAudioDevice?.(action.deviceId).catch(() => null);
+      notify(res?.message || `已切换输出：${action.deviceName || ''}`);
+      if (res?.ok) close();
+      return;
+    }
+    if (action.action === 'run-workspace-scene' && Array.isArray(action.sceneTargets)) {
+      const res = await window.dockAPI?.runWorkspaceScene?.(action.sceneTargets, action.sceneLayout || 'code-browse', action.sceneRatio || 65).catch(() => null);
+      notify(res?.message || `已启动工作区场景「${action.sceneName || ''}」`);
+      if (res?.ok) close();
+      return;
+    }
+    if (action.action === 'toggle-presentation-mode') {
+      close();
+      onQuickAction?.('toggle-presentation-mode');
+      return;
+    }
     if (action.action === 'set-power-plan' && action.powerPlan) {
       const res = await window.dockAPI?.setPowerPlan?.(action.powerPlan).catch(() => null);
       notify(res?.message || '已切换电源计划');
@@ -876,8 +947,41 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     return loading;
   }
 
+  function computeLauncherOrigin() {
+    const pos = document.body.dataset.dockPosition || 'bottom';
+    const btn = document.querySelector('#appsButton');
+    const vw = Math.max(320, window.innerWidth || 1000);
+    const vh = Math.max(180, window.innerHeight || 740);
+    let ox = '50%';
+    let oy = '100%';
+    if (pos === 'top') oy = '0%';
+    else if (pos === 'left') { ox = '0%'; oy = '50%'; }
+    else if (pos === 'right') { ox = '100%'; oy = '50%'; }
+    if (btn) {
+      const r = btn.getBoundingClientRect();
+      if (r.width > 4 && r.height > 4) {
+        if (pos === 'left' || pos === 'right') {
+          oy = `${Math.max(8, Math.min(92, Math.round(((r.top + r.height / 2) / vh) * 100)))}%`;
+        } else {
+          ox = `${Math.max(8, Math.min(92, Math.round(((r.left + r.width / 2) / vw) * 100)))}%`;
+        }
+      }
+    }
+    panel.style.setProperty('--launcher-origin-x', ox);
+    panel.style.setProperty('--launcher-origin-y', oy);
+  }
+
+  function cancelPendingClose() {
+    if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null; }
+    if (closeRaf !== null) { cancelAnimationFrame(closeRaf); closeRaf = null; }
+    closing = false;
+    panel.classList.remove('is-closing');
+  }
+
   async function open() {
+    cancelPendingClose();
     beforeOpen();
+    computeLauncherOrigin();
     panel.hidden = false;
     currentPage = 0;
     const fs = isFullscreenMode();
@@ -890,18 +994,18 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     const targetHeight = fs ? 900 : Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
     try { await window.dockAPI?.setHeight?.(targetHeight); }
     catch { notify('启动台窗口调整失败，请重试'); }
-    if (panel.hidden) return;
+    if (panel.hidden || closing) return;
     search.value = '';
     filter = 'all';
     kind = 'apps';
     syncFilters();
     render();
-    requestAnimationFrame(() => { if (!panel.hidden) renderGrid(true); });
+    requestAnimationFrame(() => { if (!panel.hidden && !closing) renderGrid(true); });
     search.focus();
     launcherWindowsCache = getOpenWindows?.() || [];
     if (typeof refreshOpenWindowsForLauncher === 'function') {
       void refreshOpenWindowsForLauncher().then(list => {
-        if (panel.hidden || !Array.isArray(list)) return;
+        if (panel.hidden || closing || !Array.isArray(list)) return;
         launcherWindowsCache = list;
         if (search.value.trim()) render();
       }).catch(() => {});
@@ -910,10 +1014,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     await load();
   }
 
-  function close(restore = true) {
+  function finalizeClose(restore) {
+    closeTimer = null;
+    closing = false;
     panel.hidden = true;
-    try { onLauncherVisibility?.(false); } catch {}
-    panel.classList.remove('is-fullscreen');
+    panel.classList.remove('is-closing', 'is-fullscreen');
     currentPage = 0;
     totalPages = 1;
     activeAspectGrid = null;
@@ -937,11 +1042,44 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconCache.clear();
     iconCacheBytes = 0;
     document.querySelector('#dock').inert = false;
-    try { void onFullscreenChange?.(false); } catch {}
-    if (restore) {
-      restoreDock();
-      document.querySelector('#appsButton')?.focus();
+    // Wait one compositor frame after hiding panel so WebView2 commits the clean transparent
+    // surface BEFORE shrinking the OS window atomically — completely eliminating close flash/deform.
+    const commitCollapse = () => {
+      closeRaf = null;
+      if (!panel.hidden) return;
+      if (typeof onCloseComplete === 'function') {
+        try { onCloseComplete({ restore }); } catch {}
+      } else {
+        try { onLauncherVisibility?.(false); } catch {}
+        try { void onFullscreenChange?.(false); } catch {}
+        if (restore) restoreDock();
+      }
+      if (restore) document.querySelector('#appsButton')?.focus();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      closeRaf = requestAnimationFrame(commitCollapse);
+    } else {
+      commitCollapse();
     }
+  }
+
+  function close(restore = true, options = {}) {
+    if (panel.hidden && !closing) return;
+    if (closing && !options?.immediate) return;
+    const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    const immediate = Boolean(options?.immediate || reducedMotion);
+    cancelPendingClose();
+    if (immediate || panel.hidden) {
+      finalizeClose(restore);
+      return;
+    }
+    // macOS Launchpad-style smooth scale-back into the Dock Launcher button while keeping
+    // the native OS window steady until the exit animation completes.
+    computeLauncherOrigin();
+    closing = true;
+    panel.classList.add('is-closing');
+    document.querySelector('#dock').inert = false;
+    closeTimer = setTimeout(() => finalizeClose(restore), CLOSE_ANIM_MS);
   }
 
   function setPaused(paused) {
@@ -981,17 +1119,41 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     panel.querySelectorAll('[data-filter]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
   }
 
-  async function launch(item, button) {
+  async function launch(item, button, { elevated = false } = {}) {
     if (launchPending || !item) return;
+    if (elevated) {
+      if (!window.dockAPI?.openTargetElevated) { notify('管理员提权启动仅在桌面端可用'); return; }
+      launchPending = true;
+      if (button) button.disabled = true;
+      try {
+        const result = await window.dockAPI.openTargetElevated(item.target, item.launchArgs || '');
+        if (result?.ok) {
+          recordRecent(item);
+          notify(result.message || `已以管理员身份启动 ${item.name}`);
+          close();
+        } else if (!result?.canceled) {
+          notify(result?.message || '管理员提权启动失败');
+        }
+      } catch { notify('管理员提权启动失败'); }
+      finally { launchPending = false; if (button) button.disabled = false; }
+      return;
+    }
     if (!window.dockAPI?.openTarget) { notify('请在程序坞中打开应用'); return; }
     launchPending = true;
     if (button) button.disabled = true;
     try {
-      const result = await window.dockAPI.openTarget(item.target);
+      const result = await window.dockAPI.openTarget(item.target, item.launchArgs || '');
       if (result.ok) { recordRecent(item); close(); }
       else notify(result.message || '应用无法启动，请刷新列表后重试');
     } catch { notify('应用无法启动，请重试'); }
     finally { launchPending = false; if (button) button.disabled = false; }
+  }
+
+  function revealItemFolder(item) {
+    if (!item?.target || !window.dockAPI?.revealTarget) return;
+    close();
+    void window.dockAPI.revealTarget(item.target);
+    notify(`已在资源管理器中定位：${item.name}`);
   }
 
   search.addEventListener('compositionstart', () => { composing = true; });
@@ -1016,7 +1178,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (event.isComposing || composing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      const quickFirst = Boolean(activeQuick.windowMode || activeQuick.snippetMode || activeQuick.bookmarkMode || activeQuick.clipboardMode || activeQuick.fileMode || activeQuick.isConverted);
+      if ((event.ctrlKey || event.metaKey) && filtered.length) {
+        if (event.shiftKey) void launch(filtered[0], null, { elevated: true });
+        else revealItemFolder(filtered[0]);
+        return;
+      }
+      const quickFirst = Boolean(activeQuick.audioMode || activeQuick.sceneMode || activeQuick.windowMode || activeQuick.snippetMode || activeQuick.bookmarkMode || activeQuick.clipboardMode || activeQuick.fileMode || activeQuick.isConverted);
       if (quickFirst && activeQuick.actions.length) void runQuickAction(activeQuick.actions[0]);
       else if (filtered.length) void launch(filtered[0]);
       else if (activeQuick.calc) void copyQuickCalc(activeQuick.calc);
@@ -1042,7 +1209,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     if (event.target.closest('.app-pin')) {
       const isPinned = matches(item, getEntryIndex().pinnedTargets);
       if (isPinned ? removePinned?.(item) : addPinned({ ...item, icon: item.icon || iconCache.get(keyForTarget(item.target)), iconVersion: 2 })) render({ preserveScroll: true });
-    } else if (event.target.closest('.app-open')) void launch(item, cell.querySelector('.app-open'));
+    } else if (event.target.closest('.app-open')) {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey) void launch(item, cell.querySelector('.app-open'), { elevated: true });
+      else if (event.ctrlKey || event.metaKey) revealItemFolder(item);
+      else void launch(item, cell.querySelector('.app-open'));
+    }
   });
   grid.addEventListener('contextmenu', event => {
     const cell = event.target.closest('.app-cell');
@@ -1050,6 +1221,16 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     event.preventDefault(); editIcon?.(filtered[Number(cell.dataset.index)]);
   });
   grid.addEventListener('keydown', (event) => {
+    if (event.target.matches('.app-open') && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      const cell = event.target.closest('.app-cell');
+      const item = cell ? filtered[Number(cell.dataset.index)] : null;
+      if (item) {
+        event.preventDefault();
+        if (event.shiftKey) void launch(item, event.target, { elevated: true });
+        else revealItemFolder(item);
+      }
+      return;
+    }
     if (!event.target.matches('.app-open') || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp'].includes(event.key)) return;
     event.preventDefault();
     if (activeAspectGrid && (event.key === 'PageDown' || event.key === 'PageUp')) {
@@ -1166,7 +1347,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     getGridMetrics: () => activeAspectGrid,
     getPageState: () => ({ currentPage, totalPages }),
     refresh: () => load(true),
-    isOpen: () => !panel.hidden,
+    isOpen: () => !panel.hidden && !closing,
+    isClosing: () => closing,
     getEntries: () => getEntryIndex().entries,
     getHiddenCount: () => getEntryIndex().hiddenCount,
     setPaused,

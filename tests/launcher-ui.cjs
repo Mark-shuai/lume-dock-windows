@@ -10,21 +10,45 @@ let fail = false;
 let failLaunch = false;
 let requests = 0;
 const launched = [];
+const elevatedLaunched = [];
+const revealedTargets = [];
+const audioSwitchCalls = [];
+const sceneRunCalls = [];
 const names = ['Google Chrome', '微信', 'QQ', 'Visual Studio Code', 'Windows Terminal', '计算器', '画图', '截图工具', 'Microsoft Edge', 'Microsoft Word', 'Microsoft Excel', 'Microsoft PowerPoint', '网易云音乐', '腾讯会议', '钉钉', '飞书', '7-Zip', 'Notepad++', 'OBS Studio', 'Steam', '设置', '相机', '照片', '录音机'];
 const records = names.map((name, index) => ({ id: `test-app-${index}`, name, target: `apps-folder:Test_${index}!App`, source: '测试应用' }));
-ipcMain.removeHandler('list-apps');
+for (const key of ['list-apps', 'scan-desktop', 'open-target', 'dock:open-target-elevated', 'reveal-target', 'dock:list-audio-devices', 'dock:set-audio-device', 'dock:run-workspace-scene']) ipcMain.removeHandler(key);
 ipcMain.handle('list-apps', async () => {
   requests++;
   await new Promise((resolve) => setTimeout(resolve, 60));
   if (fail) throw new Error('Test catalog unavailable');
   return { items: records, warnings: [] };
 });
-ipcMain.removeHandler('scan-desktop');
 ipcMain.handle('scan-desktop', () => ({ items: [] }));
-ipcMain.removeHandler('open-target');
 ipcMain.handle('open-target', (_event, target) => {
   launched.push(target);
   return failLaunch ? { ok: false, message: '测试启动失败' } : { ok: true };
+});
+ipcMain.handle('dock:open-target-elevated', (_event, payload) => {
+  elevatedLaunched.push(typeof payload === 'string' ? payload : payload?.target);
+  return { ok: true, message: '已以管理员身份启动' };
+});
+ipcMain.handle('reveal-target', (_event, target) => {
+  revealedTargets.push(target);
+  return { ok: true };
+});
+let mockAudioDevices = [
+  { id: 'dev-spk', name: 'Realtek 桌面音箱', kind: 'speakers', isDefault: true },
+  { id: 'dev-hp', name: 'Sony WH-1000XM5 耳机', kind: 'headphones', isDefault: false },
+];
+ipcMain.handle('dock:list-audio-devices', () => ({ supported: true, devices: mockAudioDevices }));
+ipcMain.handle('dock:set-audio-device', (_e, id) => {
+  audioSwitchCalls.push(id);
+  mockAudioDevices = mockAudioDevices.map(d => ({ ...d, isDefault: d.id === id }));
+  return { ok: true, supported: true, devices: mockAudioDevices, message: '已切换默认输出设备' };
+});
+ipcMain.handle('dock:run-workspace-scene', (_e, payload) => {
+  sceneRunCalls.push(payload);
+  return { ok: true, message: '已启动场景并完成分屏排版' };
 });
 
 app.whenReady().then(async () => {
@@ -32,7 +56,15 @@ app.whenReady().then(async () => {
   const errors = [];
   win.webContents.on('console-message', (event) => { if (event.level === 'error') errors.push(event.message); });
   const js = (source) => win.webContents.executeJavaScript(source);
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 180));
+  const pause = (ms = 220) => new Promise((resolve) => setTimeout(resolve, ms));
+  const until = async (fn, label = 'condition', ms = 3500) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await fn()) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`Timed out waiting for ${label}`);
+  };
   const near = (actual, expected, tol = 2, label = '') => assert.ok(Math.abs(actual - expected) <= tol, `${label ? label + ': ' : ''}expected ${actual} within ±${tol} of ${expected}`);
   async function query(value) {
     await js(`(() => { const input = document.querySelector('#appSearch'); input.value = ${JSON.stringify(value)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -44,6 +76,8 @@ app.whenReady().then(async () => {
   try {
     await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
     await js('window.dockReady');
+    // Force full motion inside test runner even on macOS hosts with Reduce Motion enabled so we exercise the 185ms zoom-back path.
+    await js(`(() => { const orig = window.matchMedia.bind(window); window.matchMedia = (q) => q.includes('prefers-reduced-motion') ? { matches: false, media: q, addEventListener() {}, removeEventListener() {} } : orig(q); })()`);
     // Actual button click opens the launcher and moves focus into the search.
     await js('document.querySelector("#appsButton").click()');
     for (let i = 0; i < 40; i++) {
@@ -119,12 +153,12 @@ app.whenReady().then(async () => {
     await pause();
     assert.equal(await js('document.querySelector("#launcherPanel").hidden'), false);
     assert.match(await js('document.querySelector("#toast").textContent'), /启动失败/);
-    // Enter launches the exact AppsFolder target and returns to the dock.
+    // Enter launches the exact AppsFolder target and smoothly zooms back into Dock.
     failLaunch = false;
     await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))');
-    await pause();
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'launcher animated close after launch');
+    await pause(60);
     assert.equal(launched.at(-1), 'apps-folder:Test_1!App');
-    assert.equal(await js('document.querySelector("#launcherPanel").hidden'), true);
     near(win.getBounds().height, 188, 2, 'collapsed dock height');
     await js('launcher.open()');
     await js('document.querySelector("[data-filter=recent]").click()');
@@ -132,6 +166,7 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelector(".app-name").textContent'), '微信');
     assert.equal(await js('JSON.parse(localStorage.getItem("lume-dock-recent-v1")).length'), 1);
     await js('launcher.close()');
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'launcher animated close');
     // The launcher button is permanent even after changing fixed entries.
     await js('launcher.open()');
     await query('微信');
@@ -139,9 +174,11 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelector("#appSearch").value'), '');
     assert.equal(await js('document.querySelector("#launcherPanel").hidden'), false);
     await js('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
-    assert.equal(await js('document.querySelector("#launcherPanel").hidden'), true);
+    assert.equal(await js('document.querySelector("#launcherPanel").classList.contains("is-closing")'), true, 'Escape starts macOS zoom-back closing animation');
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true && !document.querySelector("#launcherPanel").classList.contains("is-closing")'), 'launcher hidden after zoom-back');
     const reloaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
     win.reload(); await reloaded; await js('window.dockReady');
+    await js(`(() => { const orig = window.matchMedia.bind(window); window.matchMedia = (q) => q.includes('prefers-reduced-motion') ? { matches: false, media: q, addEventListener() {}, removeEventListener() {} } : orig(q); })()`);
     assert.equal(await js('items.filter((item) => item.name === "微信").length'), 1);
     await js('launcher.open()');
     // A narrow dock still has a scrollable, unclipped grid.
@@ -194,11 +231,36 @@ app.whenReady().then(async () => {
     assert.equal(await js('document.querySelector("#launcherQuick").hidden'), false);
     assert.match(await js('document.querySelector("#launcherQuick").textContent'), /任务管理器/);
     await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))');
-    await pause();
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'launcher animated close after taskmgr');
     assert.equal(launched.at(-1), 'taskmgr.exe');
-    assert.equal(await js('document.querySelector("#launcherPanel").hidden'), true);
-    // Fullscreen Launchpad mode: fills display workArea, divides by display aspect ratio,
-    // supports 20%–80% icon scaling and multi-page pagination, then restores cleanly.
+    // v0.32.0: Ctrl+Shift+Enter elevated launch, Ctrl+Enter reveal folder, audio switcher, json/regex dev tools, scene runner & dismiss-floating smooth zoom-back
+    await js('launcher.open()');
+    await query('绿色软件');
+    await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }))');
+    await pause(80);
+    assert.equal(revealedTargets.at(-1), 'D:\\Portable\\MyApp.exe', 'Ctrl+Enter reveals app install folder');
+    await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, shiftKey: true, bubbles: true }))');
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'elevated launch zooms launcher closed');
+    assert.equal(elevatedLaunched.at(-1), 'D:\\Portable\\MyApp.exe', 'Ctrl+Shift+Enter invokes elevated runas launch');
+
+    await js('launcher.open()');
+    await query('audio');
+    await until(() => js('document.querySelectorAll("#launcherQuick .quick-card").length === 2'), 'audio switcher lists output devices');
+    await js('document.querySelectorAll("#launcherQuick .quick-card")[1].click()');
+    await until(() => audioSwitchCalls.includes('dev-hp') && js('document.querySelector("#launcherPanel").hidden === true'), 'clicking audio output card switches default endpoint and zooms closed');
+
+    await js('launcher.open()');
+    await query('json {"hi":1}');
+    assert.match(await js('document.querySelector("#launcherQuick").textContent'), /JSON/);
+    await query('re /\\d+/g a12b34');
+    assert.match(await js('document.querySelector("#launcherQuick").textContent'), /命中 2 项/);
+    await js('window.lumeWorkspaceScenes.upsertScene({ name: "写码场景", layoutId: "code-browse", ratio: 65, targets: ["D:\\\\Portable\\\\MyApp.exe"] })');
+    await query('场景');
+    await until(() => js('document.querySelector("#launcherQuick").textContent.includes("写码场景")'), 'scene query surfaces saved workspace scene');
+    await js('document.querySelector("#launcherQuick .quick-card").click()');
+    await until(() => sceneRunCalls.length === 1 && js('document.querySelector("#launcherPanel").hidden === true'), 'clicking scene card runs workspace scene');
+
+    // Fullscreen Launchpad mode + click-outside dock:dismiss-floating smooth zoom-back (zero instant collapse flash)
     await js('document.querySelector("#appsButton").click()');
     await pause();
     await js('document.querySelector("#toggleLauncherMode").click()');
@@ -221,13 +283,22 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#launcherNextPage").click()');
     assert.equal(await js('launcher.getPageState().currentPage'), 1);
     assert.match(await js('document.querySelector("#launcherPageLabel").textContent'), /^2 \/ \d+$/);
+    // Simulate click outside window (dock:dismiss-floating) while fullscreen: stays steady during .is-closing then collapses cleanly
+    win.webContents.send('dock:dismiss-floating');
+    await until(() => js('document.querySelector("#launcherPanel").classList.contains("is-closing")'), 'dismiss-floating triggers smooth zoom-back');
+    assert.equal(win.getBounds().height, fsBounds.height, 'window keeps fullscreen bounds steady during exit animation (no squash flash)');
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'dismiss-floating completes close');
+    await pause(80);
+    near(win.getBounds().height, 188, 4, 'collapsed dock height after fullscreen dismiss-floating');
+    await js('document.querySelector("#appsButton").click()');
+    await pause();
     await js('document.querySelector("#toggleLauncherMode").click()');
     await pause();
     assert.equal(await js('document.querySelector("#launcherPanel").classList.contains("is-fullscreen")'), false);
     await js('document.querySelector("#closeLauncher").click()');
-    await pause();
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'close button hides launcher');
     assert.deepEqual(errors, []);
-    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, quick calc & commands, empty, IME, pin, filters, keyboard, refresh recovery, failed/successful launch, persistence, 720px layout, and fullscreen aspect-ratio Launchpad + pagination + 20%-80% icon scale');
+    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, quick calc & commands, v0.32.0 macOS zoom-back close/elevated/reveal/audio/json/regex/scene, persistence, 720px layout, and fullscreen Launchpad');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });
