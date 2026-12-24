@@ -47,6 +47,7 @@ ipcMain.handle('dock:health-check', () => ({
   ],
 }));
 let wsLayoutCalls = [], wsSnapshotRestores = [], winSnapHotkeyCalls = [], clipShortcutCalls = [];
+let desktopWidgetsWinCalls = [], topBarAllDisplaysCalls = [], snapZonesCalls = [];
 let mockClipEntries = [
   { id: 101, kind: 'text', pinned: false, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
   { id: 102, kind: 'image', pinned: false, text: '', preview: '图片 1920×1080', imageDataUrl: tinyPngDataUrl, width: 1920, height: 1080, timestampMs: Date.now() - 1000, length: 0 },
@@ -57,6 +58,7 @@ for (const key of [
   'dock:apply-workspace-layout', 'dock:capture-window-snapshot', 'dock:restore-window-snapshot',
   'dock:set-window-snap-hotkeys', 'dock:set-clipboard-shortcut', 'dock:list-clipboard-history',
   'dock:pin-clipboard-entry', 'dock:clear-clipboard-history', 'dock:export-lume-pack', 'dock:import-lume-pack',
+  'dock:set-desktop-widgets-window', 'dock:set-top-bar-all-displays', 'dock:set-snap-zones', 'dock:fetch-community-themes',
 ]) ipcMain.removeHandler(key);
 ipcMain.handle('system-info:monitor', () => ({ supported: true, cpuPercent: 27, memPercent: 58, gpuPercent: 14, memUsedGb: 9.3, memTotalGb: 16, netDownBps: 1024, netUpBps: 512 }));
 ipcMain.handle('dock:apply-workspace-layout', (_e, id) => { wsLayoutCalls.push(id); return { ok: true, action: id, closed: 2, total: 2, message: `已排版 ${id}` }; });
@@ -69,6 +71,22 @@ ipcMain.handle('dock:pin-clipboard-entry', (_e, id, pinned) => { const it = mock
 ipcMain.handle('dock:clear-clipboard-history', () => { mockClipEntries = mockClipEntries.filter(x => x.pinned); return { ok: true }; });
 ipcMain.handle('dock:export-lume-pack', (_e, payload) => { mockPackStore = payload; return { ok: true, path: 'C:\\Users\\Demo\\Desktop\\test.lumepack', bytes: 2048 }; });
 ipcMain.handle('dock:import-lume-pack', () => mockPackStore ? { ok: true, ...mockPackStore } : { ok: false, canceled: true });
+ipcMain.handle('dock:set-desktop-widgets-window', (_e, enabled) => { desktopWidgetsWinCalls.push(Boolean(enabled)); return { ok: true }; });
+ipcMain.handle('dock:set-top-bar-all-displays', (_e, enabled) => { topBarAllDisplaysCalls.push(Boolean(enabled)); return { ok: true }; });
+ipcMain.handle('dock:set-snap-zones', (_e, payload) => { snapZonesCalls.push({ enabled: Boolean(payload?.enabled), layout: payload?.layout }); return { ok: true }; });
+ipcMain.handle('dock:fetch-community-themes', () => {
+  const { encodeThemeCode } = require('../renderer/theme-share.js');
+  return {
+    ok: true,
+    items: [{
+      id: 'gh-9001',
+      name: '深空液态琉璃',
+      author: '@community_dev',
+      code: encodeThemeCode({ theme: 'dark', glassStyle: 'liquid', accentColor: '#38BDF8', dockShape: 'pill', iconReflection: true }),
+      tags: ['社区投稿', '液态玻璃'],
+    }],
+  };
+});
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 const near = (actual, expected, tol = 2, label = '') => assert.ok(Math.abs(actual - expected) <= tol, `${label ? label + ': ' : ''}expected ${actual} within ±${tol} of ${expected}`);
 const boundsNear = (actual, expected, tol = 2, label = '') => {
@@ -828,7 +846,50 @@ app.whenReady().then(async () => {
     await prefs('window.selectSettingsTab("modules")');
     await prefs('(() => { const sel = document.querySelector("#topBarStyleSelect"); sel.value = "floating"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
     await until(() => js('settings.topBarStyle === "floating" && document.documentElement.dataset.topbarStyle === "floating"'), 'floating segmented topBarStyle syncs live');
-    await prefs('(() => { const sel = document.querySelector("#topBarStyleSelect"); sel.value = "classic"; sel.dispatchEvent(new Event("change", { bubbles: true })); window.selectSettingsTab("appearance"); })()');
+    await prefs('(() => { const sel = document.querySelector("#topBarStyleSelect"); sel.value = "classic"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
+
+    // v0.30.0: Desktop Widgets 2.0 (5 cards, interactive inline Todo + checkbox, scale/opacity/lock/reset), Welcome Studio, Community Gallery Sync, Shift-Drag Snap Zones & Multi-Monitor Top Bar
+    await prefs('document.querySelector("#desktopWidgetsToggle").click()');
+    await until(() => desktopWidgetsWinCalls.includes(true) && js('settings.desktopWidgets === true && !document.querySelector("#desktopWidgetsLayer").hidden'), 'Desktop Widgets 2.0 enables layer and notifies native widgets window');
+    await prefs('document.querySelector("#desktopWidgetWeatherToggle").click(); document.querySelector("#desktopWidgetCalendarToggle").click();');
+    await until(() => js('!document.querySelector("#dwidgetWeatherCard").hidden && !document.querySelector("#dwidgetCalendarCard").hidden && document.querySelectorAll("#dwidgetCalGrid .dwidget-cal-day").length >= 28'), 'Weather and Mini Calendar desktop cards render live');
+    await js('(() => { const inp = document.querySelector("#dwidgetNoteInput"); inp.value = "桌面直敲待办"; document.querySelector("#dwidgetNoteForm").requestSubmit(); })()');
+    await until(() => js('readQuickNotes().some(n => n.text === "桌面直敲待办" && !n.done)'), 'inline desktop widget todo form persists new note');
+    await js('document.querySelector("#dwidgetNotesList input[type=checkbox]").click()');
+    await until(() => js('readQuickNotes().some(n => n.text === "桌面直敲待办" && n.done)'), 'clicking desktop widget checkbox toggles todo completion');
+    await prefs('(() => { const s = document.querySelector("#desktopWidgetScale"); s.value = "115"; s.dispatchEvent(new Event("input", { bubbles: true })); const o = document.querySelector("#desktopWidgetOpacity"); o.value = "70"; o.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector("#desktopWidgetsLockedToggle").click(); })()');
+    await until(() => js('document.querySelector("#desktopWidgetsLayer").classList.contains("is-widgets-locked") && document.querySelector("#desktopWidgetsLayer").style.getPropertyValue("--dwidget-scale") === "1.15"'), 'widget scale, opacity & lock click-through sync live');
+    await prefs('document.querySelector("#resetDesktopWidgetsPosBtn").click(); document.querySelector("#desktopWidgetsLockedToggle").click(); document.querySelector("#desktopWidgetWeatherToggle").click(); document.querySelector("#desktopWidgetCalendarToggle").click(); document.querySelector("#desktopWidgetsToggle").click();');
+    await until(() => js('settings.desktopWidgets === false && document.querySelector("#desktopWidgetsLayer").hidden'), 'Desktop Widgets 2.0 cleans up cleanly');
+
+    await prefs('document.querySelector("#topBarAllDisplaysToggle").click()');
+    await until(() => topBarAllDisplaysCalls.includes(true) && js('settings.topBarAllDisplays === true'), 'multi-monitor Top Bar toggle syncs live');
+    await prefs('document.querySelector("#topBarAllDisplaysToggle").click()');
+
+    await prefs('window.selectSettingsTab("position")');
+    await prefs('document.querySelector("#snapZonesToggle").click()');
+    await until(() => snapZonesCalls.some(c => c.enabled === true) && js('settings.snapZonesEnabled === true'), 'Shift-drag Glass Snap Zones toggle syncs live');
+    await prefs('(() => { const sel = document.querySelector("#snapZonesLayoutSelect"); sel.value = "thirds"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => snapZonesCalls.some(c => c.layout === 'thirds') && js('settings.snapZonesLayout === "thirds"'), 'Snap Zones layout selection syncs live');
+    await prefs('document.querySelector("#snapZonesToggle").click()');
+
+    await prefs('window.selectSettingsTab("appearance")');
+    await prefs('document.querySelector("#openWelcomeStudioBtn").click()');
+    await until(() => prefs('document.querySelector("#welcomeStudioDialog").open'), '30s Welcome Studio dialog opens from Settings');
+    await prefs('document.querySelector(\'[data-welcome-style="shelf-3d-glass"]\').click()');
+    await until(() => js('settings.dockShape === "shelf-3d"'), 'Welcome Studio live-previews selected 3D shelf style');
+    await prefs('document.querySelector("#welcomeNextBtn").click(); document.querySelector("#welcomeModTopBar").checked = false; document.querySelector("#welcomeModClock").checked = false; document.querySelector("#welcomeNextBtn").click(); document.querySelector("#welcomeFinishBtn").click();');
+    await until(() => prefs('!document.querySelector("#welcomeStudioDialog").open && localStorage.getItem("lume-dock-welcome-done-v1") === "1"'), 'Welcome Studio finishes cleanly and persists completion flag');
+
+    await prefs('document.querySelector("#openThemeGalleryBtn").click()');
+    await until(() => prefs('document.querySelector("#themeGalleryDialog").open'), 'Theme Gallery opens for community sync');
+    await prefs('document.querySelector("#syncCommunityThemesBtn").click()');
+    await until(() => prefs('document.querySelectorAll("#themeGalleryGrid .gallery-card").length === 1 && document.querySelector("#themeGalleryGrid").textContent.includes("深空液态琉璃")'), 'Community online sync fetches and displays GitHub LUME1 theme');
+    await prefs('document.querySelector("#themeGalleryDialog [data-close-dialog]").click()');
+
+    await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "en-US"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => prefs('document.querySelector("#openWelcomeStudioBtn").textContent === "30s Setup Wizard" && document.querySelector("#syncCommunityThemesBtn").textContent === "Sync Community ↻"'), 'en-US translates v0.30.0 buttons cleanly');
+    await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "zh-CN"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
 
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
     await until(() => js('document.documentElement.dataset.theme === "light" && settings.dockShape === "pill" && settings.iconReflection === false'), 'restored macos-light cleanly before screenshot');

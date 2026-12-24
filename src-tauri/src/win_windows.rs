@@ -5090,6 +5090,213 @@ pub fn snap_foreground_window(_mode: &str, _own_pid: u32) -> WindowActionResult 
     }
 }
 
+/// Proportionally maps a window `(x, y, w, h)` from `src_work` into `dst_work` while keeping it
+/// fully visible and usable across mixed-DPI / different-aspect-ratio monitors.
+pub fn compute_cross_monitor_rect(
+    win: (i32, i32, i32, i32),
+    src_work: (i32, i32, i32, i32),
+    dst_work: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    let (wx, wy, ww, wh) = win;
+    let (sx, sy, sw, sh) = (src_work.0, src_work.1, src_work.2.max(320), src_work.3.max(240));
+    let (dx, dy, dw, dh) = (dst_work.0, dst_work.1, dst_work.2.max(320), dst_work.3.max(240));
+    let rx = ((wx - sx) as f64 / sw as f64).clamp(0.0, 0.92);
+    let ry = ((wy - sy) as f64 / sh as f64).clamp(0.0, 0.92);
+    let rw = ((ww as f64) / sw as f64).clamp(0.18, 1.0);
+    let rh = ((wh as f64) / sh as f64).clamp(0.18, 1.0);
+    let nw = ((rw * dw as f64).round() as i32).clamp(240.min(dw), dw);
+    let nh = ((rh * dh as f64).round() as i32).clamp(180.min(dh), dh);
+    let nx = (dx + (rx * dw as f64).round() as i32).clamp(dx, dx + (dw - nw).max(0));
+    let ny = (dy + (ry * dh as f64).round() as i32).clamp(dy, dy + (dh - nh).max(0));
+    (nx, ny, nw, nh)
+}
+
+#[cfg(windows)]
+pub fn snap_window_to_rect(hwnd_val: usize, x: i32, y: i32, w: i32, h: i32) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE,
+    };
+    if hwnd_val == 0 || w < 120 || h < 120 {
+        return false;
+    }
+    let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+        SetWindowPos(hwnd, HWND::default(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+    }
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn snap_window_to_rect(_hwnd_val: usize, _x: i32, _y: i32, _w: i32, _h: i32) -> bool {
+    false
+}
+
+#[cfg(windows)]
+pub fn move_window_to_adjacent_monitor(hwnd_str: &str, direction: i32) -> WindowActionResult {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, IsZoomed, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER,
+        SW_MAXIMIZE, SW_RESTORE,
+    };
+
+    let Some(hv) = parse_hwnd_str(hwnd_str) else {
+        return WindowActionResult {
+            ok: false,
+            action: Some("move-monitor".into()),
+            closed: None,
+            total: None,
+            message: Some("无效的窗口句柄".into()),
+        };
+    };
+    let hwnd = HWND(hv as *mut core::ffi::c_void);
+    unsafe extern "system" fn mon_cb(
+        hmon: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let list = &mut *(lparam.0 as *mut Vec<RECT>);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            list.push(mi.rcWork);
+        }
+        BOOL(1)
+    }
+    let mut works: Vec<RECT> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(mon_cb),
+            LPARAM(&mut works as *mut Vec<RECT> as isize),
+        );
+    }
+    if works.len() < 2 {
+        return WindowActionResult {
+            ok: false,
+            action: Some("move-monitor".into()),
+            closed: None,
+            total: Some(works.len()),
+            message: Some("当前仅检测到 1 台显示器，无需跨屏移动".into()),
+        };
+    }
+    works.sort_by_key(|r| (r.left, r.top));
+    let cur_hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mut cur_mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let cur_work = if unsafe { GetMonitorInfoW(cur_hmon, &mut cur_mi).as_bool() } {
+        cur_mi.rcWork
+    } else {
+        works[0]
+    };
+    let cur_idx = works
+        .iter()
+        .position(|r| r.left == cur_work.left && r.top == cur_work.top)
+        .unwrap_or(0);
+    let step: isize = if direction < 0 { -1 } else { 1 };
+    let dst_idx = ((cur_idx as isize + step).rem_euclid(works.len() as isize)) as usize;
+    let dst_work = works[dst_idx];
+    let mut wrc = RECT::default();
+    let was_max = unsafe { IsZoomed(hwnd).as_bool() };
+    if unsafe { GetWindowRect(hwnd, &mut wrc).is_err() } {
+        return WindowActionResult {
+            ok: false,
+            action: Some("move-monitor".into()),
+            closed: None,
+            total: Some(works.len()),
+            message: Some("无法读取目标窗口位置".into()),
+        };
+    }
+    let (nx, ny, nw, nh) = compute_cross_monitor_rect(
+        (wrc.left, wrc.top, wrc.right - wrc.left, wrc.bottom - wrc.top),
+        (cur_work.left, cur_work.top, cur_work.right - cur_work.left, cur_work.bottom - cur_work.top),
+        (dst_work.left, dst_work.top, dst_work.right - dst_work.left, dst_work.bottom - dst_work.top),
+    );
+    let ok = unsafe {
+        if was_max {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let moved = SetWindowPos(hwnd, HWND::default(), nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE).is_ok();
+        if moved && was_max {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+        }
+        moved
+    };
+    WindowActionResult {
+        ok,
+        action: Some("move-monitor".into()),
+        closed: Some(if ok { 1 } else { 0 }),
+        total: Some(works.len()),
+        message: Some(if ok {
+            format!("已将窗口跨屏移动至显示器 {}", dst_idx + 1)
+        } else {
+            "跨屏移动失败（该窗口可能以管理员权限运行）".into()
+        }),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn move_window_to_adjacent_monitor(_hwnd_str: &str, _direction: i32) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: Some("move-monitor".into()),
+        closed: None,
+        total: None,
+        message: Some("跨屏扔窗仅支持 Windows".into()),
+    }
+}
+
+#[cfg(windows)]
+pub fn move_foreground_window_to_monitor(direction: i32, own_pid: u32) -> WindowActionResult {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        return WindowActionResult {
+            ok: false,
+            action: Some("move-monitor".into()),
+            closed: None,
+            total: None,
+            message: Some("未检测到前台应用窗口".into()),
+        };
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+    }
+    if pid == 0 || pid == own_pid {
+        return WindowActionResult {
+            ok: false,
+            action: Some("move-monitor".into()),
+            closed: None,
+            total: None,
+            message: Some("请先切换到目标应用窗口".into()),
+        };
+    }
+    move_window_to_adjacent_monitor(&(fg.0 as usize).to_string(), direction)
+}
+
+#[cfg(not(windows))]
+pub fn move_foreground_window_to_monitor(_direction: i32, _own_pid: u32) -> WindowActionResult {
+    WindowActionResult {
+        ok: false,
+        action: Some("move-monitor".into()),
+        closed: None,
+        total: None,
+        message: Some("跨屏扔窗仅支持 Windows".into()),
+    }
+}
+
 #[cfg(windows)]
 pub use platform::{open_task_view, open_winx_menu, switch_virtual_desktop};
 
@@ -5578,5 +5785,22 @@ mod tests {
         assert_eq!(focus.len(), 1);
         assert!(focus[0].0 > 0 && focus[0].1 > 0);
         assert!(compute_workspace_layout_rects("unknown", 0, 0, 1920, 1080, 2).is_empty());
+    }
+
+    #[test]
+    fn cross_monitor_rect_maps_proportionally_and_clamps_to_target_work_area() {
+        let mapped = compute_cross_monitor_rect(
+            (192, 100, 960, 500),
+            (0, 0, 1920, 1000),
+            (1920, 0, 2560, 1400),
+        );
+        assert_eq!(mapped, (1920 + 256, 140, 1280, 700));
+        let clamped = compute_cross_monitor_rect(
+            (1800, 950, 1920, 1000),
+            (0, 0, 1920, 1000),
+            (-1280, 0, 1280, 720),
+        );
+        assert!(clamped.0 >= -1280 && clamped.0 + clamped.2 <= 0);
+        assert!(clamped.1 >= 0 && clamped.1 + clamped.3 <= 720);
     }
 }

@@ -34,12 +34,18 @@ for (const name of [
   'scan-desktop', 'get-icon', 'list-apps', 'dock:running-targets', 'open-target',
   'dock:list-windows', 'dock:window-action', 'dock:set-dodge-window', 'dock:context-menu',
   'dock:list-processes', 'dock:kill-process', 'dock:apply-workspace-layout', 'dock:set-power-plan',
+  'dock:move-window-to-monitor',
 ]) {
   ipcMain.removeHandler(name);
 }
 const killedPids = [];
 const appliedLayouts = [];
 const powerPlans = [];
+const moveMonitorCalls = [];
+ipcMain.handle('dock:move-window-to-monitor', (_event, payload) => {
+  moveMonitorCalls.push({ direction: Number(payload?.direction), hwnd: payload?.hwnd || '' });
+  return { ok: true, message: `已将窗口移至${Number(payload?.direction) < 0 ? '左侧' : '右侧'}显示器` };
+});
 ipcMain.handle('dock:apply-workspace-layout', (_event, layoutId) => {
   appliedLayouts.push(layoutId);
   return { ok: true, action: layoutId, closed: 2, total: 2, message: `已排版 ${layoutId}` };
@@ -632,7 +638,28 @@ app.whenReady().then(async () => {
     await until(() => launchCalls.some(c => c.target === 'wt.exe' && c.args === '-d C:\\Code'), 'clicking custom action passes target and args');
     await js(`launcher.close();`);
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ, v0.28.0 & v0.29.0 Launcher/Workspace/PowerPlan suites.');
+    // 24. v0.30.0: Launcher Cross-Monitor Throw, Keyed Incremental renderDock() Zero-Flicker Node Reuse & Snap Zones Overlay
+    await js(`(async () => { await launcher.open(); const s = document.querySelector('#appSearch'); s.value = '跨屏'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await until(`document.querySelectorAll('#launcherQuick .quick-card').length === 2`, 'launcher 跨屏 query renders left/right monitor throw cards');
+    await js(`document.querySelector('#launcherQuick .quick-card').click()`);
+    await until(() => moveMonitorCalls.some(c => c.direction === 1), 'clicking monitor card invokes moveWindowToMonitor IPC');
+    await until('!launcher.isOpen()', 'launcher closes after cross-monitor throw');
+
+    await js(`(() => {
+      commitItems([{ id: 'music-app', name: '网易云音乐', target: 'C:\\\\Apps\\\\Music.exe', color: 'rose', glyph: 'M', pinned: true }]);
+      renderDock();
+      const el = document.querySelector('.dock-item[data-id="music-app"]');
+      el.classList.add('is-media-spinning');
+      window.__musicNodeRef = el;
+      renderDock();
+    })()`);
+    assert.equal(await js(`document.querySelector('.dock-item[data-id="music-app"]') === window.__musicNodeRef`), true, 'incremental keyed renderDock reuses spinning music DOM node in place');
+
+    await js(`window.renderSnapZonesOverlay({ active: true, layout: 'thirds', activeIndex: 1 })`);
+    assert.equal(await js(`!document.querySelector('#snapZonesOverlay').hidden && document.querySelectorAll('#snapZonesOverlay .snap-zone-cell').length === 3 && document.querySelectorAll('#snapZonesOverlay .snap-zone-cell')[1].classList.contains('is-active')`), true, 'Shift-drag Glass Snap Zones overlay renders active zone cleanly');
+    await js(`window.renderSnapZonesOverlay({ active: false })`);
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ, v0.28.0–v0.30.0 Launcher/Workspace/PowerPlan/CrossMonitor/IncrementalPatch suites.');
     app.exit(0);
   } catch (error) {
     console.error(error);

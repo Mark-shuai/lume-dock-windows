@@ -45,7 +45,8 @@ use win_icons::{decode_custom_icon_file, get_icon_cached};
 use win_monitor::{
     apply_all_dock_bounds, apply_dock_bounds, get_displays_snapshot, set_all_docks_visible,
     set_boss_hidden, set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
-    spawn_background_monitor, sync_mirror_dock_windows, sync_top_bar_window,
+    spawn_background_monitor, sync_desktop_widgets_window, sync_mirror_dock_windows,
+    sync_top_bar_window,
 };
 use win_shell::{
     adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
@@ -1279,11 +1280,13 @@ fn cmd_set_window_snap_hotkeys(
             message: Some("已关闭全局窗口分屏快捷键".into()),
         };
     }
-    let specs: [(&str, &'static str); 4] = [
+    let specs: [(&str, &'static str); 6] = [
         ("CmdOrCtrl+Alt+ArrowLeft", "snap-left"),
         ("CmdOrCtrl+Alt+ArrowRight", "snap-right"),
         ("CmdOrCtrl+Alt+ArrowUp", "snap-center"),
         ("CmdOrCtrl+Alt+ArrowDown", "minimize"),
+        ("CmdOrCtrl+Alt+Shift+ArrowLeft", "monitor-prev"),
+        ("CmdOrCtrl+Alt+Shift+ArrowRight", "monitor-next"),
     ];
     let own_pid = std::process::id();
     let mut added = Vec::new();
@@ -1293,8 +1296,16 @@ fn cmd_set_window_snap_hotkeys(
             .global_shortcut()
             .on_shortcut(combo, move |_app_handle, _sc, ev| {
                 if ev.state == ShortcutState::Pressed {
-                    tauri::async_runtime::spawn_blocking(move || {
-                        let _ = win_windows::snap_foreground_window(m, own_pid);
+                    tauri::async_runtime::spawn_blocking(move || match m {
+                        "monitor-prev" => {
+                            let _ = win_windows::move_foreground_window_to_monitor(-1, own_pid);
+                        }
+                        "monitor-next" => {
+                            let _ = win_windows::move_foreground_window_to_monitor(1, own_pid);
+                        }
+                        _ => {
+                            let _ = win_windows::snap_foreground_window(m, own_pid);
+                        }
                     });
                 }
             })
@@ -1309,8 +1320,116 @@ fn cmd_set_window_snap_hotkeys(
     }
     win_desktop::SystemActionResult {
         ok: count > 0,
-        message: Some(format!("已启用全局窗口分屏热键 Ctrl+Alt+←/→/↑/↓（成功注册 {count}/4）")),
+        message: Some(format!("已启用全局窗口分屏与跨屏热键（成功注册 {count}/6）")),
     }
+}
+
+#[tauri::command]
+async fn cmd_set_desktop_widgets_window(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if let Ok(mut g) = shared.state.lock() {
+        g.desktop_widgets_enabled = enabled;
+    }
+    let app_c = app.clone();
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        sync_desktop_widgets_window(&app_c, &state_c);
+    })
+    .await;
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn cmd_set_widgets_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) {
+    let clean: Vec<Rect> = rects
+        .into_iter()
+        .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
+        .take(16)
+        .collect();
+    if let Ok(mut g) = shared.state.lock() {
+        g.widgets_hit_rects_phys = clean;
+    }
+}
+
+#[tauri::command]
+async fn cmd_set_top_bar_all_displays(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if let Ok(mut g) = shared.state.lock() {
+        g.top_bar_all_displays = enabled;
+    }
+    let app_c = app.clone();
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        sync_top_bar_window(&app_c, &state_c);
+    })
+    .await;
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn cmd_set_snap_zones(
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+    layout: Option<String>,
+) -> win_desktop::SystemActionResult {
+    let norm = match layout.as_deref().unwrap_or("code-browse") {
+        "thirds" => "thirds",
+        "quad" => "quad",
+        _ => "code-browse",
+    };
+    if let Ok(mut g) = shared.state.lock() {
+        g.snap_zones_enabled = enabled;
+        g.snap_zones_layout = norm.to_string();
+    }
+    win_desktop::SystemActionResult {
+        ok: true,
+        message: Some(if enabled {
+            "已开启 Shift 拖拽玻璃分屏热区（按住 Shift 拖动任意窗口即可吸附）".into()
+        } else {
+            "已关闭 Shift 拖拽分屏热区".into()
+        }),
+    }
+}
+
+#[tauri::command]
+async fn cmd_move_window_to_monitor(
+    hwnd: Option<String>,
+    direction: i32,
+) -> win_windows::WindowActionResult {
+    let dir = if direction < 0 { -1 } else { 1 };
+    let own_pid = std::process::id();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(h) = hwnd.filter(|s| !s.trim().is_empty()) {
+            win_windows::move_window_to_adjacent_monitor(&h, dir)
+        } else {
+            win_windows::move_foreground_window_to_monitor(dir, own_pid)
+        }
+    })
+    .await
+    .unwrap_or(win_windows::WindowActionResult {
+        ok: false,
+        action: Some("move-monitor".into()),
+        closed: None,
+        total: None,
+        message: Some("跨屏移动窗口失败".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_fetch_community_themes() -> win_desktop::CommunityThemesResult {
+    tauri::async_runtime::spawn_blocking(win_desktop::fetch_community_themes)
+        .await
+        .unwrap_or(win_desktop::CommunityThemesResult {
+            ok: false,
+            items: Vec::new(),
+            message: Some("社区主题拉取中断".into()),
+        })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3456,6 +3575,12 @@ pub fn run() {
             cmd_capture_window_snapshot,
             cmd_restore_window_snapshot,
             cmd_set_window_snap_hotkeys,
+            cmd_set_desktop_widgets_window,
+            cmd_set_widgets_hit_rects,
+            cmd_set_top_bar_all_displays,
+            cmd_set_snap_zones,
+            cmd_move_window_to_monitor,
+            cmd_fetch_community_themes,
             cmd_run_health_check,
             cmd_set_clipboard_history,
             cmd_list_clipboard_history,

@@ -65,10 +65,11 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 
 Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.29.0-x64.exe` (`~4.9 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
-- **Portable**: `Lume-Dock-Tauri-Portable-0.29.0-x64.zip` (`~3.5 MiB`, supports in-place one-click updates)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.30.0-x64.exe` (`~4.9 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.30.0-x64.zip` (`~3.5 MiB`, supports in-place one-click updates)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
-- **🎨 Theme Showcase & `.lumepack`**: Browse and share privacy-safe `LUME1:` theme codes & `.lumepack` skin bundles in the official [Theme Showcase (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2).
+- **🎨 Theme Showcase & `.lumepack`**: Browse and sync community `LUME1:` theme codes directly inside the in-app Theme Gallery or visit the official [Theme Showcase (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2).
+- **What's New in `v0.30.0`**: Dedicated `HWND_BOTTOM` free-draggable Desktop Widgets 2.0 (5 Liquid Glass cards with 16px magnetic grid snap, interactive desktop Todo, live CPU/RAM/GPU bars, Weather, Mini Calendar & click-through lock) + draggable Floating Lyrics; 30-second Welcome Studio onboarding wizard & live on-demand GitHub Community Theme Gallery sync; 144Hz+ keyed incremental Dock DOM patching + Game-Mode 0% CPU deep suspend; optional Shift-Drag Liquid Glass Snap Zones (FancyZones alternative), multi-monitor independent Top Bars, and cross-monitor window throw (`Ctrl+Alt+Shift+←/→`, Top Bar menu, & Launcher `monitor`).
 
 ### Windows 10 Compatibility
 
@@ -85,7 +86,7 @@ Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lum
 Requires Rust stable (`x86_64-pc-windows-msvc` on Windows) and Node.js 22+:
 
 ```powershell
-# Run Rust unit tests (54 tests)
+# Run Rust unit tests (77 tests)
 cd src-tauri
 cargo test --lib
 

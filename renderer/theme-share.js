@@ -80,6 +80,10 @@
     ['desktopWidgetClock', 'dwc'],
     ['desktopWidgetNotes', 'dwn'],
     ['desktopWidgetPerf', 'dwp'],
+    ['desktopWidgetWeather', 'dww'],
+    ['desktopWidgetCalendar', 'dwl'],
+    ['desktopWidgetScale', 'dws'],
+    ['desktopWidgetOpacity', 'dwo'],
     ['showDockClock', 'dc'],
     ['dockClockStyle', 'dcs'],
     ['dockClockPosition', 'dcp'],
@@ -163,6 +167,8 @@
     subDockIconSize: [36, 72],
     floatingLyricsSize: [13, 28],
     floatingLyricsOpacity: [35, 100],
+    desktopWidgetScale: [80, 135],
+    desktopWidgetOpacity: [35, 100],
   };
 
   const ENUMS = {
@@ -195,7 +201,7 @@
     topBarStyle: new Set(['classic', 'floating']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
   const COLOR_KEYWORDS = {
     dockBorderColor: new Set(['auto', 'accent']),
     labelColor: new Set(['auto']),

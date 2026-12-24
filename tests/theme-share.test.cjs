@@ -79,6 +79,10 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
     desktopWidgetClock: true,
     desktopWidgetNotes: false,
     desktopWidgetPerf: true,
+    desktopWidgetWeather: true,
+    desktopWidgetCalendar: true,
+    desktopWidgetScale: 115,
+    desktopWidgetOpacity: 72,
     // Private & binary fields that must NEVER enter the share code:
     weatherCity: 'SecretHomeTown',
     customActions: '内网脚本=C:\\Users\\Alice\\secret.bat',
@@ -169,6 +173,10 @@ test('theme-share encodes and decodes visual/motion preferences while stripping 
   assert.equal(decoded.patch.desktopWidgetClock, true);
   assert.equal(decoded.patch.desktopWidgetNotes, false);
   assert.equal(decoded.patch.desktopWidgetPerf, true);
+  assert.equal(decoded.patch.desktopWidgetWeather, true);
+  assert.equal(decoded.patch.desktopWidgetCalendar, true);
+  assert.equal(decoded.patch.desktopWidgetScale, 115);
+  assert.equal(decoded.patch.desktopWidgetOpacity, 72);
   assert.equal(decoded.patch.customActions, undefined);
   assert.equal(decoded.patch.weatherCity, undefined);
   assert.equal(decoded.patch.dockBgImage, undefined);

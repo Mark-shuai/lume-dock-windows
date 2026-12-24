@@ -307,4 +307,13 @@ test('v0.29.0 workspace layouts, power plans, offline timezones, emoji search & 
   assert.equal(parsedActs[0].args, '/flushdns');
   assert.equal(matchCustomActions('cmd 终端', rawActs)[0].target, 'wt.exe');
   assert.equal(resolveQuickTools('清理DNS', { customActions: rawActs }).actions[0].launchArgs, '/flushdns');
+
+  // v0.30.0: Cross-monitor window throw commands in Launcher
+  const monActions = matchWorkspaceLayoutQuery('跨屏');
+  assert.equal(monActions.length, 2);
+  assert.equal(monActions[0].action, 'move-monitor');
+  assert.equal(monActions[0].direction, 1);
+  assert.equal(monActions[1].direction, -1);
+  assert.equal(resolveQuickTools('monitor 左').actions[0].direction, -1);
+  assert.equal(resolveQuickTools('副屏').layoutMode, true);
 });

@@ -748,6 +748,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       if (res?.ok) close();
       return;
     }
+    if (action.action === 'move-monitor') {
+      const res = await window.dockAPI?.moveWindowToMonitor?.(action.direction || 1, '').catch(() => null);
+      notify(res?.message || '已跨屏移动当前窗口');
+      if (res?.ok) close();
+      return;
+    }
     if (action.action === 'capture-snapshot') {
       onQuickAction?.('capture-snapshot');
       close();

@@ -1085,10 +1085,34 @@
     if (typeof raw !== 'string') return null;
     const text = raw.trim();
     if (!text) return null;
-    const m = /^(?:layout|workspace|排版|布局|工作区)(?:\s+(.*))?$/i.exec(text);
+    const m = /^(?:layout|workspace|monitor|排版|布局|工作区|跨屏|副屏)(?:\s+(.*))?$/i.exec(text);
     if (!m) return null;
+    const isMonitorOnly = /^(?:monitor|跨屏|副屏)/i.test(text);
     const q = (m[1] || '').trim().toLowerCase();
     const out = [];
+    const monCards = [
+      {
+        id: 'quick-monitor-next',
+        title: '跨屏扔窗：将当前窗口移至右侧 / 下一显示器',
+        subtitle: '按目标屏比例自动缩放适配（热键 Ctrl+Alt+Shift+→）',
+        action: 'move-monitor',
+        direction: 1,
+        badge: '屏→',
+      },
+      {
+        id: 'quick-monitor-prev',
+        title: '跨屏扔窗：将当前窗口移至左侧 / 上一显示器',
+        subtitle: '按目标屏比例自动缩放适配（热键 Ctrl+Alt+Shift+←）',
+        action: 'move-monitor',
+        direction: -1,
+        badge: '←屏',
+      },
+    ];
+    if (isMonitorOnly) {
+      if (!q) return monCards;
+      const filtered = monCards.filter(c => `${c.title} ${c.subtitle} ${c.direction < 0 ? 'left prev 左' : 'right next 右'}`.toLowerCase().includes(q));
+      return filtered.length ? filtered : monCards;
+    }
     for (const l of WORKSPACE_LAYOUTS) {
       if (!q || `${l.id} ${l.title} ${l.badge}`.toLowerCase().includes(q)) {
         out.push({
@@ -1100,6 +1124,9 @@
           badge: l.badge,
         });
       }
+    }
+    if (!q || '左屏 右屏 副屏 跨屏 monitor'.includes(q)) {
+      out.push(...monCards);
     }
     if (!q || '保存 快照 save snapshot'.includes(q)) {
       out.push({

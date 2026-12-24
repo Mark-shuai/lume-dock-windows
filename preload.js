@@ -115,7 +115,18 @@ contextBridge.exposeInMainWorld('dockAPI', {
     ipcRenderer.on('dock:open-clipboard', listener);
     return () => ipcRenderer.removeListener('dock:open-clipboard', listener);
   },
+  onGameModeChanged: (callback) => {
+    const listener = (_event, active) => callback(Boolean(active));
+    ipcRenderer.on('dock:game-mode', listener);
+    return () => ipcRenderer.removeListener('dock:game-mode', listener);
+  },
+  onSnapZonesState: (callback) => {
+    const listener = (_event, payload) => callback(payload || { visible: false });
+    ipcRenderer.on('dock:snap-zones-state', listener);
+    return () => ipcRenderer.removeListener('dock:snap-zones-state', listener);
+  },
   setTopBar: (enabled) => ipcRenderer.invoke('dock:set-top-bar', enabled === true),
+  setTopBarAllDisplays: (enabled) => ipcRenderer.invoke('dock:set-top-bar-all-displays', enabled === true),
   setTopBarHeight: (height) => ipcRenderer.invoke('dock:set-top-bar-height', Number(height) || 32),
   openLauncherFromBar: () => ipcRenderer.invoke('dock:open-launcher'),
   openTaskView: () => ipcRenderer.invoke('dock:open-task-view'),
@@ -157,6 +168,11 @@ contextBridge.exposeInMainWorld('dockAPI', {
   captureWindowSnapshot: () => ipcRenderer.invoke('dock:capture-window-snapshot'),
   restoreWindowSnapshot: (entries) => ipcRenderer.invoke('dock:restore-window-snapshot', Array.isArray(entries) ? entries : []),
   setWindowSnapHotkeys: (enabled) => ipcRenderer.invoke('dock:set-window-snap-hotkeys', enabled === true),
+  setDesktopWidgetsWindow: (enabled) => ipcRenderer.invoke('dock:set-desktop-widgets-window', enabled === true),
+  setWidgetsHitRects: (rects) => ipcRenderer.invoke('dock:set-widgets-hit-rects', Array.isArray(rects) ? rects : []),
+  setSnapZones: (enabled, layout = 'code-browse') => ipcRenderer.invoke('dock:set-snap-zones', { enabled: enabled === true, layout: String(layout || 'code-browse') }),
+  moveWindowToMonitor: (direction = 1, hwnd = '') => ipcRenderer.invoke('dock:move-window-to-monitor', { direction: Number(direction) < 0 ? -1 : 1, hwnd: String(hwnd || '') }),
+  fetchCommunityThemes: () => ipcRenderer.invoke('dock:fetch-community-themes'),
   exportLumePack: (payload) => ipcRenderer.invoke('dock:export-lume-pack', payload || {}),
   importLumePack: () => ipcRenderer.invoke('dock:import-lume-pack'),
   setBossKey: (accelerator) => ipcRenderer.invoke('dock:set-boss-key', String(accelerator || '')),

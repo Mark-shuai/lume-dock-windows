@@ -466,6 +466,14 @@
     ['#groupExpandModeSelect option[value="grid"]', '2×2 Grid Popover'],
     ['#groupExpandModeSelect option[value="subdock"]', 'Floating Sub-Dock Strip'],
     ['[data-stack-view="fan"]', 'Fan'],
+    ['#openWelcomeStudioBtn', '30s Setup Wizard'],
+    ['#resetDesktopWidgetsPosBtn', 'Reset Positions'],
+    ['#syncCommunityThemesBtn', 'Sync Community ↻'],
+    ['#snapZonesLayoutSelect option[value="code-browse"]', '65% + 35% Dev Split'],
+    ['#snapZonesLayoutSelect option[value="thirds"]', 'Equal Thirds (3 Cols)'],
+    ['#snapZonesLayoutSelect option[value="quad"]', '2×2 Quad Grid'],
+    ['[data-move-mon="prev"]', '⇇ Move to Left Screen'],
+    ['[data-move-mon="next"]', '⇉ Move to Right Screen'],
   ];
 
   // Setting row labels mapped by control ID for crisp two-line (strong + small) translation
@@ -541,6 +549,12 @@
     ['nightThemeIdSelect', 'Nighttime Preset', 'Automatically applied at night or dark mode'],
     ['groupExpandModeSelect', 'App Group Expansion Style', 'Choose classic 2×2 grid card or Nexus-style floating Sub-Dock strip'],
     ['groupHoverOpenToggle', 'Hover to Open Sub-Dock Group', 'Automatically expand App Group when resting pointer over it'],
+    ['desktopWidgetWeatherToggle', 'Desktop Weather Card', 'Minimal temperature & conditions card synced with Weather capsule'],
+    ['desktopWidgetCalendarToggle', 'Desktop Mini Calendar Card', 'Current month grid with today highlight directly on your desktop'],
+    ['desktopWidgetsLockedToggle', 'Lock Desktop Widgets (Click-Through)', 'Prevent accidental drag and pass mouse clicks through to desktop'],
+    ['topBarAllDisplaysToggle', 'Independent Top Bar on All Monitors', 'Show synchronized Top Status Bar on secondary displays in multi-monitor setups'],
+    ['snapZonesToggle', 'Shift-Drag Glass Snap Zones (FancyZones)', 'Hold Shift while dragging any window to preview Liquid Glass snap zones and release to snap'],
+    ['snapZonesLayoutSelect', 'Shift-Drag Snap Zone Layout', 'Choose the split-screen zone layout shown while Shift-dragging windows'],
   ];
 
   const EN_SECTION_HEADINGS = [
@@ -577,6 +591,8 @@
     ['dockOffsetY', 'Vertical Offset Y '],
     ['floatingLyricsSize', 'Lyrics Font Size '],
     ['floatingLyricsOpacity', 'Background Opacity '],
+    ['desktopWidgetScale', 'Widget Scale '],
+    ['desktopWidgetOpacity', 'Card Opacity '],
   ];
 
   const EN_PLACEHOLDERS = [

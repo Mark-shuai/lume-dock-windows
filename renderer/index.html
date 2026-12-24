@@ -95,20 +95,35 @@
       </div>
 
       <section class="desktop-widgets-layer" id="desktopWidgetsLayer" aria-label="极简桌面小组件" hidden>
-        <article class="dwidget-card dwidget-clock" id="dwidgetClockCard">
+        <article class="dwidget-card dwidget-clock" id="dwidgetClockCard" data-widget-id="clock" title="拖动可自由摆放（16px 吸附） · 单击看日历">
           <strong class="dwidget-clock-time" id="dwidgetClockTime">12:00</strong>
           <small class="dwidget-clock-date" id="dwidgetClockDate">12月24日 · 周四</small>
         </article>
-        <article class="dwidget-card dwidget-notes" id="dwidgetNotesCard">
+        <article class="dwidget-card dwidget-notes" id="dwidgetNotesCard" data-widget-id="notes" title="拖动可自由摆放 · 支持直接勾选与新增待办">
           <header class="dwidget-head"><strong>随手待办</strong><span id="dwidgetNotesCount">0</span></header>
           <ul class="dwidget-notes-list" id="dwidgetNotesList"></ul>
+          <form class="dwidget-note-form" id="dwidgetNoteForm">
+            <input class="dwidget-note-input" id="dwidgetNoteInput" type="text" maxlength="200" placeholder="+ 添加待办回车保存…" autocomplete="off" />
+          </form>
         </article>
-        <article class="dwidget-card dwidget-perf" id="dwidgetPerfCard">
-          <div class="dwidget-metric"><span>CPU</span><strong id="dwidgetCpuVal">--%</strong></div>
-          <div class="dwidget-metric"><span>RAM</span><strong id="dwidgetRamVal">--%</strong></div>
-          <div class="dwidget-metric"><span>GPU</span><strong id="dwidgetGpuVal">--%</strong></div>
+        <article class="dwidget-card dwidget-perf" id="dwidgetPerfCard" data-widget-id="perf" title="拖动可自由摆放 · 单击看性能曲线">
+          <div class="dwidget-metric"><span>CPU</span><strong id="dwidgetCpuVal">--%</strong><i class="dwidget-bar"><b id="dwidgetCpuBar"></b></i></div>
+          <div class="dwidget-metric"><span>RAM</span><strong id="dwidgetRamVal">--%</strong><i class="dwidget-bar"><b id="dwidgetRamBar"></b></i></div>
+          <div class="dwidget-metric"><span>GPU</span><strong id="dwidgetGpuVal">--%</strong><i class="dwidget-bar"><b id="dwidgetGpuBar"></b></i></div>
+        </article>
+        <article class="dwidget-card dwidget-weather" id="dwidgetWeatherCard" data-widget-id="weather" title="拖动可自由摆放 · 单击看天气详情" hidden>
+          <span class="dwidget-weather-icon" id="dwidgetWeatherIcon">⛅</span>
+          <div class="dwidget-weather-copy">
+            <div class="dwidget-weather-top"><strong id="dwidgetWeatherTemp">--°</strong><span id="dwidgetWeatherCity">实时天气</span></div>
+            <small id="dwidgetWeatherDesc">请在设置填写城市</small>
+          </div>
+        </article>
+        <article class="dwidget-card dwidget-calendar" id="dwidgetCalendarCard" data-widget-id="calendar" title="拖动可自由摆放 · 单击展开农历月历" hidden>
+          <header class="dwidget-head"><strong id="dwidgetCalTitle">2026年12月</strong></header>
+          <div class="dwidget-cal-grid" id="dwidgetCalGrid"></div>
         </article>
       </section>
+      <div class="snap-zones-overlay" id="snapZonesOverlay" aria-hidden="true" hidden></div>
 
       <div class="dynamic-island" id="dynamicIslandHud" role="status" aria-live="polite" hidden>
         <div class="island-main-row">
@@ -186,6 +201,13 @@
             <button class="flyout-mini-btn" type="button" data-ws-layout="thirds" title="三等分铺满">三等分</button>
             <button class="flyout-mini-btn" type="button" data-ws-layout="quad" title="2×2 四宫格">四宫格</button>
             <button class="flyout-mini-btn" type="button" id="tbSaveSnapBtn" title="保存当前桌面窗口快照">存快照</button>
+          </div>
+        </div>
+        <div class="active-app-layouts active-app-monitor-row" id="activeAppMonitorBar">
+          <span class="flyout-meta">跨屏扔窗</span>
+          <div class="active-app-layout-btns">
+            <button class="flyout-mini-btn" type="button" data-move-mon="-1" title="按比例移至左侧显示器 (Ctrl+Alt+Shift+←)">⇇ 移到左屏</button>
+            <button class="flyout-mini-btn" type="button" data-move-mon="1" title="按比例移至右侧显示器 (Ctrl+Alt+Shift+→)">⇉ 移到右屏</button>
           </div>
         </div>
       </section>
@@ -587,7 +609,8 @@
                     <p class="section-description">一键切换成套风格，或用主题分享码 1 秒复刻同款桌搭</p>
                   </div>
                   <div class="heading-actions">
-                    <button class="text-button primary-link" id="openThemeGalleryBtn" type="button" title="在应用内直接浏览、悬停预览并一键套用 12 套精选社区桌搭方案">精选广场 ✨</button>
+                    <button class="text-button primary-link" id="openThemeGalleryBtn" type="button" title="在应用内直接浏览、悬停预览并一键套用精选社区桌搭方案">精选广场 ✨</button>
+                    <button class="text-button" id="openWelcomeStudioBtn" type="button" title="重新打开 30 秒桌搭向导，三步快速配齐风格、顶栏与常用图标">30秒向导</button>
                     <button class="text-button" id="exportLumePackBtn" type="button" title="将主题外观 + 自定义底图 + 音效 + 图标包打成完整 .lumepack 分享包（零隐私路径）">导出 .lumepack</button>
                     <button class="text-button" id="importLumePackBtn" type="button" title="导入社区分享的 .lumepack 整套桌搭皮肤包">导入 .lumepack</button>
                     <button class="text-button" id="copyThemeCodeBtn" type="button" title="复制当前外观主题分享码，可直接发到社区供他人一键复刻">复制主题码</button>
@@ -1212,8 +1235,20 @@
                   </select>
                 </label>
                 <label class="setting-row">
-                  <span><strong>全局窗口分屏热键（Ctrl+Alt+方向键）</strong><small>默认关闭；开启后随时按 Ctrl+Alt+←/→/↑/↓ 将当前窗口半屏、居中或最小化</small></span>
+                  <span><strong>全局窗口分屏与跨屏热键（Ctrl+Alt+方向键）</strong><small>默认关闭；开启后随时按 Ctrl+Alt+←/→/↑/↓ 半屏居中最小化，+Shift 跨屏扔窗</small></span>
                   <input class="switch" id="winSnapHotkeysToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>Shift 拖拽玻璃分屏热区（平替 FancyZones）</strong><small>默认关闭；开启后按住 Shift 拖动任意窗口时桌面浮现半透明分区热区，松手即吸附</small></span>
+                  <input class="switch" id="snapZonesToggle" type="checkbox" />
+                </label>
+                <label class="setting-row theme-setting" id="snapZonesLayoutRow" hidden>
+                  <span><strong>拖拽分屏热区模板</strong><small>按住 Shift 拖动窗口时展示的分区比例</small></span>
+                  <select id="snapZonesLayoutSelect" aria-label="拖拽分屏热区模板">
+                    <option value="code-browse">左 65% + 右 35%（推荐）</option>
+                    <option value="thirds">三等分（33% × 3 带鱼屏）</option>
+                    <option value="quad">2×2 四宫格</option>
+                  </select>
                 </label>
                 <label class="setting-row theme-setting">
                   <span><strong>剪贴板 2.0 独立浮窗快捷键</strong><small>随时一键呼出支持图片缩略图与收藏置顶的迷你剪贴板浮窗</small></span>
@@ -1400,13 +1435,21 @@
                   <input class="switch" id="showDropShelfToggle" type="checkbox" />
                 </label>
                 <label class="setting-row">
-                  <span><strong>极简桌面小组件层（时钟 / 待办 / 性能）</strong><small>用同一套液态玻璃呈现克制桌面卡片，无需额外安装 Rainmeter</small></span>
+                  <span><strong>极简桌面小组件层（自由拖拽 · 贴壁纸底层）</strong><small>独立桌面层支持 16px 吸附自由摆放、直接编辑待办与鼠标穿透锁定，无需额外安装 Rainmeter</small></span>
                   <input class="switch" id="desktopWidgetsToggle" type="checkbox" />
                 </label>
                 <div class="desktop-widgets-sub" id="desktopWidgetsConfig" hidden>
                   <label class="setting-row"><span><strong>大字数字时钟卡</strong><small>极简时间 + 日期星期</small></span><input class="switch" id="desktopWidgetClockToggle" type="checkbox" checked /></label>
-                  <label class="setting-row"><span><strong>随手待办卡片</strong><small>与专注中心便签实时同步</small></span><input class="switch" id="desktopWidgetNotesToggle" type="checkbox" checked /></label>
-                  <label class="setting-row"><span><strong>实时硬件监控条</strong><small>紧凑展示 CPU / RAM / GPU 占用</small></span><input class="switch" id="desktopWidgetPerfToggle" type="checkbox" checked /></label>
+                  <label class="setting-row"><span><strong>交互式随手待办卡片</strong><small>支持桌面直接打勾与回车新建，与专注中心实时同步</small></span><input class="switch" id="desktopWidgetNotesToggle" type="checkbox" checked /></label>
+                  <label class="setting-row"><span><strong>实时硬件监控条</strong><small>紧凑展示 CPU / RAM / GPU 占用与进度条</small></span><input class="switch" id="desktopWidgetPerfToggle" type="checkbox" checked /></label>
+                  <label class="setting-row"><span><strong>极简实时天气卡片</strong><small>与状态栏共用城市与温标设置（零额外请求）</small></span><input class="switch" id="desktopWidgetWeatherToggle" type="checkbox" /></label>
+                  <label class="setting-row"><span><strong>迷你月历卡片</strong><small>紧凑月视图并高亮今日日期</small></span><input class="switch" id="desktopWidgetCalendarToggle" type="checkbox" /></label>
+                  <label class="setting-row"><span><strong>锁定位置与鼠标穿透</strong><small>锁定后小组件不可误拖且点击完全穿透至桌面图标</small></span><input class="switch" id="desktopWidgetsLockedToggle" type="checkbox" /></label>
+                  <label class="range-row"><span>卡片缩放 <output id="desktopWidgetScaleValue">100%</output></span><input id="desktopWidgetScale" type="range" min="80" max="135" step="5" /></label>
+                  <label class="range-row"><span>卡片不透明度 <output id="desktopWidgetOpacityValue">85%</output></span><input id="desktopWidgetOpacity" type="range" min="35" max="100" step="1" /></label>
+                  <div class="adv-footer">
+                    <button class="text-button" id="resetDesktopWidgetsPosBtn" type="button">重置小组件位置</button>
+                  </div>
                 </div>
                 <label class="setting-row">
                   <span><strong>显示回收站图标</strong><small>单击打开；拖入文件安全删除；右键可在确认后清空回收站</small></span>
@@ -1426,6 +1469,10 @@
                     <option value="classic">经典贴边通栏</option>
                     <option value="floating">悬浮分段胶囊（Seelen 风格）</option>
                   </select>
+                </label>
+                <label class="setting-row" id="topBarAllDisplaysRow" hidden>
+                  <span><strong>多屏每屏独立显示顶栏</strong><small>在所有副屏顶部同步展示状态栏，全屏时自动联动隐藏</small></span>
+                  <input class="switch" id="topBarAllDisplaysToggle" type="checkbox" />
                 </label>
                 <label class="setting-row">
                   <span><strong>显示系统信息栏</strong><small>在程序坞上方显示时间、电池、网络/蓝牙/显示和音频快捷入口</small></span>
@@ -1826,12 +1873,77 @@
         </div>
         <div class="gallery-toolbar">
           <div class="gallery-cats" id="themeGalleryCats" role="tablist" aria-label="主题分类"></div>
-          <input class="gallery-search" id="themeGallerySearch" type="search" placeholder="搜索风格、材质或关键词…" autocomplete="off" />
+          <div class="gallery-toolbar-right">
+            <button class="text-button" id="syncCommunityThemesBtn" type="button" title="按需从 GitHub 主题广场拉取玩家最新投稿的 LUME1 分享码">同步社区投稿 ↻</button>
+            <input class="gallery-search" id="themeGallerySearch" type="search" placeholder="搜索风格、材质或关键词…" autocomplete="off" />
+          </div>
         </div>
         <div class="gallery-grid" id="themeGalleryGrid" role="list" aria-label="精选主题列表"></div>
         <div class="dialog-actions">
           <button class="text-button" id="themeGallerySubmitLink" type="button" style="margin-right:auto">前往 GitHub 社区投稿 / 浏览更多 ↗</button>
           <button class="primary-button" type="button" data-close-dialog>完成</button>
+        </div>
+      </dialog>
+      <dialog class="add-dialog welcome-studio-dialog" id="welcomeStudioDialog" aria-labelledby="welcomeStudioTitle">
+        <div class="dialog-header">
+          <div>
+            <p class="panel-kicker">WELCOME STUDIO · 30s SETUP</p>
+            <h2 id="welcomeStudioTitle">欢迎使用 Lume Dock，3 步定制你的专属桌搭</h2>
+          </div>
+          <button class="icon-button" id="welcomeSkipBtn" type="button" aria-label="跳过向导">×</button>
+        </div>
+        <div class="welcome-steps-bar" aria-hidden="true">
+          <span class="welcome-step-dot is-active" data-welcome-dot="1">1. 选桌搭风格</span>
+          <span class="welcome-step-dot" data-welcome-dot="2">2. 挑桌面模块</span>
+          <span class="welcome-step-dot" data-welcome-dot="3">3. 同步常用应用</span>
+        </div>
+        <div class="welcome-pane" data-welcome-pane="1">
+          <p class="welcome-lead">点击下方任意风格，背后的程序坞会立刻实时变身：</p>
+          <div class="welcome-style-grid">
+            <button class="welcome-style-card" type="button" data-welcome-style="liquid-glass" aria-pressed="true">
+              <span class="welcome-swatch" style="background:linear-gradient(135deg,#38bdf8,#6366f1 55%,#ec4899)"></span>
+              <strong>液态折射玻璃</strong>
+              <small>通透高光折射胶囊，macOS 现代旗舰质感</small>
+            </button>
+            <button class="welcome-style-card" type="button" data-welcome-style="win11-acrylic" aria-pressed="false">
+              <span class="welcome-swatch" style="background:linear-gradient(135deg,#eff6ff,#93c5fd 60%,#cbd5e1)"></span>
+              <strong>Win11 晨光亚克力</strong>
+              <small>细腻磨砂颗粒与 Windows 11 原生融为一体</small>
+            </button>
+            <button class="welcome-style-card" type="button" data-welcome-style="shelf-3d-glass" aria-pressed="false">
+              <span class="welcome-swatch" style="background:linear-gradient(180deg,#334155,#0f172a 70%,#64d2ff)"></span>
+              <strong>Nexus 3D 立体台面</strong>
+              <small>经典立体透视托盘 + 实时图标镜面倒影</small>
+            </button>
+            <button class="welcome-style-card" type="button" data-welcome-style="floating-reflection" aria-pressed="false">
+              <span class="welcome-swatch" style="background:linear-gradient(135deg,#0f172a,#1e293b 50%,#38bdf8)"></span>
+              <strong>极简无背景浮空</strong>
+              <small>隐藏底座边框，纯图标直接悬浮在壁纸上</small>
+            </button>
+          </div>
+        </div>
+        <div class="welcome-pane" data-welcome-pane="2" hidden>
+          <p class="welcome-lead">按喜好勾选想开启的桌面增强模块（随时可在设置里微调）：</p>
+          <div class="welcome-mod-list">
+            <label class="setting-row"><span><strong>悬浮分段顶部状态栏（Seelen 风格）</strong><small>顶部独立展示前台应用菜单、媒体控制、音量、时间与剪贴板</small></span><input class="switch" id="welcomeModTopBar" type="checkbox" checked /></label>
+            <label class="setting-row"><span><strong>灵动岛 2.0 + 真实音频节拍频谱</strong><small>切歌弹真实专辑封面与律动均衡器，点击展开大岛播放卡</small></span><input class="switch" id="welcomeModIsland" type="checkbox" checked /></label>
+            <label class="setting-row"><span><strong>Dock 右侧大字时间方块</strong><small>一眼看清时间与日期，左键直开农历迷你月历</small></span><input class="switch" id="welcomeModClock" type="checkbox" /></label>
+            <label class="setting-row"><span><strong>联动彻底隐藏原 Windows 任务栏</strong><small>彻底告别底部双任务栏重叠（退出程序自动无损恢复原任务栏）</small></span><input class="switch" id="welcomeModHideTaskbar" type="checkbox" /></label>
+          </div>
+        </div>
+        <div class="welcome-pane" data-welcome-pane="3" hidden>
+          <p class="welcome-lead">一键把原来固定在 Windows 任务栏里的常用软件同步进 Lume Dock：</p>
+          <div class="welcome-import-card">
+            <button class="primary-button" id="welcomeImportTaskbarBtn" type="button">一键同步原任务栏固定应用</button>
+            <p class="welcome-import-status" id="welcomeImportStatus">只会读取快捷方式并安全复制到程序坞，不会删除你的任何原始图标</p>
+          </div>
+          <p class="welcome-tip">提示：随时按 <code>Ctrl + Alt + Space</code> 可唤出全能启动台（支持拼音搜索、算式、排版 <code>layout</code>、时区 <code>tz</code>、表情 <code>emoji</code>）。</p>
+        </div>
+        <div class="dialog-actions welcome-footer">
+          <button class="text-button" id="welcomeBackBtn" type="button" hidden>← 上一步</button>
+          <button class="text-button" id="welcomeOpenGalleryBtn" type="button" style="margin-right:auto">去精选广场挑更多主题</button>
+          <button class="primary-button" id="welcomeNextBtn" type="button">下一步 →</button>
+          <button class="primary-button" id="welcomeFinishBtn" type="button" hidden>完成并开始使用</button>
         </div>
       </dialog>
       <dialog class="add-dialog health-check-dialog" id="healthCheckDialog" aria-labelledby="healthCheckTitle">
@@ -1856,6 +1968,7 @@
     <script src="./icon-editor.js"></script>
     <script src="./icons.js"></script>
     <script src="./dock-motion.js"></script>
+    <script src="./dock-patch.js"></script>
     <script src="./app-identity.js"></script>
     <script src="./app-search.js"></script>
     <script src="./quick-tools.js"></script>
@@ -1864,6 +1977,8 @@
     <script src="./theme-gallery.js"></script>
     <script src="./sound-fx.js"></script>
     <script src="./lunar-calendar.js"></script>
+    <script src="./desktop-widgets.js"></script>
+    <script src="./welcome-studio.js"></script>
     <script src="./launcher.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>

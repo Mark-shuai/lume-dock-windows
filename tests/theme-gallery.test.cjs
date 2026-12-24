@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const { decodeThemeCode } = require('../renderer/theme-share.js');
 const { CATEGORIES, CURATED_THEMES, filterGalleryThemes } = require('../renderer/theme-gallery.js');
 
-test('built-in theme gallery exposes 5 categories and 12 valid LUME1 curated themes', () => {
-  assert.equal(CATEGORIES.length, 5);
+test('built-in theme gallery exposes 6 categories (incl. community) and 12 valid LUME1 curated themes', () => {
+  assert.equal(CATEGORIES.length, 6);
   assert.equal(CURATED_THEMES.length, 12);
   const ids = new Set();
   for (const theme of CURATED_THEMES) {

@@ -9,6 +9,7 @@
     { id: 'cyber', label: '霓虹赛博' },
     { id: 'classic3d', label: '3D 经典' },
     { id: 'office', label: '浅色办公' },
+    { id: 'community', label: '社区投稿' },
   ];
 
   const RAW_THEMES = [
@@ -195,10 +196,41 @@
     code: themeShare?.encodeThemeCode ? themeShare.encodeThemeCode(item.settings) : '',
   }));
 
-  function filterGalleryThemes(category = 'all', query = '') {
+  function normalizeCommunityThemes(rawItems, shareApi = themeShare) {
+    if (!Array.isArray(rawItems)) return [];
+    const out = [];
+    const seenCodes = new Set();
+    for (const item of rawItems.slice(0, 24)) {
+      if (!item || typeof item.code !== 'string') continue;
+      const trimmedCode = item.code.trim();
+      if (!trimmedCode || seenCodes.has(trimmedCode)) continue;
+      const decoded = shareApi?.decodeThemeCode ? shareApi.decodeThemeCode(trimmedCode) : null;
+      if (!decoded?.ok) continue;
+      seenCodes.add(trimmedCode);
+      const p = decoded.patch || {};
+      const accent = p.accentColor || '#0A84FF';
+      const dark = p.theme !== 'light';
+      out.push({
+        id: String(item.id || `comm-${out.length + 1}`),
+        name: String(item.name || '社区桌搭').slice(0, 28),
+        author: String(item.author || '@Community').slice(0, 32),
+        category: 'community',
+        tags: Array.isArray(item.tags) && item.tags.length ? item.tags.slice(0, 3) : ['社区投稿', 'LUME1'],
+        swatches: [accent, dark ? '#0F172A' : '#F8FAFC', dark ? '#334155' : '#CBD5E1'],
+        settings: p,
+        code: trimmedCode,
+        url: typeof item.url === 'string' ? item.url : '',
+      });
+    }
+    return out;
+  }
+
+  function filterGalleryThemes(category = 'all', query = '', extraCommunity = []) {
     const cat = String(category || 'all').trim().toLowerCase();
     const q = String(query || '').trim().toLowerCase();
-    return CURATED_THEMES.filter((t) => {
+    const community = normalizeCommunityThemes(extraCommunity);
+    const pool = cat === 'community' ? community : [...CURATED_THEMES, ...community];
+    return pool.filter((t) => {
       if (cat && cat !== 'all' && t.category !== cat) return false;
       if (!q) return true;
       const hay = `${t.name} ${t.author} ${(t.tags || []).join(' ')}`.toLowerCase();
@@ -206,5 +238,5 @@
     });
   }
 
-  return { CATEGORIES, CURATED_THEMES, filterGalleryThemes };
+  return { CATEGORIES, CURATED_THEMES, normalizeCommunityThemes, filterGalleryThemes };
 });

@@ -1,0 +1,139 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const dockPatch = require('../renderer/dock-patch.js');
+const desktopWidgets = require('../renderer/desktop-widgets.js');
+const welcomeStudio = require('../renderer/welcome-studio.js');
+const themeGallery = require('../renderer/theme-gallery.js');
+const themeShare = require('../renderer/theme-share.js');
+
+function makeFakeElement({ tag = 'article', className = '', dataset = {}, attrs = {}, label = '', imgSrc = '' } = {}) {
+  const classes = new Set(String(className || '').split(/\s+/).filter(Boolean));
+  const attrMap = new Map(Object.entries(attrs));
+  const lblNode = label ? { textContent: label } : null;
+  const imgNode = imgSrc ? {
+    _src: imgSrc,
+    getAttribute(k) { return k === 'src' ? this._src : ''; },
+    setAttribute(k, v) { if (k === 'src') this._src = v; },
+  } : null;
+  const btnNode = {
+    className: 'dock-icon',
+    getAttribute(k) { return k === 'aria-label' ? (attrMap.get('aria-label') || label) : ''; },
+  };
+  const el = {
+    tagName: tag.toUpperCase(),
+    dataset: { ...dataset },
+    parentNode: null,
+    get className() { return [...classes].join(' '); },
+    set className(v) {
+      classes.clear();
+      for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c);
+    },
+    classList: {
+      contains: (c) => classes.has(c),
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+    },
+    getAttribute: (k) => attrMap.get(k) || '',
+    querySelector: (sel) => {
+      if (sel === 'button') return btnNode;
+      if (sel === 'img' || sel === '.dock-icon img') return imgNode;
+      if (sel === '.dock-label') return lblNode;
+      return null;
+    },
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    },
+  };
+  return el;
+}
+
+function makeFakeContainer(initial = []) {
+  const box = {
+    children: [],
+    insertBefore(node, ref) {
+      if (node.parentNode) node.remove();
+      node.parentNode = box;
+      const idx = ref ? box.children.indexOf(ref) : -1;
+      if (idx >= 0) box.children.splice(idx, 0, node);
+      else box.children.push(node);
+    },
+  };
+  for (const n of initial) box.insertBefore(n, null);
+  return box;
+}
+
+test('v0.30.0 dock-patch preserves unchanged nodes, hydrated icons, and spinning vinyl discs in place', () => {
+  const apps = makeFakeElement({ className: 'dock-item launcher-dock-item', dataset: { systemId: 'apps' }, label: '全部应用', imgSrc: 'svg:apps' });
+  const spotify = makeFakeElement({ className: 'dock-item is-running is-media-spinning', dataset: { id: 'spotify', iconLoaded: 'true' }, label: 'Spotify', imgSrc: 'data:image/png;base64,AAA' });
+  const vscode = makeFakeElement({ className: 'dock-item', dataset: { id: 'vscode' }, label: 'VS Code', imgSrc: 'svg:code' });
+  const container = makeFakeContainer([apps, spotify, vscode]);
+
+  assert.equal(dockPatch.computeDockNodeKey(apps), 'sys:apps');
+  assert.equal(dockPatch.computeDockNodeKey(spotify), 'item:spotify');
+
+  // Re-render with identical structure (fresh template lacks transient is-running / is-media-spinning classes)
+  const appsNext = makeFakeElement({ className: 'dock-item launcher-dock-item', dataset: { systemId: 'apps' }, label: '全部应用', imgSrc: 'svg:apps' });
+  const spotifyNext = makeFakeElement({ className: 'dock-item', dataset: { id: 'spotify' }, label: 'Spotify', imgSrc: '' });
+  const chromeNew = makeFakeElement({ className: 'dock-item', dataset: { id: 'chrome' }, label: 'Chrome', imgSrc: 'svg:chrome' });
+  const vscodeNext = makeFakeElement({ className: 'dock-item', dataset: { id: 'vscode' }, label: 'VS Code', imgSrc: 'svg:code' });
+
+  const stats = dockPatch.patchDockChildren(container, [appsNext, vscodeNext, spotifyNext, chromeNew]);
+  assert.equal(stats.reused, 3);
+  assert.equal(stats.inserted, 1);
+  assert.equal(stats.removed, 0);
+  assert.equal(container.children[0], apps, 'apps node reused by reference');
+  assert.equal(container.children[1], vscode, 'vscode reordered without recreation');
+  assert.equal(container.children[2], spotify, 'spinning vinyl node kept intact without reset');
+  assert.equal(container.children[3], chromeNew, 'new node inserted cleanly');
+});
+
+test('v0.30.0 desktop-widgets grid snap, layout normalization, and mini calendar math work accurately', () => {
+  assert.equal(desktopWidgets.snapToGrid(25), 32);
+  assert.equal(desktopWidgets.snapToGrid(23), 16);
+  assert.equal(desktopWidgets.snapToGrid('bad'), 0);
+
+  const norm = desktopWidgets.normalizeWidgetLayout({
+    clock: { x: 48.4, y: -12 },
+    weather: { x: 99999, y: 128 },
+    unknownCard: { x: 10, y: 10 },
+    notes: { x: 'NaN', y: 20 },
+  });
+  assert.deepEqual(norm, { clock: { x: 48, y: 0 }, weather: { x: 8000, y: 128 } });
+
+  const cells = desktopWidgets.buildMiniCalendarCells(2026, 11, new Date(2026, 11, 24));
+  const days = cells.filter(c => c.day > 0);
+  assert.equal(days.length, 31);
+  assert.equal(cells.find(c => c.today)?.day, 24);
+  assert.equal(cells.filter(c => c.today).length, 1);
+});
+
+test('v0.30.0 welcome-studio only auto-shows on brand-new installs without prior settings', () => {
+  assert.equal(welcomeStudio.WELCOME_STYLE_PRESETS.length, 4);
+  const makeMem = (init = {}) => {
+    const map = new Map(Object.entries(init));
+    return { getItem: (k) => (map.has(k) ? map.get(k) : null) };
+  };
+  assert.equal(welcomeStudio.shouldAutoShowWelcome(makeMem()), true);
+  assert.equal(welcomeStudio.shouldAutoShowWelcome(makeMem({ [welcomeStudio.WELCOME_DONE_KEY]: '1' })), false);
+  assert.equal(welcomeStudio.shouldAutoShowWelcome(makeMem({ 'lume-dock-settings-v1': '{"theme":"dark"}' })), false);
+});
+
+test('v0.30.0 theme-gallery normalizes and filters online community LUME1 themes safely', () => {
+  assert.ok(themeGallery.CATEGORIES.some(c => c.id === 'community'));
+  const validCode = themeShare.encodeThemeCode({ theme: 'dark', glassStyle: 'liquid', accentColor: '#38BDF8', dockShape: 'shelf-3d', iconReflection: true });
+  const raw = [
+    { id: 'c1', name: '玩家极光方案', author: '@alice', code: validCode, tags: ['极光', '3D'] },
+    { id: 'c2', name: '重复码', author: '@dup', code: validCode },
+    { id: 'c3', name: '恶意坏码', author: '@bad', code: 'LUME1:not-valid!!!' },
+  ];
+  const normalized = themeGallery.normalizeCommunityThemes(raw, themeShare);
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].category, 'community');
+  assert.equal(normalized[0].settings.dockShape, 'shelf-3d');
+  assert.equal(themeGallery.filterGalleryThemes('community', '', normalized).length, 1);
+  assert.equal(themeGallery.filterGalleryThemes('community', '极光', normalized).length, 1);
+  assert.equal(themeGallery.filterGalleryThemes('all', '', normalized).length, themeGallery.CURATED_THEMES.length + 1);
+});

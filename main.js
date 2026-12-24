@@ -1682,7 +1682,29 @@ ipcMain.handle('dock:restore-window-snapshot', (_event, entries) => ({
   ok: true, action: 'restore-snapshot', closed: Array.isArray(entries) ? entries.length : 0, total: Array.isArray(entries) ? entries.length : 0, message: `已恢复 ${Array.isArray(entries) ? entries.length : 0} 个窗口到快照位置`,
 }));
 ipcMain.handle('dock:set-window-snap-hotkeys', (_event, enabled) => ({
-  ok: true, message: enabled ? '已启用全局窗口分屏热键 Ctrl+Alt+←/→/↑/↓' : '已关闭全局窗口分屏快捷键',
+  ok: true, message: enabled ? '已启用全局窗口分屏与跨屏热键（Ctrl+Alt+方向键 / +Shift 跨屏）' : '已关闭全局窗口分屏快捷键',
+}));
+ipcMain.handle('dock:set-desktop-widgets-window', (_event, enabled) => Boolean(enabled));
+ipcMain.handle('dock:set-widgets-hit-rects', () => true);
+ipcMain.handle('dock:set-top-bar-all-displays', (_event, enabled) => Boolean(enabled));
+ipcMain.handle('dock:set-snap-zones', (_event, payload) => ({
+  ok: true,
+  message: payload?.enabled ? '已开启 Shift 拖拽玻璃分屏热区' : '已关闭 Shift 拖拽分屏热区',
+}));
+ipcMain.handle('dock:move-window-to-monitor', (_event, payload) => ({
+  ok: true,
+  action: 'move-monitor',
+  closed: 1,
+  total: 2,
+  message: Number(payload?.direction) < 0 ? '已将窗口跨屏移动至左侧显示器' : '已将窗口跨屏移动至右侧显示器',
+}));
+ipcMain.handle('dock:fetch-community-themes', () => ({
+  ok: true,
+  message: '已从社区广场同步 2 套玩家投稿主题',
+  items: [
+    { id: 'comm-1', name: '极昼液态毛玻璃', author: '@LumeCommunity', code: 'LUME1:eyJ0aGVtZSI6ImxpZ2h0IiwiZ2xhc3NTdHlsZSI6ImxpcXVpZCIsImFjY2VudENvbG9yIjoiIzBBODVGRiIsInRvcEJhclN0eWxlIjoiZmxvYXRpbmcifQ', tags: ['社区投稿', '液态玻璃'] },
+    { id: 'comm-2', name: '星云赛博 3D 倒影', author: '@DeskBuilder', code: 'LUME1:eyJ0aGVtZSI6ImRhcmsiLCJkb2NrU2hhcGUiOiJzaGVsZi0zZCIsImljb25SZWZsZWN0aW9uIjp0cnVlLCJnbGFzc1RleHR1cmUiOiJjeWJlciIsImFjY2VudENvbG9yIjoiIzAwRjVENCJ9', tags: ['社区投稿', '3D台面'] },
+  ],
 }));
 let lastMockLumePack = null;
 ipcMain.handle('dock:export-lume-pack', (_event, payload) => {

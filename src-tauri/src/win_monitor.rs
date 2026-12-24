@@ -214,7 +214,7 @@ mod platform {
         MDT_EFFECTIVE_DPI,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_SHIFT,
     };
     use windows::Win32::UI::Shell::{
         SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
@@ -634,6 +634,31 @@ mod platform {
         unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
     }
 
+    pub fn is_shift_down() -> bool {
+        unsafe { (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 }
+    }
+
+    pub fn foreground_drag_hwnd(own_pid: u32) -> Option<usize> {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid == 0 || pid == own_pid {
+                return None;
+            }
+            let mut cls_buf = [0u16; 64];
+            let clen = GetClassNameW(fg, &mut cls_buf) as usize;
+            let cls = String::from_utf16_lossy(&cls_buf[..clen]);
+            if matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                return None;
+            }
+            Some(fg.0 as usize)
+        }
+    }
+
     pub fn is_any_mouse_button_down() -> bool {
         unsafe {
             (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
@@ -730,8 +755,12 @@ mod platform {
     }
 
     fn effective_z_order_for(win: &WebviewWindow) -> crate::state::DockZOrder {
-        if win.label() == "topbar" {
+        let lbl = win.label();
+        if lbl == "topbar" || lbl.starts_with("topbar-") || lbl == "snapzones" {
             return crate::state::DockZOrder::Topmost;
+        }
+        if lbl == "widgets" {
+            return crate::state::DockZOrder::Desktop;
         }
         match DOCK_Z_ORDER.load(Ordering::SeqCst) {
             1 => crate::state::DockZOrder::Normal,
@@ -1355,13 +1384,14 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
     let _guard = Guard;
 
     while TOPBAR_PENDING.swap(false, Ordering::SeqCst) {
-        let (enabled, display_mode, current_id, should_hide_fs, bar_h) = {
+        let (enabled, all_displays, display_mode, current_id, should_hide_fs, bar_h) = {
             let mut g = state.lock().unwrap();
             if !g.top_bar_enabled {
                 g.top_bar_height = 32;
             }
             (
                 g.top_bar_enabled,
+                g.top_bar_all_displays,
                 g.display_mode.clone(),
                 g.current_display_id.clone(),
                 g.top_bar_fullscreen_policy.should_hide()
@@ -1376,6 +1406,11 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
         if !enabled {
             if let Some(tb) = app.get_webview_window("topbar") {
                 let _ = tb.destroy();
+            }
+            for i in 1..=8 {
+                if let Some(sec) = app.get_webview_window(&format!("topbar-{i}")) {
+                    let _ = sec.destroy();
+                }
             }
             if let Ok(mut g) = state.lock() {
                 g.top_bar_bounds_phys = None;
@@ -1414,63 +1449,190 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 apply_rect_to_window(&existing, dip_rect, phys_rect, true);
             }
             set_dock_visible(&existing, !should_hide_fs);
+        } else {
+            let builder = tauri::WebviewWindowBuilder::new(
+                app,
+                "topbar",
+                tauri::WebviewUrl::App("index.html?view=topbar".into()),
+            )
+            .title("Lume Dock Status Bar")
+            .inner_size(dip_rect.width as f64, dip_rect.height as f64)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .resizable(false)
+            .visible(false);
+            if let Ok(win) = builder.build() {
+                let win_for_dismiss = win.clone();
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::Focused(false) = event {
+                        let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
+                    }
+                });
+                let still_enabled = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false);
+                if !still_enabled {
+                    let _ = win.destroy();
+                    if let Ok(mut g) = state.lock() {
+                        g.top_bar_bounds_phys = None;
+                    }
+                    crate::win_taskbar::release_top_bar_work_area(&data_dir);
+                    continue;
+                }
+                if let Ok(mut g) = state.lock() {
+                    g.top_bar_bounds_phys = Some(phys_rect);
+                }
+                apply_rect_to_window(&win, dip_rect, phys_rect, true);
+                let hide_now = state
+                    .lock()
+                    .map(|g| {
+                        g.top_bar_fullscreen_policy.should_hide()
+                            || (g.fullscreen_policy.should_hide() && !g.is_settings_preview_active(now_ms()))
+                    })
+                    .unwrap_or(false);
+                if !hide_now {
+                    set_dock_visible(&win, true);
+                }
+                let app_media = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(650));
+                    let cur = crate::win_shell::query_media_state();
+                    if cur.active {
+                        let _ = app_media.emit("dock:media-state", cur);
+                    }
+                });
+            }
+        }
+
+        // v0.30.0: Multi-monitor independent secondary Top Bars (`topbar-1`, `topbar-2`, ...).
+        let secondary_displays: Vec<&DisplayInfo> = if all_displays && displays.len() > 1 {
+            displays.iter().filter(|d| d.id != disp.id).take(7).collect()
+        } else {
+            Vec::new()
+        };
+        for (idx, sdisp) in secondary_displays.iter().enumerate() {
+            let lbl = format!("topbar-{}", idx + 1);
+            let (s_dip, s_phys) = crate::state::compute_top_bar_rects_with_base(sdisp, 32, None);
+            if let Some(existing) = app.get_webview_window(&lbl) {
+                apply_rect_to_window(&existing, s_dip, s_phys, true);
+                set_dock_visible(&existing, !should_hide_fs);
+            } else {
+                let b = tauri::WebviewWindowBuilder::new(
+                    app,
+                    &lbl,
+                    tauri::WebviewUrl::App("index.html?view=topbar&mirror=1".into()),
+                )
+                .title("Lume Dock Status Bar")
+                .inner_size(s_dip.width as f64, s_dip.height as f64)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .shadow(false)
+                .resizable(false)
+                .visible(false);
+                if let Ok(swin) = b.build() {
+                    apply_rect_to_window(&swin, s_dip, s_phys, true);
+                    if !should_hide_fs {
+                        set_dock_visible(&swin, true);
+                    }
+                }
+            }
+        }
+        for stale in (secondary_displays.len() + 1)..=8 {
+            if let Some(sec) = app.get_webview_window(&format!("topbar-{stale}")) {
+                let _ = sec.destroy();
+            }
+        }
+    }
+}
+
+/// v0.30.0: Synchronizes the dedicated desktop-layer Widgets canvas window (`widgets`, `HWND_BOTTOM`).
+pub fn sync_desktop_widgets_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static WIDGETS_SYNCING: AtomicBool = AtomicBool::new(false);
+    static WIDGETS_PENDING: AtomicBool = AtomicBool::new(false);
+
+    WIDGETS_PENDING.store(true, Ordering::SeqCst);
+    if WIDGETS_SYNCING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            WIDGETS_SYNCING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard;
+
+    while WIDGETS_PENDING.swap(false, Ordering::SeqCst) {
+        let enabled = state.lock().map(|g| g.desktop_widgets_enabled).unwrap_or(false);
+        if !enabled {
+            if let Some(ww) = app.get_webview_window("widgets") {
+                let _ = ww.destroy();
+            }
+            if let Ok(mut g) = state.lock() {
+                g.widgets_bounds_phys = None;
+                g.widgets_hit_rects_phys.clear();
+            }
+            continue;
+        }
+        let displays = enumerate_all_displays(app);
+        let Some(disp) = displays.iter().find(|d| d.primary).or_else(|| displays.first()) else {
+            continue;
+        };
+        let sf = disp.scale_factor.max(0.5);
+        let dip_rect = disp.work_area;
+        let phys_rect = disp.work_phys.unwrap_or(Rect {
+            x: (dip_rect.x as f64 * sf).round() as i32,
+            y: (dip_rect.y as f64 * sf).round() as i32,
+            width: (dip_rect.width as f64 * sf).round() as i32,
+            height: (dip_rect.height as f64 * sf).round() as i32,
+        });
+        if let Some(existing) = app.get_webview_window("widgets") {
+            let changed = {
+                let mut g = state.lock().unwrap();
+                let diff = g.widgets_bounds_phys != Some(phys_rect);
+                g.widgets_bounds_phys = Some(phys_rect);
+                diff
+            };
+            if changed {
+                apply_rect_to_window(&existing, dip_rect, phys_rect, true);
+            }
+            set_dock_visible(&existing, true);
             continue;
         }
         let builder = tauri::WebviewWindowBuilder::new(
             app,
-            "topbar",
-            tauri::WebviewUrl::App("index.html?view=topbar".into()),
+            "widgets",
+            tauri::WebviewUrl::App("index.html?view=widgets".into()),
         )
-        .title("Lume Dock Status Bar")
+        .title("Lume Desktop Widgets")
         .inner_size(dip_rect.width as f64, dip_rect.height as f64)
         .decorations(false)
         .transparent(true)
-        .always_on_top(true)
+        .always_on_top(false)
         .skip_taskbar(true)
         .shadow(false)
         .resizable(false)
         .visible(false);
-        if let Ok(win) = builder.build() {
-            let win_for_dismiss = win.clone();
-            win.on_window_event(move |event| {
-                if let tauri::WindowEvent::Focused(false) = event {
-                    let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
-                }
-            });
-            // Re-check enabled flag in case user turned it off while WebView2 was initializing.
-            let still_enabled = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false);
-            if !still_enabled {
-                let _ = win.destroy();
-                if let Ok(mut g) = state.lock() {
-                    g.top_bar_bounds_phys = None;
-                }
-                crate::win_taskbar::release_top_bar_work_area(&data_dir);
+        if let Ok(wwin) = builder.build() {
+            let still_on = state.lock().map(|g| g.desktop_widgets_enabled).unwrap_or(false);
+            if !still_on {
+                let _ = wwin.destroy();
                 continue;
             }
             if let Ok(mut g) = state.lock() {
-                g.top_bar_bounds_phys = Some(phys_rect);
+                g.widgets_bounds_phys = Some(phys_rect);
             }
-            apply_rect_to_window(&win, dip_rect, phys_rect, true);
-            let hide_now = state
-                .lock()
-                .map(|g| {
-                    g.top_bar_fullscreen_policy.should_hide()
-                        || (g.fullscreen_policy.should_hide() && !g.is_settings_preview_active(now_ms()))
-                })
-                .unwrap_or(false);
-            if !hide_now {
-                set_dock_visible(&win, true);
-            }
-            // Push initial live media state shortly after the topbar webview boots so
-            // currently playing tracks (e.g. NetEase Cloud Music) show up immediately.
-            let app_media = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(650));
-                let cur = crate::win_shell::query_media_state();
-                if cur.active {
-                    let _ = app_media.emit("dock:media-state", cur);
-                }
-            });
+            let _ = set_click_through(&wwin, true);
+            apply_rect_to_window(&wwin, dip_rect, phys_rect, true);
+            set_dock_visible(&wwin, true);
         }
     }
 }
@@ -1725,6 +1887,18 @@ pub fn spawn_background_monitor(
         let last_media_state = Arc::new(Mutex::new(crate::win_shell::MediaState::default()));
         #[cfg(windows)]
         let media_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(windows)]
+        let mut last_widgets_ignore: Option<bool> = None;
+        #[cfg(windows)]
+        let mut snap_drag_hwnd: Option<usize> = None;
+        #[cfg(windows)]
+        let mut snap_drag_start: Option<(i32, i32)> = None;
+        #[cfg(windows)]
+        let mut snap_overlay_active = false;
+        #[cfg(windows)]
+        let mut snap_active_zone: Option<usize> = None;
+        #[cfg(windows)]
+        let mut snap_last_zones: Vec<Rect> = Vec::new();
         #[cfg(not(windows))]
         let mut last_media_state = crate::win_shell::MediaState::default();
         loop {
@@ -2012,6 +2186,18 @@ pub fn spawn_background_monitor(
                                 }
                             }
                         }
+                        let mut game_mode_emit: Option<bool> = None;
+                        {
+                            let mut g = state.lock().unwrap();
+                            let next_gm = g.fullscreen_policy.is_active();
+                            if next_gm != g.game_mode_active {
+                                g.game_mode_active = next_gm;
+                                game_mode_emit = Some(next_gm);
+                            }
+                        }
+                        if let Some(gm) = game_mode_emit {
+                            let _ = app.emit("dock:game-mode", gm);
+                        }
                         if need_hide {
                             set_dock_visible(&win, false);
                             last_ignore_cursor = None;
@@ -2023,6 +2209,13 @@ pub fn spawn_background_monitor(
                                 set_dock_visible(&tb, false);
                             } else if tb_need_show {
                                 set_dock_visible(&tb, true);
+                            }
+                        }
+                        if tb_need_hide || tb_need_show {
+                            for sec_i in 1..=7 {
+                                if let Some(stb) = app.get_webview_window(&format!("topbar-{sec_i}")) {
+                                    set_dock_visible(&stb, tb_need_show && !tb_need_hide);
+                                }
                             }
                         }
                     }
@@ -2575,12 +2768,170 @@ pub fn spawn_background_monitor(
                     }
                 }
 
+                // v0.30.0: Desktop Widgets dedicated window pixel-accurate click-through
+                if let Some(wwin) = app.get_webview_window("widgets") {
+                    if wwin.is_visible().unwrap_or(false) {
+                        let desired_w_ignore = if let Some((px, py)) = cursor_phys {
+                            let g = state.lock().unwrap();
+                            if let Some(wb) = g.widgets_bounds_phys {
+                                let lx = px - wb.x;
+                                let ly = py - wb.y;
+                                !g.widgets_hit_rects_phys.iter().any(|r| {
+                                    lx >= r.x && lx < r.x + r.width && ly >= r.y && ly < r.y + r.height
+                                })
+                            } else {
+                                true
+                            }
+                        } else {
+                            true
+                        };
+                        if last_widgets_ignore != Some(desired_w_ignore)
+                            && set_click_through(&wwin, desired_w_ignore)
+                        {
+                            last_widgets_ignore = Some(desired_w_ignore);
+                        }
+                    }
+                } else {
+                    last_widgets_ignore = None;
+                }
+
+                // v0.30.0: Shift-Drag Glass Snap Zones (FancyZones alternative, 0 overhead when OFF)
+                let (sz_enabled, sz_layout) = state
+                    .lock()
+                    .map(|g| (g.snap_zones_enabled, g.snap_zones_layout.clone()))
+                    .unwrap_or((false, "code-browse".into()));
+                if sz_enabled && !strict_fs_active && !modal_open {
+                    let shift_drag = lbutton && platform::is_shift_down();
+                    if shift_drag {
+                        if snap_drag_hwnd.is_none() {
+                            snap_drag_hwnd = platform::foreground_drag_hwnd(std::process::id());
+                            snap_drag_start = cursor_phys;
+                        }
+                        if let (Some(_drag_h), Some((sx, sy)), Some((px, py))) =
+                            (snap_drag_hwnd, snap_drag_start, cursor_phys)
+                        {
+                            let dist = (px - sx).abs() + (py - sy).abs();
+                            if snap_overlay_active || dist > 12 {
+                                if let Some(disp) = select_display_by_phys(
+                                    "cursor",
+                                    displays,
+                                    Some(Point { x: px, y: py }),
+                                    None,
+                                )
+                                .or_else(|| displays.first())
+                                {
+                                    let sf = disp.scale_factor.max(0.5);
+                                    let work_dip = disp.work_area;
+                                    let work_phys = disp.work_phys.unwrap_or(Rect {
+                                        x: (work_dip.x as f64 * sf).round() as i32,
+                                        y: (work_dip.y as f64 * sf).round() as i32,
+                                        width: (work_dip.width as f64 * sf).round() as i32,
+                                        height: (work_dip.height as f64 * sf).round() as i32,
+                                    });
+                                    let (hit_idx, zones) = crate::state::resolve_snap_zone_hit(
+                                        &sz_layout, work_phys, px, py,
+                                    );
+                                    let changed = !snap_overlay_active
+                                        || hit_idx != snap_active_zone
+                                        || zones != snap_last_zones;
+                                    snap_overlay_active = true;
+                                    snap_active_zone = hit_idx;
+                                    snap_last_zones = zones.clone();
+                                    if changed {
+                                        let sz_win = if let Some(w) = app.get_webview_window("snapzones") {
+                                            Some(w)
+                                        } else {
+                                            tauri::WebviewWindowBuilder::new(
+                                                &app,
+                                                "snapzones",
+                                                tauri::WebviewUrl::App("index.html?view=snapzones".into()),
+                                            )
+                                            .title("Lume Snap Zones")
+                                            .inner_size(work_dip.width as f64, work_dip.height as f64)
+                                            .decorations(false)
+                                            .transparent(true)
+                                            .always_on_top(true)
+                                            .skip_taskbar(true)
+                                            .shadow(false)
+                                            .resizable(false)
+                                            .visible(false)
+                                            .build()
+                                            .ok()
+                                        };
+                                        if let Some(w) = sz_win {
+                                            let _ = set_click_through(&w, true);
+                                            apply_rect_to_window(&w, work_dip, work_phys, true);
+                                            set_dock_visible(&w, true);
+                                            let rel_zones: Vec<serde_json::Value> = zones
+                                                .iter()
+                                                .enumerate()
+                                                .map(|(zi, z)| {
+                                                    serde_json::json!({
+                                                        "index": zi,
+                                                        "leftPct": ((z.x - work_phys.x) as f64 / work_phys.width.max(1) as f64) * 100.0,
+                                                        "topPct": ((z.y - work_phys.y) as f64 / work_phys.height.max(1) as f64) * 100.0,
+                                                        "widthPct": (z.width as f64 / work_phys.width.max(1) as f64) * 100.0,
+                                                        "heightPct": (z.height as f64 / work_phys.height.max(1) as f64) * 100.0,
+                                                    })
+                                                })
+                                                .collect();
+                                            let _ = w.emit(
+                                                "dock:snap-zones-state",
+                                                serde_json::json!({
+                                                    "visible": true,
+                                                    "layout": sz_layout,
+                                                    "activeIndex": hit_idx,
+                                                    "zones": rel_zones,
+                                                }),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if snap_overlay_active || snap_drag_hwnd.is_some() {
+                        if snap_overlay_active && !lbutton {
+                            if let (Some(hwnd_val), Some(idx)) = (snap_drag_hwnd, snap_active_zone) {
+                                if let Some(z) = snap_last_zones.get(idx).copied() {
+                                    let _ = crate::win_windows::snap_window_to_rect(
+                                        hwnd_val, z.x, z.y, z.width, z.height,
+                                    );
+                                }
+                            }
+                        }
+                        if snap_overlay_active {
+                            if let Some(w) = app.get_webview_window("snapzones") {
+                                let _ = w.emit(
+                                    "dock:snap-zones-state",
+                                    serde_json::json!({ "visible": false }),
+                                );
+                                set_dock_visible(&w, false);
+                            }
+                        }
+                        snap_overlay_active = false;
+                        snap_drag_hwnd = None;
+                        snap_drag_start = None;
+                        snap_active_zone = None;
+                        snap_last_zones.clear();
+                    }
+                } else if snap_overlay_active {
+                    if let Some(w) = app.get_webview_window("snapzones") {
+                        set_dock_visible(&w, false);
+                    }
+                    snap_overlay_active = false;
+                    snap_drag_hwnd = None;
+                    snap_drag_start = None;
+                    snap_active_zone = None;
+                    snap_last_zones.clear();
+                }
+
                 // Live SMTC + desktop player media bar polling: dispatched asynchronously via
                 // single-flight `spawn_blocking` so stalled WinRT SMTC / audiosrv COM RPCs under
                 // heavy games/emulators (e.g. LOL + MuMu) can NEVER freeze the monitor thread,
-                // click-through, or auto-hide.
+                // click-through, or auto-hide. Suspended during fullscreen Game Mode for 0% CPU.
                 if (media_enabled || top_bar_enabled)
                     && !expanded
+                    && !strict_fs_active
                     && (win.is_visible().unwrap_or(false) || top_bar_enabled)
                     && last_media.elapsed() >= Duration::from_secs(2)
                 {

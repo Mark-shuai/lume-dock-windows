@@ -1946,7 +1946,7 @@ body[data-dock-position="top"]:not(.topbar-window) .dynamic-island {
 .gallery-card:hover { border-color: color-mix(in oklch, var(--primary) 52%, var(--line)); }
 .gallery-banner { height: 50px; border-radius: 9px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; position: relative; overflow: hidden; }
 .gallery-banner-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; background: rgb(18 22 30 / .56); border: 1px solid rgb(255 255 255 / .3); backdrop-filter: blur(8px); }
-.gallery-banner-dot { width: 11px; height: 11px; border-radius: 3px; }
+.gallery-banner-dot { width: 11px; height: 11px; border-radius: 3px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
 .gallery-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .gallery-card-head strong { font-size: 12.5px; }
 .gallery-card-head small { font-size: 10.5px; color: var(--quiet); }
@@ -2086,3 +2086,119 @@ body.topbar-window .desktop-widgets-layer { display: none !important; }
 .dwidget-metric span { font-size: 10px; opacity: .68; font-weight: 600; }
 .dwidget-metric strong { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; color: color-mix(in oklch, var(--primary) 55%, currentColor); }
 .floating-lyrics-config, .desktop-widgets-sub { padding: 6px 0 4px 12px; border-left: 2px solid color-mix(in oklch, var(--primary) 42%, var(--line)); margin: 4px 0 6px; }
+
+/* ==========================================================================
+   v0.30.0 — Dedicated Desktop Widgets 2.0 (Free Drag, Todo, Weather, Cal),
+             Draggable Floating Lyrics, Welcome Studio & Shift-Drag Snap Zones
+   ========================================================================== */
+body.widgets-window .dock,
+body.widgets-window .topbar,
+body.widgets-window .settings-panel,
+body.widgets-window .launcher-panel,
+body.widgets-window .dock-float-clock,
+body.widgets-window .floating-lyrics-bar,
+body.widgets-window .dynamic-island,
+body.snapzones-window .dock,
+body.snapzones-window .topbar,
+body.snapzones-window .settings-panel,
+body.snapzones-window .launcher-panel,
+body.snapzones-window .desktop-widgets-layer,
+body.snapzones-window .floating-lyrics-bar,
+body.snapzones-window .dynamic-island { display: none !important; }
+body.widgets-window .desktop-widgets-layer { display: block !important; position: fixed; inset: 0; }
+
+.desktop-widgets-layer.is-free-positioned { display: block; inset: 0; top: 0; left: 0; right: 0; bottom: 0; }
+.desktop-widgets-layer.is-free-positioned .dwidget-card { position: absolute; }
+.desktop-widgets-layer.is-widgets-locked,
+.desktop-widgets-layer.is-widgets-locked .dwidget-card { pointer-events: none !important; cursor: default !important; }
+.desktop-widgets-layer .dwidget-card {
+  cursor: grab;
+  user-select: none;
+  opacity: var(--dwidget-opacity, 0.88);
+  transform: scale(var(--dwidget-scale, 1));
+  transform-origin: top left;
+  transition: box-shadow .16s ease, border-color .16s ease;
+}
+.desktop-widgets-layer .dwidget-card:hover { border-color: color-mix(in oklch, var(--primary) 48%, rgb(255 255 255 / .3)); }
+.desktop-widgets-layer .dwidget-card.is-dragging-widget { cursor: grabbing; z-index: 30; box-shadow: 0 20px 44px rgb(0 0 0 / .48), 0 0 0 1.5px var(--primary); }
+.dwidget-note-row { display: flex; align-items: center; }
+.dwidget-note-check { display: flex; align-items: center; gap: 6px; width: 100%; cursor: pointer; font-size: 11px; }
+.dwidget-note-check input[type="checkbox"] { accent-color: var(--primary); margin: 0; flex: none; cursor: pointer; }
+.dwidget-note-check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dwidget-note-row.is-done .dwidget-note-check span { text-decoration: line-through; opacity: .52; }
+.dwidget-note-empty { font-size: 11px; opacity: .66; }
+.dwidget-note-form { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgb(255 255 255 / .1); }
+:root[data-theme="light"] .dwidget-note-form { border-top-color: rgb(0 0 0 / .08); }
+.dwidget-note-input { width: 100%; height: 24px; padding: 0 8px; border: 1px solid rgb(255 255 255 / .16); border-radius: 7px; background: rgb(255 255 255 / .08); color: inherit; font-size: 11px; outline: none; }
+:root[data-theme="light"] .dwidget-note-input { border-color: rgb(0 0 0 / .12); background: rgb(0 0 0 / .04); }
+.dwidget-note-input:focus { border-color: var(--primary); }
+.dwidget-bar { display: block; width: 42px; height: 3px; margin-top: 4px; border-radius: 999px; background: rgb(255 255 255 / .14); overflow: hidden; }
+.dwidget-bar b { display: block; height: 100%; width: 0%; border-radius: inherit; background: var(--primary); transition: width .24s ease; }
+.dwidget-weather { display: flex; align-items: center; gap: 10px; min-width: 196px; }
+.dwidget-weather-icon { font-size: 28px; line-height: 1; }
+.dwidget-weather-copy { display: flex; flex-direction: column; min-width: 0; }
+.dwidget-weather-top { display: flex; align-items: baseline; gap: 6px; }
+.dwidget-weather-top strong { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.dwidget-weather-top span { font-size: 12px; font-weight: 600; opacity: .88; }
+.dwidget-weather-copy small { font-size: 10.5px; opacity: .72; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dwidget-calendar { width: 214px; }
+.dwidget-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-variant-numeric: tabular-nums; }
+.dwidget-cal-head { font-size: 9.5px; font-weight: 700; opacity: .58; padding-bottom: 2px; }
+.dwidget-cal-day { font-size: 10.5px; line-height: 20px; border-radius: 6px; opacity: .86; }
+.dwidget-cal-day.is-today { background: var(--primary); color: var(--on-primary, #fff); font-weight: 800; opacity: 1; }
+.dwidget-cal-day.is-blank { opacity: 0; }
+
+.floating-lyrics-bar { cursor: grab; user-select: none; }
+.floating-lyrics-bar.is-dragging-lyrics { cursor: grabbing; box-shadow: 0 14px 36px rgb(0 0 0 / .48), 0 0 0 1.5px var(--primary); }
+.floating-lyrics-bar.is-custom-pos { transform: none; bottom: auto; }
+
+/* Shift-Drag Liquid Glass Snap Zones Overlay */
+.snap-zones-overlay { position: fixed; inset: 0; z-index: 999; pointer-events: none; }
+.snap-zone-cell {
+  position: fixed;
+  box-sizing: border-box;
+  border-radius: 18px;
+  border: 2px dashed rgb(255 255 255 / .36);
+  background: rgb(16 20 30 / .36);
+  backdrop-filter: blur(18px) saturate(160%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: #f8fafc;
+  transition: background .12s ease, border-color .12s ease, transform .12s ease, box-shadow .12s ease;
+}
+.snap-zone-cell strong { font-size: 22px; font-weight: 800; letter-spacing: .04em; opacity: .82; }
+.snap-zone-cell small { font-size: 12px; opacity: .7; }
+.snap-zone-cell.is-active {
+  border-style: solid;
+  border-color: var(--primary);
+  background: color-mix(in oklch, var(--primary) 26%, rgb(16 20 30 / .42));
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 42%, transparent), 0 18px 42px rgb(0 0 0 / .34);
+  transform: scale(0.992);
+}
+
+/* Theme Gallery Community Sync Toolbar */
+.gallery-toolbar-right { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 30-Second First-Run Welcome Studio Dialog */
+.welcome-studio-dialog { width: min(640px, calc(100vw - 32px)); max-width: 640px; padding: 22px 24px 20px; }
+.welcome-steps-bar { display: flex; align-items: center; gap: 8px; margin: 10px 0 14px; }
+.welcome-step-dot { flex: 1; text-align: center; padding: 6px 8px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in oklch, var(--ink) 4%, transparent); font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.welcome-step-dot.is-active { border-color: var(--primary); background: color-mix(in oklch, var(--primary) 18%, transparent); color: var(--ink); }
+.welcome-step-dot.is-done { border-color: color-mix(in oklch, var(--primary) 44%, var(--line)); color: var(--primary); }
+.welcome-lead { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.welcome-style-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.welcome-style-card { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 12px; border: 1.5px solid var(--line); border-radius: 13px; background: color-mix(in oklch, var(--ink) 4%, transparent); color: var(--ink); text-align: left; cursor: pointer; transition: border-color .14s ease, background .14s ease; }
+.welcome-style-card:hover { background: color-mix(in oklch, var(--ink) 8%, transparent); }
+.welcome-style-card[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in oklch, var(--primary) 14%, transparent); }
+.welcome-swatch { width: 100%; height: 34px; border-radius: 8px; border: 1px solid rgb(255 255 255 / .24); margin-bottom: 2px; }
+.welcome-style-card strong { font-size: 13px; }
+.welcome-style-card small { font-size: 11px; color: var(--muted); line-height: 1.35; }
+.welcome-mod-list { display: flex; flex-direction: column; gap: 6px; }
+.welcome-import-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 14px; border: 1px dashed var(--line); border-radius: 13px; background: color-mix(in oklch, var(--ink) 3%, transparent); text-align: center; }
+.welcome-import-status { margin: 0; font-size: 11.5px; color: var(--muted); }
+.welcome-tip { margin: 12px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.welcome-footer { margin-top: 16px; }
+.active-app-monitor-row { margin-top: 5px; padding-top: 5px; }

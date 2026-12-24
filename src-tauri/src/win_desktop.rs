@@ -3520,16 +3520,139 @@ mod platform {
             }
         }
     }
+
+    pub fn fetch_community_themes() -> super::CommunityThemesResult {
+        let Some(body) = winhttp_https_get_json(
+            "api.github.com",
+            "/repos/Mark-shuai/lume-dock-windows/issues/2/comments?per_page=30",
+            256 * 1024,
+        ) else {
+            return super::CommunityThemesResult {
+                ok: false,
+                items: Vec::new(),
+                message: Some("连接 GitHub 主题广场超时，已保留本地 12 套离线精选主题".into()),
+            };
+        };
+        let items = super::parse_github_issue_community_themes(&body);
+        super::CommunityThemesResult {
+            ok: true,
+            message: Some(format!("已从社区广场同步 {} 套玩家投稿主题", items.len())),
+            items,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityThemeEntry {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub code: String,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityThemesResult {
+    pub ok: bool,
+    pub items: Vec<CommunityThemeEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+fn extract_lume1_code(body: &str) -> Option<String> {
+    let bytes = body.as_bytes();
+    let needle = b"LUME1:";
+    let mut i = 0usize;
+    while i + needle.len() < bytes.len() {
+        if &bytes[i..i + needle.len()] == needle {
+            let start = i;
+            let mut end = i + needle.len();
+            while end < bytes.len() {
+                let b = bytes[end];
+                if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'+' || b == b'/' || b == b'=' {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            let token_len = end - (start + needle.len());
+            if (16..=1600).contains(&token_len) {
+                return Some(body[start..end].to_string());
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+pub fn parse_github_issue_community_themes(raw_json: &str) -> Vec<CommunityThemeEntry> {
+    let Ok(serde_json::Value::Array(comments)) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+        return Vec::new();
+    };
+    let mut seen_codes = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (idx, c) in comments.iter().enumerate() {
+        let Some(body) = c.get("body").and_then(|v| v.as_str()) else { continue };
+        let Some(code) = extract_lume1_code(body) else { continue };
+        if !seen_codes.insert(code.clone()) {
+            continue;
+        }
+        let author = c
+            .get("user")
+            .and_then(|u| u.get("login"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().chars().take(32).collect::<String>())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Community".into());
+        let first_title = body
+            .lines()
+            .map(|l| l.trim().trim_start_matches('#').trim_start_matches(['*', '-', '>']).trim())
+            .find(|l| !l.is_empty() && !l.starts_with("```") && !l.contains("LUME1:") && !l.starts_with("!["))
+            .map(|s| s.chars().take(28).collect::<String>())
+            .unwrap_or_else(|| format!("@{author} 的桌搭"));
+        let url = c
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .filter(|u| u.starts_with("https://github.com/"))
+            .map(|s| s.to_string());
+        out.push(CommunityThemeEntry {
+            id: format!("community-{}", idx + 1),
+            name: first_title,
+            author: format!("@{author}"),
+            code,
+            tags: vec!["社区投稿".into(), "LUME1".into()],
+            url,
+        });
+        if out.len() >= 24 {
+            break;
+        }
+    }
+    out
 }
 
 #[cfg(windows)]
 pub use platform::{
-    eject_removable_drive, extract_wallpaper_accent, fetch_weather, fetch_website_favicon,
-    get_audio_peak_meter, get_display_brightness, get_power_plan, get_system_theme,
-    get_system_volume, list_audio_sessions, list_removable_drives, run_system_action,
-    sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume, set_display_brightness,
-    set_power_plan, set_system_theme, set_system_volume,
+    eject_removable_drive, extract_wallpaper_accent, fetch_community_themes, fetch_weather,
+    fetch_website_favicon, get_audio_peak_meter, get_display_brightness, get_power_plan,
+    get_system_theme, get_system_volume, list_audio_sessions, list_removable_drives,
+    run_system_action, sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume,
+    set_display_brightness, set_power_plan, set_system_theme, set_system_volume,
 };
+
+#[cfg(not(windows))]
+pub fn fetch_community_themes() -> CommunityThemesResult {
+    CommunityThemesResult {
+        ok: false,
+        items: Vec::new(),
+        message: Some("社区主题在线拉取仅在 Windows 客户端可用".into()),
+    }
+}
 
 #[cfg(not(windows))]
 pub fn get_audio_peak_meter() -> AudioMeterSnapshot {
@@ -3977,5 +4100,30 @@ mod tests {
         assert!(parsed.click_sound_data_url.as_deref().unwrap().starts_with("data:audio/wav;base64,"));
         assert_eq!(parsed.hover_sound_data_url, None, "unsafe audio URI must be stripped");
         assert_eq!(parsed.custom_icons.len(), 1);
+    }
+
+    #[test]
+    fn community_themes_parser_extracts_lume1_codes_and_skips_invalid_comments() {
+        let json = serde_json::json!([
+            {
+                "user": { "login": "alice" },
+                "body": "### 赛博冰蓝液态玻璃\n```\nLUME1:eyJ0aGVtZSI6ImRhcmsiLCJnbGFzc1N0eWxlIjoibGlxdWlkIn0\n```",
+                "html_url": "https://github.com/Mark-shuai/lume-dock-windows/issues/2#issuecomment-1"
+            },
+            {
+                "user": { "login": "bob" },
+                "body": "这个软件真好用！没有贴主题码"
+            },
+            {
+                "user": { "login": "dupe" },
+                "body": "重复码 LUME1:eyJ0aGVtZSI6ImRhcmsiLCJnbGFzc1N0eWxlIjoibGlxdWlkIn0"
+            }
+        ])
+        .to_string();
+        let parsed = parse_github_issue_community_themes(&json);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "赛博冰蓝液态玻璃");
+        assert_eq!(parsed[0].author, "@alice");
+        assert!(parsed[0].code.starts_with("LUME1:"));
     }
 }

@@ -788,7 +788,15 @@ pub struct RuntimeState {
     pub taskbar_appearance: String,
     pub taskbar_appearance_dark: bool,
     pub top_bar_enabled: bool,
+    pub top_bar_all_displays: bool,
     pub top_bar_height: i32,
+    pub desktop_widgets_enabled: bool,
+    pub widgets_bounds_phys: Option<Rect>,
+    pub widgets_hit_rects_phys: Vec<Rect>,
+    pub snap_zones_enabled: bool,
+    pub snap_zones_layout: String,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub game_mode_active: bool,
     pub boss_hidden: bool,
     pub boss_key: String,
     pub clipboard_history_enabled: bool,
@@ -829,6 +837,7 @@ impl RuntimeState {
             popover_headroom: true,
             panel_height: 600,
             top_bar_height: 32,
+            snap_zones_layout: "code-browse".to_string(),
             fullscreen_hide: true,
             display_mode: "primary".to_string(),
             taskbar_mode: "off".to_string(),
@@ -1423,4 +1432,69 @@ mod tests {
         );
         assert_eq!(right_aligned.x + right_aligned.width, 1920 - 8);
     }
+
+    #[test]
+    fn snap_zone_hit_test_matches_65_35_thirds_and_quad_zones() {
+        let work = Rect { x: 0, y: 32, width: 2000, height: 1000 };
+        let (idx_l, zones_cb) = resolve_snap_zone_hit("code-browse", work, 400, 300);
+        assert_eq!(zones_cb.len(), 2);
+        assert_eq!(zones_cb[0].width, 1300);
+        assert_eq!(idx_l, Some(0));
+        let (idx_r, _) = resolve_snap_zone_hit("code-browse", work, 1600, 300);
+        assert_eq!(idx_r, Some(1));
+
+        let (idx_mid, zones_3) = resolve_snap_zone_hit("thirds", work, 1000, 400);
+        assert_eq!(zones_3.len(), 3);
+        assert_eq!(idx_mid, Some(1));
+
+        let (idx_br, zones_4) = resolve_snap_zone_hit("quad", work, 1500, 800);
+        assert_eq!(zones_4.len(), 4);
+        assert_eq!(idx_br, Some(3));
+    }
+}
+
+/// Computes FancyZones-style Shift-drag Snap Zone rectangles for a display work area and returns
+/// the hovered zone index (if the cursor lies inside a zone).
+pub fn resolve_snap_zone_hit(
+    layout_id: &str,
+    work: Rect,
+    cursor_x: i32,
+    cursor_y: i32,
+) -> (Option<usize>, Vec<Rect>) {
+    let w = work.width.max(320);
+    let h = work.height.max(240);
+    let zones = match layout_id {
+        "thirds" => {
+            let col = w / 3;
+            vec![
+                Rect { x: work.x, y: work.y, width: col, height: h },
+                Rect { x: work.x + col, y: work.y, width: col, height: h },
+                Rect { x: work.x + col * 2, y: work.y, width: w - col * 2, height: h },
+            ]
+        }
+        "quad" => {
+            let hw = w / 2;
+            let hh = h / 2;
+            vec![
+                Rect { x: work.x, y: work.y, width: hw, height: hh },
+                Rect { x: work.x + hw, y: work.y, width: w - hw, height: hh },
+                Rect { x: work.x, y: work.y + hh, width: hw, height: h - hh },
+                Rect { x: work.x + hw, y: work.y + hh, width: w - hw, height: h - hh },
+            ]
+        }
+        _ => {
+            let left_w = ((w as f64) * 0.65).round() as i32;
+            vec![
+                Rect { x: work.x, y: work.y, width: left_w, height: h },
+                Rect { x: work.x + left_w, y: work.y, width: (w - left_w).max(160), height: h },
+            ]
+        }
+    };
+    let hit = zones.iter().position(|z| {
+        cursor_x >= z.x
+            && cursor_x < z.x + z.width
+            && cursor_y >= z.y
+            && cursor_y < z.y + z.height
+    });
+    (hit, zones)
 }
