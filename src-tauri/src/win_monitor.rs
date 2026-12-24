@@ -43,9 +43,17 @@ pub fn is_fullscreen_window_geometry(
         return false;
     }
     let no_caption = (style & WS_CAPTION_BITS) == 0;
+    let work_has_inset = (work_rc.y - mon_rc.y) >= 16
+        || ((mon_rc.y + mon_rc.height) - (work_rc.y + work_rc.height)) >= 16
+        || (work_rc.x - mon_rc.x) >= 16
+        || ((mon_rc.x + mon_rc.width) - (work_rc.x + work_rc.width)) >= 16;
     if no_caption {
-        // Borderless fullscreen (games, video players, and Chromium F11 even if WS_MAXIMIZE lingered).
-        return true;
+        // Borderless fullscreen games/video (`!is_zoomed`) or Chromium F11 breaking past a
+        // reserved taskbar/top-bar (`work_has_inset`). Normal maximized custom-chrome desktop
+        // apps (QQNT, WeChat, Steam, Discord, Spotify, Electron) when the taskbar is hidden
+        // have `is_zoomed == true` and `!work_has_inset` — they are NOT fullscreen games and
+        // must still allow macOS-style edge-peek!
+        return !is_zoomed || work_has_inset;
     }
     // Normal Win10/11 maximized windows carry an invisible ~7-8px resize border overflowing outside
     // rcMonitor (`win_rc.x <= mon_rc.x - 4` and `win_rc.y <= mon_rc.y - 4`), whereas true F11 /
@@ -64,10 +72,6 @@ pub fn is_fullscreen_window_geometry(
     // Chromium / Edge entering F11 from a maximized state can briefly or persistently report
     // IsZoomed == true while breaking past the reserved top bar / taskbar work area to cover the
     // full physical monitor flush with no invisible maximized border overflow.
-    let work_has_inset = (work_rc.y - mon_rc.y) >= 16
-        || ((mon_rc.y + mon_rc.height) - (work_rc.y + work_rc.height)) >= 16
-        || (work_rc.x - mon_rc.x) >= 16
-        || ((mon_rc.x + mon_rc.width) - (work_rc.x + work_rc.width)) >= 16;
     work_has_inset && flush_to_monitor
 }
 
@@ -179,9 +183,71 @@ pub struct EdgePeekGuard {
     pub mouse_button_down: bool,
 }
 
+/// Maps a physical Win32 cursor point into the containing monitor's DIP coordinates using
+/// `.floor()` + clamping into `[bounds.origin, bounds.origin + bounds.size - 1]`.
+/// Prevents 200%/175%/250% DPI rounding (e.g. `2159 / 2.0 = 1079.5 -> 1080`) from pushing
+/// bottom/right screen-edge hits outside `display.bounds` and breaking edge-reveal.
+pub fn map_phys_cursor_to_dip(pt: crate::state::Point, displays: &[DisplayInfo]) -> crate::state::Point {
+    if let Some(disp) = displays.iter().find(|d| {
+        d.bounds_phys
+            .map(|bp| {
+                pt.x >= bp.x
+                    && pt.x < bp.x + bp.width
+                    && pt.y >= bp.y
+                    && pt.y < bp.y + bp.height
+            })
+            .unwrap_or(false)
+    }) {
+        let bp = disp.bounds_phys.unwrap();
+        let sf = disp.scale_factor.max(0.5);
+        let rel_x = ((pt.x - bp.x) as f64 / sf).floor() as i32;
+        let rel_y = ((pt.y - bp.y) as f64 / sf).floor() as i32;
+        let max_x = disp.bounds.x + disp.bounds.width.saturating_sub(1);
+        let max_y = disp.bounds.y + disp.bounds.height.saturating_sub(1);
+        return crate::state::Point {
+            x: (disp.bounds.x + rel_x).clamp(disp.bounds.x, max_x),
+            y: (disp.bounds.y + rel_y).clamp(disp.bounds.y, max_y),
+        };
+    }
+    let sf = displays.first().map(|d| d.scale_factor).unwrap_or(1.0).max(0.5);
+    crate::state::Point {
+        x: (pt.x as f64 / sf).floor() as i32,
+        y: (pt.y as f64 / sf).floor() as i32,
+    }
+}
+
+/// Evaluates whether a DPI-aware `GetClipCursor` rect represents active game cursor confinement
+/// rather than normal desktop / multi-monitor behavior.
+pub fn is_cursor_rect_actively_clipped(
+    clip: Rect,
+    active_mon: Option<Rect>,
+    virtual_screen: Rect,
+    strict_fullscreen: bool,
+) -> bool {
+    if virtual_screen.width <= 0
+        || virtual_screen.height <= 0
+        || clip.width <= 0
+        || clip.height <= 0
+    {
+        return false;
+    }
+    if clip.width >= virtual_screen.width - 16 && clip.height >= virtual_screen.height - 16 {
+        return false;
+    }
+    if let Some(mon) = active_mon {
+        if clip.width < mon.width - 16 || clip.height < mon.height - 16 {
+            return true;
+        }
+        return strict_fullscreen
+            && clip.width <= mon.width + 8
+            && clip.height <= mon.height + 8;
+    }
+    strict_fullscreen
+}
+
 /// Returns true when touching the screen edge must NOT pop out the Dock.
-/// - Strict fullscreen games, D3D fullscreen, and hidden 3D game cursors always suppress edge-peek.
-/// - Clipped game cursors and held mouse buttons suppress revealing a hidden Dock
+/// - Strict fullscreen games, D3D exclusive fullscreen, and hidden 3D game cursors suppress edge-peek.
+/// - Active game cursor confinement and held mouse drags suppress revealing a hidden Dock
 ///   without yanking away a Dock the user is already interacting with.
 pub fn should_suppress_edge_peek(guard: EdgePeekGuard, dock_currently_visible: bool) -> bool {
     if guard.strict_fullscreen || guard.d3d_fullscreen || guard.cursor_hidden {
@@ -217,7 +283,7 @@ mod platform {
         GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_SHIFT,
     };
     use windows::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+        SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetClipCursor, GetCursorInfo, GetCursorPos,
@@ -330,30 +396,7 @@ mod platform {
             if !ok {
                 return None;
             }
-            // Match physical cursor against the exact monitor's physical bounds
-            // so mixed-DPI and negative-origin multi-monitor DIP mapping stays exact.
-            if let Some(disp) = displays.iter().find(|d| {
-                d.bounds_phys
-                    .map(|bp| {
-                        pt.x >= bp.x
-                            && pt.x < bp.x + bp.width
-                            && pt.y >= bp.y
-                            && pt.y < bp.y + bp.height
-                    })
-                    .unwrap_or(false)
-            }) {
-                let bp = disp.bounds_phys.unwrap();
-                let sf = disp.scale_factor.max(0.5);
-                return Some(Point {
-                    x: disp.bounds.x + ((pt.x - bp.x) as f64 / sf).round() as i32,
-                    y: disp.bounds.y + ((pt.y - bp.y) as f64 / sf).round() as i32,
-                });
-            }
-            let sf = displays.first().map(|d| d.scale_factor).unwrap_or(1.0).max(0.5);
-            Some(Point {
-                x: (pt.x as f64 / sf).round() as i32,
-                y: (pt.y as f64 / sf).round() as i32,
-            })
+            Some(map_phys_cursor_to_dip(Point { x: pt.x, y: pt.y }, displays))
         }
     }
 
@@ -667,12 +710,14 @@ mod platform {
         }
     }
 
-    /// Probes live Windows gaming/pointer state (D3D fullscreen notification state,
-    /// hidden 3D camera cursor, `ClipCursor` confinement, and held mouse buttons).
-    pub fn query_game_pointer_guard() -> EdgePeekGuard {
+    /// Probes live Windows gaming/pointer state (true D3D exclusive fullscreen notification state,
+    /// hidden 3D camera cursor, DPI-aware `ClipCursor` confinement, and held mouse buttons).
+    /// Deliberately excludes `QUNS_BUSY` so Focus Assist / Presentation Mode / Wallpaper Engine /
+    /// normal maximized windows never lock out screen-edge Dock reveal.
+    pub fn query_game_pointer_guard(strict_fullscreen: bool) -> EdgePeekGuard {
         let d3d_fullscreen = unsafe {
             SHQueryUserNotificationState()
-                .map(|st| st == QUNS_RUNNING_D3D_FULL_SCREEN || st == QUNS_BUSY)
+                .map(|st| st == QUNS_RUNNING_D3D_FULL_SCREEN)
                 .unwrap_or(false)
         };
         let cursor_hidden = unsafe {
@@ -683,23 +728,56 @@ mod platform {
             GetCursorInfo(&mut ci).is_ok() && (ci.flags.0 & CURSOR_SHOWING.0) == 0
         };
         let cursor_clipped = unsafe {
+            let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let mut clip = RECT::default();
-            if GetClipCursor(&mut clip).is_ok() {
+            let clipped = if GetClipCursor(&mut clip).is_ok() {
                 let virt_w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
                 let virt_h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-                let clip_w = clip.right - clip.left;
-                let clip_h = clip.bottom - clip.top;
-                virt_w > 0
-                    && virt_h > 0
-                    && clip_w > 0
-                    && clip_h > 0
-                    && (clip_w < virt_w - 16 || clip_h < virt_h - 16)
+                let mut cur_pt = POINT::default();
+                let active_mon = if GetCursorPos(&mut cur_pt).is_ok() {
+                    let hmon = MonitorFromPoint(cur_pt, MONITOR_DEFAULTTONEAREST);
+                    let mut minfo = MONITORINFOEXW::default();
+                    minfo.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+                    if GetMonitorInfoW(hmon, &mut minfo.monitorInfo as *mut _).as_bool() {
+                        let m = minfo.monitorInfo.rcMonitor;
+                        Some(Rect {
+                            x: m.left,
+                            y: m.top,
+                            width: m.right - m.left,
+                            height: m.bottom - m.top,
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                is_cursor_rect_actively_clipped(
+                    Rect {
+                        x: clip.left,
+                        y: clip.top,
+                        width: clip.right - clip.left,
+                        height: clip.bottom - clip.top,
+                    },
+                    active_mon,
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        width: virt_w,
+                        height: virt_h,
+                    },
+                    strict_fullscreen,
+                )
             } else {
                 false
+            };
+            if !prev.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev);
             }
+            clipped
         };
         EdgePeekGuard {
-            strict_fullscreen: false,
+            strict_fullscreen,
             d3d_fullscreen,
             cursor_hidden,
             cursor_clipped,
@@ -1610,7 +1688,7 @@ pub fn sync_desktop_widgets_window(app: &AppHandle, state: &Arc<Mutex<RuntimeSta
         let builder = tauri::WebviewWindowBuilder::new(
             app,
             "widgets",
-            tauri::WebviewUrl::App("index.html?view=widgets".into()),
+            tauri::WebviewUrl::App("widgets.html".into()),
         )
         .title("Lume Desktop Widgets")
         .inner_size(dip_rect.width as f64, dip_rect.height as f64)
@@ -2309,7 +2387,7 @@ pub fn spawn_background_monitor(
                 }
 
                 let game_guard = if !modal_open && (immersive_active || effective_auto || display_mode == "all") {
-                    platform::query_game_pointer_guard()
+                    platform::query_game_pointer_guard(strict_fs_active)
                 } else {
                     EdgePeekGuard::default()
                 };
@@ -2795,11 +2873,11 @@ pub fn spawn_background_monitor(
                     last_widgets_ignore = None;
                 }
 
-                // v0.30.0: Shift-Drag Glass Snap Zones (FancyZones alternative, 0 overhead when OFF)
-                let (sz_enabled, sz_layout) = state
+                // v0.30.0 / v0.31.0: Shift-Drag Glass Snap Zones (6 layouts + custom ratio + ultra-light snapzones.html)
+                let (sz_enabled, sz_layout, sz_ratio) = state
                     .lock()
-                    .map(|g| (g.snap_zones_enabled, g.snap_zones_layout.clone()))
-                    .unwrap_or((false, "code-browse".into()));
+                    .map(|g| (g.snap_zones_enabled, g.snap_zones_layout.clone(), g.snap_zones_ratio))
+                    .unwrap_or((false, "code-browse".into(), 65));
                 if sz_enabled && !strict_fs_active && !modal_open {
                     let shift_drag = lbutton && platform::is_shift_down();
                     if shift_drag {
@@ -2829,7 +2907,7 @@ pub fn spawn_background_monitor(
                                         height: (work_dip.height as f64 * sf).round() as i32,
                                     });
                                     let (hit_idx, zones) = crate::state::resolve_snap_zone_hit(
-                                        &sz_layout, work_phys, px, py,
+                                        &sz_layout, sz_ratio, work_phys, px, py,
                                     );
                                     let changed = !snap_overlay_active
                                         || hit_idx != snap_active_zone
@@ -2844,7 +2922,7 @@ pub fn spawn_background_monitor(
                                             tauri::WebviewWindowBuilder::new(
                                                 &app,
                                                 "snapzones",
-                                                tauri::WebviewUrl::App("index.html?view=snapzones".into()),
+                                                tauri::WebviewUrl::App("snapzones.html".into()),
                                             )
                                             .title("Lume Snap Zones")
                                             .inner_size(work_dip.width as f64, work_dip.height as f64)
@@ -2880,6 +2958,7 @@ pub fn spawn_background_monitor(
                                                 serde_json::json!({
                                                     "visible": true,
                                                     "layout": sz_layout,
+                                                    "ratio": sz_ratio,
                                                     "activeIndex": hit_idx,
                                                     "zones": rel_zones,
                                                 }),
@@ -3058,6 +3137,38 @@ mod tests {
         //    still carries the -8px DWM resize frame overflow -> NOT fullscreen.
         let edge_max_full_win = Rect { x: -8, y: -8, width: 1936, height: 1096 };
         assert!(!is_fullscreen_window_geometry(edge_max_full_win, mon, mon, work_full, ws_caption, true));
+        // 5. Normal maximized custom-chrome/frameless desktop apps (QQNT, WeChat, Steam, Discord,
+        //    Spotify, Electron) when native taskbar is hidden (`rcWork == rcMonitor`, `is_zoomed == true`,
+        //    no `WS_CAPTION`) must NOT be misclassified as strict fullscreen games!
+        assert!(!is_fullscreen_window_geometry(mon, mon, mon, work_full, 0, true));
+    }
+
+    #[test]
+    fn high_dpi_edge_cursor_maps_inside_display_and_clip_guard_avoids_multimonitor_false_positives() {
+        // 4K 3840x2160 @ 200% DPI: bottom physical pixel 2159 and right pixel 3839 used to round up
+        // to 1080/1920 and fail strict `< display.bounds`, permanently breaking screen-edge reveal.
+        let displays = vec![DisplayInfo {
+            id: "4k".into(),
+            key: "id:4k".into(),
+            label: "4K".into(),
+            primary: true,
+            scale_factor: 2.0,
+            bounds: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+            work_area: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+            bounds_phys: Some(Rect { x: 0, y: 0, width: 3840, height: 2160 }),
+            work_phys: Some(Rect { x: 0, y: 0, width: 3840, height: 2160 }),
+        }];
+        let bottom_right = map_phys_cursor_to_dip(crate::state::Point { x: 3839, y: 2159 }, &displays);
+        assert_eq!(bottom_right, crate::state::Point { x: 1919, y: 1079 });
+
+        // Multi-monitor clip guard: normal desktop confining cursor to one display must NOT block edge-peek,
+        // whereas strict fullscreen MOBA lock or sub-monitor 3D FPS lock DOES block it.
+        let mon = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        let virt = Rect { x: 0, y: 0, width: 3840, height: 1080 };
+        assert!(!is_cursor_rect_actively_clipped(virt, Some(mon), virt, false));
+        assert!(!is_cursor_rect_actively_clipped(mon, Some(mon), virt, false));
+        assert!(is_cursor_rect_actively_clipped(mon, Some(mon), virt, true));
+        assert!(is_cursor_rect_actively_clipped(Rect { x: 200, y: 200, width: 800, height: 600 }, Some(mon), virt, false));
     }
 
     #[test]

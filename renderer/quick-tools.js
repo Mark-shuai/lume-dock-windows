@@ -1077,6 +1077,8 @@
   const WORKSPACE_LAYOUTS = [
     { id: 'code-browse', title: '工作区排版：左 65% + 右 35%（代码 + 浏览器）', subtitle: '自动将前 2 个可见窗口按 65/35 黄金比例排布', badge: '65/35' },
     { id: 'thirds', title: '工作区排版：带鱼屏三等分（33% × 3）', subtitle: '将前 3 个可见窗口横向均分铺满屏幕', badge: '3-COL' },
+    { id: 'ultrawide-3', title: '工作区排版：带鱼屏黄金三栏（25% + 50% + 25%）', subtitle: '主窗口居中 50%，左右两侧各 25% 辅助参考', badge: '25/50' },
+    { id: 'stack-2', title: '工作区排版：竖屏上下二分（50% + 50%）', subtitle: '适合竖屏副屏或上下对照阅读，将前 2 窗上下平分', badge: '上下' },
     { id: 'quad', title: '工作区排版：四宫格监控（2×2）', subtitle: '将前 4 个可见窗口整齐排列为四象限网格', badge: '2×2' },
     { id: 'focus-center', title: '工作区排版：居中大屏专注（最小化其余窗口）', subtitle: '主窗口居中 74%×86%，其余窗口一键收入后台', badge: 'FOCUS' },
   ];

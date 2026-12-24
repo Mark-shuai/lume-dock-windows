@@ -4,7 +4,9 @@
   if (root) root.lumeDesktopWidgets = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, () => {
   const WIDGET_LAYOUT_KEY = 'lume-dock-widget-layout-v1';
-  const CARD_IDS = ['clock', 'notes', 'perf', 'weather', 'calendar'];
+  const POMO_SYNC_KEY = 'lume-dock-pomo-state-v1';
+  const CARD_IDS = ['clock', 'notes', 'perf', 'weather', 'calendar', 'media', 'pomo'];
+  const VALID_SKINS = new Set(['glass', 'minimal', 'neon']);
   const GRID_PX = 16;
 
   function snapToGrid(value, grid = GRID_PX) {
@@ -56,6 +58,12 @@
       getCachedWeather,
       formatTemp,
       getPerfSnap,
+      getMediaState,
+      getSyncedLyricLine,
+      onMediaControl,
+      getPomoState,
+      onPomoToggle,
+      onPomoReset,
       isDedicatedWindow = false,
       onOpenCalendar,
       onOpenNotes,
@@ -93,9 +101,11 @@
       const defaultSlots = {
         clock: { x: 24, y: 24 },
         notes: { x: 24, y: 144 },
+        media: { x: 24, y: 368 },
+        pomo: { x: 288, y: 24 },
         perf: { x: Math.max(24, vw - 260), y: 24 },
-        weather: { x: Math.max(24, vw - 260), y: 120 },
-        calendar: { x: Math.max(24, vw - 260), y: 236 },
+        weather: { x: Math.max(24, vw - 260), y: 176 },
+        calendar: { x: Math.max(24, vw - 260), y: 304 },
       };
       cards.forEach((card) => {
         const id = card.dataset.widgetId;
@@ -230,14 +240,80 @@
       }
     }
 
+    function renderMedia(mediaSnap = null, lyricLine = null) {
+      const card = layerEl?.querySelector('#dwidgetMediaCard');
+      if (!card) return;
+      const m = mediaSnap || (typeof getMediaState === 'function' ? getMediaState() : null);
+      const isEn = getLocale?.() === 'en-US';
+      const titleEl = card.querySelector('#dwidgetMediaTitle');
+      const artistEl = card.querySelector('#dwidgetMediaArtist');
+      const lyricEl = card.querySelector('#dwidgetMediaLyric');
+      const discEl = card.querySelector('#dwidgetMediaDisc');
+      const artEl = card.querySelector('#dwidgetMediaArt');
+      const barEl = card.querySelector('#dwidgetMediaProgressBar');
+      const playBtn = card.querySelector('#dwidgetMediaPlay');
+      const active = Boolean(m && m.active);
+      const playing = active && m.status === 'Playing';
+      card.classList.toggle('is-playing', playing);
+      if (discEl) discEl.classList.toggle('is-spinning', playing);
+      if (artEl) {
+        if (active && m.thumbnail) {
+          if (artEl.getAttribute('src') !== m.thumbnail) artEl.setAttribute('src', m.thumbnail);
+          artEl.hidden = false;
+        } else {
+          artEl.hidden = true;
+        }
+      }
+      if (titleEl) titleEl.textContent = active ? (m.title || (isEn ? 'Now Playing' : '正在播放')) : (isEn ? 'No Media Playing' : '暂无播放曲目');
+      if (artistEl) artistEl.textContent = active ? (m.artist || (isEn ? 'System Audio' : '系统媒体')) : (isEn ? 'Play music to sync vinyl & lyrics' : '播放音乐自动同步封面与歌词');
+      const synced = typeof lyricLine === 'string'
+        ? lyricLine
+        : (typeof getSyncedLyricLine === 'function' ? getSyncedLyricLine() : '');
+      if (lyricEl) {
+        lyricEl.textContent = synced || (active ? (isEn ? 'Listening…' : '正在聆听旋律…') : '');
+        lyricEl.hidden = !lyricEl.textContent;
+      }
+      if (barEl) {
+        const dur = Math.max(0, Number(m?.durationMs) || 0);
+        const pos = Math.max(0, Number(m?.positionMs) || 0);
+        const pct = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
+        barEl.style.width = `${pct.toFixed(1)}%`;
+      }
+      if (playBtn) playBtn.textContent = playing ? '⏸' : '▶';
+    }
+
+    function renderPomo(pomoSnap = null) {
+      const card = layerEl?.querySelector('#dwidgetPomoCard');
+      if (!card) return;
+      const p = pomoSnap || (typeof getPomoState === 'function' ? getPomoState() : null) || {
+        remainingSec: 1500, durationSec: 1500, running: false,
+      };
+      const isEn = getLocale?.() === 'en-US';
+      const rem = Math.max(0, Math.round(Number(p.remainingSec) || 0));
+      const dur = Math.max(60, Math.round(Number(p.durationSec) || 1500));
+      const mm = String(Math.floor(rem / 60)).padStart(2, '0');
+      const ss = String(rem % 60).padStart(2, '0');
+      const timeEl = card.querySelector('#dwidgetPomoTime');
+      const barEl = card.querySelector('#dwidgetPomoBar');
+      const stateEl = card.querySelector('#dwidgetPomoState');
+      const toggleBtn = card.querySelector('#dwidgetPomoToggle');
+      if (timeEl) timeEl.textContent = `${mm}:${ss}`;
+      if (barEl) barEl.style.width = `${Math.max(0, Math.min(100, ((dur - rem) / dur) * 100)).toFixed(1)}%`;
+      if (stateEl) stateEl.textContent = p.running ? (isEn ? 'Focusing' : '专注中') : (isEn ? 'Ready' : '就绪');
+      if (toggleBtn) toggleBtn.textContent = p.running ? (isEn ? 'Pause' : '暂停') : (isEn ? 'Start' : '开始');
+      card.classList.toggle('is-running', Boolean(p.running));
+    }
+
     function render(settingsObj) {
       if (!layerEl) return;
       const s = settingsObj || getSettings?.() || {};
       const locked = s.desktopWidgetsLocked === true;
       const scale = Math.max(80, Math.min(135, Number(s.desktopWidgetScale) || 100));
       const opacity = Math.max(35, Math.min(100, Number(s.desktopWidgetOpacity) || 85));
+      const skin = VALID_SKINS.has(s.desktopWidgetSkin) ? s.desktopWidgetSkin : 'glass';
       layerEl.style.setProperty('--dwidget-scale', (scale / 100).toFixed(2));
       layerEl.style.setProperty('--dwidget-opacity', (opacity / 100).toFixed(2));
+      layerEl.dataset.widgetSkin = skin;
       layerEl.classList.toggle('is-widgets-locked', locked);
       const toggleCard = (sel, on) => {
         const el = layerEl.querySelector(sel);
@@ -248,11 +324,15 @@
       toggleCard('#dwidgetPerfCard', s.desktopWidgetPerf !== false);
       toggleCard('#dwidgetWeatherCard', s.desktopWidgetWeather === true);
       toggleCard('#dwidgetCalendarCard', s.desktopWidgetCalendar === true);
+      toggleCard('#dwidgetMediaCard', s.desktopWidgetMedia === true);
+      toggleCard('#dwidgetPomoCard', s.desktopWidgetPomo === true);
       applyCardPositions();
       renderNotes();
       renderPerf();
       renderWeather();
       renderCalendar();
+      renderMedia();
+      renderPomo();
       onHitRectsChanged?.();
     }
 
@@ -361,17 +441,23 @@
           else if (st.id === 'weather') onOpenWeather?.();
         }
       };
-      layerEl.addEventListener('pointerup', finishDrag);
-      layerEl.addEventListener('pointercancel', () => finishDrag(null));
+      layerEl.querySelector('#dwidgetMediaPrev')?.addEventListener('click', (ev) => { ev.stopPropagation(); onMediaControl?.('previous'); });
+      layerEl.querySelector('#dwidgetMediaPlay')?.addEventListener('click', (ev) => { ev.stopPropagation(); onMediaControl?.('play-pause'); });
+      layerEl.querySelector('#dwidgetMediaNext')?.addEventListener('click', (ev) => { ev.stopPropagation(); onMediaControl?.('next'); });
+      layerEl.querySelector('#dwidgetPomoToggle')?.addEventListener('click', (ev) => { ev.stopPropagation(); onPomoToggle?.(); });
+      layerEl.querySelector('#dwidgetPomoReset')?.addEventListener('click', (ev) => { ev.stopPropagation(); onPomoReset?.(); });
     }
 
     return {
       WIDGET_LAYOUT_KEY,
+      POMO_SYNC_KEY,
       render,
       renderNotes,
       renderPerf,
       renderWeather,
       renderCalendar,
+      renderMedia,
+      renderPomo,
       reloadLayout,
       resetLayout,
       collectHitRects,
@@ -379,5 +465,5 @@
     };
   }
 
-  return { WIDGET_LAYOUT_KEY, snapToGrid, normalizeWidgetLayout, buildMiniCalendarCells, createDesktopWidgetsController };
+  return { WIDGET_LAYOUT_KEY, POMO_SYNC_KEY, CARD_IDS, snapToGrid, normalizeWidgetLayout, buildMiniCalendarCells, createDesktopWidgetsController };
 });

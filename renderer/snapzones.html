@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lume Snap Zones</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      pointer-events: none;
+      user-select: none;
+      font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    }
+    #snapZonesOverlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+    }
+    #snapZonesOverlay[hidden] { display: none !important; }
+    .snap-zone-cell {
+      position: absolute;
+      border-radius: 22px;
+      border: 1.5px dashed rgba(255, 255, 255, 0.34);
+      background: rgba(15, 23, 42, 0.28);
+      backdrop-filter: blur(18px) saturate(160%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: rgba(255, 255, 255, 0.92);
+      transition: background 110ms ease, border-color 110ms ease, transform 110ms ease, box-shadow 110ms ease;
+    }
+    .snap-zone-cell strong {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.38);
+    }
+    .snap-zone-cell span {
+      font-size: 13px;
+      opacity: 0.84;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.24);
+    }
+    .snap-zone-cell.is-active {
+      border-style: solid;
+      border-width: 2px;
+      border-color: rgba(56, 189, 248, 0.96);
+      background: rgba(10, 132, 255, 0.30);
+      box-shadow: 0 18px 46px rgba(10, 132, 255, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+      transform: scale(0.992);
+    }
+    .snap-zone-cell.is-active span {
+      background: rgba(10, 132, 255, 0.72);
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <div id="snapZonesOverlay" hidden aria-hidden="true"></div>
+  <script src="./snapzones-page.js"></script>
+</body>
+</html>

@@ -1691,6 +1691,28 @@ ipcMain.handle('dock:set-snap-zones', (_event, payload) => ({
   ok: true,
   message: payload?.enabled ? '已开启 Shift 拖拽玻璃分屏热区' : '已关闭 Shift 拖拽分屏热区',
 }));
+ipcMain.handle('dock:get-shortcut-status', () => ([
+  { id: 'launcher', label: '全部应用启动台', accelerator: 'Ctrl+Alt+Space', status: 'registered', detail: '已正常注册生效' },
+  { id: 'boss', label: '老板键（瞬间隐藏/恢复）', accelerator: '未启用', status: 'disabled', detail: '未配置' },
+  { id: 'clipboard', label: '剪贴板 2.0 独立浮窗', accelerator: '未启用', status: 'disabled', detail: '未配置' },
+  { id: 'winsnap', label: '全局窗口分屏与跨屏扔窗', accelerator: 'Ctrl+Alt+←/→/↑/↓ (+Shift)', status: 'disabled', detail: '未启用' },
+  { id: 'slots', label: '固定应用槽位 1–9 速启', accelerator: '未启用', status: 'disabled', detail: '未启用' },
+]));
+ipcMain.handle('dock:fetch-synced-lyrics', (_event, payload) => {
+  const title = String(payload?.title || '').trim();
+  if (!title) return { ok: false, source: 'none', message: '缺少曲目标题' };
+  return {
+    ok: true,
+    source: payload?.localDir ? 'local' : 'lrclib',
+    syncedLyrics: `[00:00.50]♪ ${title} - 同步歌词第一句\n[00:04.00]跟随时轴毫秒级高亮滚动\n[00:08.50]Lume Dock 桌面歌词 2.5 实时同步`,
+  };
+});
+ipcMain.handle('dock:save-share-card-png', (_event, payload) => {
+  const dataUrl = String(payload?.dataUrl || '');
+  if (!dataUrl.startsWith('data:image/png;base64,')) return { ok: false, bytes: 0, message: '无效 PNG 数据' };
+  const outPath = path.join(os.tmpdir(), `${String(payload?.suggestedName || 'lume-dock-setup').replace(/[^a-zA-Z0-9_-]/g, '-')}.png`);
+  return { ok: true, path: outPath, bytes: Math.round(dataUrl.length * 0.75), message: '已保存高清桌搭分享海报卡片' };
+});
 ipcMain.handle('dock:move-window-to-monitor', (_event, payload) => ({
   ok: true,
   action: 'move-monitor',

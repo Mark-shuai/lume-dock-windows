@@ -1377,15 +1377,21 @@ fn cmd_set_snap_zones(
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
     layout: Option<String>,
+    ratio: Option<u8>,
 ) -> win_desktop::SystemActionResult {
     let norm = match layout.as_deref().unwrap_or("code-browse") {
         "thirds" => "thirds",
+        "ultrawide-3" => "ultrawide-3",
         "quad" => "quad",
+        "stack-2" => "stack-2",
+        "stack-3" => "stack-3",
         _ => "code-browse",
     };
+    let clamped_ratio = ratio.unwrap_or(65).clamp(40, 80);
     if let Ok(mut g) = shared.state.lock() {
         g.snap_zones_enabled = enabled;
         g.snap_zones_layout = norm.to_string();
+        g.snap_zones_ratio = clamped_ratio;
     }
     win_desktop::SystemActionResult {
         ok: true,
@@ -1394,6 +1400,237 @@ fn cmd_set_snap_zones(
         } else {
             "已关闭 Shift 拖拽分屏热区".into()
         }),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShortcutStatusItem {
+    id: String,
+    label: String,
+    accelerator: String,
+    status: String,
+    detail: String,
+}
+
+#[tauri::command]
+fn cmd_get_shortcut_status(shared: State<'_, Arc<SharedApp>>) -> Vec<ShortcutStatusItem> {
+    let (launcher_cfg, boss_cfg, slot_mode) = shared
+        .state
+        .lock()
+        .map(|g| (g.launcher_shortcut.clone(), g.boss_key.clone(), g.slot_shortcut_mode.clone()))
+        .unwrap_or_default();
+    let reg_launcher = shared.registered_launcher_shortcut.lock().ok().and_then(|g| g.clone());
+    let reg_boss = shared.registered_boss_shortcut.lock().ok().and_then(|g| g.clone());
+    let reg_clip = shared.registered_clipboard_shortcut.lock().ok().and_then(|g| g.clone());
+    let reg_snap = shared.registered_win_snap_shortcuts.lock().map(|g| g.len()).unwrap_or(0);
+    let reg_slots = shared.registered_slot_shortcuts.lock().map(|g| g.len()).unwrap_or(0);
+    let fmt_acc = |raw: &str| raw.replace("CommandOrControl", "Ctrl").replace("CmdOrCtrl", "Ctrl");
+
+    vec![
+        ShortcutStatusItem {
+            id: "launcher".into(),
+            label: "全部应用启动台".into(),
+            accelerator: if launcher_cfg.is_empty() { "—".into() } else { fmt_acc(&launcher_cfg) },
+            status: if launcher_cfg.is_empty() {
+                "disabled".into()
+            } else if reg_launcher.is_some() {
+                "registered".into()
+            } else {
+                "conflict".into()
+            },
+            detail: if launcher_cfg.is_empty() {
+                "已关闭全局启动台呼出".into()
+            } else if reg_launcher.is_some() {
+                "已正常注册生效".into()
+            } else {
+                "可能被其他软件占用，请换一个组合键".into()
+            },
+        },
+        ShortcutStatusItem {
+            id: "boss".into(),
+            label: "老板键（瞬间隐藏/恢复）".into(),
+            accelerator: if boss_cfg.is_empty() { "—".into() } else { fmt_acc(&boss_cfg) },
+            status: if boss_cfg.is_empty() {
+                "disabled".into()
+            } else if reg_boss.is_some() {
+                "registered".into()
+            } else {
+                "conflict".into()
+            },
+            detail: if boss_cfg.is_empty() {
+                "未配置".into()
+            } else if reg_boss.is_some() {
+                "已正常注册生效".into()
+            } else {
+                "注册冲突，请更换快捷键".into()
+            },
+        },
+        ShortcutStatusItem {
+            id: "clipboard".into(),
+            label: "剪贴板 2.0 独立浮窗".into(),
+            accelerator: reg_clip.as_deref().map(fmt_acc).unwrap_or_else(|| "—".into()),
+            status: if reg_clip.is_some() { "registered".into() } else { "disabled".into() },
+            detail: if reg_clip.is_some() { "已正常注册生效".into() } else { "未配置".into() },
+        },
+        ShortcutStatusItem {
+            id: "winsnap".into(),
+            label: "全局窗口分屏与跨屏扔窗".into(),
+            accelerator: "Ctrl+Alt+←/→/↑/↓ (+Shift)".into(),
+            status: if reg_snap == 0 {
+                "disabled".into()
+            } else if reg_snap >= 6 {
+                "registered".into()
+            } else {
+                "conflict".into()
+            },
+            detail: if reg_snap == 0 {
+                "未启用".into()
+            } else if reg_snap >= 6 {
+                "6/6 组方向与跨屏热键全部生效".into()
+            } else {
+                format!("部分热键冲突（仅成功注册 {reg_snap}/6）")
+            },
+        },
+        ShortcutStatusItem {
+            id: "slots".into(),
+            label: "固定应用槽位 1–9 速启".into(),
+            accelerator: match slot_mode.as_str() {
+                "alt" => "Alt + 1..9".into(),
+                "ctrl-alt" => "Ctrl+Alt + 1..9".into(),
+                "win" => "Win + 1..9".into(),
+                _ => "—".into(),
+            },
+            status: if slot_mode == "off" || slot_mode.is_empty() {
+                "disabled".into()
+            } else if slot_mode == "win" || reg_slots >= 9 {
+                "registered".into()
+            } else if reg_slots > 0 {
+                "conflict".into()
+            } else {
+                "conflict".into()
+            },
+            detail: if slot_mode == "off" || slot_mode.is_empty() {
+                "未启用".into()
+            } else if slot_mode == "win" {
+                "Win+1..9 钩子模式运行中".into()
+            } else if reg_slots >= 9 {
+                "9/9 槽位快捷键全部生效".into()
+            } else {
+                format!("部分槽位冲突（成功 {reg_slots}/9）")
+            },
+        },
+    ]
+}
+
+#[tauri::command]
+async fn cmd_fetch_synced_lyrics(
+    title: String,
+    artist: Option<String>,
+    duration_sec: Option<u64>,
+    local_dir: Option<String>,
+    allow_online: Option<bool>,
+) -> win_desktop::SyncedLyricsResult {
+    let a = artist.unwrap_or_default();
+    let online = allow_online.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        win_desktop::fetch_synced_lyrics(&title, &a, duration_sec, local_dir.as_deref(), online)
+    })
+    .await
+    .unwrap_or(win_desktop::SyncedLyricsResult {
+        ok: false,
+        synced_lyrics: None,
+        plain_lyrics: None,
+        source: "none".into(),
+        message: Some("歌词查询中断".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_save_share_card_png(
+    app: AppHandle,
+    data_url: String,
+    suggested_name: Option<String>,
+) -> win_desktop::LumePackExportResult {
+    use base64::Engine;
+    let Some(b64) = data_url.strip_prefix("data:image/png;base64,") else {
+        return win_desktop::LumePackExportResult {
+            ok: false,
+            path: None,
+            bytes: 0,
+            canceled: None,
+            message: Some("无效的 PNG 海报数据".into()),
+        };
+    };
+    if b64.len() > 8 * 1024 * 1024 {
+        return win_desktop::LumePackExportResult {
+            ok: false,
+            path: None,
+            bytes: 0,
+            canceled: None,
+            message: Some("海报图片体积超限".into()),
+        };
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else {
+        return win_desktop::LumePackExportResult {
+            ok: false,
+            path: None,
+            bytes: 0,
+            canceled: None,
+            message: Some("PNG 数据解码失败".into()),
+        };
+    };
+    let clean_name = suggested_name
+        .unwrap_or_else(|| "lume-dock-setup".into())
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c > '\u{7f}' { c } else { '-' })
+        .take(40)
+        .collect::<String>();
+    let default_name = format!(
+        "{}.png",
+        if clean_name.trim().is_empty() { "lume-dock-setup" } else { clean_name.trim() }
+    );
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("保存 Lume Dock 桌搭分享海报卡片")
+            .set_file_name(&default_name)
+            .add_filter("PNG Image", &["png"])
+            .blocking_save_file()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(file) = picked else {
+        return win_desktop::LumePackExportResult {
+            ok: false,
+            path: None,
+            bytes: 0,
+            canceled: Some(true),
+            message: None,
+        };
+    };
+    let out_path = PathBuf::from(file.to_string());
+    let len = bytes.len();
+    match tauri::async_runtime::spawn_blocking(move || std::fs::write(&out_path, &bytes).map(|_| out_path))
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+    {
+        Some(p) => win_desktop::LumePackExportResult {
+            ok: true,
+            path: Some(p.to_string_lossy().to_string()),
+            bytes: len,
+            canceled: None,
+            message: Some("已保存高清桌搭分享海报卡片".into()),
+        },
+        None => win_desktop::LumePackExportResult {
+            ok: false,
+            path: None,
+            bytes: 0,
+            canceled: None,
+            message: Some("保存海报文件失败".into()),
+        },
     }
 }
 
@@ -3579,6 +3816,9 @@ pub fn run() {
             cmd_set_widgets_hit_rects,
             cmd_set_top_bar_all_displays,
             cmd_set_snap_zones,
+            cmd_get_shortcut_status,
+            cmd_fetch_synced_lyrics,
+            cmd_save_share_card_png,
             cmd_move_window_to_monitor,
             cmd_fetch_community_themes,
             cmd_run_health_check,

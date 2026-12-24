@@ -316,4 +316,8 @@ test('v0.29.0 workspace layouts, power plans, offline timezones, emoji search & 
   assert.equal(monActions[1].direction, -1);
   assert.equal(resolveQuickTools('monitor 左').actions[0].direction, -1);
   assert.equal(resolveQuickTools('副屏').layoutMode, true);
+
+  // v0.31.0: Ultrawide 25/50/25 & Vertical Stack-2 workspace layouts
+  assert.ok(resolveQuickTools('排版 带鱼').actions.some(a => a.layoutId === 'ultrawide-3'));
+  assert.equal(resolveQuickTools('排版 上下').actions[0].layoutId, 'stack-2');
 });

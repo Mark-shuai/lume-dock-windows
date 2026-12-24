@@ -34,7 +34,7 @@ for (const name of [
   'scan-desktop', 'get-icon', 'list-apps', 'dock:running-targets', 'open-target',
   'dock:list-windows', 'dock:window-action', 'dock:set-dodge-window', 'dock:context-menu',
   'dock:list-processes', 'dock:kill-process', 'dock:apply-workspace-layout', 'dock:set-power-plan',
-  'dock:move-window-to-monitor',
+  'dock:move-window-to-monitor', 'dock:restore-window-snapshot', 'dock:set-widgets-hit-rects', 'system-info:monitor',
 ]) {
   ipcMain.removeHandler(name);
 }
@@ -42,6 +42,13 @@ const killedPids = [];
 const appliedLayouts = [];
 const powerPlans = [];
 const moveMonitorCalls = [];
+const hotplugRestores = [];
+ipcMain.handle('dock:restore-window-snapshot', (_event, entries) => {
+  hotplugRestores.push(entries);
+  return { ok: true, message: '已按快照还原外接屏窗口' };
+});
+ipcMain.handle('dock:set-widgets-hit-rects', () => ({ ok: true }));
+ipcMain.handle('system-info:monitor', () => ({ supported: true, cpuPercent: 31, memPercent: 52, gpuPercent: 18 }));
 ipcMain.handle('dock:move-window-to-monitor', (_event, payload) => {
   moveMonitorCalls.push({ direction: Number(payload?.direction), hwnd: payload?.hwnd || '' });
   return { ok: true, message: `已将窗口移至${Number(payload?.direction) < 0 ? '左侧' : '右侧'}显示器` };
@@ -659,7 +666,68 @@ app.whenReady().then(async () => {
     assert.equal(await js(`!document.querySelector('#snapZonesOverlay').hidden && document.querySelectorAll('#snapZonesOverlay .snap-zone-cell').length === 3 && document.querySelectorAll('#snapZonesOverlay .snap-zone-cell')[1].classList.contains('is-active')`), true, 'Shift-drag Glass Snap Zones overlay renders active zone cleanly');
     await js(`window.renderSnapZonesOverlay({ active: false })`);
 
-    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ, v0.28.0–v0.30.0 Launcher/Workspace/PowerPlan/CrossMonitor/IncrementalPatch suites.');
+    // 25. v0.31.0: External Display Hotplug Snapshot Restore Banner
+    await js(`saveWindowSnapshots([{ id: 'snap-dual', name: '双屏研发', createdAt: Date.now(), entries: [{ exeKey: 'c:\\\\code.exe', appName: 'VS Code', title: 'app.js', x: 0, y: 0, width: 1200, height: 800 }] }])`);
+    win.webContents.send('displays:changed', { displays: [{ id: '1', bounds: { x: 0, y: 0, width: 1920, height: 1080 } }] });
+    await pause(80);
+    win.webContents.send('displays:changed', {
+      displays: [
+        { id: '1', bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+        { id: '2', bounds: { x: 1920, y: 0, width: 2560, height: 1440 } },
+      ],
+    });
+    await until(`!document.querySelector('#displaySnapshotBanner').hidden && document.querySelector('#displaySnapshotBannerText').textContent.includes('双屏研发')`, 'external display topology change triggers 1-click snapshot restore banner');
+    await js(`document.querySelector('#displaySnapshotRestoreBtn').click()`);
+    await until(() => hotplugRestores.length === 1 && hotplugRestores[0][0].appName === 'VS Code', 'clicking hotplug banner restores saved window snapshot');
+    await until(`document.querySelector('#displaySnapshotBanner').hidden`, 'hotplug banner hides after restore');
+
+    // 26. v0.31.0: Ultra-Light Standalone widgets.html & snapzones.html Smoke Verification (0 console/page errors, zero app.js weight)
+    await js(`(() => {
+      const s = JSON.parse(localStorage.getItem('lume-dock-settings-v1') || '{}');
+      Object.assign(s, { desktopWidgets: true, desktopWidgetClock: true, desktopWidgetNotes: true, desktopWidgetPerf: true, desktopWidgetWeather: true, desktopWidgetCalendar: true, desktopWidgetMedia: true, desktopWidgetPomo: true, desktopWidgetSkin: 'neon' });
+      localStorage.setItem('lume-dock-settings-v1', JSON.stringify(s));
+    })()`);
+    const preloadPath = path.join(__dirname, '../preload.js');
+    const widgetsWin = new BrowserWindow({
+      width: 1120, height: 700, show: false,
+      webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false },
+    });
+    const widgetErrors = [];
+    widgetsWin.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) widgetErrors.push(msg); });
+    await widgetsWin.loadFile(path.join(__dirname, '../renderer/widgets.html'));
+    await widgetsWin.webContents.executeJavaScript('window.widgetsReady');
+    widgetsWin.webContents.send('dock:media-state', { active: true, title: '晴天', artist: '周杰伦', status: 'Playing', positionMs: 30000, durationMs: 269000, sampledAtMs: Date.now() });
+    await pause(120);
+    const widgetStats = await widgetsWin.webContents.executeJavaScript(`({
+      noAppJs: typeof openSettings === 'undefined',
+      skin: document.querySelector('#desktopWidgetsLayer').dataset.widgetSkin,
+      visibleCards: [...document.querySelectorAll('.dwidget-card')].filter(c => !c.hidden).length,
+      mediaTitle: document.querySelector('#dwidgetMediaTitle').textContent,
+    })`);
+    assert.deepEqual(widgetStats, { noAppJs: true, skin: 'neon', visibleCards: 7, mediaTitle: '晴天' });
+    assert.deepEqual(widgetErrors, [], 'standalone widgets.html boots with zero console errors');
+    widgetsWin.destroy();
+
+    const snapWin = new BrowserWindow({
+      width: 1120, height: 680, show: false,
+      webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false },
+    });
+    const snapErrors = [];
+    snapWin.webContents.on('console-message', (_e, level, msg) => { if (level >= 2) snapErrors.push(msg); });
+    await snapWin.loadFile(path.join(__dirname, '../renderer/snapzones.html'));
+    const snapStats = await snapWin.webContents.executeJavaScript(`(() => {
+      window.renderSnapZonesOverlay({ visible: true, layout: 'ultrawide-3', activeIndex: 1 });
+      const uwCount = document.querySelectorAll('#snapZonesOverlay .snap-zone-cell').length;
+      const uwActive = document.querySelectorAll('#snapZonesOverlay .snap-zone-cell')[1]?.classList.contains('is-active');
+      window.renderSnapZonesOverlay({ visible: true, layout: 'stack-2', ratio: 55, activeIndex: 0 });
+      const stText = document.querySelector('#snapZonesOverlay .snap-zone-cell')?.textContent || '';
+      return { noAppJs: typeof openSettings === 'undefined', uwCount, uwActive, has55: stText.includes('55%') };
+    })()`);
+    assert.deepEqual(snapStats, { noAppJs: true, uwCount: 3, uwActive: true, has55: true });
+    assert.deepEqual(snapErrors, [], 'standalone snapzones.html boots with zero console errors');
+    snapWin.destroy();
+
+    console.log('Windows UI passed: .lnk window matching, click focus/cycle, Shift+click new instance, dynamic unpinned running section, hover window popover & quadrant snap/opacity toolbar, UAC tray_hint/uipi_blocked guards, Sub-Dock reorder & file drop, custom launchArgs, multi-account QQ, v0.28.0–v0.31.0 Launcher/Workspace/PowerPlan/CrossMonitor/IncrementalPatch/HotplugBanner/StandalonePages suites.');
     app.exit(0);
   } catch (error) {
     console.error(error);

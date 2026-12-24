@@ -57,13 +57,13 @@ const defaultSettings = {
   hoverEffect: 'magnify', magnifyCurve: 'gaussian', magnifyRange: 100, hoverSpeed: 100, hoverLift: 0, hoverSpring: false,
   dockAlign: 'center', dockOffsetX: 0, dockOffsetY: 0, dockZOrder: 'topmost',
   windowPreview: 'off',
-  topBar: false, topBarStyle: 'classic', topBarAllDisplays: false, dynamicIsland: true, audioReactiveIsland: true, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
+  topBar: false, topBarStyle: 'classic', topBarAllDisplays: false, dynamicIsland: true, audioReactiveIsland: true, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, onlineLyricsEnabled: false, localLyricsDir: '', showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
   dockWidgetCpu: false, dockWidgetRam: false, dockWidgetNet: false, dockWidgetWeather: false, dockWidgetBattery: false, dockWidgetVolume: false, dockWidgetDisk: false, dockWidgetClock: false, dockWidgetStyle: 'ring',
-  desktopWidgets: false, desktopWidgetClock: true, desktopWidgetNotes: true, desktopWidgetPerf: true, desktopWidgetWeather: false, desktopWidgetCalendar: false, desktopWidgetsLocked: false, desktopWidgetScale: 100, desktopWidgetOpacity: 85,
+  desktopWidgets: false, desktopWidgetClock: true, desktopWidgetNotes: true, desktopWidgetPerf: true, desktopWidgetWeather: false, desktopWidgetCalendar: false, desktopWidgetMedia: false, desktopWidgetPomo: false, desktopWidgetSkin: 'glass', desktopWidgetsLocked: false, desktopWidgetScale: 100, desktopWidgetOpacity: 85,
   autoDayNightTheme: false, dayNightMode: 'system', dayThemeId: 'macos-light', nightThemeId: 'macos-dark', dayStartHour: 7, nightStartHour: 19,
   groupExpandMode: 'grid', groupHoverOpen: false, subDockIconSize: 48,
   showWeather: false, weatherCity: '', weatherUnit: 'c',
-  clipboardHistory: false, clipboardShortcut: '', winSnapHotkeys: false, snapZonesEnabled: false, snapZonesLayout: 'code-browse', customSearchEngines: '', quickBookmarks: '', quickSnippets: '', customActions: '', autoProfileSwitch: false,
+  clipboardHistory: false, clipboardShortcut: '', winSnapHotkeys: false, snapZonesEnabled: false, snapZonesLayout: 'code-browse', snapZonesRatio: 65, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', customActions: '', autoProfileSwitch: false,
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
   launcherMode: 'panel', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
 };
@@ -310,6 +310,8 @@ function normalizeSettings(value) {
   result.floatingLyricsY = source.floatingLyricsY !== null && source.floatingLyricsY !== undefined && source.floatingLyricsY !== '' && Number.isFinite(Number(source.floatingLyricsY))
     ? Math.max(0, Math.min(4500, Math.round(Number(source.floatingLyricsY))))
     : null;
+  result.onlineLyricsEnabled = source.onlineLyricsEnabled === true;
+  result.localLyricsDir = safeTarget(source.localLyricsDir || '');
   result.showDropShelf = source.showDropShelf === true;
   result.showDockClock = source.showDockClock === true;
   result.dockClockStyle = ['time-date', 'time-seconds', 'time-only'].includes(source.dockClockStyle) ? source.dockClockStyle : 'time-date';
@@ -322,7 +324,7 @@ function normalizeSettings(value) {
     ? rawClipSc : '';
   result.winSnapHotkeys = source.winSnapHotkeys === true;
   result.snapZonesEnabled = source.snapZonesEnabled === true;
-  result.snapZonesLayout = ['code-browse', 'thirds', 'quad'].includes(source.snapZonesLayout) ? source.snapZonesLayout : 'code-browse';
+  result.snapZonesLayout = ['code-browse', 'thirds', 'ultrawide-3', 'quad', 'stack-2', 'stack-3'].includes(source.snapZonesLayout) ? source.snapZonesLayout : 'code-browse';
   result.autoProfileSwitch = source.autoProfileSwitch === true;
   result.customSearchEngines = typeof source.customSearchEngines === 'string'
     ? source.customSearchEngines.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000)
@@ -342,6 +344,9 @@ function normalizeSettings(value) {
   result.desktopWidgetPerf = source.desktopWidgetPerf !== false;
   result.desktopWidgetWeather = source.desktopWidgetWeather === true;
   result.desktopWidgetCalendar = source.desktopWidgetCalendar === true;
+  result.desktopWidgetMedia = source.desktopWidgetMedia === true;
+  result.desktopWidgetPomo = source.desktopWidgetPomo === true;
+  result.desktopWidgetSkin = ['glass', 'minimal', 'neon'].includes(source.desktopWidgetSkin) ? source.desktopWidgetSkin : 'glass';
   result.desktopWidgetsLocked = source.desktopWidgetsLocked === true;
   result.showWeather = source.showWeather === true;
   result.weatherCity = boundedString(source.weatherCity, 48);
@@ -407,7 +412,7 @@ function normalizeSettings(value) {
   result.windowPreview = ['off', 'dwell', 'fast'].includes(source.windowPreview) ? source.windowPreview : 'off';
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
-  for (const [key, min, max] of [['glassRadius', 0, 44], ['glassOpacity', 0, 85], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['dockBorderWidth', 0, 4], ['dockPaddingX', 6, 40], ['dockPaddingY', 4, 24], ['dockBgImageOpacity', 10, 100], ['iconSize', 24, 128], ['iconGap', 0, 28], ['iconCornerRadius', 0, 50], ['iconShadow', 0, 100], ['iconSaturation', 0, 200], ['iconBrightness', 60, 150], ['reflectionOpacity', 10, 80], ['reflectionHeight', 20, 85], ['reflectionGap', 0, 14], ['labelFontSize', 10, 18], ['labelBgOpacity', 0, 100], ['indicatorSize', 3, 8], ['dockWidth', 30, 100], ['magnifyScale', 110, 250], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 80], ['dockOffsetX', -400, 400], ['dockOffsetY', -400, 400], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['floatingLyricsSize', 13, 28], ['floatingLyricsOpacity', 35, 100], ['desktopWidgetScale', 80, 135], ['desktopWidgetOpacity', 35, 100], ['subDockIconSize', 36, 72], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
+  for (const [key, min, max] of [['glassRadius', 0, 44], ['glassOpacity', 0, 85], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['dockBorderWidth', 0, 4], ['dockPaddingX', 6, 40], ['dockPaddingY', 4, 24], ['dockBgImageOpacity', 10, 100], ['iconSize', 24, 128], ['iconGap', 0, 28], ['iconCornerRadius', 0, 50], ['iconShadow', 0, 100], ['iconSaturation', 0, 200], ['iconBrightness', 60, 150], ['reflectionOpacity', 10, 80], ['reflectionHeight', 20, 85], ['reflectionGap', 0, 14], ['labelFontSize', 10, 18], ['labelBgOpacity', 0, 100], ['indicatorSize', 3, 8], ['dockWidth', 30, 100], ['magnifyScale', 110, 250], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 80], ['dockOffsetX', -400, 400], ['dockOffsetY', -400, 400], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['floatingLyricsSize', 13, 28], ['floatingLyricsOpacity', 35, 100], ['desktopWidgetScale', 80, 135], ['desktopWidgetOpacity', 35, 100], ['snapZonesRatio', 40, 80], ['subDockIconSize', 36, 72], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
     const number = Number(source[key]);
     result[key] = Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : defaultSettings[key];
   }
@@ -760,6 +765,11 @@ function reportHitRectsNow() {
       pushRect(wr.left - 4, wr.top - 4, wr.right + 4, wr.bottom + 4);
     }
   }
+  const dispBanner = document.querySelector('#displaySnapshotBanner');
+  if (dispBanner && !dispBanner.hidden) {
+    const dr = dispBanner.getBoundingClientRect();
+    if (dr.width > 4 && dr.height > 4) pushRect(dr.left - 4, dr.top - 4, dr.right + 4, dr.bottom + 4);
+  }
   const floatClockEl = document.querySelector('#dockFloatClock');
   if (floatClockEl && !floatClockEl.hidden) {
     const fr = floatClockEl.getBoundingClientRect();
@@ -991,6 +1001,7 @@ function syncPresetButtons() {
 function applyAppearancePreset(id, { silent = false, skipPersist = false } = {}) {
   const preset = APPEARANCE_PRESETS[id];
   if (!preset) return false;
+  if (!silent && !skipPersist && typeof recordTimeMachineAuto === 'function') recordTimeMachineAuto(`切换「${preset.label}」前`);
   for (const key of PRESET_KEYS) settings[key] = preset[key];
   for (const [key, defVal] of Object.entries(PRESET_EXTRAS)) settings[key] = preset[key] !== undefined ? preset[key] : defVal;
   if (id === 'floating-reflection' && settings.clickEffect === 'off') settings.clickEffect = 'ripple';
@@ -1384,7 +1395,7 @@ function updateLauncherGridSummary() {
     : `当前屏幕 ${preview.aspectLabel} · ${settings.launcherGridMode === 'auto' ? '自动' : '自定义'} ${preview.cols}×${preview.rows} 网格（每页 ${preview.pageSize} 个）`;
 }
 function syncPreferenceControls() {
-  for (const [id, unit] of [['iconSize', 'px'], ['iconGap', 'px'], ['iconCornerRadius', '%'], ['iconShadow', '%'], ['iconSaturation', '%'], ['iconBrightness', '%'], ['reflectionOpacity', '%'], ['reflectionHeight', '%'], ['reflectionGap', 'px'], ['labelFontSize', 'px'], ['labelBgOpacity', '%'], ['indicatorSize', 'px'], ['dockBorderWidth', 'px'], ['dockPaddingX', 'px'], ['dockPaddingY', 'px'], ['dockBgImageOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['dockOffsetX', 'px'], ['dockOffsetY', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px'], ['floatingLyricsSize', 'px'], ['floatingLyricsOpacity', '%'], ['desktopWidgetScale', '%'], ['desktopWidgetOpacity', '%'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
+  for (const [id, unit] of [['iconSize', 'px'], ['iconGap', 'px'], ['iconCornerRadius', '%'], ['iconShadow', '%'], ['iconSaturation', '%'], ['iconBrightness', '%'], ['reflectionOpacity', '%'], ['reflectionHeight', '%'], ['reflectionGap', 'px'], ['labelFontSize', 'px'], ['labelBgOpacity', '%'], ['indicatorSize', 'px'], ['dockBorderWidth', 'px'], ['dockPaddingX', 'px'], ['dockPaddingY', 'px'], ['dockBgImageOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['dockOffsetX', 'px'], ['dockOffsetY', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px'], ['floatingLyricsSize', 'px'], ['floatingLyricsOpacity', '%'], ['desktopWidgetScale', '%'], ['desktopWidgetOpacity', '%'], ['snapZonesRatio', '%'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
     const input = document.querySelector(`#${id}`);
     const out = document.querySelector(`#${id}Value`);
     if (input) input.value = settings[id];
@@ -1453,14 +1464,22 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarAllDisplays', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
+  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarAllDisplays', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
+  setVal('#desktopWidgetSkinSelect', settings.desktopWidgetSkin || 'glass');
+  const lrcDirHint = document.querySelector('#localLyricsDirHint');
+  const lrcDirClr = document.querySelector('#clearLyricsDirBtn');
+  if (lrcDirHint) lrcDirHint.textContent = settings.localLyricsDir ? settings.localLyricsDir : (activeLocale() === 'en-US' ? 'Not set (checks local .lrc files offline first)' : '未选择（优先离线匹配同名 .lrc 歌词文件）');
+  if (lrcDirClr) lrcDirClr.hidden = !settings.localLyricsDir;
   const snapZonesToggle = document.querySelector('#snapZonesToggle');
   if (snapZonesToggle) snapZonesToggle.checked = settings.snapZonesEnabled === true;
   const snapZonesLayoutRow = document.querySelector('#snapZonesLayoutRow');
   if (snapZonesLayoutRow) snapZonesLayoutRow.hidden = !settings.snapZonesEnabled;
+  const snapZonesRatioRow = document.querySelector('#snapZonesRatioRow');
+  const ratioLayout = settings.snapZonesLayout === 'code-browse' || settings.snapZonesLayout === 'stack-2';
+  if (snapZonesRatioRow) snapZonesRatioRow.hidden = !settings.snapZonesEnabled || !ratioLayout;
   setVal('#snapZonesLayoutSelect', settings.snapZonesLayout || 'code-browse');
   const flyricsCfg = document.querySelector('#floatingLyricsConfig');
   if (flyricsCfg) flyricsCfg.hidden = !settings.floatingLyrics;
@@ -1471,6 +1490,7 @@ function syncPreferenceControls() {
   const topBarAllRow = document.querySelector('#topBarAllDisplaysRow');
   if (topBarAllRow) topBarAllRow.hidden = !settings.topBar;
   setVal('#topBarStyleSelect', settings.topBarStyle === 'floating' ? 'floating' : 'classic');
+  if (typeof renderTimeMachineList === 'function') renderTimeMachineList();
   const restorePackBtn = document.querySelector('#restoreIconPackBtn');
   if (restorePackBtn) {
     let hasBackup = false;
@@ -2597,9 +2617,45 @@ dockPositionSelect?.addEventListener('change', () => {
   applyDockPreferences();
   dockMotion.refresh();
 });
+let lastDisplayTopologySig = '';
+let pendingHotplugSnapshot = null;
 window.dockAPI?.onDisplaysChanged?.((snapshot) => {
   knownDisplays = Array.isArray(snapshot?.displays) ? snapshot.displays : [];
   renderDisplayOptions();
+  const sig = knownDisplays
+    .map(d => `${d.id}:${d.bounds?.width || 0}x${d.bounds?.height || 0}`)
+    .sort()
+    .join('|');
+  if (lastDisplayTopologySig && sig && sig !== lastDisplayTopologySig && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
+    const snaps = typeof readWindowSnapshots === 'function' ? readWindowSnapshots() : [];
+    const banner = document.querySelector('#displaySnapshotBanner');
+    const txt = document.querySelector('#displaySnapshotBannerText');
+    if (snaps.length && banner) {
+      pendingHotplugSnapshot = snaps[0];
+      if (txt) {
+        txt.textContent = activeLocale() === 'en-US'
+          ? `Display layout changed (${knownDisplays.length} monitor(s)) · Restore "${snaps[0].name}"?`
+          : `检测到显示器变化（当前 ${knownDisplays.length} 屏）· 是否一键恢复窗口快照「${snaps[0].name}」？`;
+      }
+      banner.hidden = false;
+      scheduleReportHitRects();
+    }
+  }
+  if (sig) lastDisplayTopologySig = sig;
+});
+document.querySelector('#displaySnapshotRestoreBtn')?.addEventListener('click', async () => {
+  const banner = document.querySelector('#displaySnapshotBanner');
+  if (banner) banner.hidden = true;
+  scheduleReportHitRects();
+  const snap = pendingHotplugSnapshot || (typeof readWindowSnapshots === 'function' ? readWindowSnapshots()[0] : null);
+  if (!snap || !Array.isArray(snap.entries)) return;
+  const res = await window.dockAPI?.restoreWindowSnapshot?.(snap.entries).catch(() => null);
+  showToast(res?.message || `已恢复布局快照「${snap.name}」`);
+});
+document.querySelector('#displaySnapshotDismissBtn')?.addEventListener('click', () => {
+  const banner = document.querySelector('#displaySnapshotBanner');
+  if (banner) banner.hidden = true;
+  scheduleReportHitRects();
 });
 document.querySelectorAll('[data-preset]').forEach(button => {
   button.addEventListener('click', () => applyAppearancePreset(button.dataset.preset));
@@ -3198,6 +3254,85 @@ function syncAudioMeterTimer() {
   audioMeterTimer = setInterval(() => void pollAudioMeterTick(), 130);
 }
 
+let activeSyncedLrcEntries = [];
+let lastSyncedLrcTrackKey = '';
+let syncedLrcTicker = null;
+
+function getCurrentSyncedLyricPair() {
+  if (!mediaState?.active || !activeSyncedLrcEntries.length || !window.lumeLrcSync) {
+    return { current: '', next: '' };
+  }
+  const posMs = window.lumeLrcSync.estimatePositionMs(mediaState);
+  return window.lumeLrcSync.findActiveLine(activeSyncedLrcEntries, posMs);
+}
+
+async function syncLyricsForCurrentTrack({ force = false } = {}) {
+  if (!mediaState?.active || !window.lumeLrcSync) {
+    activeSyncedLrcEntries = [];
+    lastSyncedLrcTrackKey = '';
+    syncSyncedLrcTicker();
+    return;
+  }
+  const key = window.lumeLrcSync.trackCacheKey(mediaState.title, mediaState.artist);
+  if (!force && key === lastSyncedLrcTrackKey) return;
+  lastSyncedLrcTrackKey = key;
+  const cached = !force ? window.lumeLrcSync.readCachedLyrics(mediaState.title, mediaState.artist) : null;
+  if (cached) {
+    activeSyncedLrcEntries = window.lumeLrcSync.parseLrc(cached.syncedLyrics || '');
+    renderFloatingLyrics();
+    syncSyncedLrcTicker();
+    return;
+  }
+  if (!window.dockAPI?.fetchSyncedLyrics || (!settings.localLyricsDir && !settings.onlineLyricsEnabled)) {
+    activeSyncedLrcEntries = [];
+    syncSyncedLrcTicker();
+    return;
+  }
+  const durSec = Number(mediaState.durationMs) > 0 ? Math.round(Number(mediaState.durationMs) / 1000) : null;
+  const res = await window.dockAPI.fetchSyncedLyrics(
+    mediaState.title || '',
+    mediaState.artist || '',
+    durSec,
+    settings.localLyricsDir || '',
+    Boolean(settings.onlineLyricsEnabled),
+  ).catch(() => null);
+  if (lastSyncedLrcTrackKey !== key) return;
+  if (res?.ok && res.syncedLyrics) {
+    window.lumeLrcSync.writeCachedLyrics(mediaState.title, mediaState.artist, res);
+    activeSyncedLrcEntries = window.lumeLrcSync.parseLrc(res.syncedLyrics);
+  } else {
+    activeSyncedLrcEntries = [];
+  }
+  renderFloatingLyrics();
+  desktopWidgetsCtrl?.renderMedia?.();
+  syncSyncedLrcTicker();
+}
+
+function syncSyncedLrcTicker() {
+  clearInterval(syncedLrcTicker);
+  syncedLrcTicker = null;
+  const needsTick = !isSettingsWindow && !isSnapZonesWindow
+    && isForegroundActive()
+    && Boolean(mediaState?.active && mediaState.status === 'Playing')
+    && (activeSyncedLrcEntries.length > 0 || (settings.desktopWidgets && settings.desktopWidgetMedia));
+  if (!needsTick) return;
+  syncedLrcTicker = setInterval(() => {
+    if (!isForegroundActive() || !mediaState?.active || mediaState.status !== 'Playing') {
+      clearInterval(syncedLrcTicker);
+      syncedLrcTicker = null;
+      return;
+    }
+    if (settings.floatingLyrics) renderFloatingLyrics();
+    if (settings.desktopWidgets && settings.desktopWidgetMedia) desktopWidgetsCtrl?.renderMedia?.();
+    const hud = document.querySelector('#dynamicIslandHud');
+    const subEl = document.querySelector('#islandSub');
+    if (hud && !hud.hidden && hud.classList.contains('is-media-playing') && subEl && activeSyncedLrcEntries.length) {
+      const pair = getCurrentSyncedLyricPair();
+      if (pair.current && subEl.textContent !== pair.current) subEl.textContent = pair.current;
+    }
+  }, 250);
+}
+
 function renderFloatingLyrics() {
   const bar = document.querySelector('#floatingLyricsBar');
   if (!bar) return;
@@ -3208,11 +3343,17 @@ function renderFloatingLyrics() {
     return;
   }
   const textEl = document.querySelector('#floatingLyricsText');
+  const nextEl = document.querySelector('#floatingLyricsNext');
   const lockBtn = document.querySelector('#floatingLyricsLockBtn');
   const lines = lyricsLines();
   const isEn = activeLocale() === 'en-US';
+  const synced = getCurrentSyncedLyricPair();
   let display = '';
-  if (settings.lyricsBar && lines.length) {
+  let nextDisplay = '';
+  if (synced.current) {
+    display = synced.current;
+    nextDisplay = synced.next || '';
+  } else if (settings.lyricsBar && lines.length) {
     display = lines[lyricsIndex % lines.length];
   } else if (mediaState?.active && (mediaState.title || mediaState.artist)) {
     display = [mediaState.title, mediaState.artist].filter(Boolean).join(' · ');
@@ -3222,6 +3363,10 @@ function renderFloatingLyrics() {
     display = isEn ? 'Waiting for playback or custom lyrics…' : '等待播放或自定义歌词…';
   }
   if (textEl) textEl.textContent = display;
+  if (nextEl) {
+    nextEl.textContent = nextDisplay;
+    nextEl.hidden = !nextDisplay;
+  }
   const locked = settings.floatingLyricsLocked === true;
   bar.classList.toggle('is-locked', locked);
   if (Number.isFinite(settings.floatingLyricsX) && Number.isFinite(settings.floatingLyricsY)) {
@@ -3417,8 +3562,12 @@ function renderMediaBar() {
   window.lumeMediaPlaying = playing;
   window.lumeMediaCover = cover;
   refreshDynamicIconsInDock();
+  void syncLyricsForCurrentTrack();
   renderFloatingLyrics();
+  desktopWidgetsCtrl?.renderMedia?.();
+  syncSyncedLrcTicker();
   const label = [mediaState?.title, mediaState?.artist].filter(Boolean).join(' · ') || '正在播放';
+  const syncedPair = getCurrentSyncedLyricPair();
   if (mediaState?.active) {
     const mKey = `${mediaState.title}|${mediaState.artist}|${mediaState.status}|${cover ? 1 : 0}`;
     if (mKey !== lastIslandMediaKey) {
@@ -3426,7 +3575,7 @@ function renderMediaBar() {
       showDynamicIsland({
         mode: 'media',
         title: mediaState.title || '正在播放',
-        sub: mediaState.artist || (playing ? '正在播放' : '已暂停'),
+        sub: syncedPair.current || mediaState.artist || (playing ? '正在播放' : '已暂停'),
         cover,
         glyph: '♪',
         playing,
@@ -3462,7 +3611,7 @@ document.querySelector('#mediaPrevBtn')?.addEventListener('click', () => void wi
 document.querySelector('#mediaPlayBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('play-pause'));
 document.querySelector('#mediaNextBtn')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('next'));
 function needsMediaPolling() {
-  return Boolean(settings.mediaBar || settings.dynamicIsland || settings.topBar || settings.floatingLyrics);
+  return Boolean(settings.mediaBar || settings.dynamicIsland || settings.topBar || settings.floatingLyrics || (settings.desktopWidgets && settings.desktopWidgetMedia));
 }
 mediaBarToggle?.addEventListener('change', () => {
   settings.mediaBar = mediaBarToggle.checked;
@@ -8967,6 +9116,30 @@ document.querySelector('#floatingLyricsToggle')?.addEventListener('change', even
   if (!isSettingsWindow && !isMirrorDock) void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
   showToast(settings.floatingLyrics ? '已开启独立悬浮桌面歌词胶囊' : '已关闭悬浮桌面歌词胶囊');
 });
+document.querySelector('#onlineLyricsEnabledToggle')?.addEventListener('change', event => {
+  settings.onlineLyricsEnabled = event.currentTarget.checked;
+  syncPreferenceControls();
+  persistPreferences();
+  void syncLyricsForCurrentTrack({ force: true });
+  showToast(settings.onlineLyricsEnabled ? '已开启在线按需同步逐句 LRC 歌词（LRCLIB）' : '已关闭在线歌词拉取（仅使用本地 .lrc 与自定义歌词）');
+});
+document.querySelector('#pickLyricsDirBtn')?.addEventListener('click', async () => {
+  if (!window.dockAPI?.pickTarget) { showToast('目录选择仅在桌面客户端可用'); return; }
+  const picked = await window.dockAPI.pickTarget('folder').catch(() => null);
+  if (!picked?.target) return;
+  settings.localLyricsDir = safeTarget(picked.target);
+  syncPreferenceControls();
+  persistPreferences();
+  void syncLyricsForCurrentTrack({ force: true });
+  showToast(`已设置本地歌词目录：${settings.localLyricsDir}`);
+});
+document.querySelector('#clearLyricsDirBtn')?.addEventListener('click', () => {
+  settings.localLyricsDir = '';
+  syncPreferenceControls();
+  persistPreferences();
+  void syncLyricsForCurrentTrack({ force: true });
+  showToast('已清除本地歌词目录');
+});
 for (const [id, min, max, unit] of [['floatingLyricsSize', 13, 28, 'px'], ['floatingLyricsOpacity', 35, 100, '%'], ['desktopWidgetScale', 80, 135, '%'], ['desktopWidgetOpacity', 35, 100, '%']]) {
   document.querySelector(`#${id}`)?.addEventListener('input', event => {
     settings[id] = Math.max(min, Math.min(max, Math.round(Number(event.currentTarget.value) || defaultSettings[id])));
@@ -8976,7 +9149,15 @@ for (const [id, min, max, unit] of [['floatingLyricsSize', 13, 28, 'px'], ['floa
     persistPreferences();
   });
 }
-for (const key of ['desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetsLocked']) {
+document.querySelector('#desktopWidgetSkinSelect')?.addEventListener('change', event => {
+  const val = ['glass', 'minimal', 'neon'].includes(event.currentTarget.value) ? event.currentTarget.value : 'glass';
+  settings.desktopWidgetSkin = val;
+  syncPreferenceControls();
+  persistPreferences();
+  renderDesktopWidgets();
+  showToast(val === 'neon' ? '已切换小组件为赛博霓虹皮肤' : (val === 'minimal' ? '已切换小组件为极简无框大字风格' : '已切换小组件为液态玻璃风格'));
+});
+for (const key of ['desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked;
     syncPreferenceControls();
@@ -8985,11 +9166,14 @@ for (const key of ['desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes',
     syncSystemInfoTimers();
     if (key === 'desktopWidgets') {
       if (!isTopBarWindow && !isMirrorDock) void window.dockAPI?.setDesktopWidgetsWindow?.(settings.desktopWidgets);
+      if (!isSettingsWindow && !isMirrorDock) void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
       showToast(settings.desktopWidgets ? '已开启独立桌面层极简小组件（可自由拖拽与 16px 吸附）' : '已关闭桌面小组件层');
     } else if (key === 'desktopWidgetsLocked') {
       showToast(settings.desktopWidgetsLocked ? '桌面小组件已锁定并启用鼠标穿透' : '已解锁桌面小组件，可直接拖动调整位置');
     } else if (key === 'desktopWidgetWeather' && settings.desktopWidgetWeather && settings.weatherCity) {
       void refreshWeather({ force: false, silent: true });
+    } else if (key === 'desktopWidgetMedia' && !isSettingsWindow && !isMirrorDock) {
+      void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
     }
   });
 }
@@ -9205,20 +9389,76 @@ document.querySelector('#snapZonesToggle')?.addEventListener('change', async eve
   syncPreferenceControls();
   persistPreferences();
   if (!isTopBarWindow && !isMirrorDock) {
-    await window.dockAPI?.setSnapZones?.(settings.snapZonesEnabled, settings.snapZonesLayout || 'code-browse').catch(() => null);
+    await window.dockAPI?.setSnapZones?.(settings.snapZonesEnabled, settings.snapZonesLayout || 'code-browse', settings.snapZonesRatio || 65).catch(() => null);
   }
   showToast(settings.snapZonesEnabled ? '已开启按住 Shift 拖拽窗口显示液态玻璃分屏热区' : '已关闭 Shift 拖拽玻璃分屏热区');
 });
 document.querySelector('#snapZonesLayoutSelect')?.addEventListener('change', async event => {
-  const val = ['code-browse', 'thirds', 'quad'].includes(event.currentTarget.value) ? event.currentTarget.value : 'code-browse';
+  const allowed = ['code-browse', 'thirds', 'ultrawide-3', 'quad', 'stack-2', 'stack-3'];
+  const val = allowed.includes(event.currentTarget.value) ? event.currentTarget.value : 'code-browse';
   settings.snapZonesLayout = val;
   syncPreferenceControls();
   persistPreferences();
   if (!isTopBarWindow && !isMirrorDock) {
-    await window.dockAPI?.setSnapZones?.(settings.snapZonesEnabled, val).catch(() => null);
+    await window.dockAPI?.setSnapZones?.(settings.snapZonesEnabled, val, settings.snapZonesRatio || 65).catch(() => null);
   }
   showToast('已更新 Shift 拖拽分屏热区布局');
 });
+document.querySelector('#snapZonesRatio')?.addEventListener('input', async event => {
+  settings.snapZonesRatio = Math.max(40, Math.min(80, Math.round(Number(event.currentTarget.value) || 65)));
+  const out = document.querySelector('#snapZonesRatioValue');
+  if (out) out.textContent = `${settings.snapZonesRatio}%`;
+  persistPreferences();
+  if (!isTopBarWindow && !isMirrorDock) {
+    await window.dockAPI?.setSnapZones?.(settings.snapZonesEnabled, settings.snapZonesLayout || 'code-browse', settings.snapZonesRatio).catch(() => null);
+  }
+});
+
+async function refreshShortcutStatus() {
+  const listEl = document.querySelector('#shortcutStatusList');
+  if (!listEl) return;
+  const isEn = activeLocale() === 'en-US';
+  let rows = null;
+  if (window.dockAPI?.getShortcutStatus) {
+    rows = await window.dockAPI.getShortcutStatus().catch(() => null);
+  }
+  if (!Array.isArray(rows) || !rows.length) {
+    rows = [
+      { id: 'launcher', label: isEn ? 'App Launcher' : '全部应用启动台', accelerator: (settings.launcherShortcut || '未启用').replace('CommandOrControl', 'Ctrl'), status: settings.launcherShortcut ? 'registered' : 'disabled', detail: '' },
+      { id: 'boss', label: isEn ? 'Global Boss Key' : '老板键（瞬间隐藏/恢复）', accelerator: (settings.bossKey || '未启用').replace('CommandOrControl', 'Ctrl'), status: settings.bossKey ? 'registered' : 'disabled', detail: '' },
+      { id: 'clipboard', label: isEn ? 'Clipboard 2.0 Popover' : '剪贴板 2.0 独立浮窗', accelerator: (settings.clipboardShortcut || '未启用').replace('CommandOrControl', 'Ctrl'), status: settings.clipboardShortcut ? 'registered' : 'disabled', detail: '' },
+      { id: 'winsnap', label: isEn ? 'Window Snap & Cross-Monitor' : '全局窗口分屏与跨屏扔窗', accelerator: 'Ctrl+Alt+←/→/↑/↓ (+Shift)', status: settings.winSnapHotkeys ? 'registered' : 'disabled', detail: '' },
+      { id: 'slots', label: isEn ? 'Pinned Slots 1–9' : '固定应用槽位 1–9 速启', accelerator: settings.slotShortcutMode === 'off' ? (isEn ? 'Off' : '未启用') : `${settings.slotShortcutMode.toUpperCase()} + 1..9`, status: settings.slotShortcutMode && settings.slotShortcutMode !== 'off' ? 'registered' : 'disabled', detail: '' },
+    ];
+  }
+  listEl.replaceChildren();
+  for (const r of rows) {
+    const row = document.createElement('div');
+    row.className = 'shortcut-status-row';
+    row.setAttribute('role', 'listitem');
+    row.title = r.detail || '';
+    const lbl = document.createElement('span');
+    lbl.textContent = r.label;
+    const st = r.status === 'registered' ? 'registered' : (r.status === 'conflict' ? 'conflict' : 'disabled');
+    const code = document.createElement('code');
+    const rawAcc = String(r.accelerator || '').trim();
+    code.textContent = (st === 'disabled' && (!rawAcc || rawAcc === '未启用' || rawAcc === 'Off')) ? '—' : (rawAcc || '—');
+    const pill = document.createElement('span');
+    pill.className = `shortcut-pill is-${st}`;
+    pill.textContent = st === 'registered'
+      ? (isEn ? 'Active' : '已生效')
+      : (st === 'conflict' ? (isEn ? 'Conflict' : '有冲突') : (isEn ? 'Off' : '未启用'));
+    row.append(lbl, code, pill);
+    listEl.appendChild(row);
+  }
+}
+document.querySelector('#refreshShortcutStatusBtn')?.addEventListener('click', () => {
+  void refreshShortcutStatus();
+  showToast('已刷新全局快捷键注册与冲突状态');
+});
+if (isSettingsWindow || document.querySelector('#shortcutStatusList')) {
+  void refreshShortcutStatus();
+}
 document.querySelector('#clipboardShortcutSelect')?.addEventListener('change', async event => {
   const prev = settings.clipboardShortcut || '';
   const next = event.currentTarget.value;
@@ -9419,6 +9659,7 @@ document.querySelector('#importLumePackBtn')?.addEventListener('click', async ()
     const res = await window.dockAPI.importLumePack();
     if (!res || res.canceled) return;
     if (!res.ok) { showToast(res.message || '导入 .lumepack 失败'); return; }
+    recordTimeMachineAuto('导入 .lumepack 前');
     const patch = res.themeSettings && typeof res.themeSettings === 'object' ? res.themeSettings : {};
     Object.assign(settings, patch);
     if (typeof res.backdropDataUrl === 'string' && res.backdropDataUrl.startsWith('data:image/')) {
@@ -9563,6 +9804,137 @@ document.querySelector('#tbSaveSnapBtn')?.addEventListener('click', () => {
 });
 renderWindowSnapshots();
 
+// === v0.31.0: Offline Config Time Machine (5-Slot Auto Rollback) & Desk Setup Share Poster ===
+function recordTimeMachineAuto(label = '自动备份') {
+  if (!window.lumeTimeMachine?.recordSnapshot) return;
+  window.lumeTimeMachine.recordSnapshot(settings, label);
+  renderTimeMachineList();
+}
+
+function restoreTimeMachineSnapshot(entry) {
+  if (!entry || !entry.settings) return;
+  settings = normalizeSettings({ ...settings, ...entry.settings });
+  applyTheme();
+  applyGlassSettings();
+  applyDockPreferences({ forceLayout: true });
+  syncPreferenceControls();
+  document.body.classList.toggle('no-magnify', !settings.magnify);
+  if (!isTopBarWindow && !isMirrorDock) {
+    void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
+    void window.dockAPI?.setDesktopWidgetsWindow?.(Boolean(settings.desktopWidgets));
+  }
+  renderDock();
+  persistPreferences();
+  showToast(`已从时光机还原「${entry.label}」时的配置`);
+}
+
+function renderTimeMachineList() {
+  const listEl = document.querySelector('#timeMachineList');
+  const emptyEl = document.querySelector('#timeMachineEmpty');
+  if (!listEl || !window.lumeTimeMachine) return;
+  const snaps = window.lumeTimeMachine.listSnapshots();
+  listEl.replaceChildren();
+  if (emptyEl) emptyEl.hidden = snaps.length > 0;
+  const isEn = activeLocale() === 'en-US';
+  for (const snap of snaps) {
+    const row = document.createElement('div');
+    row.className = 'tm-row';
+    row.setAttribute('role', 'listitem');
+    const meta = document.createElement('div');
+    meta.className = 'tm-meta';
+    const dot = document.createElement('span');
+    dot.className = 'tm-dot';
+    dot.style.background = snap.accentColor || '#0A84FF';
+    const copy = document.createElement('div');
+    copy.className = 'tm-copy';
+    const strong = document.createElement('strong');
+    strong.textContent = snap.label;
+    const small = document.createElement('small');
+    small.textContent = `${window.lumeTimeMachine.formatSnapshotTime(snap.createdAt, activeLocale())} · ${snap.theme} / ${snap.glassStyle}`;
+    copy.append(strong, small);
+    meta.append(dot, copy);
+    const acts = document.createElement('div');
+    acts.className = 'tm-actions';
+    const restBtn = document.createElement('button');
+    restBtn.type = 'button';
+    restBtn.className = 'text-button primary-link';
+    restBtn.textContent = isEn ? 'Restore' : '还原';
+    restBtn.addEventListener('click', () => restoreTimeMachineSnapshot(snap));
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'text-button';
+    delBtn.textContent = '×';
+    delBtn.title = isEn ? 'Remove' : '移除';
+    delBtn.addEventListener('click', () => {
+      window.lumeTimeMachine.removeSnapshot(snap.id);
+      renderTimeMachineList();
+    });
+    acts.append(restBtn, delBtn);
+    row.append(meta, acts);
+    listEl.appendChild(row);
+  }
+}
+document.querySelector('#saveTimeMachineBtn')?.addEventListener('click', () => {
+  const activeProf = profileState.list.find(p => p.id === profileState.activeId);
+  recordTimeMachineAuto(`手动备份 · ${activeProf?.name || '当前桌搭'}`);
+  showToast('已存入配置时光机（最多保留最近 5 份回滚点）');
+});
+renderTimeMachineList();
+
+let lastRenderedShareCardPng = '';
+function refreshShareCardPreview() {
+  const canvas = document.querySelector('#shareCardCanvas');
+  const titleInput = document.querySelector('#shareCardTitleInput');
+  if (!canvas || !window.lumeShareCard) return '';
+  const code = window.themeShare?.encodeThemeCode?.(settings) || '';
+  const title = boundedString(titleInput?.value || '', 32) || 'My Lume Dock Setup';
+  lastRenderedShareCardPng = window.lumeShareCard.renderShareCardCanvas(canvas, settings, code, title) || '';
+  return lastRenderedShareCardPng;
+}
+document.querySelector('#generateShareCardBtn')?.addEventListener('click', () => {
+  const dlg = document.querySelector('#shareCardDialog');
+  if (!dlg) return;
+  const titleInput = document.querySelector('#shareCardTitleInput');
+  if (titleInput && !titleInput.value) {
+    const activeProf = profileState.list.find(p => p.id === profileState.activeId);
+    titleInput.value = activeProf?.name ? `Lume Dock · ${activeProf.name}` : '我的 Lume Dock 桌搭';
+  }
+  refreshShareCardPreview();
+  if (!dlg.open) dlg.showModal();
+});
+document.querySelector('#shareCardTitleInput')?.addEventListener('input', () => refreshShareCardPreview());
+document.querySelector('#copyShareCardCodeBtn')?.addEventListener('click', async () => {
+  const code = window.themeShare?.encodeThemeCode?.(settings) || '';
+  if (!code) return;
+  try {
+    if (window.dockAPI?.copyClipboardText) await window.dockAPI.copyClipboardText(code);
+    else await navigator.clipboard.writeText(code);
+    showToast('已复制 LUME1 主题分享码');
+  } catch {}
+});
+document.querySelector('#saveShareCardPngBtn')?.addEventListener('click', async () => {
+  const png = refreshShareCardPreview();
+  if (!png) return;
+  const titleInput = document.querySelector('#shareCardTitleInput');
+  const name = boundedString(titleInput?.value || 'lume-dock-setup', 32) || 'lume-dock-setup';
+  if (window.dockAPI?.saveShareCardPng) {
+    const res = await window.dockAPI.saveShareCardPng(png, name).catch(() => null);
+    if (res?.canceled) return;
+    if (res?.ok) {
+      showToast(res.message || '已保存高清桌搭分享海报卡片');
+      if (res.path) void window.dockAPI?.revealTarget?.(res.path);
+      return;
+    }
+    showToast(res?.message || '保存分享海报失败');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = png;
+  a.download = `${name}.png`;
+  a.click();
+  showToast('已导出高清桌搭分享海报 PNG');
+});
+
 // === v0.28.0: Built-in Curated Theme Gallery Modal ===
 const themeGalleryDialog = document.querySelector('#themeGalleryDialog');
 const themeGalleryCats = document.querySelector('#themeGalleryCats');
@@ -9571,6 +9943,7 @@ const themeGallerySearch = document.querySelector('#themeGallerySearch');
 let activeGalleryCat = 'all';
 function applyGalleryThemeEntry(entry) {
   if (!entry) return;
+  recordTimeMachineAuto(`套用「${entry.name || '精选主题'}」前`);
   const decoded = entry.code ? window.themeShare?.decodeThemeCode?.(entry.code) : null;
   const patch = decoded?.ok ? decoded.patch : (entry.settings || {});
   Object.assign(settings, patch);
@@ -10439,7 +10812,7 @@ if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWind
   void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
   if (settings.topBarAllDisplays) void window.dockAPI?.setTopBarAllDisplays?.(true);
   if (settings.desktopWidgets) void window.dockAPI?.setDesktopWidgetsWindow?.(true);
-  if (settings.snapZonesEnabled) void window.dockAPI?.setSnapZones?.(true, settings.snapZonesLayout || 'code-browse');
+  if (settings.snapZonesEnabled) void window.dockAPI?.setSnapZones?.(true, settings.snapZonesLayout || 'code-browse', settings.snapZonesRatio || 65);
   if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
   else void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
   if (settings.taskbarAppearance && settings.taskbarAppearance !== 'default') {
@@ -10648,6 +11021,9 @@ function syncSharedState(hint = null) {
     || previous.desktopWidgetPerf !== settings.desktopWidgetPerf
     || previous.desktopWidgetWeather !== settings.desktopWidgetWeather
     || previous.desktopWidgetCalendar !== settings.desktopWidgetCalendar
+    || previous.desktopWidgetMedia !== settings.desktopWidgetMedia
+    || previous.desktopWidgetPomo !== settings.desktopWidgetPomo
+    || previous.desktopWidgetSkin !== settings.desktopWidgetSkin
     || previous.desktopWidgetsLocked !== settings.desktopWidgetsLocked
     || previous.desktopWidgetScale !== settings.desktopWidgetScale
     || previous.desktopWidgetOpacity !== settings.desktopWidgetOpacity;
@@ -10657,6 +11033,9 @@ function syncSharedState(hint = null) {
     renderDesktopWidgets();
   }
   if (previous.audioReactiveIsland !== settings.audioReactiveIsland) syncAudioMeterTimer();
+  if (previous.onlineLyricsEnabled !== settings.onlineLyricsEnabled || previous.localLyricsDir !== settings.localLyricsDir) {
+    void syncLyricsForCurrentTrack({ force: true });
+  }
   if (previous.floatingLyrics !== settings.floatingLyrics || previous.floatingLyricsLocked !== settings.floatingLyricsLocked || previous.floatingLyricsSize !== settings.floatingLyricsSize || previous.floatingLyricsOpacity !== settings.floatingLyricsOpacity || previous.floatingLyricsX !== settings.floatingLyricsX || previous.floatingLyricsY !== settings.floatingLyricsY) {
     renderFloatingLyrics();
     renderLyrics();
@@ -10675,8 +11054,8 @@ function syncSharedState(hint = null) {
     if (previous.topBar !== settings.topBar) void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
     if (previous.topBarAllDisplays !== settings.topBarAllDisplays) void window.dockAPI?.setTopBarAllDisplays?.(Boolean(settings.topBarAllDisplays));
     if (previous.desktopWidgets !== settings.desktopWidgets) void window.dockAPI?.setDesktopWidgetsWindow?.(Boolean(settings.desktopWidgets));
-    if (previous.snapZonesEnabled !== settings.snapZonesEnabled || previous.snapZonesLayout !== settings.snapZonesLayout) {
-      void window.dockAPI?.setSnapZones?.(Boolean(settings.snapZonesEnabled), settings.snapZonesLayout || 'code-browse');
+    if (previous.snapZonesEnabled !== settings.snapZonesEnabled || previous.snapZonesLayout !== settings.snapZonesLayout || previous.snapZonesRatio !== settings.snapZonesRatio) {
+      void window.dockAPI?.setSnapZones?.(Boolean(settings.snapZonesEnabled), settings.snapZonesLayout || 'code-browse', settings.snapZonesRatio || 65);
     }
     if (previous.taskbarMode !== settings.taskbarMode) {
       if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
@@ -11636,6 +12015,15 @@ if (!isSettingsWindow && !isTopBarWindow && !isSnapZonesWindow && window.lumeDes
     getCachedWeather: () => (typeof readCachedWeather === 'function' ? readCachedWeather() : null),
     formatTemp: (c) => (typeof formatWeatherTemp === 'function' ? formatWeatherTemp(c) : `${Math.round(Number(c) || 0)}°C`),
     getPerfSnap: () => recordPerfSample._lastSnap,
+    getMediaState: () => ({
+      ...mediaState,
+      positionMs: window.lumeLrcSync ? window.lumeLrcSync.estimatePositionMs(mediaState) : (mediaState?.positionMs || 0),
+    }),
+    getSyncedLyricLine: () => getCurrentSyncedLyricPair().current || '',
+    onMediaControl: (action) => void window.dockAPI?.controlMedia?.(action),
+    getPomoState: () => ({ durationSec: pomoDurationSec, remainingSec: pomoRemainingSec, running: pomoRunning }),
+    onPomoToggle: () => { if (typeof togglePomoRunning === 'function') togglePomoRunning(); },
+    onPomoReset: () => { if (typeof setPomoMinutes === 'function') setPomoMinutes(Math.round(pomoDurationSec / 60)); },
     isDedicatedWindow: isWidgetsWindow,
     onOpenCalendar: () => { if (!isWidgetsWindow) void toggleCalendarFlyout(); },
     onOpenNotes: () => { if (!isWidgetsWindow) void openFocusHubFlyout('notes'); },
@@ -11857,6 +12245,15 @@ function paintPomoUI() {
     el.classList.toggle('is-lit', pomoRunning);
     el.textContent = pomoRunning ? `🍅 ${formatPomo(pomoRemainingSec)}` : '🍅';
   }
+  try {
+    localStorage.setItem(window.lumeDesktopWidgets?.POMO_SYNC_KEY || 'lume-dock-pomo-state-v1', JSON.stringify({
+      durationSec: pomoDurationSec,
+      remainingSec: pomoRemainingSec,
+      running: pomoRunning,
+      updatedAt: Date.now(),
+    }));
+  } catch {}
+  desktopWidgetsCtrl?.renderPomo?.({ durationSec: pomoDurationSec, remainingSec: pomoRemainingSec, running: pomoRunning });
 }
 
 function setPomoMinutes(mins) {
@@ -12366,6 +12763,8 @@ function renderSnapZonesOverlay(state) {
     return;
   }
   const layout = String(state.layout || 'code-browse');
+  const ratio = Math.max(40, Math.min(80, Number(state.ratio) || settings.snapZonesRatio || 65));
+  const rem = 100 - ratio;
   const activeIdx = state.activeIndex !== null && state.activeIndex !== undefined && Number.isFinite(Number(state.activeIndex))
     ? Number(state.activeIndex)
     : -1;
@@ -12376,17 +12775,34 @@ function renderSnapZonesOverlay(state) {
         { x: 33.33, y: 0, w: 33.34, h: 100, label: isEn ? 'Center 1/3' : '中 1/3 栏', sub: '34%' },
         { x: 66.67, y: 0, w: 33.33, h: 100, label: isEn ? 'Right 1/3' : '右 1/3 栏', sub: '33%' },
       ]
-    : layout === 'quad'
+    : layout === 'ultrawide-3'
       ? [
-          { x: 0, y: 0, w: 50, h: 50, label: isEn ? 'Top Left' : '左上 1/4', sub: '2×2' },
-          { x: 50, y: 0, w: 50, h: 50, label: isEn ? 'Top Right' : '右上 1/4', sub: '2×2' },
-          { x: 0, y: 50, w: 50, h: 50, label: isEn ? 'Bottom Left' : '左下 1/4', sub: '2×2' },
-          { x: 50, y: 50, w: 50, h: 50, label: isEn ? 'Bottom Right' : '右下 1/4', sub: '2×2' },
+          { x: 0, y: 0, w: 25, h: 100, label: isEn ? 'Left Wing' : '左副栏', sub: '25%' },
+          { x: 25, y: 0, w: 50, h: 100, label: isEn ? 'Center Stage' : '中央主屏', sub: '50%' },
+          { x: 75, y: 0, w: 25, h: 100, label: isEn ? 'Right Wing' : '右副栏', sub: '25%' },
         ]
-      : [
-          { x: 0, y: 0, w: 65, h: 100, label: isEn ? 'Primary Code Zone' : '主开发工作区', sub: '65%' },
-          { x: 65, y: 0, w: 35, h: 100, label: isEn ? 'Reference / Chat' : '副浏览 / 文档', sub: '35%' },
-        ];
+      : layout === 'quad'
+        ? [
+            { x: 0, y: 0, w: 50, h: 50, label: isEn ? 'Top Left' : '左上 1/4', sub: '2×2' },
+            { x: 50, y: 0, w: 50, h: 50, label: isEn ? 'Top Right' : '右上 1/4', sub: '2×2' },
+            { x: 0, y: 50, w: 50, h: 50, label: isEn ? 'Bottom Left' : '左下 1/4', sub: '2×2' },
+            { x: 50, y: 50, w: 50, h: 50, label: isEn ? 'Bottom Right' : '右下 1/4', sub: '2×2' },
+          ]
+        : layout === 'stack-2'
+          ? [
+              { x: 0, y: 0, w: 100, h: ratio, label: isEn ? 'Upper Zone' : '上方主区', sub: `${ratio}%` },
+              { x: 0, y: ratio, w: 100, h: rem, label: isEn ? 'Lower Zone' : '下方副区', sub: `${rem}%` },
+            ]
+          : layout === 'stack-3'
+            ? [
+                { x: 0, y: 0, w: 100, h: 33.33, label: isEn ? 'Top 1/3' : '上 1/3 行', sub: '33%' },
+                { x: 0, y: 33.33, w: 100, h: 33.34, label: isEn ? 'Middle 1/3' : '中 1/3 行', sub: '34%' },
+                { x: 0, y: 66.67, w: 100, h: 33.33, label: isEn ? 'Bottom 1/3' : '下 1/3 行', sub: '33%' },
+              ]
+            : [
+                { x: 0, y: 0, w: ratio, h: 100, label: isEn ? 'Primary Zone' : '主开发工作区', sub: `${ratio}%` },
+                { x: ratio, y: 0, w: rem, h: 100, label: isEn ? 'Secondary Zone' : '副浏览 / 文档', sub: `${rem}%` },
+              ];
   overlay.replaceChildren();
   const pad = 12;
   defs.forEach((z, idx) => {
@@ -12413,4 +12829,4 @@ syncWeatherTimer();
 renderFloatingLyrics();
 renderDesktopWidgets();
 
-window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); clearInterval(weatherTimer); clearInterval(audioMeterTimer); stopEyedropperPolling(); });
+window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); clearInterval(weatherTimer); clearInterval(audioMeterTimer); clearInterval(syncedLrcTicker); stopEyedropperPolling(); });

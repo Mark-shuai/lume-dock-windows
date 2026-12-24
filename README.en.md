@@ -65,11 +65,11 @@ Rebuilt from a `110 MiB` Electron app into a **pure Rust + Win32 / COM / DWM / W
 
 Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest):
 
-- **Installer**: `Lume-Dock-Tauri-Setup-0.30.0-x64.exe` (`~4.9 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
-- **Portable**: `Lume-Dock-Tauri-Portable-0.30.0-x64.zip` (`~3.5 MiB`, supports in-place one-click updates)
+- **Installer**: `Lume-Dock-Tauri-Setup-0.31.0-x64.exe` (`~4.9 MiB`, includes WebView2 bootstrapper and silent in-app one-click updates)
+- **Portable**: `Lume-Dock-Tauri-Portable-0.31.0-x64.zip` (`~3.5 MiB`, supports in-place one-click updates)
 - **Checksums**: Verify via `SHA256SUMS.txt` (`Get-FileHash <file> -Algorithm SHA256`).
 - **🎨 Theme Showcase & `.lumepack`**: Browse and sync community `LUME1:` theme codes directly inside the in-app Theme Gallery or visit the official [Theme Showcase (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2).
-- **What's New in `v0.30.0`**: Dedicated `HWND_BOTTOM` free-draggable Desktop Widgets 2.0 (5 Liquid Glass cards with 16px magnetic grid snap, interactive desktop Todo, live CPU/RAM/GPU bars, Weather, Mini Calendar & click-through lock) + draggable Floating Lyrics; 30-second Welcome Studio onboarding wizard & live on-demand GitHub Community Theme Gallery sync; 144Hz+ keyed incremental Dock DOM patching + Game-Mode 0% CPU deep suspend; optional Shift-Drag Liquid Glass Snap Zones (FancyZones alternative), multi-monitor independent Top Bars, and cross-monitor window throw (`Ctrl+Alt+Shift+←/→`, Top Bar menu, & Launcher `monitor`).
+- **What's New in `v0.31.0`**: Ultra-light standalone auxiliary entries (`widgets.html` / `snapzones.html`) cutting auxiliary WebView2 RAM by 40–60% with <15ms Snap Zones popup; true line-by-line synced LRC lyrics powered by SMTC `GetTimelineProperties()` + `LastUpdatedTime` (offline `.lrc` directory + opt-in LRCLIB) driving 2-line Floating Lyrics, Dynamic Island & Desktop Widgets 2.5 (7 cards with new Vinyl Media & Pomodoro cards + Glass / Minimal / Neon skins); 6 Snap Zone templates (Ultrawide 25/50/25 & Vertical Stack-2/3) with 40–80% custom ratio slider, external-display hotplug snapshot restore banner & live Global Shortcut Conflict Overview; Offline Config Time Machine (5-slot 1-click rollback), 1200×630 Desk Setup Share Poster PNG generator & full `en-US` polish; plus a critical 5-part fix restoring instant screen-edge Dock reveal on 200% HiDPI monitors, maximized frameless apps (QQ/WeChat/Steam/Electron), Focus Assist (`QUNS_BUSY`) & multi-monitor setups.
 
 ### Windows 10 Compatibility
 
@@ -86,7 +86,7 @@ Grab the latest release from [GitHub Releases](https://github.com/Mark-shuai/lum
 Requires Rust stable (`x86_64-pc-windows-msvc` on Windows) and Node.js 22+:
 
 ```powershell
-# Run Rust unit tests (77 tests)
+# Run Rust unit tests (80 tests)
 cd src-tauri
 cargo test --lib
 

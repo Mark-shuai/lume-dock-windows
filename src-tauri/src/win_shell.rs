@@ -50,6 +50,9 @@ pub struct MediaState {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail: Option<String>,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub sampled_at_ms: u64,
 }
 
 impl Default for MediaState {
@@ -61,8 +64,21 @@ impl Default for MediaState {
             artist: String::new(),
             status: "Idle".into(),
             thumbnail: None,
+            position_ms: 0,
+            duration_ms: 0,
+            sampled_at_ms: 0,
         }
     }
+}
+
+/// Converts a WinRT `Windows.Foundation.DateTime.UniversalTime` (100ns ticks since 1601-01-01)
+/// into Unix epoch milliseconds when valid.
+pub fn winrt_datetime_to_unix_ms(universal_time: i64) -> Option<u64> {
+    const WINRT_TO_UNIX_100NS: i64 = 116_444_736_000_000_000;
+    if universal_time <= WINRT_TO_UNIX_100NS {
+        return None;
+    }
+    Some(((universal_time - WINRT_TO_UNIX_100NS) / 10_000) as u64)
 }
 
 /// Center-crops and scales raw album artwork bytes (PNG/JPEG/BMP) into a compact 96x96 PNG data URL
@@ -828,6 +844,9 @@ mod platform {
                 artist: String::new(),
                 status,
                 thumbnail: None,
+                position_ms: 0,
+                duration_ms: 0,
+                sampled_at_ms: 0,
             };
         }
         let (title, artist, thumbnail) = session
@@ -847,6 +866,57 @@ mod platform {
                 (clean_t, clean_a, thumb)
             })
             .unwrap_or((String::new(), String::new(), None));
+        let (position_ms, duration_ms, last_updated_ms) = session
+            .GetTimelineProperties()
+            .ok()
+            .map(|tl| {
+                let pos = tl
+                    .Position()
+                    .map(|ts| (ts.Duration.max(0) / 10_000) as u64)
+                    .unwrap_or(0);
+                let end = tl
+                    .EndTime()
+                    .map(|ts| (ts.Duration.max(0) / 10_000) as u64)
+                    .unwrap_or(0);
+                let updated = tl
+                    .LastUpdatedTime()
+                    .ok()
+                    .and_then(|dt| super::winrt_datetime_to_unix_ms(dt.UniversalTime));
+                (pos, end, updated)
+            })
+            .unwrap_or((0, 0, None));
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let sampled_at_ms = if status == "Playing" {
+            // Prefer exact SMTC LastUpdatedTime (stable across polls -> zero IPC spam + accurate
+            // continuous lyric sync even for players that only report Position on start/seek).
+            if let Some(ts) = last_updated_ms.filter(|&t| {
+                now_ms == 0 || t.abs_diff(now_ms) <= 6 * 3_600_000
+            }) {
+                ts
+            } else {
+                // Fallback for legacy players that omit LastUpdatedTime: anchor once per (track, position)
+                // so steady polls keep the exact same timestamp and never spam MediaState broadcasts.
+                use std::sync::{Mutex, OnceLock};
+                static FALLBACK_ANCHOR: OnceLock<Mutex<(String, u64, u64)>> = OnceLock::new();
+                let anchor_key = format!("{title}\u{1f}{artist}");
+                let lock = FALLBACK_ANCHOR.get_or_init(|| Mutex::new((String::new(), 0, 0)));
+                if let Ok(mut g) = lock.lock() {
+                    if g.0 == anchor_key && g.1 == position_ms && g.2 > 0 {
+                        g.2
+                    } else {
+                        *g = (anchor_key, position_ms, now_ms);
+                        now_ms
+                    }
+                } else {
+                    now_ms
+                }
+            }
+        } else {
+            0
+        };
         let active = !title.is_empty();
         MediaState {
             available: true,
@@ -855,6 +925,9 @@ mod platform {
             artist,
             status,
             thumbnail,
+            position_ms,
+            duration_ms,
+            sampled_at_ms,
         }
     }
 
@@ -993,6 +1066,9 @@ mod platform {
                 artist,
                 status: if is_playing { "Playing" } else { "Paused" }.into(),
                 thumbnail: None,
+                position_ms: 0,
+                duration_ms: 0,
+                sampled_at_ms: 0,
             };
         }
 
@@ -1220,5 +1296,15 @@ mod tests {
         assert!(encoded.starts_with("data:image/png;base64,"));
         assert!(encode_media_thumbnail_png(&[]).is_none());
         assert!(encode_media_thumbnail_png(b"not-an-image").is_none());
+    }
+
+    #[test]
+    fn winrt_datetime_converts_filetime_to_unix_ms() {
+        // 2024-01-01T00:00:00Z = 1_704_067_200_000 ms
+        let unix_ms: u64 = 1_704_067_200_000;
+        let winrt_ticks: i64 = 116_444_736_000_000_000 + (unix_ms as i64) * 10_000;
+        assert_eq!(winrt_datetime_to_unix_ms(winrt_ticks), Some(unix_ms));
+        assert_eq!(winrt_datetime_to_unix_ms(0), None);
+        assert_eq!(winrt_datetime_to_unix_ms(116_444_736_000_000_000), None);
     }
 }

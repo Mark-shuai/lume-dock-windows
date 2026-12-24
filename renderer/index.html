@@ -89,7 +89,10 @@
 
       <div class="floating-lyrics-bar" id="floatingLyricsBar" role="region" aria-label="悬浮桌面歌词" hidden>
         <span class="flyrics-note" aria-hidden="true">♪</span>
-        <span class="flyrics-text" id="floatingLyricsText">等待播放或自定义歌词…</span>
+        <div class="flyrics-lines">
+          <span class="flyrics-text" id="floatingLyricsText">等待播放或自定义歌词…</span>
+          <small class="flyrics-next" id="floatingLyricsNext" hidden></small>
+        </div>
         <button class="flyrics-btn" id="floatingLyricsLockBtn" type="button" title="锁定/解锁鼠标穿透">🔓</button>
         <button class="flyrics-btn" id="floatingLyricsCloseBtn" type="button" title="关闭悬浮歌词">×</button>
       </div>
@@ -121,6 +124,34 @@
         <article class="dwidget-card dwidget-calendar" id="dwidgetCalendarCard" data-widget-id="calendar" title="拖动可自由摆放 · 单击展开农历月历" hidden>
           <header class="dwidget-head"><strong id="dwidgetCalTitle">2026年12月</strong></header>
           <div class="dwidget-cal-grid" id="dwidgetCalGrid"></div>
+        </article>
+        <article class="dwidget-card dwidget-media" id="dwidgetMediaCard" data-widget-id="media" title="拖动可自由摆放 · 桌面黑胶唱片控制卡" hidden>
+          <div class="dwidget-media-top">
+            <div class="dwidget-media-disc" id="dwidgetMediaDisc" aria-hidden="true">
+              <img id="dwidgetMediaArt" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" alt="" hidden />
+              <span class="dwidget-disc-hole"></span>
+            </div>
+            <div class="dwidget-media-info">
+              <strong class="dwidget-media-title" id="dwidgetMediaTitle">暂无播放曲目</strong>
+              <small class="dwidget-media-artist" id="dwidgetMediaArtist">播放音乐自动同步封面与歌词</small>
+            </div>
+          </div>
+          <div class="dwidget-media-lyric" id="dwidgetMediaLyric" hidden></div>
+          <i class="dwidget-bar dwidget-bar-wide"><b id="dwidgetMediaProgressBar"></b></i>
+          <div class="dwidget-media-controls">
+            <button id="dwidgetMediaPrev" type="button" aria-label="上一首">⏮</button>
+            <button id="dwidgetMediaPlay" type="button" aria-label="播放或暂停">▶</button>
+            <button id="dwidgetMediaNext" type="button" aria-label="下一首">⏭</button>
+          </div>
+        </article>
+        <article class="dwidget-card dwidget-pomo" id="dwidgetPomoCard" data-widget-id="pomo" title="拖动可自由摆放 · 桌面番茄专注卡" hidden>
+          <header class="dwidget-head"><strong>番茄专注</strong><span id="dwidgetPomoState">就绪</span></header>
+          <div class="dwidget-pomo-time" id="dwidgetPomoTime">25:00</div>
+          <i class="dwidget-bar dwidget-bar-wide"><b id="dwidgetPomoBar"></b></i>
+          <div class="dwidget-pomo-actions">
+            <button id="dwidgetPomoToggle" type="button">开始</button>
+            <button id="dwidgetPomoReset" type="button">重置</button>
+          </div>
         </article>
       </section>
       <div class="snap-zones-overlay" id="snapZonesOverlay" aria-hidden="true" hidden></div>
@@ -234,6 +265,12 @@
         <button class="welcome-tip-btn is-primary" id="welcomeFullHideBtn" type="button">彻底隐藏（防贴边冲突）</button>
         <button class="welcome-tip-btn" id="welcomeAutoHideBtn" type="button">自动隐藏</button>
         <button class="welcome-tip-close" id="welcomeDismissBtn" type="button" aria-label="暂不隐藏">暂不</button>
+      </div>
+
+      <div class="welcome-taskbar-tip display-snapshot-banner" id="displaySnapshotBanner" role="region" aria-label="外接显示器快照提示" hidden>
+        <span id="displaySnapshotBannerText">检测到显示器变化，是否一键恢复已保存的窗口布局快照？</span>
+        <button class="welcome-tip-btn is-primary" id="displaySnapshotRestoreBtn" type="button">一键恢复快照</button>
+        <button class="welcome-tip-close" id="displaySnapshotDismissBtn" type="button" aria-label="忽略提示">忽略</button>
       </div>
 
       <section class="tray-proxy-popover" id="trayProxyPopover" aria-labelledby="trayProxyTitle" hidden>
@@ -611,6 +648,7 @@
                   <div class="heading-actions">
                     <button class="text-button primary-link" id="openThemeGalleryBtn" type="button" title="在应用内直接浏览、悬停预览并一键套用精选社区桌搭方案">精选广场 ✨</button>
                     <button class="text-button" id="openWelcomeStudioBtn" type="button" title="重新打开 30 秒桌搭向导，三步快速配齐风格、顶栏与常用图标">30秒向导</button>
+                    <button class="text-button" id="generateShareCardBtn" type="button" title="生成带当前 Dock 视觉预览、色板与 LUME1 分享码的高清晒图海报 PNG">生成分享海报</button>
                     <button class="text-button" id="exportLumePackBtn" type="button" title="将主题外观 + 自定义底图 + 音效 + 图标包打成完整 .lumepack 分享包（零隐私路径）">导出 .lumepack</button>
                     <button class="text-button" id="importLumePackBtn" type="button" title="导入社区分享的 .lumepack 整套桌搭皮肤包">导入 .lumepack</button>
                     <button class="text-button" id="copyThemeCodeBtn" type="button" title="复制当前外观主题分享码，可直接发到社区供他人一键复刻">复制主题码</button>
@@ -645,6 +683,17 @@
                 </div>
                 <div class="saved-themes-list" id="savedThemesList" role="list" aria-label="已保存的自定义主题"></div>
                 <p class="saved-themes-empty" id="savedThemesEmpty">还没有收藏主题，调好外观后点右上角「+ 保存当前外观」即可沉淀专属方案</p>
+              </div>
+              <div class="material-section timemachine-section" id="timeMachineSection" aria-labelledby="timeMachineTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="timeMachineTitle">离线配置时光机（1 秒回滚）</p>
+                    <p class="section-description">切换预设或导入主题包前自动滚动保存最近 5 份本地快照，调乱了随时一键回退</p>
+                  </div>
+                  <button class="text-button" id="saveTimeMachineBtn" type="button">+ 存回滚点</button>
+                </div>
+                <div class="timemachine-list" id="timeMachineList" role="list" aria-label="配置时光机快照"></div>
+                <p class="saved-themes-empty" id="timeMachineEmpty">暂无历史回滚点；下次切换预设、导入主题或点击右上角「+ 存回滚点」时自动记录</p>
               </div>
               <div class="material-section day-night-section" id="dayNightThemeSection" aria-labelledby="dayNightThemeTitle">
                 <div class="section-heading">
@@ -1243,12 +1292,19 @@
                   <input class="switch" id="snapZonesToggle" type="checkbox" />
                 </label>
                 <label class="setting-row theme-setting" id="snapZonesLayoutRow" hidden>
-                  <span><strong>拖拽分屏热区模板</strong><small>按住 Shift 拖动窗口时展示的分区比例</small></span>
+                  <span><strong>拖拽分屏热区模板</strong><small>支持双栏自定义比例、带鱼屏三栏及竖屏上下分屏</small></span>
                   <select id="snapZonesLayoutSelect" aria-label="拖拽分屏热区模板">
-                    <option value="code-browse">左 65% + 右 35%（推荐）</option>
+                    <option value="code-browse">左右双栏（自定义比例 · 默认 65/35）</option>
                     <option value="thirds">三等分（33% × 3 带鱼屏）</option>
+                    <option value="ultrawide-3">带鱼屏黄金三栏（25% + 50% + 25%）</option>
                     <option value="quad">2×2 四宫格</option>
+                    <option value="stack-2">竖屏上下二分（支持自定义比例）</option>
+                    <option value="stack-3">竖屏上下三分（33% × 3 行）</option>
                   </select>
+                </label>
+                <label class="range-row" id="snapZonesRatioRow" hidden>
+                  <span>主分区占比 <output id="snapZonesRatioValue">65%</output></span>
+                  <input id="snapZonesRatio" type="range" min="40" max="80" step="5" value="65" />
                 </label>
                 <label class="setting-row theme-setting">
                   <span><strong>剪贴板 2.0 独立浮窗快捷键</strong><small>随时一键呼出支持图片缩略图与收藏置顶的迷你剪贴板浮窗</small></span>
@@ -1259,6 +1315,13 @@
                     <option value="CommandOrControl+Alt+V">Ctrl + Alt + V</option>
                   </select>
                 </label>
+                <div class="shortcut-status-box" id="shortcutStatusSection">
+                  <div class="shortcut-status-head">
+                    <strong id="shortcutStatusTitle">全局快捷键总览与冲突体检</strong>
+                    <button class="text-button" id="refreshShortcutStatusBtn" type="button">刷新状态</button>
+                  </div>
+                  <div class="shortcut-status-list" id="shortcutStatusList" role="list"></div>
+                </div>
                 <label class="setting-row">
                   <span><strong>桌面右键收纳</strong><small id="desktopIntegrationHint">在桌面快捷方式上右键「加入 Lume Dock」即可收录</small></span>
                   <input class="switch" id="desktopIntegrationToggle" type="checkbox" aria-describedby="desktopIntegrationHint" disabled />
@@ -1279,6 +1342,8 @@
                 <div class="ws-template-row" id="settingsWsLayoutRow">
                   <button class="text-button" type="button" data-ws-layout="code-browse">◧ 左 65% + 右 35%</button>
                   <button class="text-button" type="button" data-ws-layout="thirds">▥ 三等分</button>
+                  <button class="text-button" type="button" data-ws-layout="ultrawide-3">◫ 带鱼三栏</button>
+                  <button class="text-button" type="button" data-ws-layout="stack-2">⬓ 上下二分</button>
                   <button class="text-button" type="button" data-ws-layout="quad">⊞ 四宫格</button>
                   <button class="text-button" type="button" data-ws-layout="focus-center">▣ 居中专注</button>
                 </div>
@@ -1429,21 +1494,39 @@
                 <div class="floating-lyrics-config" id="floatingLyricsConfig" hidden>
                   <label class="range-row"><span>歌词字号 <output id="floatingLyricsSizeValue">18px</output></span><input id="floatingLyricsSize" type="range" min="13" max="28" step="1" /></label>
                   <label class="range-row"><span>背景不透明度 <output id="floatingLyricsOpacityValue">88%</output></span><input id="floatingLyricsOpacity" type="range" min="35" max="100" step="1" /></label>
+                  <label class="setting-row"><span><strong>在线按需同步逐句 LRC 歌词（LRCLIB）</strong><small>默认关闭零联网；开启后自动跟随时轴逐句滚动高亮并本地缓存，同时联动灵动岛</small></span><input class="switch" id="onlineLyricsEnabledToggle" type="checkbox" /></label>
+                  <div class="setting-row local-lyrics-row">
+                    <span><strong>本地 `.lrc` 歌词文件夹</strong><small id="localLyricsDirHint">未选择（优先离线匹配同名 .lrc 歌词文件）</small></span>
+                    <div class="inline-actions">
+                      <button class="text-button" id="pickLyricsDirBtn" type="button">选择目录</button>
+                      <button class="text-button" id="clearLyricsDirBtn" type="button" hidden>清除</button>
+                    </div>
+                  </div>
                 </div>
                 <label class="setting-row">
                   <span><strong>显示文件暂存中转架（Drop Shelf）</strong><small>在程序坞固定一枚文件中转篮，拖入多文件暂存，支持一键复制路径或打包成 ZIP</small></span>
                   <input class="switch" id="showDropShelfToggle" type="checkbox" />
                 </label>
                 <label class="setting-row">
-                  <span><strong>极简桌面小组件层（自由拖拽 · 贴壁纸底层）</strong><small>独立桌面层支持 16px 吸附自由摆放、直接编辑待办与鼠标穿透锁定，无需额外安装 Rainmeter</small></span>
+                  <span><strong>极简桌面小组件层（自由拖拽 · 贴壁纸底层）</strong><small>独立轻量桌面层支持 16px 吸附自由摆放、7 张卡片与 3 套皮肤，无需安装 Rainmeter</small></span>
                   <input class="switch" id="desktopWidgetsToggle" type="checkbox" />
                 </label>
                 <div class="desktop-widgets-sub" id="desktopWidgetsConfig" hidden>
+                  <label class="setting-row theme-setting">
+                    <span><strong>小组件视觉皮肤</strong><small>一键切换液态玻璃、极简无框大字或赛博霓虹描边</small></span>
+                    <select id="desktopWidgetSkinSelect" aria-label="小组件视觉皮肤">
+                      <option value="glass">液态玻璃（默认）</option>
+                      <option value="minimal">极简无框大字</option>
+                      <option value="neon">赛博霓虹描边</option>
+                    </select>
+                  </label>
                   <label class="setting-row"><span><strong>大字数字时钟卡</strong><small>极简时间 + 日期星期</small></span><input class="switch" id="desktopWidgetClockToggle" type="checkbox" checked /></label>
                   <label class="setting-row"><span><strong>交互式随手待办卡片</strong><small>支持桌面直接打勾与回车新建，与专注中心实时同步</small></span><input class="switch" id="desktopWidgetNotesToggle" type="checkbox" checked /></label>
                   <label class="setting-row"><span><strong>实时硬件监控条</strong><small>紧凑展示 CPU / RAM / GPU 占用与进度条</small></span><input class="switch" id="desktopWidgetPerfToggle" type="checkbox" checked /></label>
                   <label class="setting-row"><span><strong>极简实时天气卡片</strong><small>与状态栏共用城市与温标设置（零额外请求）</small></span><input class="switch" id="desktopWidgetWeatherToggle" type="checkbox" /></label>
                   <label class="setting-row"><span><strong>迷你月历卡片</strong><small>紧凑月视图并高亮今日日期</small></span><input class="switch" id="desktopWidgetCalendarToggle" type="checkbox" /></label>
+                  <label class="setting-row"><span><strong>桌面黑胶唱片控制卡</strong><small>专辑封面旋转唱片 + 实时同步歌词行 + 进度条与切歌</small></span><input class="switch" id="desktopWidgetMediaToggle" type="checkbox" /></label>
+                  <label class="setting-row"><span><strong>桌面番茄专注倒计时卡</strong><small>大字倒计时与进度条，与专注中心/灵动岛实时同步</small></span><input class="switch" id="desktopWidgetPomoToggle" type="checkbox" /></label>
                   <label class="setting-row"><span><strong>锁定位置与鼠标穿透</strong><small>锁定后小组件不可误拖且点击完全穿透至桌面图标</small></span><input class="switch" id="desktopWidgetsLockedToggle" type="checkbox" /></label>
                   <label class="range-row"><span>卡片缩放 <output id="desktopWidgetScaleValue">100%</output></span><input id="desktopWidgetScale" type="range" min="80" max="135" step="5" /></label>
                   <label class="range-row"><span>卡片不透明度 <output id="desktopWidgetOpacityValue">85%</output></span><input id="desktopWidgetOpacity" type="range" min="35" max="100" step="1" /></label>
@@ -1962,6 +2045,22 @@
         </div>
       </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <dialog class="add-dialog share-card-dialog" id="shareCardDialog" aria-labelledby="shareCardDialogTitle">
+        <div class="dialog-header">
+          <h2 id="shareCardDialogTitle">一键生成桌搭分享海报卡片</h2>
+          <button class="icon-button" type="button" data-close-dialog aria-label="关闭分享海报弹窗">×</button>
+        </div>
+        <div class="share-card-controls">
+          <input id="shareCardTitleInput" type="text" maxlength="32" placeholder="给你的桌搭起个标题（如：极光液态玻璃桌搭）" autocomplete="off" />
+        </div>
+        <div class="share-card-preview-wrap">
+          <canvas id="shareCardCanvas" width="1200" height="630"></canvas>
+        </div>
+        <div class="dialog-actions">
+          <button class="text-button" id="copyShareCardCodeBtn" type="button">复制 LUME1 分享码</button>
+          <button class="primary-button" id="saveShareCardPngBtn" type="button">保存高清 PNG 海报</button>
+        </div>
+      </dialog>
     </main>
     <script src="./tauri-bridge.js"></script>
     <script src="./custom-icons.js"></script>
@@ -1977,6 +2076,9 @@
     <script src="./theme-gallery.js"></script>
     <script src="./sound-fx.js"></script>
     <script src="./lunar-calendar.js"></script>
+    <script src="./lrc-sync.js"></script>
+    <script src="./config-timemachine.js"></script>
+    <script src="./share-card.js"></script>
     <script src="./desktop-widgets.js"></script>
     <script src="./welcome-studio.js"></script>
     <script src="./launcher.js"></script>

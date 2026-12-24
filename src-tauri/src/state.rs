@@ -532,7 +532,7 @@ impl Default for AutoHidePolicy {
         Self {
             hide_delay_ms: 700,
             reveal_hold_ms: 1000,
-            edge_size: 4,
+            edge_size: 6,
             side_slop: 12,
             away_since: None,
             hold_until: 0,
@@ -548,7 +548,7 @@ impl AutoHidePolicy {
         Self {
             hide_delay_ms: 420,
             reveal_hold_ms: 420,
-            edge_size: 4,
+            edge_size: 6,
             side_slop: 14,
             away_since: None,
             hold_until: 0,
@@ -577,9 +577,9 @@ impl AutoHidePolicy {
         dwell_ms: u64,
     ) -> bool {
         let on_display = cursor.x >= display.x
-            && cursor.x < display.x + display.width
+            && cursor.x <= display.x + display.width
             && cursor.y >= display.y
-            && cursor.y < display.y + display.height;
+            && cursor.y <= display.y + display.height;
         let edge = self.edge_size;
         let at_edge = on_display
             && match position {
@@ -596,6 +596,12 @@ impl AutoHidePolicy {
             && cursor.y < bounds.y + bounds.height + self.side_slop;
 
         if !visible {
+            // If we just triggered a reveal and the async main-thread `win.show()` is still
+            // in flight, keep the reveal alive during the short hold window so a quick upward
+            // flick toward a Dock icon cannot cancel the reveal before the window paints.
+            if now_ms < self.hold_until {
+                return true;
+            }
             if !at_edge {
                 self.edge_since = None;
                 self.away_since = None;
@@ -629,17 +635,22 @@ impl AutoHidePolicy {
         position: DockPosition,
     ) -> bool {
         let on_display = cursor.x >= display.x
-            && cursor.x < display.x + display.width
+            && cursor.x <= display.x + display.width
             && cursor.y >= display.y
-            && cursor.y < display.y + display.height;
-
+            && cursor.y <= display.y + display.height;
+        // Slamming the pointer straight onto the physical screen edge (<= 2 DIP) reveals the
+        // hidden Dock anywhere along that docked edge (matching macOS Dock & Windows taskbar),
+        // while work-area boundary triggers stay generously centered around the Dock span.
+        let span_pad = 64;
         let (at_edge, retained) = match position {
             DockPosition::Left => {
-                let within_y = cursor.y >= bounds.y && cursor.y < bounds.y + bounds.height;
-                let edge = on_display
-                    && within_y
-                    && ((cursor.x - work_area.x).abs() <= self.edge_size
-                        || cursor.x <= display.x + self.edge_size);
+                let within_y = cursor.y >= bounds.y - span_pad && cursor.y < bounds.y + bounds.height + span_pad;
+                let hard_screen_edge = on_display && cursor.x <= display.x + 2;
+                let edge = hard_screen_edge
+                    || (on_display
+                        && within_y
+                        && ((cursor.x - work_area.x).abs() <= self.edge_size
+                            || cursor.x <= display.x + self.edge_size));
                 let ret = visible
                     && on_display
                     && cursor.y >= bounds.y - self.side_slop
@@ -648,11 +659,13 @@ impl AutoHidePolicy {
                 (edge, ret)
             }
             DockPosition::Right => {
-                let within_y = cursor.y >= bounds.y && cursor.y < bounds.y + bounds.height;
-                let edge = on_display
-                    && within_y
-                    && ((cursor.x - (work_area.x + work_area.width)).abs() <= self.edge_size
-                        || cursor.x >= display.x + display.width - self.edge_size);
+                let within_y = cursor.y >= bounds.y - span_pad && cursor.y < bounds.y + bounds.height + span_pad;
+                let hard_screen_edge = on_display && cursor.x >= display.x + display.width - 2;
+                let edge = hard_screen_edge
+                    || (on_display
+                        && within_y
+                        && ((cursor.x - (work_area.x + work_area.width)).abs() <= self.edge_size
+                            || cursor.x >= display.x + display.width - self.edge_size));
                 let ret = visible
                     && on_display
                     && cursor.y >= bounds.y - self.side_slop
@@ -661,11 +674,13 @@ impl AutoHidePolicy {
                 (edge, ret)
             }
             DockPosition::Top => {
-                let within_x = cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width;
-                let edge = on_display
-                    && within_x
-                    && ((cursor.y - work_area.y).abs() <= self.edge_size
-                        || cursor.y <= display.y + self.edge_size);
+                let within_x = cursor.x >= bounds.x - span_pad && cursor.x < bounds.x + bounds.width + span_pad;
+                let hard_screen_edge = on_display && cursor.y <= display.y + 2;
+                let edge = hard_screen_edge
+                    || (on_display
+                        && within_x
+                        && ((cursor.y - work_area.y).abs() <= self.edge_size
+                            || cursor.y <= display.y + self.edge_size));
                 let ret = visible
                     && on_display
                     && cursor.x >= bounds.x - self.side_slop
@@ -674,11 +689,13 @@ impl AutoHidePolicy {
                 (edge, ret)
             }
             DockPosition::Bottom => {
-                let within_x = cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width;
-                let edge = on_display
-                    && within_x
-                    && ((cursor.y - (work_area.y + work_area.height)).abs() <= self.edge_size
-                        || cursor.y >= display.y + display.height - self.edge_size);
+                let within_x = cursor.x >= bounds.x - span_pad && cursor.x < bounds.x + bounds.width + span_pad;
+                let hard_screen_edge = on_display && cursor.y >= display.y + display.height - 2;
+                let edge = hard_screen_edge
+                    || (on_display
+                        && within_x
+                        && ((cursor.y - (work_area.y + work_area.height)).abs() <= self.edge_size
+                            || cursor.y >= display.y + display.height - self.edge_size));
                 let ret = visible
                     && on_display
                     && cursor.x >= bounds.x - self.side_slop
@@ -696,6 +713,9 @@ impl AutoHidePolicy {
             return true;
         }
         if !visible {
+            if now_ms < self.hold_until {
+                return true;
+            }
             self.away_since = None;
             return false;
         }
@@ -795,6 +815,7 @@ pub struct RuntimeState {
     pub widgets_hit_rects_phys: Vec<Rect>,
     pub snap_zones_enabled: bool,
     pub snap_zones_layout: String,
+    pub snap_zones_ratio: u8,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub game_mode_active: bool,
     pub boss_hidden: bool,
@@ -838,6 +859,7 @@ impl RuntimeState {
             panel_height: 600,
             top_bar_height: 32,
             snap_zones_layout: "code-browse".to_string(),
+            snap_zones_ratio: 65,
             fullscreen_hide: true,
             display_mode: "primary".to_string(),
             taskbar_mode: "off".to_string(),
@@ -1200,6 +1222,9 @@ mod tests {
         assert!(p.update(Point { x: 0, y: 0 }, bounds, display, wa, true, 120, DockPosition::Bottom));
         assert!(p.update(Point { x: 0, y: 0 }, bounds, display, wa, true, 900, DockPosition::Bottom));
         assert!(!p.update(Point { x: 0, y: 0 }, bounds, display, wa, true, 1200, DockPosition::Bottom));
+        // Slamming to the physical bottom edge anywhere along the screen (even outside narrow dock span,
+        // or exact display.height from DPI rounding) wakes the hidden Dock reliably.
+        assert!(p.update(Point { x: 80, y: 1080 }, bounds, display, wa, false, 1500, DockPosition::Bottom));
     }
 
     #[test]
@@ -1434,22 +1459,39 @@ mod tests {
     }
 
     #[test]
-    fn snap_zone_hit_test_matches_65_35_thirds_and_quad_zones() {
+    fn snap_zone_hit_test_matches_all_six_layouts_and_custom_ratio() {
         let work = Rect { x: 0, y: 32, width: 2000, height: 1000 };
-        let (idx_l, zones_cb) = resolve_snap_zone_hit("code-browse", work, 400, 300);
+        let (idx_l, zones_cb) = resolve_snap_zone_hit("code-browse", 65, work, 400, 300);
         assert_eq!(zones_cb.len(), 2);
         assert_eq!(zones_cb[0].width, 1300);
         assert_eq!(idx_l, Some(0));
-        let (idx_r, _) = resolve_snap_zone_hit("code-browse", work, 1600, 300);
+        let (idx_r, zones_custom) = resolve_snap_zone_hit("code-browse", 55, work, 1600, 300);
+        assert_eq!(zones_custom[0].width, 1100);
         assert_eq!(idx_r, Some(1));
 
-        let (idx_mid, zones_3) = resolve_snap_zone_hit("thirds", work, 1000, 400);
+        let (idx_mid, zones_3) = resolve_snap_zone_hit("thirds", 65, work, 1000, 400);
         assert_eq!(zones_3.len(), 3);
         assert_eq!(idx_mid, Some(1));
 
-        let (idx_br, zones_4) = resolve_snap_zone_hit("quad", work, 1500, 800);
+        let (idx_uw, zones_uw) = resolve_snap_zone_hit("ultrawide-3", 65, work, 1000, 400);
+        assert_eq!(zones_uw.len(), 3);
+        assert_eq!(zones_uw[0].width, 500);
+        assert_eq!(zones_uw[1].width, 1000);
+        assert_eq!(zones_uw[2].width, 500);
+        assert_eq!(idx_uw, Some(1));
+
+        let (idx_br, zones_4) = resolve_snap_zone_hit("quad", 65, work, 1500, 800);
         assert_eq!(zones_4.len(), 4);
         assert_eq!(idx_br, Some(3));
+
+        let (idx_s2, zones_s2) = resolve_snap_zone_hit("stack-2", 60, work, 500, 750);
+        assert_eq!(zones_s2.len(), 2);
+        assert_eq!(zones_s2[0].height, 600);
+        assert_eq!(idx_s2, Some(1));
+
+        let (idx_s3, zones_s3) = resolve_snap_zone_hit("stack-3", 65, work, 500, 800);
+        assert_eq!(zones_s3.len(), 3);
+        assert_eq!(idx_s3, Some(2));
     }
 }
 
@@ -1457,12 +1499,14 @@ mod tests {
 /// the hovered zone index (if the cursor lies inside a zone).
 pub fn resolve_snap_zone_hit(
     layout_id: &str,
+    primary_ratio_pct: u8,
     work: Rect,
     cursor_x: i32,
     cursor_y: i32,
 ) -> (Option<usize>, Vec<Rect>) {
     let w = work.width.max(320);
     let h = work.height.max(240);
+    let ratio = (primary_ratio_pct.clamp(40, 80) as f64) / 100.0;
     let zones = match layout_id {
         "thirds" => {
             let col = w / 3;
@@ -1470,6 +1514,15 @@ pub fn resolve_snap_zone_hit(
                 Rect { x: work.x, y: work.y, width: col, height: h },
                 Rect { x: work.x + col, y: work.y, width: col, height: h },
                 Rect { x: work.x + col * 2, y: work.y, width: w - col * 2, height: h },
+            ]
+        }
+        "ultrawide-3" => {
+            let side = ((w as f64) * 0.25).round() as i32;
+            let mid = (w - side * 2).max(240);
+            vec![
+                Rect { x: work.x, y: work.y, width: side, height: h },
+                Rect { x: work.x + side, y: work.y, width: mid, height: h },
+                Rect { x: work.x + side + mid, y: work.y, width: (w - side - mid).max(160), height: h },
             ]
         }
         "quad" => {
@@ -1482,8 +1535,23 @@ pub fn resolve_snap_zone_hit(
                 Rect { x: work.x + hw, y: work.y + hh, width: w - hw, height: h - hh },
             ]
         }
+        "stack-2" => {
+            let top_h = ((h as f64) * ratio).round() as i32;
+            vec![
+                Rect { x: work.x, y: work.y, width: w, height: top_h },
+                Rect { x: work.x, y: work.y + top_h, width: w, height: (h - top_h).max(140) },
+            ]
+        }
+        "stack-3" => {
+            let row = h / 3;
+            vec![
+                Rect { x: work.x, y: work.y, width: w, height: row },
+                Rect { x: work.x, y: work.y + row, width: w, height: row },
+                Rect { x: work.x, y: work.y + row * 2, width: w, height: h - row * 2 },
+            ]
+        }
         _ => {
-            let left_w = ((w as f64) * 0.65).round() as i32;
+            let left_w = ((w as f64) * ratio).round() as i32;
             vec![
                 Rect { x: work.x, y: work.y, width: left_w, height: h },
                 Rect { x: work.x + left_w, y: work.y, width: (w - left_w).max(160), height: h },

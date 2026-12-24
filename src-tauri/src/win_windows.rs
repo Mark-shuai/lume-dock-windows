@@ -4817,6 +4817,24 @@ pub fn compute_workspace_layout_rects(
             }
             out
         }
+        "ultrawide-3" => {
+            let side = ((w as f64) * 0.25).round() as i32;
+            let mid = (w - side * 2).max(240);
+            let slots = [
+                (left + side, top, mid, h),
+                (left, top, side, h),
+                (left + side + mid, top, (w - side - mid).max(160), h),
+            ];
+            slots.into_iter().take(count.min(3)).collect()
+        }
+        "stack-2" => {
+            let half_h = h / 2;
+            if count == 1 {
+                vec![(left, top, w, h)]
+            } else {
+                vec![(left, top, w, half_h), (left, top + half_h, w, h - half_h)]
+            }
+        }
         "quad" => compute_tile_rects(left, top, right, bottom, count.min(4)),
         "focus-center" => {
             let cw = ((w as f64) * 0.74).round() as i32;
@@ -5784,6 +5802,11 @@ mod tests {
         let focus = compute_workspace_layout_rects("focus-center", 0, 0, 1920, 1080, 2);
         assert_eq!(focus.len(), 1);
         assert!(focus[0].0 > 0 && focus[0].1 > 0);
+        let uw = compute_workspace_layout_rects("ultrawide-3", 0, 0, 3440, 1440, 3);
+        // Active foreground window takes center 50% stage; wings flank left & right 25%
+        assert_eq!(uw, vec![(860, 0, 1720, 1440), (0, 0, 860, 1440), (2580, 0, 860, 1440)]);
+        let st2 = compute_workspace_layout_rects("stack-2", 0, 0, 1440, 2560, 2);
+        assert_eq!(st2, vec![(0, 0, 1440, 1280), (0, 1280, 1440, 1280)]);
         assert!(compute_workspace_layout_rects("unknown", 0, 0, 1920, 1080, 2).is_empty());
     }
 

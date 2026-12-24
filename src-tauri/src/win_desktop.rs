@@ -3540,6 +3540,45 @@ mod platform {
             items,
         }
     }
+
+    pub fn fetch_online_lrclib(
+        title: &str,
+        artist: &str,
+        duration_sec: Option<u64>,
+    ) -> super::SyncedLyricsResult {
+        let mut qs = format!("track_name={}", super::percent_encode_query(title));
+        if !artist.trim().is_empty() {
+            qs.push_str("&artist_name=");
+            qs.push_str(&super::percent_encode_query(artist));
+        }
+        if let Some(dur) = duration_sec.filter(|&d| (10..=3600).contains(&d)) {
+            qs.push_str(&format!("&duration={dur}"));
+        }
+        let path = format!("/api/get?{qs}");
+        if let Some(body) = winhttp_https_get_json("lrclib.net", &path, 128 * 1024) {
+            if let Some(res) = super::parse_lrclib_response(&body) {
+                return res;
+            }
+        }
+        let q_text = if artist.trim().is_empty() {
+            title.to_string()
+        } else {
+            format!("{} {}", title, artist)
+        };
+        let spath = format!("/api/search?q={}", super::percent_encode_query(&q_text));
+        if let Some(body) = winhttp_https_get_json("lrclib.net", &spath, 192 * 1024) {
+            if let Some(res) = super::parse_lrclib_response(&body) {
+                return res;
+            }
+        }
+        super::SyncedLyricsResult {
+            ok: false,
+            synced_lyrics: None,
+            plain_lyrics: None,
+            source: "none".into(),
+            message: Some("未在 LRCLIB 找到匹配的同步歌词".into()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3634,6 +3673,187 @@ pub fn parse_github_issue_community_themes(raw_json: &str) -> Vec<CommunityTheme
         }
     }
     out
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedLyricsResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synced_lyrics: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plain_lyrics: Option<String>,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+fn sanitize_lrc_match_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_' | '·' | '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+pub fn read_local_lrc_file(dir_path: &str, title: &str, artist: &str) -> Option<String> {
+    let dir = std::path::Path::new(dir_path.trim());
+    if !dir.is_dir() {
+        return None;
+    }
+    let title_key = sanitize_lrc_match_key(title);
+    if title_key.is_empty() {
+        return None;
+    }
+    let artist_key = sanitize_lrc_match_key(artist);
+    let mut best_path: Option<(i32, std::path::PathBuf)> = None;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return None;
+    };
+    for entry in entries.flatten().take(400) {
+        let path = entry.path();
+        let is_lrc = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("lrc"))
+            .unwrap_or(false);
+        if !is_lrc {
+            continue;
+        }
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let stem_key = sanitize_lrc_match_key(stem);
+        if stem_key.is_empty() || !stem_key.contains(&title_key) {
+            continue;
+        }
+        let mut score = if stem_key == title_key { 100 } else { 60 };
+        if !artist_key.is_empty() && stem_key.contains(&artist_key) {
+            score += 50;
+        }
+        if best_path.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best_path = Some((score, path));
+        }
+    }
+    let (_, path) = best_path?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if meta.len() == 0 || meta.len() > 196 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let text = if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 4 {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        String::from_utf8_lossy(&bytes)
+            .trim_start_matches('\u{feff}')
+            .to_string()
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.chars().take(24_000).collect())
+    }
+}
+
+pub fn parse_lrclib_response(raw_json: &str) -> Option<SyncedLyricsResult> {
+    let val: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    let pick_item = |obj: &serde_json::Value| -> Option<SyncedLyricsResult> {
+        let synced = obj
+            .get("syncedLyrics")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| s.contains('[') && s.len() >= 12)
+            .map(|s| s.chars().take(24_000).collect::<String>());
+        let plain = obj
+            .get("plainLyrics")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| s.len() >= 8)
+            .map(|s| s.chars().take(16_000).collect::<String>());
+        if synced.is_none() && plain.is_none() {
+            return None;
+        }
+        Some(SyncedLyricsResult {
+            ok: true,
+            synced_lyrics: synced,
+            plain_lyrics: plain,
+            source: "lrclib".into(),
+            message: None,
+        })
+    };
+    if let Some(arr) = val.as_array() {
+        for item in arr.iter().take(8) {
+            if let Some(res) = pick_item(item) {
+                if res.synced_lyrics.is_some() {
+                    return Some(res);
+                }
+            }
+        }
+        for item in arr.iter().take(8) {
+            if let Some(res) = pick_item(item) {
+                return Some(res);
+            }
+        }
+        None
+    } else {
+        pick_item(&val)
+    }
+}
+
+pub fn fetch_synced_lyrics(
+    title: &str,
+    artist: &str,
+    duration_sec: Option<u64>,
+    local_dir: Option<&str>,
+    allow_online: bool,
+) -> SyncedLyricsResult {
+    let clean_t = title.trim();
+    if clean_t.is_empty() {
+        return SyncedLyricsResult {
+            ok: false,
+            synced_lyrics: None,
+            plain_lyrics: None,
+            source: "none".into(),
+            message: Some("缺少曲目标题".into()),
+        };
+    }
+    if let Some(dir) = local_dir.filter(|d| !d.trim().is_empty()) {
+        if let Some(lrc) = read_local_lrc_file(dir, clean_t, artist) {
+            return SyncedLyricsResult {
+                ok: true,
+                synced_lyrics: Some(lrc),
+                plain_lyrics: None,
+                source: "local".into(),
+                message: None,
+            };
+        }
+    }
+    if !allow_online {
+        return SyncedLyricsResult {
+            ok: false,
+            synced_lyrics: None,
+            plain_lyrics: None,
+            source: "none".into(),
+            message: Some("未命中本地 .lrc，且在线按需拉取歌词未开启".into()),
+        };
+    }
+    #[cfg(windows)]
+    {
+        platform::fetch_online_lrclib(clean_t, artist, duration_sec)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (artist, duration_sec);
+        SyncedLyricsResult {
+            ok: false,
+            synced_lyrics: None,
+            plain_lyrics: None,
+            source: "none".into(),
+            message: Some("在线歌词拉取仅在 Windows 客户端可用".into()),
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -4125,5 +4345,26 @@ mod tests {
         assert_eq!(parsed[0].name, "赛博冰蓝液态玻璃");
         assert_eq!(parsed[0].author, "@alice");
         assert!(parsed[0].code.starts_with("LUME1:"));
+    }
+
+    #[test]
+    fn synced_lyrics_reads_local_lrc_and_parses_lrclib_json() {
+        let dir = std::env::temp_dir().join(format!("lume_lrc_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let lrc_file = dir.join("周杰伦 - 夜曲.lrc");
+        let _ = std::fs::write(&lrc_file, "[00:01.20]一群嗜血的蚂蚁\n[00:05.50]被腐肉所吸引\n");
+        let local = fetch_synced_lyrics("夜曲", "周杰伦", Some(226), dir.to_str(), false);
+        assert!(local.ok && local.source == "local");
+        assert!(local.synced_lyrics.unwrap().contains("[00:01.20]"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let arr_json = serde_json::json!([
+            { "plainLyrics": "plain only" },
+            { "syncedLyrics": "[00:10.00]Hello synced\n[00:15.25]Second line" }
+        ])
+        .to_string();
+        let parsed = parse_lrclib_response(&arr_json).unwrap();
+        assert!(parsed.ok && parsed.source == "lrclib");
+        assert!(parsed.synced_lyrics.unwrap().contains("Hello synced"));
     }
 }

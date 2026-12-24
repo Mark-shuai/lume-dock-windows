@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lume Desktop Widgets</title>
+  <link rel="stylesheet" href="./widgets-standalone.css" />
+</head>
+<body class="widgets-window">
+  <section id="desktopWidgetsLayer" class="desktop-widgets-layer is-free-positioned" aria-label="极简桌面小组件">
+    <div id="dwidgetClockCard" class="dwidget-card dwidget-clock" data-widget-id="clock" title="拖动调整位置（16px 吸附）">
+      <div id="dwidgetClockTime" class="dwidget-clock-time">00:00</div>
+      <div id="dwidgetClockDate" class="dwidget-clock-date">--/--</div>
+    </div>
+    <div id="dwidgetNotesCard" class="dwidget-card dwidget-notes" data-widget-id="notes" title="拖动调整位置 · 勾选或回车新增待办">
+      <div class="dwidget-card-head"><span>随手待办</span><small id="dwidgetNotesCount">0</small></div>
+      <ul id="dwidgetNotesList" class="dwidget-notes-list"></ul>
+      <form id="dwidgetNoteForm" class="dwidget-note-form">
+        <input id="dwidgetNoteInput" class="dwidget-note-input" type="text" maxlength="120" placeholder="+ 添加待办回车保存…" autocomplete="off" />
+      </form>
+    </div>
+    <div id="dwidgetPerfCard" class="dwidget-card dwidget-perf" data-widget-id="perf" title="拖动调整位置 · 实时硬件负载">
+      <div class="dwidget-perf-item">
+        <div class="dwidget-perf-row"><span>CPU</span><strong id="dwidgetCpuVal">--%</strong></div>
+        <div class="dwidget-bar-track"><span id="dwidgetCpuBar" class="dwidget-bar-fill"></span></div>
+      </div>
+      <div class="dwidget-perf-item">
+        <div class="dwidget-perf-row"><span>RAM</span><strong id="dwidgetRamVal">--%</strong></div>
+        <div class="dwidget-bar-track"><span id="dwidgetRamBar" class="dwidget-bar-fill"></span></div>
+      </div>
+      <div class="dwidget-perf-item">
+        <div class="dwidget-perf-row"><span>GPU</span><strong id="dwidgetGpuVal">--%</strong></div>
+        <div class="dwidget-bar-track"><span id="dwidgetGpuBar" class="dwidget-bar-fill"></span></div>
+      </div>
+    </div>
+    <div id="dwidgetWeatherCard" class="dwidget-card dwidget-weather" data-widget-id="weather" hidden title="拖动调整位置 · 实时天气">
+      <div class="dwidget-weather-top">
+        <span id="dwidgetWeatherIcon" class="dwidget-weather-icon">⛅</span>
+        <strong id="dwidgetWeatherTemp" class="dwidget-weather-temp">--°</strong>
+      </div>
+      <div id="dwidgetWeatherCity" class="dwidget-weather-city">实时天气</div>
+      <div id="dwidgetWeatherDesc" class="dwidget-weather-desc">请在设置填写城市</div>
+    </div>
+    <div id="dwidgetCalendarCard" class="dwidget-card dwidget-calendar" data-widget-id="calendar" hidden title="拖动调整位置 · 迷你月历">
+      <div class="dwidget-card-head"><span id="dwidgetCalTitle">月历</span></div>
+      <div id="dwidgetCalGrid" class="dwidget-cal-grid"></div>
+    </div>
+    <div id="dwidgetMediaCard" class="dwidget-card dwidget-media" data-widget-id="media" hidden title="拖动调整位置 · 桌面黑胶唱片控制卡">
+      <div class="dwidget-media-top">
+        <div id="dwidgetMediaDisc" class="dwidget-media-disc" aria-hidden="true">
+          <img id="dwidgetMediaArt" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" alt="" hidden />
+          <span class="dwidget-disc-hole"></span>
+        </div>
+        <div class="dwidget-media-info">
+          <strong id="dwidgetMediaTitle" class="dwidget-media-title">暂无播放曲目</strong>
+          <small id="dwidgetMediaArtist" class="dwidget-media-artist">播放音乐自动同步封面与歌词</small>
+        </div>
+      </div>
+      <div id="dwidgetMediaLyric" class="dwidget-media-lyric" hidden></div>
+      <div class="dwidget-bar-track dwidget-media-track"><span id="dwidgetMediaProgressBar" class="dwidget-bar-fill"></span></div>
+      <div class="dwidget-media-controls">
+        <button id="dwidgetMediaPrev" type="button" aria-label="上一首">⏮</button>
+        <button id="dwidgetMediaPlay" type="button" aria-label="播放或暂停">▶</button>
+        <button id="dwidgetMediaNext" type="button" aria-label="下一首">⏭</button>
+      </div>
+    </div>
+    <div id="dwidgetPomoCard" class="dwidget-card dwidget-pomo" data-widget-id="pomo" hidden title="拖动调整位置 · 桌面番茄专注卡">
+      <div class="dwidget-card-head"><span>番茄专注</span><small id="dwidgetPomoState">就绪</small></div>
+      <div id="dwidgetPomoTime" class="dwidget-pomo-time">25:00</div>
+      <div class="dwidget-bar-track"><span id="dwidgetPomoBar" class="dwidget-bar-fill"></span></div>
+      <div class="dwidget-pomo-actions">
+        <button id="dwidgetPomoToggle" type="button">开始</button>
+        <button id="dwidgetPomoReset" type="button">重置</button>
+      </div>
+    </div>
+  </section>
+  <script src="./tauri-bridge.js"></script>
+  <script src="./lrc-sync.js"></script>
+  <script src="./desktop-widgets.js"></script>
+  <script src="./widgets-page.js"></script>
+</body>
+</html>

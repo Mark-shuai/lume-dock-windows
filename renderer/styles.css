@@ -1984,8 +1984,8 @@ body[data-dock-position="top"]:not(.topbar-window) .dynamic-island {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px;
-  border-radius: 999px;
+  padding: 7px 16px;
+  border-radius: 24px;
   border: 1px solid rgb(255 255 255 / .2);
   background: rgb(16 19 27 / var(--flyrics-opacity, 0.88));
   box-shadow: 0 10px 28px rgb(0 0 0 / .36);
@@ -2202,3 +2202,91 @@ body.widgets-window .desktop-widgets-layer { display: block !important; position
 .welcome-tip { margin: 12px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 .welcome-footer { margin-top: 16px; }
 .active-app-monitor-row { margin-top: 5px; padding-top: 5px; }
+
+/* === v0.31.0: Synced Next-Line Lyrics, Desktop Widgets 2.5 (Media/Pomo/3 Skins), Time Machine, Shortcut Overview & Share Poster === */
+.flyrics-lines { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.flyrics-next { font-size: 11px; opacity: .66; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 480px; }
+
+.desktop-widgets-layer[data-widget-skin="minimal"] .dwidget-card {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  text-shadow: 0 2px 12px rgb(0 0 0 / .56);
+}
+.desktop-widgets-layer[data-widget-skin="neon"] .dwidget-card {
+  background: rgb(8 12 26 / .86);
+  border: 1.5px solid color-mix(in oklch, var(--primary) 78%, #22d3ee 22%);
+  box-shadow: 0 0 22px color-mix(in oklch, var(--primary) 34%, transparent), inset 0 0 12px color-mix(in oklch, var(--primary) 14%, transparent);
+}
+.dwidget-bar-wide { width: 100%; height: 4px; margin-top: 2px; }
+.dwidget-media { width: 248px; display: flex; flex-direction: column; gap: 7px; }
+.dwidget-media-top { display: flex; align-items: center; gap: 10px; }
+.dwidget-media-disc {
+  width: 44px; height: 44px; border-radius: 50%; flex: none; position: relative; overflow: hidden;
+  background: radial-gradient(circle at 35% 35%, #334155, #0f172a 72%);
+  border: 1.5px solid rgb(255 255 255 / .26);
+}
+.dwidget-media-disc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dwidget-disc-hole {
+  position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; border-radius: 50%;
+  transform: translate(-50%, -50%); background: rgb(15 23 42 / .9); border: 1.5px solid rgb(255 255 255 / .55);
+}
+.dwidget-media-disc.is-spinning { animation: spinVinyl 9s linear infinite; }
+.dwidget-media-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dwidget-media-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dwidget-media-artist { font-size: 11px; opacity: .72; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dwidget-media-lyric { font-size: 11.5px; color: #7dd3fc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-theme="light"] .dwidget-media-lyric { color: #0369a1; }
+.dwidget-media-controls, .dwidget-pomo-actions { display: flex; justify-content: center; gap: 8px; }
+.dwidget-media-controls button, .dwidget-pomo-actions button {
+  flex: 1; height: 24px; border-radius: 8px; border: 1px solid rgb(255 255 255 / .18);
+  background: rgb(255 255 255 / .10); color: inherit; font-size: 11.5px; cursor: pointer;
+}
+:root[data-theme="light"] .dwidget-media-controls button,
+:root[data-theme="light"] .dwidget-pomo-actions button {
+  border-color: rgb(0 0 0 / .12); background: rgb(0 0 0 / .05);
+}
+.dwidget-pomo { width: 196px; display: flex; flex-direction: column; gap: 7px; }
+.dwidget-pomo-time { font-size: 30px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; line-height: 1.05; }
+
+/* Config Time Machine */
+.timemachine-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.tm-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: color-mix(in oklch, var(--ink) 4%, transparent); font-size: 12px;
+}
+.tm-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tm-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1px solid rgb(255 255 255 / .35); }
+.tm-copy { display: flex; flex-direction: column; min-width: 0; }
+.tm-copy strong { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-copy small { font-size: 10.5px; color: var(--muted); }
+.tm-actions { display: inline-flex; gap: 4px; flex: none; }
+
+/* Global Shortcut Conflict Overview */
+.shortcut-status-box {
+  margin: 8px 0 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line);
+  background: color-mix(in oklch, var(--ink) 3%, transparent);
+}
+.shortcut-status-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; }
+.shortcut-status-list { display: flex; flex-direction: column; gap: 5px; }
+.shortcut-status-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  font-size: 11.5px; padding: 5px 8px; border-radius: 8px; background: color-mix(in oklch, var(--ink) 4%, transparent);
+}
+.shortcut-status-row code { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: color-mix(in oklch, var(--ink) 8%, transparent); }
+.shortcut-pill { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+.shortcut-pill.is-registered { background: rgb(48 209 88 / .18); color: #30d158; }
+.shortcut-pill.is-conflict { background: rgb(255 159 10 / .22); color: #ff9f0a; }
+.shortcut-pill.is-disabled { background: color-mix(in oklch, var(--ink) 10%, transparent); color: var(--muted); }
+
+/* Desk Setup Share Poster Dialog */
+.share-card-dialog { width: min(680px, calc(100vw - 32px)); max-width: 680px; padding: 22px 24px 20px; }
+.share-card-controls { margin: 8px 0 10px; }
+.share-card-controls input { width: 100%; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: color-mix(in oklch, var(--ink) 5%, transparent); color: var(--ink); font: inherit; font-size: 12.5px; }
+.share-card-preview-wrap { width: 100%; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #0b1120; margin-bottom: 12px; }
+.share-card-preview-wrap canvas { width: 100%; height: auto; display: block; }
+.local-lyrics-row .inline-actions { display: inline-flex; gap: 6px; flex: none; }
+.display-snapshot-banner { z-index: 26; }
+body:has(.floating-lyrics-bar:not([hidden])) .display-snapshot-banner { bottom: calc(var(--row-height) + 86px); }

@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.30.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.31.0`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.30.0-x64.exe`（`~4.9 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.30.0-x64.zip`（`~3.5 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.31.0-x64.exe`（`~4.9 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.31.0-x64.zip`（`~3.5 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.30.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.31.0）</strong></summary>
+
+- **`v0.31.0`（副窗独立极简瘦身 + 真·逐句实时 LRC 歌词与桌面小组件 2.5 + FancyZones 带鱼/竖屏热区与快捷键体检 + 离线时光机/晒图海报 + 贴边唤起专项修复大版本）**：① **底层极致瘦身与模块化**：为桌面小组件与 Shift 分屏热区新建零 `app.js` 负担的独立极简入口 `widgets.html` / `snapzones.html`（副窗 WebView2 内存直降约 40%–60%，热区呼出 <15ms），同步抽离 `lrc-sync.js`、`config-timemachine.js`、`share-card.js` 独立模块；② **真·逐句实时滚动桌面歌词 + 桌面小组件 2.5**：Rust SMTC 接入 `GetTimelineProperties()`（精确读取 `Position`/`EndTime`/`LastUpdatedTime` WinRT 时间戳并配稳定锚点缓存，零多余 IPC 广播），支持本地 `.lrc` 文件夹离线优先匹配与默认关闭的按需 `LRCLIB` 在线同步，驱动悬浮歌词双行高亮（当前行 + 下一句预告）、灵动岛实时歌词与桌面黑胶卡联动；桌面小组件扩至 7 张卡，新增**桌面黑胶唱片控制卡**与**桌面番茄专注卡**以及 **3 套视觉皮肤**（液态玻璃 / 极简无框纯排版 / 赛博霓虹边框）；③ **FancyZones 进阶 + 外接屏快照提醒 + 快捷键冲突体检**：Shift 拖拽热区扩展至 6 套模板（新增带鱼屏 `25/50/25`、竖屏上下二分/三分）并支持 `40%–80%` 自定义主分区占比滑块；外接显示器热插拔拓扑变化时自动弹出「一键恢复窗口快照」横幅（智能避让双行悬浮歌词）；设置页新增 5 组全局快捷键实时冲突状态体检面板（`已生效` / `有冲突` / `未启用`）；④ **离线配置时光机 + 一键桌搭分享海报卡 + 全量双语**：切换预设/导入主题或 `.lumepack` 前自动留存最近 5 份回滚点支持 1 秒回滚；内置 `1200×630` 高清桌搭分享海报 Canvas 生成器（含实时 Dock 预览、色板、徽章与 `LUME1:` 码，原生另存 PNG）；补齐全量 `en-US` 双语译文；⑤ **关键修复：隐藏 Dock 贴边唤起全面加固**：彻底修复 `200%` 高分屏（4K/2.8K/2.5K）底/右边 DPI 舍入越界、隐藏任务栏后最大化无边框应用（QQNT/微信/Steam/Discord/Electron）被误判全屏游戏、`QUNS_BUSY`（勿扰模式/Wallpaper Engine）全局误杀贴边、以及 `GetClipCursor` 缺 DPI 感知与多屏误判，并将触边响应带扩至 6 DIP、支持停靠侧全边快速唤起。
 
 - **`v0.30.0`（桌面小组件 2.0 自由拖拽独立层 + 30 秒桌搭向导与社区主题直连 + 144Hz 增量零闪烁与游戏态 0% 占用 + Shift 拖拽玻璃分屏热区与多屏跨屏扔窗大版本）**：① **桌面小组件 2.0 & 悬浮歌词自由拖拽独立层（平替 Rainmeter）**：新增独立 `HWND_BOTTOM` 桌面壁纸层窗口 `widgets` 与像素级按卡精准点击穿透，提供 5 张自由拖拽液态玻璃卡片（大字时钟、桌面可勾选/内联新增的交互式随手待办、实时 CPU/RAM/GPU 进度条监测、天气卡片、迷你月历），支持 **16px 磁吸网格对齐**、位置持久化、锁定穿透、80%–135% 缩放、35%–100% 透明度与一键重置；独立悬浮桌面歌词胶囊同步升级自由指针拖拽、坐标记忆与双击回中；② **30 秒桌搭向导（Welcome Studio）+ 社区在线主题广场直连**：全新安装首次启动自动弹出 3 步定制向导（4 套旗舰风格实时预览 → 模块开关 → 一键导入任务栏应用，老用户升级零打扰且可在设置页随时重开）；内置主题广场新增「社区投稿」分类与「同步社区 ↻」按钮，按需经原生 WinHTTP 直连 GitHub 主题广场解析并校验 `LUME1:` 分享码，断网自动回退本地 12 套离线精选；③ **144Hz+ Keyed 增量渲染零闪烁 + 模块化拆分 + 游戏态 0% CPU 深度休眠**：将 `renderDock()` 升级为 Keyed 增量 DOM 协调引擎，高刷屏下重绘原位复用未变图标、已水合图标与旋转音乐黑胶零闪烁不重置动画；拆分 `dock-patch.js` / `desktop-widgets.js` / `welcome-studio.js` 独立模块；严格全屏游戏态同步发出 `dock:game-mode` 挂起 SMTC 与前端全部轮询定时器，并为顶栏/小组件/分屏热区辅助窗口彻底屏蔽冗余桌面扫描；④ **Shift 拖拽液态玻璃分屏热区（平替 FancyZones）+ 多屏独立顶栏 + 跨屏扔窗**：默认关闭零开销，开启后按住 `Shift` 拖动任意普通窗口即在光标所在屏弹出液态玻璃分屏热区（65%+35% / 三等分 / 2×2 四宫格），松手即吸附；新增「多显示器副屏独立顶栏」同步生成副屏顶栏；新增按目标屏比例自动缩放的**跨屏扔窗**（全局热键 `Ctrl+Alt+Shift+←/→`、悬浮顶栏前台菜单「⇇ 移到左屏 / ⇉ 移到右屏」、启动台 `跨屏`/`副屏`/`monitor` 三端直达）。
 

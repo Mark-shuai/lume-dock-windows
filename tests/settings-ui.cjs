@@ -47,7 +47,7 @@ ipcMain.handle('dock:health-check', () => ({
   ],
 }));
 let wsLayoutCalls = [], wsSnapshotRestores = [], winSnapHotkeyCalls = [], clipShortcutCalls = [];
-let desktopWidgetsWinCalls = [], topBarAllDisplaysCalls = [], snapZonesCalls = [];
+let desktopWidgetsWinCalls = [], topBarAllDisplaysCalls = [], snapZonesCalls = [], shareCardSaveCalls = [];
 let mockClipEntries = [
   { id: 101, kind: 'text', pinned: false, text: 'https://github.com/Mark-shuai/lume-dock-windows', preview: 'https://github.com/Mark-shuai/lume-dock-windows', timestampMs: Date.now() - 2000, length: 47 },
   { id: 102, kind: 'image', pinned: false, text: '', preview: '图片 1920×1080', imageDataUrl: tinyPngDataUrl, width: 1920, height: 1080, timestampMs: Date.now() - 1000, length: 0 },
@@ -59,6 +59,7 @@ for (const key of [
   'dock:set-window-snap-hotkeys', 'dock:set-clipboard-shortcut', 'dock:list-clipboard-history',
   'dock:pin-clipboard-entry', 'dock:clear-clipboard-history', 'dock:export-lume-pack', 'dock:import-lume-pack',
   'dock:set-desktop-widgets-window', 'dock:set-top-bar-all-displays', 'dock:set-snap-zones', 'dock:fetch-community-themes',
+  'dock:get-shortcut-status', 'dock:fetch-synced-lyrics', 'dock:save-share-card-png',
 ]) ipcMain.removeHandler(key);
 ipcMain.handle('system-info:monitor', () => ({ supported: true, cpuPercent: 27, memPercent: 58, gpuPercent: 14, memUsedGb: 9.3, memTotalGb: 16, netDownBps: 1024, netUpBps: 512 }));
 ipcMain.handle('dock:apply-workspace-layout', (_e, id) => { wsLayoutCalls.push(id); return { ok: true, action: id, closed: 2, total: 2, message: `已排版 ${id}` }; });
@@ -73,7 +74,25 @@ ipcMain.handle('dock:export-lume-pack', (_e, payload) => { mockPackStore = paylo
 ipcMain.handle('dock:import-lume-pack', () => mockPackStore ? { ok: true, ...mockPackStore } : { ok: false, canceled: true });
 ipcMain.handle('dock:set-desktop-widgets-window', (_e, enabled) => { desktopWidgetsWinCalls.push(Boolean(enabled)); return { ok: true }; });
 ipcMain.handle('dock:set-top-bar-all-displays', (_e, enabled) => { topBarAllDisplaysCalls.push(Boolean(enabled)); return { ok: true }; });
-ipcMain.handle('dock:set-snap-zones', (_e, payload) => { snapZonesCalls.push({ enabled: Boolean(payload?.enabled), layout: payload?.layout }); return { ok: true }; });
+ipcMain.handle('dock:set-snap-zones', (_e, payload) => { snapZonesCalls.push({ enabled: Boolean(payload?.enabled), layout: payload?.layout, ratio: Number(payload?.ratio) || 65 }); return { ok: true }; });
+ipcMain.handle('dock:get-shortcut-status', () => ([
+  { id: 'launcher', label: '全部应用启动台', accelerator: 'Alt+Space', status: 'registered', detail: '已注册' },
+  { id: 'boss', label: '老板键（瞬间隐藏/恢复）', accelerator: 'Ctrl+Alt+H', status: 'conflict', detail: '被其他软件占用' },
+  { id: 'clipboard', label: '剪贴板 2.0 独立浮窗', accelerator: '未启用', status: 'disabled', detail: '' },
+  { id: 'winsnap', label: '全局窗口分屏与跨屏扔窗', accelerator: 'Ctrl+Alt+←/→/↑/↓', status: 'registered', detail: '' },
+  { id: 'slots', label: '固定应用槽位 1–9 速启', accelerator: '未启用', status: 'disabled', detail: '' },
+]));
+ipcMain.handle('dock:fetch-synced-lyrics', (_e, payload) => ({
+  ok: true,
+  source: 'lrclib',
+  syncedLyrics: '[00:00.50]第一句铺垫歌词\n[00:03.00]第二句高潮实时歌词\n[00:09.00]第三句尾声歌词',
+  plainLyrics: '',
+  title: payload?.title || '',
+}));
+ipcMain.handle('dock:save-share-card-png', (_e, payload) => {
+  shareCardSaveCalls.push({ name: payload?.suggestedName, len: String(payload?.dataUrl || '').length });
+  return { ok: true, path: 'C:\\Users\\Demo\\Desktop\\lume-poster.png', bytes: 40960, message: '已保存高清桌搭分享海报卡片' };
+});
 ipcMain.handle('dock:fetch-community-themes', () => {
   const { encodeThemeCode } = require('../renderer/theme-share.js');
   return {
@@ -888,9 +907,58 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector("#themeGalleryDialog [data-close-dialog]").click()');
 
     await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "en-US"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
-    await until(() => prefs('document.querySelector("#openWelcomeStudioBtn").textContent === "30s Setup Wizard" && document.querySelector("#syncCommunityThemesBtn").textContent === "Sync Community ↻"'), 'en-US translates v0.30.0 buttons cleanly');
+    await until(() => prefs('document.querySelector("#openWelcomeStudioBtn").textContent === "30s Setup Wizard" && document.querySelector("#syncCommunityThemesBtn").textContent === "Sync Community ↻" && document.querySelector("#generateShareCardBtn").textContent === "Share Poster" && document.querySelector("#timeMachineTitle").textContent === "Offline Config Time Machine (1-Click Rollback)" && document.querySelector("#shortcutStatusTitle").textContent === "Global Shortcuts & Conflict Overview" && document.querySelector("#desktopWidgetSkinSelect option[value=\\"neon\\"]").textContent === "Cyber Neon Edge"'), 'en-US translates v0.30.0 & v0.31.0 controls cleanly');
     await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "zh-CN"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
 
+    // v0.31.0: Offline Config Time Machine (auto & manual snapshots + 1-click rollback), Share Poster Generator, Snap Zones 2.0 Ratio + Shortcut Conflict Overview, Live Synced LRC & Desktop Widgets 2.5 (Vinyl + Pomodoro + 3 Skins)
+    await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
+    await until(() => js('document.documentElement.dataset.theme === "light"'), 'macos-light active before Time Machine test');
+    await prefs('document.querySelector("#saveTimeMachineBtn").click()');
+    await until(() => prefs('document.querySelectorAll("#timeMachineList .tm-row").length >= 1'), 'manual Time Machine rollback point saved');
+    await prefs('document.querySelector(\'[data-preset="cyber-neon"]\').click()');
+    await until(() => js('document.documentElement.dataset.theme === "dark" && settings.glassTexture === "cyber"'), 'preset switch mutates theme and records auto-rollback point');
+    await prefs('document.querySelector("#timeMachineList .tm-row .primary-link").click()');
+    await until(() => js('document.documentElement.dataset.theme === "light"'), '1-click Time Machine restore rolls back to prior theme');
+
+    await prefs('document.querySelector("#generateShareCardBtn").click()');
+    await until(() => prefs('document.querySelector("#shareCardDialog").open && document.querySelector("#shareCardCanvas").toDataURL("image/png").length > 2000'), 'Desk Setup Share Poster dialog renders 1200x630 canvas');
+    await prefs('(() => { const i = document.querySelector("#shareCardTitleInput"); i.value = "极光液态桌搭"; i.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await prefs('document.querySelector("#saveShareCardPngBtn").click()');
+    await until(() => shareCardSaveCalls.length === 1 && shareCardSaveCalls[0].name === '极光液态桌搭' && shareCardSaveCalls[0].len > 2000, 'saving Share Poster invokes native saveShareCardPng IPC with PNG payload');
+    await prefs('document.querySelector("#shareCardDialog [data-close-dialog]").click()');
+    await until(() => prefs('!document.querySelector("#shareCardDialog").open'), 'Share Poster dialog closes cleanly');
+
+    await prefs('window.selectSettingsTab("position")');
+    await until(() => prefs('document.querySelectorAll("#shortcutStatusList .shortcut-status-row").length === 5 && Boolean(document.querySelector("#shortcutStatusList .shortcut-pill.is-conflict")) && Boolean(document.querySelector("#shortcutStatusList .shortcut-pill.is-registered"))'), 'Global Shortcut Overview renders 5 groups with Active and Conflict pills');
+    await prefs('document.querySelector("#snapZonesToggle").click()');
+    await prefs('(() => { const sel = document.querySelector("#snapZonesLayoutSelect"); sel.value = "ultrawide-3"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => prefs('document.querySelector("#snapZonesRatioRow").hidden === true') && snapZonesCalls.some(c => c.layout === 'ultrawide-3'), 'ultrawide-3 hides ratio slider and syncs layout');
+    await prefs('(() => { const sel = document.querySelector("#snapZonesLayoutSelect"); sel.value = "stack-2"; sel.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => prefs('document.querySelector("#snapZonesRatioRow").hidden === false'), 'stack-2 reveals custom ratio slider');
+    await prefs('(() => { const r = document.querySelector("#snapZonesRatio"); r.value = "55"; r.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(() => snapZonesCalls.some(c => c.layout === 'stack-2' && c.ratio === 55) && js('settings.snapZonesRatio === 55'), 'custom Snap Zones ratio syncs live to native overlay');
+    await prefs('document.querySelector("#snapZonesToggle").click()');
+
+    await prefs('window.selectSettingsTab("modules")');
+    await prefs('document.querySelector("#floatingLyricsToggle").click(); document.querySelector("#onlineLyricsEnabledToggle").click();');
+    await prefs('document.querySelector("#desktopWidgetsToggle").click(); document.querySelector("#desktopWidgetMediaToggle").click(); document.querySelector("#desktopWidgetPomoToggle").click();');
+    await prefs('(() => { const sk = document.querySelector("#desktopWidgetSkinSelect"); sk.value = "neon"; sk.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await js(`(() => {
+      const tiny = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      mediaState = { available: true, active: true, title: '七里香', artist: '周杰伦', status: 'Playing', thumbnail: tiny, positionMs: 4200, durationMs: 220000, sampledAtMs: Date.now() };
+      renderMediaBar();
+      void syncLyricsForCurrentTrack({ force: true });
+    })()`);
+    await until(() => js('document.querySelector("#floatingLyricsText").textContent.includes("第二句高潮实时歌词") && !document.querySelector("#floatingLyricsNext").hidden && document.querySelector("#floatingLyricsNext").textContent.includes("第三句尾声歌词")'), '2-line synced LRC Floating Lyrics renders active and upcoming lines from SMTC timeline');
+    await until(() => js('document.querySelector("#desktopWidgetsLayer").dataset.widgetSkin === "neon" && !document.querySelector("#dwidgetMediaCard").hidden && document.querySelector("#dwidgetMediaLyric").textContent.includes("第二句高潮实时歌词") && !document.querySelector("#dwidgetPomoCard").hidden'), 'Desktop Widgets 2.5 renders neon skin, Vinyl Media card with synced lyric & Pomodoro card');
+    await js('document.querySelector("#dwidgetPomoToggle").click()');
+    await until(() => js('document.querySelector("#dwidgetPomoState").textContent === "专注中"'), 'clicking Pomodoro card starts live countdown');
+    await js('document.querySelector("#dwidgetPomoReset").click(); hideDynamicIsland({ immediate: true }); mediaState = { available: false, active: false, title: "", artist: "", status: "Idle" }; renderMediaBar();');
+    await prefs('(() => { const sk = document.querySelector("#desktopWidgetSkinSelect"); sk.value = "glass"; sk.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await prefs('document.querySelector("#desktopWidgetMediaToggle").click(); document.querySelector("#desktopWidgetPomoToggle").click(); document.querySelector("#desktopWidgetsToggle").click(); document.querySelector("#onlineLyricsEnabledToggle").click(); document.querySelector("#floatingLyricsToggle").click();');
+    await until(() => js('settings.desktopWidgets === false && settings.floatingLyrics === false'), 'v0.31.0 lyrics & widgets clean up cleanly');
+
+    await prefs('window.selectSettingsTab("appearance")');
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
     await until(() => js('document.documentElement.dataset.theme === "light" && settings.dockShape === "pill" && settings.iconReflection === false'), 'restored macos-light cleanly before screenshot');
 

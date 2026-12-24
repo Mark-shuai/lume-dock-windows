@@ -469,11 +469,32 @@
     ['#openWelcomeStudioBtn', '30s Setup Wizard'],
     ['#resetDesktopWidgetsPosBtn', 'Reset Positions'],
     ['#syncCommunityThemesBtn', 'Sync Community ↻'],
-    ['#snapZonesLayoutSelect option[value="code-browse"]', '65% + 35% Dev Split'],
+    ['#snapZonesLayoutSelect option[value="code-browse"]', 'Dual Split (Custom Ratio · 65/35)'],
     ['#snapZonesLayoutSelect option[value="thirds"]', 'Equal Thirds (3 Cols)'],
+    ['#snapZonesLayoutSelect option[value="ultrawide-3"]', 'Ultrawide Golden 3-Col (25/50/25)'],
     ['#snapZonesLayoutSelect option[value="quad"]', '2×2 Quad Grid'],
+    ['#snapZonesLayoutSelect option[value="stack-2"]', 'Portrait Top/Bottom Split'],
+    ['#snapZonesLayoutSelect option[value="stack-3"]', 'Portrait 3-Row Stack'],
+    ['#settingsWsLayoutRow [data-ws-layout="ultrawide-3"]', '◫ Ultrawide 3'],
+    ['#settingsWsLayoutRow [data-ws-layout="stack-2"]', '⬓ Top/Bottom'],
     ['[data-move-mon="prev"]', '⇇ Move to Left Screen'],
     ['[data-move-mon="next"]', '⇉ Move to Right Screen'],
+    ['#generateShareCardBtn', 'Share Poster'],
+    ['#shareCardDialogTitle', 'Generate Desk Setup Poster'],
+    ['#copyShareCardCodeBtn', 'Copy LUME1 Code'],
+    ['#saveShareCardPngBtn', 'Save HD PNG Poster'],
+    ['#timeMachineTitle', 'Offline Config Time Machine (1-Click Rollback)'],
+    ['#saveTimeMachineBtn', '+ Save Rollback Point'],
+    ['#timeMachineEmpty', 'No rollback snapshots yet. Automatically saved before applying presets or importing themes.'],
+    ['#shortcutStatusTitle', 'Global Shortcuts & Conflict Overview'],
+    ['#refreshShortcutStatusBtn', 'Refresh Status'],
+    ['#pickLyricsDirBtn', 'Choose Folder'],
+    ['#clearLyricsDirBtn', 'Clear'],
+    ['#desktopWidgetSkinSelect option[value="glass"]', 'Liquid Glass (Default)'],
+    ['#desktopWidgetSkinSelect option[value="minimal"]', 'Minimal Frameless Type'],
+    ['#desktopWidgetSkinSelect option[value="neon"]', 'Cyber Neon Edge'],
+    ['#displaySnapshotRestoreBtn', 'Restore Snapshot'],
+    ['#displaySnapshotDismissBtn', 'Dismiss'],
   ];
 
   // Setting row labels mapped by control ID for crisp two-line (strong + small) translation
@@ -554,7 +575,11 @@
     ['desktopWidgetsLockedToggle', 'Lock Desktop Widgets (Click-Through)', 'Prevent accidental drag and pass mouse clicks through to desktop'],
     ['topBarAllDisplaysToggle', 'Independent Top Bar on All Monitors', 'Show synchronized Top Status Bar on secondary displays in multi-monitor setups'],
     ['snapZonesToggle', 'Shift-Drag Glass Snap Zones (FancyZones)', 'Hold Shift while dragging any window to preview Liquid Glass snap zones and release to snap'],
-    ['snapZonesLayoutSelect', 'Shift-Drag Snap Zone Layout', 'Choose the split-screen zone layout shown while Shift-dragging windows'],
+    ['snapZonesLayoutSelect', 'Shift-Drag Snap Zone Layout', 'Supports custom dual split, ultrawide 3-column, and portrait vertical stacks'],
+    ['onlineLyricsEnabledToggle', 'On-Demand Synced LRC Lyrics (LRCLIB)', 'Off by default with zero traffic; fetches timed lyrics on demand & caches locally for lyrics bar and Dynamic Island'],
+    ['desktopWidgetSkinSelect', 'Desktop Widget Skin', 'Switch between Liquid Glass, Minimal Frameless Type, or Cyber Neon Edge'],
+    ['desktopWidgetMediaToggle', 'Desktop Vinyl Media Player Card', 'Spinning album disc, live synced lyrics line, progress bar, and playback controls'],
+    ['desktopWidgetPomoToggle', 'Desktop Pomodoro Focus Card', 'Large countdown timer & progress bar synced with Focus Hub and Dynamic Island'],
   ];
 
   const EN_SECTION_HEADINGS = [
@@ -593,6 +618,7 @@
     ['floatingLyricsOpacity', 'Background Opacity '],
     ['desktopWidgetScale', 'Widget Scale '],
     ['desktopWidgetOpacity', 'Card Opacity '],
+    ['snapZonesRatio', 'Primary Split Ratio '],
   ];
 
   const EN_PLACEHOLDERS = [

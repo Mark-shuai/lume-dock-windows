@@ -82,6 +82,9 @@
     ['desktopWidgetPerf', 'dwp'],
     ['desktopWidgetWeather', 'dww'],
     ['desktopWidgetCalendar', 'dwl'],
+    ['desktopWidgetMedia', 'dwm'],
+    ['desktopWidgetPomo', 'dwt'],
+    ['desktopWidgetSkin', 'dwk'],
     ['desktopWidgetScale', 'dws'],
     ['desktopWidgetOpacity', 'dwo'],
     ['showDockClock', 'dc'],
@@ -199,9 +202,10 @@
     groupExpandMode: new Set(['grid', 'subdock']),
     folderStackView: new Set(['grid', 'list', 'fan']),
     topBarStyle: new Set(['classic', 'floating']),
+    desktopWidgetSkin: new Set(['glass', 'minimal', 'neon']),
   };
 
-  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
+  const BOOLS = new Set(['hideDockBackground', 'iconReflection', 'magnify', 'hoverSpring', 'topBar', 'dynamicIsland', 'audioReactiveIsland', 'floatingLyrics', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'showDockClock', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'groupHoverOpen', 'dynamicIcons']);
   const COLOR_KEYWORDS = {
     dockBorderColor: new Set(['auto', 'accent']),
     labelColor: new Set(['auto']),
