@@ -53,10 +53,12 @@ let mockClipEntries = [
 ];
 let mockPackStore = null;
 for (const key of [
+  'system-info:monitor',
   'dock:apply-workspace-layout', 'dock:capture-window-snapshot', 'dock:restore-window-snapshot',
   'dock:set-window-snap-hotkeys', 'dock:set-clipboard-shortcut', 'dock:list-clipboard-history',
   'dock:pin-clipboard-entry', 'dock:clear-clipboard-history', 'dock:export-lume-pack', 'dock:import-lume-pack',
 ]) ipcMain.removeHandler(key);
+ipcMain.handle('system-info:monitor', () => ({ supported: true, cpuPercent: 27, memPercent: 58, gpuPercent: 14, memUsedGb: 9.3, memTotalGb: 16, netDownBps: 1024, netUpBps: 512 }));
 ipcMain.handle('dock:apply-workspace-layout', (_e, id) => { wsLayoutCalls.push(id); return { ok: true, action: id, closed: 2, total: 2, message: `已排版 ${id}` }; });
 ipcMain.handle('dock:capture-window-snapshot', () => [{ exeKey: 'c:\\apps\\code.exe', appName: 'VS Code', title: 'app.js', x: 10, y: 20, width: 1100, height: 800, maximized: false }]);
 ipcMain.handle('dock:restore-window-snapshot', (_e, entries) => { wsSnapshotRestores.push(entries); return { ok: true, action: 'restore-snapshot', closed: entries.length, total: entries.length, message: '已恢复快照' }; });
