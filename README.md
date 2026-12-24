@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.1`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.0-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.0-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.1-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.1-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.1）</strong></summary>
+
+- **`v0.32.1`（启动台开合防闪动形变 + 第三方文件管理器 Arke 精准定位专项修复）**：① **彻底消除启动台点击外部关闭/打开的 1 帧闪动与形变**：将收起时的 `cmd_set_layout` + `cmd_set_height` 合并为单次原子窗口收缩，隐藏 Dock 期间保持 WebView2 透明帧直至新尺寸合成就绪再柔和淡入（彻底消除 `SWP_NOCOPYBITS` 42ms 闪白/跳动），并把收起动画升级为居中对称、沿直线飞向 Dock 启动台图标的纯 GPU 缩放曲线（`cubic-bezier(.22, 1, .36, 1)`，无偏心扭曲与模糊卡顿）；② **全面适配 Arke 等第三方文件管理器 & 修复带空格路径定位失败**：新增注册表默认文件夹处理器识别（覆盖 `HKCU/HKCR` `Folder`/`Directory` 动词及自定义 `DelegateExecute`），已运行 **Arke** 时直连官方 `--api` 接口直达准确目录并高亮目标文件，冷启动或使用 **Files / OneCommander / Total Commander** 等第三方管理器时直接走系统目录动词打开，彻底消除“先弹原生 Explorer 再闪切 Arke、跳进错目录”；原生资源管理器路径升级为官方 Win32 `SHOpenFolderAndSelectItems`（兼容 Directory Opus 钩子与窗口复用），兜底命令行改用 `CommandExt::raw_arg` 严格转义 `/select,"<path>"` 根治带空格路径失效。
 
 - **`v0.32.0`（macOS 启动台丝滑缩放收拢 + 时钟 2.0 单行秒数与 7+1 字体 + 纯 Win32 耳机/音箱秒切 + 极光律动光带 / 录屏护盾 + 副屏顶栏瘦身与一键工作区场景大版本）**：① **丝滑微交互 & 时钟小方块 2.0**：根治点击启动台窗口外 / `Escape` / 启动应用时连续多次原生 `resize` 引起的闪烁变形，改为以 Dock 启动台图标为圆心的 `185ms` 双向缩放收拢并在动画及合成帧结束后一次性原子收缩窗口，同步补齐文件夹堆叠与分组浮层柔和进场动效；修复横向 Dock 开启「时间 + 实时秒数」时秒数折行截断问题，升级为连续单行 `HH:mm:ss` 自动展宽与下方日期居中；新增 **7 套内置离线时钟字体**（系统默认 / 极客等宽 / 修长紧凑 / 圆润现代 / 优雅衬线 / 赛博霓虹发光 / 手写随笔）与 **本机已安装字体自定义输入**（右键菜单与设置页双入口并同步进 `LUME1:` 分享码）；② **纯 Win32 CoreAudio 音频输出秒切 + 启动台 3.0 开发工具与高阶快捷键**：基于原生 `IMMDeviceEnumerator` + `IPolicyConfig::SetDefaultEndpoint` 实现零进程一键切换耳机 / 音箱 / 显示器音频输出（同时覆盖控制中心浮窗与启动台 `audio`/`耳机`/`音箱`/`声卡`，且优化控制中心防裁切与避让灵动岛）；启动台新增 `Ctrl+Shift+Enter`（`runas` 管理员提权运行）、`Ctrl+Enter`（定位安装目录），以及离线 `json` / `jsonmin` 格式化压缩校验与 `re /正则/标志 文本` 实时匹配测试；③ **Dock 底部音乐极光律动光带 + 一键「纯净录屏 / 演示护盾模式」**：复用零录音权限 WASAPI 电平（游戏模式 0% 占用）在 Dock 玻璃底缘亮起 2.5px 柔光极光波形条；顶栏 `🛡`、设置页或启动台 `演示`/`录屏`/`shield` 一键开启演示护盾，即时隐藏未读红点、桌面私密待办、悬浮/状态栏歌词、剪贴板、暂存架与灵动岛弹窗；④ **副屏顶栏极简瘦身 + 一键「工作区场景」引擎**：新建零 `app.js` 负担的独立 `topbar.html` 专供多屏副顶栏（内存直降约 45%–60%）；新增 `workspace-scenes.js` 与原生 `cmd_run_workspace_scene`，支持将 1～4 个应用与分屏模板/比例打包成最多 8 组场景，在设置页或启动台输 `场景`/`scene` 一键启动并自动铺满窗口。
 

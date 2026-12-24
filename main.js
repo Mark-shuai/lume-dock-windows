@@ -1293,6 +1293,7 @@ ipcMain.handle('dock:set-height', (_event, height) => {
   if (!win || win.isDestroyed()) return;
   expanded = Number(height) >= 300;
   popoverOpen = false;
+  if (!expanded) layout = { ...layout, launcherFullscreen: false };
   syncAutoHideTimer();
   syncMediaMonitor();
   panelHeight = Math.min(Math.max(Number(height) || 600, 300), 920);

@@ -8702,15 +8702,38 @@ const launcher = window.createLauncher({
       });
     }
   },
-  onCloseComplete: ({ restore } = {}) => {
+  onCloseComplete: async ({ restore } = {}) => {
     launcherOpenState = false;
     launcherFullscreenActive = false;
     if (isSettingsWindow) return;
-    lastAppliedLayoutKey = '';
-    applyDockPreferences({ forceLayout: true });
-    if (restore && !settingsPanel.classList.contains('is-open')) {
-      void window.dockAPI?.setHeight?.(collapsedHeight());
-      syncRunningTimer();
+    const shouldRestore = Boolean(restore && !settingsPanel.classList.contains('is-open'));
+    if (shouldRestore) {
+      dockShell?.classList.add('is-dock-revealing');
+      try {
+        await window.dockAPI?.setHeight?.(collapsedHeight());
+      } finally {
+        const alignVal = settings.dockAlign || 'center';
+        const oxVal = Number(settings.dockOffsetX) || 0;
+        const oyVal = Number(settings.dockOffsetY) || 0;
+        const zOrderVal = settings.dockZOrder || 'topmost';
+        lastAppliedLayoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|0|0`;
+        syncRunningTimer();
+        scheduleReportHitRects();
+        if (typeof positionFloatClock === 'function') positionFloatClock();
+        // Wait 2 rAFs after the single atomic SetWindowPos collapse so WebView2's swapchain
+        // is guaranteed settled at the final 188px bounds before smoothly fading the Dock in.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          dockShell?.classList.remove('is-dock-revealing');
+          if (!launcher.isOpen()) {
+            dockShell?.classList.add('is-dock-fade-in');
+            setTimeout(() => dockShell?.classList.remove('is-dock-fade-in'), 170);
+          }
+        }));
+      }
+    } else {
+      dockShell?.classList.remove('is-dock-revealing');
+      lastAppliedLayoutKey = '';
+      applyDockPreferences({ forceLayout: true });
     }
   },
   onToggleMode: () => {

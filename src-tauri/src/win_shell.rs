@@ -224,22 +224,243 @@ pub fn resolve_known_system_tool_path(target: &str, system_root: Option<&str>) -
     file.to_string()
 }
 
+/// Normalizes a Windows file/folder path for Shell reveal APIs (trims quotes/whitespace,
+/// converts forward slashes to backslashes, and strips trailing backslashes except for
+/// drive roots like `C:\`).
+pub fn normalize_windows_reveal_path(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let normalized = trimmed.replace('/', "\\");
+    // Keep drive root like `C:\` intact.
+    let bytes = normalized.as_bytes();
+    if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        return normalized;
+    }
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return format!("{normalized}\\");
+    }
+    let stripped = normalized.trim_end_matches('\\');
+    if stripped.len() == 2 && stripped.as_bytes()[1] == b':' {
+        format!("{stripped}\\")
+    } else if stripped.is_empty() {
+        normalized
+    } else {
+        stripped.to_string()
+    }
+}
+
+/// Splits a normalized Windows path into `(parent_folder, Option<item_name>)` using
+/// pure string logic so behavior is identical across Windows and cross-platform tests.
+pub fn split_windows_parent_and_name(path: &str) -> (String, Option<String>) {
+    let norm = normalize_windows_reveal_path(path);
+    if norm.is_empty() {
+        return (String::new(), None);
+    }
+    // Drive root like `C:\` has no parent.
+    let bytes = norm.as_bytes();
+    if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        return (norm, None);
+    }
+    // UNC share root `\\server\share` has no parent.
+    if let Some(rest) = norm.strip_prefix("\\\\") {
+        let parts: Vec<&str> = rest.split('\\').filter(|s| !s.is_empty()).collect();
+        if parts.len() <= 2 {
+            return (norm, None);
+        }
+    }
+    if let Some(idx) = norm.rfind('\\') {
+        let name = norm[idx + 1..].trim();
+        let parent_raw = &norm[..idx];
+        let parent = if parent_raw.len() == 2 && parent_raw.as_bytes()[1] == b':' {
+            format!("{parent_raw}\\")
+        } else if parent_raw.is_empty() {
+            norm.clone()
+        } else {
+            parent_raw.to_string()
+        };
+        if !name.is_empty() {
+            return (parent, Some(name.to_string()));
+        }
+    }
+    (norm, None)
+}
+
+/// Formats the raw command-line argument for `explorer.exe /select,"<path>"` so paths
+/// containing spaces or commas are quoted AFTER `/select,` (avoiding Rust `Command::arg`'s
+/// `"/select,C:\My Folder\a.txt"` quoting which `explorer.exe` rejects).
+pub fn format_explorer_select_raw_arg(path: &str) -> String {
+    let clean: String = normalize_windows_reveal_path(path)
+        .chars()
+        .filter(|c| !c.is_control() && *c != '"')
+        .collect();
+    format!("/select,\"{clean}\"")
+}
+
+/// Extracts the executable/library path from a Windows shell registry command string
+/// such as `"C:\Program Files\Arke\arke.exe" "%1"` or `%LOCALAPPDATA%\Arke\arke.exe %1`.
+pub fn extract_command_executable(raw_cmd: &str) -> Option<String> {
+    let trimmed = raw_cmd.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let extracted = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("").trim().to_string()
+    } else {
+        // Handle unquoted paths that may contain spaces before `.exe`/`.dll`/`.com`/`.cmd`/`.bat`.
+        let lower = trimmed.to_ascii_lowercase();
+        let mut found = None;
+        for ext in [".exe", ".dll", ".com", ".bat", ".cmd"] {
+            if let Some(pos) = lower.find(ext) {
+                let end = pos + ext.len();
+                let next_ok = trimmed
+                    .as_bytes()
+                    .get(end)
+                    .map(|b| b.is_ascii_whitespace())
+                    .unwrap_or(true);
+                if next_ok {
+                    found = Some(trimmed[..end].trim().to_string());
+                    break;
+                }
+            }
+        }
+        found.unwrap_or_else(|| {
+            trimmed
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        })
+    };
+    let expanded = expand_windows_env_vars(&extracted).trim().to_string();
+    if expanded.is_empty() {
+        None
+    } else {
+        Some(expanded)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustomFolderHandlerKind {
+    Arke,
+    DirectoryOpus,
+    GenericThirdParty,
+}
+
+const EXPLORER_DELEGATE_EXECUTE_CLSID: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
+
+fn classify_handler_exe(exe_path: &str) -> Option<CustomFolderHandlerKind> {
+    let base = exe_path
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if base.is_empty() {
+        return None;
+    }
+    if matches!(
+        base.as_str(),
+        "explorer.exe"
+            | "explorer"
+            | "rundll32.exe"
+            | "rundll32"
+            | "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "conhost.exe"
+            | "shell32.dll"
+            | "windows.storage.dll"
+            | "explorerframe.dll"
+    ) {
+        return None;
+    }
+    if base == "arke.exe" || base == "arke" || base.starts_with("arke_") || base.starts_with("arke-") {
+        return Some(CustomFolderHandlerKind::Arke);
+    }
+    if base == "dopus.exe" || base == "dopusrt.exe" || base.starts_with("dopus") {
+        return Some(CustomFolderHandlerKind::DirectoryOpus);
+    }
+    Some(CustomFolderHandlerKind::GenericThirdParty)
+}
+
+/// Classifies a Windows folder verb registry entry (`(Default)` command, `DelegateExecute` CLSID,
+/// and optional resolved CLSID server path) into a detected third-party file manager if present.
+pub fn classify_folder_handler(
+    command_raw: Option<&str>,
+    delegate_clsid: Option<&str>,
+    clsid_server: Option<&str>,
+) -> Option<(CustomFolderHandlerKind, Option<String>)> {
+    let delegate = delegate_clsid.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(clsid) = delegate {
+        if clsid.eq_ignore_ascii_case(EXPLORER_DELEGATE_EXECUTE_CLSID) {
+            // Built-in Windows Explorer DelegateExecute is still active on this verb.
+            return None;
+        }
+        if let Some(server_exe) = clsid_server.and_then(extract_command_executable) {
+            return classify_handler_exe(&server_exe).map(|kind| (kind, Some(server_exe)));
+        }
+        // Non-Microsoft DelegateExecute CLSID without a resolvable local exe still means
+        // a third-party folder handler is registered for this verb.
+        return Some((CustomFolderHandlerKind::GenericThirdParty, None));
+    }
+    let exe = command_raw.and_then(extract_command_executable)?;
+    classify_handler_exe(&exe).map(|kind| (kind, Some(exe)))
+}
+
+/// Builds the JSON v1 payload for Arke's official `--api` `open` command, which focuses
+/// Arke, opens `folder` in a tab, and selects `select_item` when provided.
+pub fn build_arke_open_api_payload(folder: &str, select_item: Option<&str>) -> String {
+    let mut obj = serde_json::json!({
+        "v": 1,
+        "cmd": "open",
+        "path": folder,
+        "new_tab": true,
+    });
+    if let Some(name) = select_item.map(str::trim).filter(|s| !s.is_empty()) {
+        obj["select"] = serde_json::json!([name]);
+    }
+    obj.to_string()
+}
+
+/// Validates JSON output returned by `arke.exe --api`, requiring explicit `"ok": true` so
+/// older versions or disabled/errored API invocations cleanly fall back to `ShellExecuteW`.
+pub fn arke_api_response_succeeded(stdout: &str) -> bool {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(trimmed)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
     use std::ffi::OsStr;
+    use std::io::Read as _;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Com::{
         CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW,
-        RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE,
-        REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ,
+        KEY_WRITE, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
@@ -247,7 +468,8 @@ mod platform {
         VK_VOLUME_MUTE, VK_VOLUME_UP,
     };
     use windows::Win32::UI::Shell::{
-        SHEmptyRecycleBinW, SHFileOperationW, SHQueryRecycleBinW, ShellExecuteW, FOF_ALLOWUNDO,
+        ILCreateFromPathW, ILFree, SHEmptyRecycleBinW, SHFileOperationW,
+        SHOpenFolderAndSelectItems, SHQueryRecycleBinW, ShellExecuteW, FOF_ALLOWUNDO,
         FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHERB_NOCONFIRMATION,
         SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHFILEOPSTRUCTW, SHQUERYRBINFO,
     };
@@ -375,6 +597,14 @@ mod platform {
             .unwrap_or(PCWSTR::null());
 
         let arg_ref = clean_args.as_deref();
+        if arg_ref.is_none() && Path::new(&effective).is_dir() {
+            let norm_dir = normalize_windows_reveal_path(&effective);
+            if let Some(handler) = detect_custom_folder_handler() {
+                if open_folder_via_custom_handler(&norm_dir, &handler) {
+                    return BasicResult { ok: true, message: None, count: None, canceled: None };
+                }
+            }
+        }
         let mut code = shell_execute_path(&effective, arg_ref, dir_ptr, None);
         if code <= 32 {
             code = shell_execute_path(&effective, arg_ref, dir_ptr, Some("open"));
@@ -557,17 +787,311 @@ mod platform {
         }
     }
 
+    struct CustomFolderHandler {
+        kind: CustomFolderHandlerKind,
+        exe_path: Option<String>,
+        verb: Option<String>,
+    }
+
+    fn read_registry_string(root: HKEY, subkey: &str, value_name: Option<&str>) -> Option<String> {
+        let subkey_w = to_wide(subkey);
+        let name_w = value_name.map(to_wide);
+        let name_ptr = name_w
+            .as_ref()
+            .map(|v| PCWSTR(v.as_ptr()))
+            .unwrap_or(PCWSTR::null());
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(root, PCWSTR(subkey_w.as_ptr()), 0, KEY_READ, &mut hkey).is_err() {
+                return None;
+            }
+            let mut val_type = REG_VALUE_TYPE(0);
+            let mut cb_data = 0u32;
+            let query_len = RegQueryValueExW(
+                hkey,
+                name_ptr,
+                None,
+                Some(&mut val_type),
+                None,
+                Some(&mut cb_data),
+            );
+            if query_len.is_err()
+                || (val_type != REG_SZ && val_type != REG_EXPAND_SZ)
+                || cb_data > 32_768
+            {
+                let _ = RegCloseKey(hkey);
+                return None;
+            }
+            if cb_data == 0 {
+                let _ = RegCloseKey(hkey);
+                return Some(String::new());
+            }
+            let mut buf = vec![0u16; (cb_data as usize).div_ceil(2)];
+            let mut actual_bytes = (buf.len() * 2) as u32;
+            let ok = RegQueryValueExW(
+                hkey,
+                name_ptr,
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut actual_bytes),
+            )
+            .is_ok();
+            let _ = RegCloseKey(hkey);
+            if !ok {
+                return None;
+            }
+            let wchar_len = ((actual_bytes as usize) / 2).min(buf.len());
+            let mut end = wchar_len;
+            while end > 0 && buf[end - 1] == 0 {
+                end -= 1;
+            }
+            let raw = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+            if val_type == REG_EXPAND_SZ {
+                Some(expand_windows_env_vars(&raw))
+            } else {
+                Some(raw)
+            }
+        }
+    }
+
+    fn resolve_clsid_server_command(clsid: &str) -> Option<String> {
+        let trimmed = clsid.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let candidates = [
+            (HKEY_CURRENT_USER, format!("Software\\Classes\\CLSID\\{trimmed}\\LocalServer32")),
+            (HKEY_CURRENT_USER, format!("Software\\Classes\\CLSID\\{trimmed}\\InprocServer32")),
+            (HKEY_CLASSES_ROOT, format!("CLSID\\{trimmed}\\LocalServer32")),
+            (HKEY_CLASSES_ROOT, format!("CLSID\\{trimmed}\\InprocServer32")),
+        ];
+        for (root, key) in candidates {
+            if let Some(val) = read_registry_string(root, &key, None) {
+                if !val.trim().is_empty() {
+                    return Some(val);
+                }
+            }
+        }
+        None
+    }
+
+    fn probe_folder_verb_handler(
+        root: HKEY,
+        command_key: &str,
+        verb: Option<String>,
+    ) -> Option<CustomFolderHandler> {
+        let command_raw = read_registry_string(root, command_key, None);
+        let delegate_clsid = read_registry_string(root, command_key, Some("DelegateExecute"));
+        if command_raw.is_none() && delegate_clsid.is_none() {
+            return None;
+        }
+        let clsid_server = delegate_clsid
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(EXPLORER_DELEGATE_EXECUTE_CLSID))
+            .and_then(resolve_clsid_server_command);
+        let (kind, exe_path) = classify_folder_handler(
+            command_raw.as_deref(),
+            delegate_clsid.as_deref(),
+            clsid_server.as_deref(),
+        )?;
+        Some(CustomFolderHandler {
+            kind,
+            exe_path,
+            verb,
+        })
+    }
+
+    /// Detects whether the user has configured a third-party default file manager
+    /// (e.g. Arke, Files, OneCommander, Directory Opus, XYplorer, Total Commander)
+    /// via Windows Registry folder/directory shell verbs.
+    fn detect_custom_folder_handler() -> Option<CustomFolderHandler> {
+        // 1) Check custom default verbs explicitly assigned on HKCU Directory\shell or Folder\shell.
+        for (shell_key, base_prefix) in [
+            ("Software\\Classes\\Directory\\shell", "Software\\Classes\\Directory\\shell"),
+            ("Software\\Classes\\Folder\\shell", "Software\\Classes\\Folder\\shell"),
+        ] {
+            if let Some(default_verb) = read_registry_string(HKEY_CURRENT_USER, shell_key, None) {
+                let v = default_verb.trim();
+                if !v.is_empty()
+                    && !v.eq_ignore_ascii_case("none")
+                    && !v.eq_ignore_ascii_case("open")
+                    && !v.eq_ignore_ascii_case("explore")
+                    && !v.eq_ignore_ascii_case("opennewwindow")
+                {
+                    let cmd_key = format!("{base_prefix}\\{v}\\command");
+                    if let Some(h) =
+                        probe_folder_verb_handler(HKEY_CURRENT_USER, &cmd_key, Some(v.to_string()))
+                    {
+                        return Some(h);
+                    }
+                }
+            }
+        }
+
+        // 2) Standard precedence order across HKCU and HKCR folder/directory open verbs.
+        let probes: &[(HKEY, &str, Option<&str>)] = &[
+            (HKEY_CURRENT_USER, "Software\\Classes\\Directory\\shell\\open\\command", None),
+            (HKEY_CURRENT_USER, "Software\\Classes\\Folder\\shell\\open\\command", None),
+            (
+                HKEY_CURRENT_USER,
+                "Software\\Classes\\Folder\\shell\\opennewwindow\\command",
+                Some("opennewwindow"),
+            ),
+            (HKEY_CURRENT_USER, "Software\\Classes\\Folder\\shell\\explore\\command", Some("explore")),
+            (HKEY_CLASSES_ROOT, "Directory\\shell\\open\\command", None),
+            (HKEY_CLASSES_ROOT, "Folder\\shell\\open\\command", None),
+        ];
+        for (root, key, verb) in probes {
+            if let Some(h) = probe_folder_verb_handler(*root, key, verb.map(str::to_string)) {
+                return Some(h);
+            }
+        }
+        None
+    }
+
+    fn is_process_running_by_name(exe_name: &str) -> bool {
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return false;
+            };
+            let mut pe = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut found = false;
+            if Process32FirstW(snap, &mut pe).is_ok() {
+                loop {
+                    let len = pe
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(pe.szExeFile.len());
+                    let name = String::from_utf16_lossy(&pe.szExeFile[..len]);
+                    if name.eq_ignore_ascii_case(exe_name) {
+                        found = true;
+                        break;
+                    }
+                    if Process32NextW(snap, &mut pe).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+            found
+        }
+    }
+
+    fn try_reveal_via_arke_api(exe: &str, folder: &str, select_item: Option<&str>) -> bool {
+        let payload = build_arke_open_api_payload(folder, select_item);
+        let Ok(mut child) = Command::new(exe)
+            .args(["--api", &payload])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        return false;
+                    }
+                    let mut out = String::new();
+                    if let Some(mut stdout) = child.stdout.take() {
+                        let _ = stdout.read_to_string(&mut out);
+                    }
+                    return arke_api_response_succeeded(&out);
+                }
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
+    }
+
+    fn open_folder_via_custom_handler(folder: &str, handler: &CustomFolderHandler) -> bool {
+        if let Some(ref verb) = handler.verb {
+            if shell_execute_path(folder, None, PCWSTR::null(), Some(verb)) > 32 {
+                return true;
+            }
+        }
+        if shell_execute_path(folder, None, PCWSTR::null(), None) > 32 {
+            return true;
+        }
+        if shell_execute_path(folder, None, PCWSTR::null(), Some("open")) > 32 {
+            return true;
+        }
+        if let Some(ref exe) = handler.exe_path {
+            if exe.to_ascii_lowercase().ends_with(".exe") && Path::new(exe).is_file() {
+                if Command::new(exe)
+                    .arg(folder)
+                    .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+                    .spawn()
+                    .is_ok()
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn reveal_via_shell_api(resolved: &str) -> bool {
+        let wide = HSTRING::from(resolved);
+        let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
+        if pidl.is_null() {
+            return false;
+        }
+        let res = unsafe { SHOpenFolderAndSelectItems(pidl, None, 0) };
+        unsafe { ILFree(Some(pidl as *const _)) };
+        res.is_ok()
+    }
+
+    fn resolve_arke_exe(handler_exe: Option<&str>) -> Option<String> {
+        let p = handler_exe?.trim();
+        if p.is_empty() {
+            return None;
+        }
+        if p.to_ascii_lowercase().ends_with(".exe") && Path::new(p).is_file() {
+            return Some(p.to_string());
+        }
+        let sibling = Path::new(p).parent()?.join("arke.exe");
+        if sibling.is_file() {
+            return Some(sibling.to_string_lossy().to_string());
+        }
+        None
+    }
+
     pub fn reveal_target(target: &str) -> BasicResult {
+        let _com = ComStaGuard::enter();
         let trimmed = target.trim();
-        let resolved = if trimmed.to_ascii_lowercase().ends_with(".lnk") {
-            crate::win_windows::resolve_lnk_details(trimmed)
+        let expanded = expand_windows_env_vars(trimmed);
+        let resolved_raw = if expanded.to_ascii_lowercase().ends_with(".lnk") {
+            crate::win_windows::resolve_lnk_details(&expanded)
                 .map(|(t, _, _)| t)
                 .filter(|t| Path::new(t).exists())
-                .unwrap_or_else(|| trimmed.to_string())
+                .unwrap_or(expanded)
         } else {
-            trimmed.to_string()
+            expanded
         };
-        if !Path::new(&resolved).exists() {
+        let resolved = normalize_windows_reveal_path(&resolved_raw);
+        if resolved.is_empty() || !Path::new(&resolved).exists() {
             return BasicResult {
                 ok: false,
                 message: Some("找不到该文件或文件夹，可能已被移动或删除".into()),
@@ -575,8 +1099,59 @@ mod platform {
                 canceled: None,
             };
         }
+
+        let is_dir = Path::new(&resolved).is_dir();
+        let (parent_dir, item_name) = split_windows_parent_and_name(&resolved);
+        let folder_for_shell_open = if is_dir {
+            resolved.clone()
+        } else {
+            parent_dir.clone()
+        };
+
+        if let Some(handler) = detect_custom_folder_handler() {
+            match handler.kind {
+                CustomFolderHandlerKind::Arke => {
+                    // When Arke is already running, use its official JSON `--api` IPC to focus
+                    // the window, navigate to the exact parent folder, AND highlight the target item.
+                    if let Some(exe) = resolve_arke_exe(handler.exe_path.as_deref()) {
+                        if is_process_running_by_name("arke.exe")
+                            && try_reveal_via_arke_api(&exe, &parent_dir, item_name.as_deref())
+                        {
+                            return BasicResult { ok: true, message: None, count: None, canceled: None };
+                        }
+                    }
+                    // Cold start or `--api` unavailable: open the exact target folder directly
+                    // via the registered folder handler (never spawning native explorer.exe).
+                    if open_folder_via_custom_handler(&folder_for_shell_open, &handler) {
+                        return BasicResult { ok: true, message: None, count: None, canceled: None };
+                    }
+                }
+                CustomFolderHandlerKind::GenericThirdParty => {
+                    if open_folder_via_custom_handler(&folder_for_shell_open, &handler) {
+                        return BasicResult { ok: true, message: None, count: None, canceled: None };
+                    }
+                }
+                CustomFolderHandlerKind::DirectoryOpus => {
+                    // Directory Opus hooks SHOpenFolderAndSelectItems cleanly with item selection.
+                    if reveal_via_shell_api(&resolved) {
+                        return BasicResult { ok: true, message: None, count: None, canceled: None };
+                    }
+                    if open_folder_via_custom_handler(&folder_for_shell_open, &handler) {
+                        return BasicResult { ok: true, message: None, count: None, canceled: None };
+                    }
+                }
+            }
+        }
+
+        // Default native Windows Explorer path:
+        // 1) Official SHOpenFolderAndSelectItems (reuses existing Explorer window, handles spaces/Unicode, selects item).
+        if reveal_via_shell_api(&resolved) {
+            return BasicResult { ok: true, message: None, count: None, canceled: None };
+        }
+
+        // 2) Last-resort explorer.exe fallback using raw_arg so `/select,"<path>"` works with spaces/commas.
         match Command::new("explorer.exe")
-            .arg(format!("/select,{resolved}"))
+            .raw_arg(format_explorer_select_raw_arg(&resolved))
             .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
             .spawn()
         {
@@ -1381,5 +1956,137 @@ mod tests {
         assert_eq!(winrt_datetime_to_unix_ms(winrt_ticks), Some(unix_ms));
         assert_eq!(winrt_datetime_to_unix_ms(0), None);
         assert_eq!(winrt_datetime_to_unix_ms(116_444_736_000_000_000), None);
+    }
+
+    #[test]
+    fn reveal_path_and_explorer_select_quoting_handle_spaces_and_roots() {
+        assert_eq!(
+            normalize_windows_reveal_path("  \"C:/Users/Demo/My Docs/report.pdf\"  "),
+            "C:\\Users\\Demo\\My Docs\\report.pdf"
+        );
+        assert_eq!(normalize_windows_reveal_path("C:\\"), "C:\\");
+        assert_eq!(normalize_windows_reveal_path("D:"), "D:\\");
+        assert_eq!(
+            normalize_windows_reveal_path("D:\\Projects\\Lume\\"),
+            "D:\\Projects\\Lume"
+        );
+
+        assert_eq!(
+            split_windows_parent_and_name("C:\\Users\\Demo\\My Docs\\report.pdf"),
+            ("C:\\Users\\Demo\\My Docs".into(), Some("report.pdf".into()))
+        );
+        assert_eq!(
+            split_windows_parent_and_name("C:\\notes.txt"),
+            ("C:\\".into(), Some("notes.txt".into()))
+        );
+        assert_eq!(split_windows_parent_and_name("C:\\"), ("C:\\".into(), None));
+        assert_eq!(
+            split_windows_parent_and_name("\\\\nas\\share\\work\\a.zip"),
+            ("\\\\nas\\share\\work".into(), Some("a.zip".into()))
+        );
+        assert_eq!(
+            split_windows_parent_and_name("\\\\nas\\share"),
+            ("\\\\nas\\share".into(), None)
+        );
+
+        // Must quote AFTER `/select,` so `explorer.exe` parses paths with spaces/commas cleanly.
+        assert_eq!(
+            format_explorer_select_raw_arg("C:/Users/Demo/My Folder/a, b.pdf"),
+            "/select,\"C:\\Users\\Demo\\My Folder\\a, b.pdf\""
+        );
+    }
+
+    #[test]
+    fn custom_folder_handler_classifier_detects_arke_files_dopus_and_ignores_explorer() {
+        assert_eq!(
+            extract_command_executable("\"C:\\Program Files\\Arke\\arke.exe\" \"%1\""),
+            Some("C:\\Program Files\\Arke\\arke.exe".into())
+        );
+        assert_eq!(
+            extract_command_executable("C:\\Program Files\\Files\\Files.exe %1"),
+            Some("C:\\Program Files\\Files\\Files.exe".into())
+        );
+
+        // Arke registered via Folder\shell\open\command with DelegateExecute cleared to ""
+        assert_eq!(
+            classify_folder_handler(
+                Some("\"C:\\Users\\msq\\AppData\\Local\\Arke\\arke.exe\" \"%1\""),
+                Some(""),
+                None,
+            ),
+            Some((
+                CustomFolderHandlerKind::Arke,
+                Some("C:\\Users\\msq\\AppData\\Local\\Arke\\arke.exe".into()),
+            ))
+        );
+
+        // Third-party file manager registered via custom DelegateExecute COM server
+        assert_eq!(
+            classify_folder_handler(
+                None,
+                Some("{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}"),
+                Some("\"C:\\Program Files\\Arke\\arke.exe\" -embedding"),
+            ),
+            Some((
+                CustomFolderHandlerKind::Arke,
+                Some("C:\\Program Files\\Arke\\arke.exe".into()),
+            ))
+        );
+
+        // Generic third-party manager (e.g. Files, OneCommander)
+        assert_eq!(
+            classify_folder_handler(
+                Some("\"C:\\Tools\\OneCommander\\OneCommander.exe\" \"%1\""),
+                None,
+                None,
+            ),
+            Some((
+                CustomFolderHandlerKind::GenericThirdParty,
+                Some("C:\\Tools\\OneCommander\\OneCommander.exe".into()),
+            ))
+        );
+
+        // Directory Opus keeps native SHOpenFolderAndSelectItems preference
+        assert_eq!(
+            classify_folder_handler(
+                Some("\"C:\\Program Files\\GPSoftware\\Directory Opus\\dopusrt.exe\" /open \"%1\""),
+                None,
+                None,
+            ),
+            Some((
+                CustomFolderHandlerKind::DirectoryOpus,
+                Some("C:\\Program Files\\GPSoftware\\Directory Opus\\dopusrt.exe".into()),
+            ))
+        );
+
+        // Built-in Windows Explorer (both direct command and built-in DelegateExecute CLSID) must return None
+        assert_eq!(
+            classify_folder_handler(
+                Some("C:\\Windows\\Explorer.exe"),
+                Some("{11dbb47c-a525-400b-9e80-a54615a090c0}"),
+                None,
+            ),
+            None
+        );
+        assert_eq!(
+            classify_folder_handler(Some("C:\\Windows\\explorer.exe \"%1\""), None, None),
+            None
+        );
+    }
+
+    #[test]
+    fn arke_api_payload_and_response_parser_validate_strictly() {
+        let payload = build_arke_open_api_payload("C:\\Users\\Demo\\My Folder", Some("报销单.pdf"));
+        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed["v"], 1);
+        assert_eq!(parsed["cmd"], "open");
+        assert_eq!(parsed["path"], "C:\\Users\\Demo\\My Folder");
+        assert_eq!(parsed["new_tab"], true);
+        assert_eq!(parsed["select"], serde_json::json!(["报销单.pdf"]));
+
+        assert!(arke_api_response_succeeded("{\"v\":1,\"ok\":true}"));
+        assert!(!arke_api_response_succeeded("{\"v\":1,\"ok\":false,\"error\":\"nope\"}"));
+        assert!(!arke_api_response_succeeded(""));
+        assert!(!arke_api_response_succeeded("not json"));
     }
 }

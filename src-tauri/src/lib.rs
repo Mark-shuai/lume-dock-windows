@@ -2541,17 +2541,25 @@ fn cmd_set_height(
     if label != "main" {
         let (should_reveal, should_focus) = {
             let mut g = shared.state.lock().unwrap();
-            let Some(m) = g.mirrors.get_mut(&label) else {
-                return;
+            let expanded_now = h >= 300;
+            let (rev, should_focus) = {
+                let Some(m) = g.mirrors.get_mut(&label) else {
+                    return;
+                };
+                m.expanded = expanded_now;
+                m.popover_open = false;
+                if m.expanded {
+                    m.panel_height = h.clamp(300, 920);
+                }
+                m.auto_hide_policy.reset();
+                let rev = !m.fullscreen_policy.should_hide() && !window.is_visible().unwrap_or(true);
+                (rev, m.expanded)
             };
-            m.expanded = h >= 300;
-            m.popover_open = false;
-            if m.expanded {
-                m.panel_height = h.clamp(300, 920);
+            if !expanded_now {
+                g.layout.launcher_open = Some(false);
+                g.layout.launcher_fullscreen = Some(false);
             }
-            m.auto_hide_policy.reset();
-            let rev = !m.fullscreen_policy.should_hide() && !window.is_visible().unwrap_or(true);
-            (rev, m.expanded)
+            (rev, should_focus)
         };
         let _ = set_click_through(&window, false);
         apply_dock_bounds(&window, &shared.state, &app);
@@ -2568,6 +2576,9 @@ fn cmd_set_height(
         g.popover_open = false;
         if g.expanded {
             g.panel_height = h.clamp(300, 920);
+        } else {
+            g.layout.launcher_open = Some(false);
+            g.layout.launcher_fullscreen = Some(false);
         }
         g.auto_hide_policy.reset();
     }

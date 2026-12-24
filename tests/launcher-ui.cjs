@@ -283,11 +283,14 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#launcherNextPage").click()');
     assert.equal(await js('launcher.getPageState().currentPage'), 1);
     assert.match(await js('document.querySelector("#launcherPageLabel").textContent'), /^2 \/ \d+$/);
-    // Simulate click outside window (dock:dismiss-floating) while fullscreen: stays steady during .is-closing then collapses cleanly
+    // Simulate click outside window (dock:dismiss-floating) while fullscreen: stays steady during .is-closing,
+    // keeps Dock hidden until after single atomic collapse (zero 1-frame SWP_NOCOPYBITS flash), then reveals Dock cleanly.
     win.webContents.send('dock:dismiss-floating');
     await until(() => js('document.querySelector("#launcherPanel").classList.contains("is-closing")'), 'dismiss-floating triggers smooth zoom-back');
     assert.equal(win.getBounds().height, fsBounds.height, 'window keeps fullscreen bounds steady during exit animation (no squash flash)');
-    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'dismiss-floating completes close');
+    assert.equal(await js('getComputedStyle(document.querySelector("#dock")).visibility'), 'hidden', 'Dock stays hidden during launcher zoom-back so it never pre-pops or blinks on HWND resize');
+    assert.ok(await js('Boolean(document.querySelector("#launcherPanel").style.getPropertyValue("--launcher-dy"))'), 'symmetric glide vector --launcher-dy is computed toward Dock icon');
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true && !document.querySelector(".dock-shell").classList.contains("is-dock-revealing") && getComputedStyle(document.querySelector("#dock")).visibility === "visible"'), 'dismiss-floating completes atomic collapse and reveals Dock cleanly');
     await pause(80);
     near(win.getBounds().height, 188, 4, 'collapsed dock height after fullscreen dismiss-floating');
     await js('document.querySelector("#appsButton").click()');

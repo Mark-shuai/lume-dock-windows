@@ -43,10 +43,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let totalPages = 1;
   let activeAspectGrid = null;
   let lastWheelTurnAt = 0;
+  let opening = false;
+  let openSeq = 0;
   let closing = false;
   let closeTimer = null;
   let closeRaf = null;
-  const CLOSE_ANIM_MS = 185;
+  const CLOSE_ANIM_MS = 200;
   const nameOrder = new Intl.Collator('zh-CN', { numeric: true });
   const iconCache = new Map();
   const iconPending = new Map();
@@ -745,7 +747,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         const rev = document.createElement('span');
         rev.className = 'quick-card-reveal';
         rev.setAttribute('role', 'button');
-        rev.title = '在文件夹中定位';
+        rev.title = '在文件管理器中打开所在位置';
         rev.textContent = '📂';
         btn.appendChild(rev);
       }
@@ -950,25 +952,20 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   function computeLauncherOrigin() {
     const pos = document.body.dataset.dockPosition || 'bottom';
     const btn = document.querySelector('#appsButton');
-    const vw = Math.max(320, window.innerWidth || 1000);
-    const vh = Math.max(180, window.innerHeight || 740);
-    let ox = '50%';
-    let oy = '100%';
-    if (pos === 'top') oy = '0%';
-    else if (pos === 'left') { ox = '0%'; oy = '50%'; }
-    else if (pos === 'right') { ox = '100%'; oy = '50%'; }
-    if (btn) {
-      const r = btn.getBoundingClientRect();
-      if (r.width > 4 && r.height > 4) {
-        if (pos === 'left' || pos === 'right') {
-          oy = `${Math.max(8, Math.min(92, Math.round(((r.top + r.height / 2) / vh) * 100)))}%`;
-        } else {
-          ox = `${Math.max(8, Math.min(92, Math.round(((r.left + r.width / 2) / vw) * 100)))}%`;
-        }
+    const pr = panel.getBoundingClientRect();
+    let dx = 0;
+    let dy = pos === 'top' ? -110 : (pos === 'left' || pos === 'right' ? 0 : 110);
+    if (pos === 'left') dx = -140;
+    else if (pos === 'right') dx = 140;
+    if (btn && pr.width > 40 && pr.height > 40) {
+      const br = btn.getBoundingClientRect();
+      if (br.width > 4 && br.height > 4) {
+        dx = Math.round((br.left + br.width / 2) - (pr.left + pr.width / 2));
+        dy = Math.round((br.top + br.height / 2) - (pr.top + pr.height / 2));
       }
     }
-    panel.style.setProperty('--launcher-origin-x', ox);
-    panel.style.setProperty('--launcher-origin-y', oy);
+    panel.style.setProperty('--launcher-dx', `${dx}px`);
+    panel.style.setProperty('--launcher-dy', `${dy}px`);
   }
 
   function cancelPendingClose() {
@@ -979,10 +976,13 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }
 
   async function open() {
+    const seq = ++openSeq;
     cancelPendingClose();
+    opening = true;
     beforeOpen();
-    computeLauncherOrigin();
-    panel.hidden = false;
+    const shell = document.querySelector('.dock-shell');
+    shell?.classList.remove('is-dock-revealing', 'is-dock-fade-in');
+    shell?.classList.add('is-launcher-opening');
     currentPage = 0;
     const fs = isFullscreenMode();
     panel.classList.toggle('is-fullscreen', fs);
@@ -994,7 +994,23 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     const targetHeight = fs ? 900 : Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
     try { await window.dockAPI?.setHeight?.(targetHeight); }
     catch { notify('启动台窗口调整失败，请重试'); }
-    if (panel.hidden || closing) return;
+    if (seq !== openSeq || closing) {
+      opening = false;
+      shell?.classList.remove('is-launcher-opening');
+      return;
+    }
+    // Wait one compositor frame after the single native expand so the WebView2 swapchain
+    // is ready at full size before painting the symmetric glide-out-of-Dock animation.
+    await new Promise(resolve => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(resolve) : resolve()));
+    if (seq !== openSeq || closing) {
+      opening = false;
+      shell?.classList.remove('is-launcher-opening');
+      return;
+    }
+    opening = false;
+    panel.hidden = false;
+    computeLauncherOrigin();
+    shell?.classList.remove('is-launcher-opening');
     search.value = '';
     filter = 'all';
     kind = 'apps';
@@ -1016,7 +1032,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
 
   function finalizeClose(restore) {
     closeTimer = null;
+    opening = false;
+    openSeq++;
     closing = false;
+    const shell = document.querySelector('.dock-shell');
+    shell?.classList.remove('is-launcher-opening');
+    if (restore) shell?.classList.add('is-dock-revealing');
     panel.hidden = true;
     panel.classList.remove('is-closing', 'is-fullscreen');
     currentPage = 0;
@@ -1042,19 +1063,21 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconCache.clear();
     iconCacheBytes = 0;
     document.querySelector('#dock').inert = false;
-    // Wait one compositor frame after hiding panel so WebView2 commits the clean transparent
-    // surface BEFORE shrinking the OS window atomically — completely eliminating close flash/deform.
+    // Wait one compositor frame after hiding panel (with Dock still hidden via is-dock-revealing)
+    // so WebView2 commits a 100% transparent frame BEFORE the single atomic native resize runs —
+    // completely eliminating the 1-frame SWP_NOCOPYBITS Dock flash and 1px shift.
     const commitCollapse = () => {
       closeRaf = null;
       if (!panel.hidden) return;
       if (typeof onCloseComplete === 'function') {
-        try { onCloseComplete({ restore }); } catch {}
+        try { void onCloseComplete({ restore }); } catch {}
       } else {
         try { onLauncherVisibility?.(false); } catch {}
         try { void onFullscreenChange?.(false); } catch {}
         if (restore) restoreDock();
+        shell?.classList.remove('is-dock-revealing');
       }
-      if (restore) document.querySelector('#appsButton')?.focus();
+      if (restore && document.hasFocus()) document.querySelector('#appsButton')?.focus();
     };
     if (typeof requestAnimationFrame === 'function') {
       closeRaf = requestAnimationFrame(commitCollapse);
@@ -1064,6 +1087,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }
 
   function close(restore = true, options = {}) {
+    if (opening) {
+      opening = false;
+      openSeq++;
+      finalizeClose(restore);
+      return;
+    }
     if (panel.hidden && !closing) return;
     if (closing && !options?.immediate) return;
     const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
@@ -1073,8 +1102,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       finalizeClose(restore);
       return;
     }
-    // macOS Launchpad-style smooth scale-back into the Dock Launcher button while keeping
-    // the native OS window steady until the exit animation completes.
+    // macOS Launchpad-style symmetric center-origin glide back into the Dock Launcher icon
+    // while keeping both the native OS window steady and the Dock hidden until after collapse.
     computeLauncherOrigin();
     closing = true;
     panel.classList.add('is-closing');
@@ -1152,8 +1181,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   function revealItemFolder(item) {
     if (!item?.target || !window.dockAPI?.revealTarget) return;
     close();
-    void window.dockAPI.revealTarget(item.target);
-    notify(`已在资源管理器中定位：${item.name}`);
+    Promise.resolve(window.dockAPI.revealTarget(item.target))
+      .then((res) => {
+        if (res && res.ok === false) notify(res.message || `无法定位：${item.name}`);
+        else notify(`已在文件管理器中定位：${item.name}`);
+      })
+      .catch(() => notify(`无法定位：${item.name}`));
   }
 
   search.addEventListener('compositionstart', () => { composing = true; });
@@ -1168,7 +1201,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       if (event.target.closest('.quick-card-reveal') && action?.target) {
         event.stopPropagation();
         close();
-        void window.dockAPI?.revealTarget?.(action.target);
+        Promise.resolve(window.dockAPI?.revealTarget?.(action.target))
+          .then((res) => {
+            if (res && res.ok === false && res.message) notify(res.message);
+          })
+          .catch(() => {});
         return;
       }
       void runQuickAction(action);
@@ -1347,7 +1384,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     getGridMetrics: () => activeAspectGrid,
     getPageState: () => ({ currentPage, totalPages }),
     refresh: () => load(true),
-    isOpen: () => !panel.hidden && !closing,
+    isOpen: () => (!panel.hidden || opening) && !closing,
     isClosing: () => closing,
     getEntries: () => getEntryIndex().entries,
     getHiddenCount: () => getEntryIndex().hiddenCount,
