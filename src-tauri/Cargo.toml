@@ -1,6 +1,6 @@
 [package]
 name = "lume-dock"
-version = "0.32.6"
+version = "0.32.7"
 description = "A calm, compact Windows 11 desktop dock built with Rust and Tauri v2."
 authors = ["Lume Dock"]
 edition = "2021"

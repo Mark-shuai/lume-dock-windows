@@ -24,8 +24,8 @@ use context_menu::{build_context_menu, popup_menu, ContextMenuDescriptor, Contex
 use folder_stack::{list_folder_stack, FolderStackOptions, FolderStackResult};
 use serde::{Deserialize, Serialize};
 use state::{
-    normalize_accelerator, normalize_display_mode, redact_text, DisplaySnapshot, DockLayout,
-    DockPosition, Rect, RuntimeState,
+    compute_dock_max_resting_span, normalize_accelerator, normalize_display_mode, redact_text,
+    DisplaySnapshot, DockLayout, DockPosition, Rect, RuntimeState,
 };
 use std::collections::VecDeque;
 use std::fs;
@@ -2894,12 +2894,33 @@ fn cmd_get_window_preview_state(shared: State<'_, Arc<SharedApp>>) -> Option<ser
         .and_then(|g| g.last_preview_payload.clone())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DockLayoutResponse {
+    #[serde(flatten)]
+    layout: DockLayout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    applied_span: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    applied_thickness: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_allowed_span: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scale_factor: Option<f64>,
+}
+
 #[tauri::command]
 fn cmd_set_layout(
     app: AppHandle,
+    window: WebviewWindow,
     shared: State<'_, Arc<SharedApp>>,
     layout: DockLayout,
-) -> DockLayout {
+) -> DockLayoutResponse {
+    let label = window.label().to_string();
+    let is_dock_surface = label == "main" || label.starts_with("dock-mirror-");
+    if is_dock_surface {
+        let _ = window.set_zoom(1.0);
+    }
     let mut clean = layout.sanitize();
     let changed = {
         let mut g = shared.state.lock().unwrap();
@@ -2923,6 +2944,9 @@ fn cmd_set_layout(
         if clean.dock_side_pad.is_none() {
             clean.dock_side_pad = g.layout.dock_side_pad;
         }
+        if clean.auto_expand_dock.is_none() {
+            clean.auto_expand_dock = g.layout.auto_expand_dock;
+        }
         let diff = g.layout != clean;
         g.layout = clean.clone();
         diff
@@ -2931,7 +2955,46 @@ fn cmd_set_layout(
         sync_tray_checks(&shared);
         apply_all_dock_bounds(&app, &shared.state);
     }
-    clean
+    let (applied_span, applied_thickness, max_allowed_span, scale_factor) = if is_dock_surface {
+        let displays = win_monitor::enumerate_all_displays(&app);
+        let vertical = matches!(clean.position, DockPosition::Left | DockPosition::Right);
+        let g = shared.state.lock().unwrap();
+        let (bounds_phys, sf, disp_id) = if label != "main" {
+            g.mirrors
+                .get(&label)
+                .map(|m| (m.dock_bounds_phys, m.dock_scale_factor.max(0.5), Some(m.display_id.clone())))
+                .unwrap_or((None, 1.0, None))
+        } else {
+            (g.dock_bounds_phys, g.dock_scale_factor.max(0.5), g.current_display_id.clone())
+        };
+        let target_disp = disp_id
+            .as_deref()
+            .and_then(|id| displays.iter().find(|d| d.id == id))
+            .or_else(|| displays.iter().find(|d| d.primary))
+            .or_else(|| displays.first());
+        let max_span = target_disp.map(|d| compute_dock_max_resting_span(d.work_area, &clean));
+        let (a_span, a_thick) = if let Some(b) = bounds_phys {
+            let dip_w = (b.width as f64 / sf).round() as i32;
+            let dip_h = (b.height as f64 / sf).round() as i32;
+            if vertical {
+                (Some(dip_h), Some(dip_w))
+            } else {
+                (Some(dip_w), Some(dip_h))
+            }
+        } else {
+            (None, None)
+        };
+        (a_span, a_thick, max_span, Some(sf))
+    } else {
+        (None, None, None, None)
+    };
+    DockLayoutResponse {
+        layout: clean,
+        applied_span,
+        applied_thickness,
+        max_allowed_span,
+        scale_factor,
+    }
 }
 
 #[tauri::command]
@@ -4102,6 +4165,7 @@ pub fn run() {
                         let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
                     }
                 });
+                let _ = win.set_zoom(1.0);
                 apply_dock_bounds(&win, &shared_setup.state, &handle);
                 set_dock_visible(&win, true);
             }

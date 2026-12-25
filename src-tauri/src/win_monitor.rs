@@ -1276,6 +1276,9 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
                 m.hit_rects_version = m.hit_rects_version.wrapping_add(1);
             }
         }
+        if dpi_changed {
+            let _ = win.set_zoom(1.0);
+        }
         apply_rect_to_window(win, bounds, phys_rect, dpi_changed || size_or_axis_changed);
         return;
     }
@@ -1337,6 +1340,9 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     guard.dock_bounds_phys = Some(phys_rect);
     guard.hit_rects_version = guard.hit_rects_version.wrapping_add(1);
     drop(guard);
+    if dpi_changed {
+        let _ = win.set_zoom(1.0);
+    }
     apply_rect_to_window(win, bounds, phys_rect, dpi_changed || size_or_axis_changed);
 }
 
@@ -1442,8 +1448,10 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
             .skip_taskbar(true)
             .shadow(false)
             .resizable(false)
+            .zoom_hotkeys_enabled(false)
             .visible(false);
         if let Ok(win) = builder.build() {
+            let _ = win.set_zoom(1.0);
             let win_for_dismiss = win.clone();
             win.on_window_event(move |event| {
                 if let tauri::WindowEvent::Focused(false) = event {

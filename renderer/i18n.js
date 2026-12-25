@@ -196,6 +196,8 @@
     ['#dockSizeTitle', 'Dock Size'],
     ['#compactDockSize', '14" Compact'],
     ['#resetDockSize', 'Reset'],
+    ['#autoExpandDockRow strong', 'Auto-Expand All Icons (No Scroll)'],
+    ['#autoExpandDockRow small', 'Automatically grows the Dock up to screen length so every icon stays visible without wheel scrolling; turn off to cap by Max Width below'],
     ['#presetTitle', 'Appearance Presets'],
     ['[data-preset="macos-dark"] span:last-child', 'Dark Slate'],
     ['[data-preset="macos-light"] span:last-child', 'Silver Light'],

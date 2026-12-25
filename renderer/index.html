@@ -900,7 +900,11 @@
                 </div>
                 <label class="range-row"><span>图标尺寸 <output id="iconSizeValue">64px</output></span><input id="iconSize" type="range" min="24" max="128" step="1" /></label>
                 <label class="range-row"><span>图标间距 <output id="iconGapValue">4px</output></span><input id="iconGap" type="range" min="0" max="28" step="1" /></label>
-                <label class="range-row"><span>最大宽度 <output id="dockWidthValue">56%</output></span><input id="dockWidth" type="range" min="30" max="100" step="1" /></label>
+                <label class="setting-row" id="autoExpandDockRow">
+                  <span><strong>自动展开显示全部图标（不滚动）</strong><small>只要不超过屏幕长度就自动拉长 Dock 全部显示；关闭后按下方最大宽度限制并启用滚轮滑动</small></span>
+                  <input class="switch" id="autoExpandDockToggle" type="checkbox" checked />
+                </label>
+                <label class="range-row" id="dockWidthRow"><span>最大宽度 <output id="dockWidthValue">56%</output></span><input id="dockWidth" type="range" min="30" max="100" step="1" /></label>
                 <label class="range-row"><span>边缘边距 <output id="dockBottomGapValue">8px</output></span><input id="dockBottomGap" type="range" min="0" max="80" step="1" /></label>
               </div>
               <div class="material-section" aria-labelledby="iconLookTitle">

@@ -89,6 +89,12 @@ pub struct DockLayout {
     /// exact visual rim instead of hardcoding 56px gutters.
     #[serde(default)]
     pub dock_side_pad: Option<i32>,
+    /// When `Some(true)`, the resting Dock automatically expands up to the display work area
+    /// length (`work_area - 16`) so all icons and built-in modules render without wheel scrolling
+    /// while still tightly hugging `dock_content_span`. When `Some(false)`, the Dock strictly
+    /// respects `dock_width` (%) and enables wheel scrolling when content exceeds it.
+    #[serde(default)]
+    pub auto_expand_dock: Option<bool>,
 }
 
 impl Default for DockLayout {
@@ -109,6 +115,7 @@ impl Default for DockLayout {
             dock_content_thickness: None,
             dock_module_span: None,
             dock_side_pad: None,
+            auto_expand_dock: None,
         }
     }
 }
@@ -140,6 +147,7 @@ impl DockLayout {
                 .dock_side_pad
                 .filter(|&v| v >= 8)
                 .map(|v| v.clamp(8, 120)),
+            auto_expand_dock: self.auto_expand_dock,
         }
     }
 
@@ -327,21 +335,31 @@ pub fn compute_dock_bounds(
             base_thickness
         })
         .min((width - 16).max(120));
+        let max_win_len = (height - 16).max(120);
         let max_shelf = (height - DOCK_SIDE_GUTTER * 2 - 16).max(460);
         let min_shelf = 420.min(max_shelf);
         let shelf_len = ((height as f64 * layout.dock_width as f64 / 100.0).round() as i32)
             .clamp(min_shelf, max_shelf);
-        let module_reserve = layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf);
-        let max_dock_len = (shelf_len + module_reserve + DOCK_SIDE_GUTTER * 2)
-            .min((height - 16).max(120));
+        let module_reserve = if layout.auto_expand_dock == Some(false) {
+            0
+        } else {
+            layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf)
+        };
+        let base_dock_len = (shelf_len + module_reserve + DOCK_SIDE_GUTTER * 2).min(max_win_len);
+        let resting_cap = if layout.auto_expand_dock == Some(true) {
+            max_win_len
+        } else {
+            base_dock_len
+        };
         let dock_len = if !is_popover {
             layout
                 .dock_content_span
                 .filter(|&s| s >= 120)
-                .map(|s| s.clamp(120, max_dock_len))
-                .unwrap_or(max_dock_len)
+                .map(|s| s.clamp(120, resting_cap))
+                .unwrap_or(base_dock_len)
         } else {
-            max_dock_len
+            let content_need = layout.dock_content_span.unwrap_or(0).clamp(0, resting_cap);
+            base_dock_len.max(content_need)
         };
         let pos_x = match layout.position {
             DockPosition::Left => (x + layout.bottom_gap).min(x + width - dock_thickness - 8),
@@ -367,15 +385,24 @@ pub fn compute_dock_bounds(
     let min_shelf = 480.min(max_shelf);
     let shelf_width = ((width as f64 * layout.dock_width as f64 / 100.0).round() as i32)
         .clamp(min_shelf, max_shelf);
-    let module_reserve = layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf);
+    let module_reserve = if layout.auto_expand_dock == Some(false) {
+        0
+    } else {
+        layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf)
+    };
     let max_win_width = (width - 16).max(120);
     // Only the launcher panel borrows the configured launcher width. Folder stacks, app groups
     // and in-dock dialogs expand vertically at the collapsed Dock width: changing width on open
     // reflowed (and visibly flickered) the Dock strip while the native window grew.
-    // Built-in modules (inline tray, clock, widgets, drop shelf, recycle bin) automatically add
-    // their measured reserve on top of `shelf_width` (capped cleanly inside the display work area)
-    // so enabling modules never clips the trailing clock under the default 56% app-strip width.
+    // When `auto_expand_dock == Some(true)`, the resting Dock can grow freely up to `max_win_width`
+    // (full screen work area) so all icons render without wheel scrolling while still hugging
+    // `dock_content_span`. When `Some(false)`, `dock_width` (%) strictly caps the Dock span.
     let collapsed_width = (shelf_width + module_reserve + DOCK_SIDE_GUTTER * 2).min(max_win_width);
+    let resting_cap = if layout.auto_expand_dock == Some(true) {
+        max_win_width
+    } else {
+        collapsed_width
+    };
     let dock_width = if expanded && layout.launcher_open == Some(true) {
         if let Some(lw) = layout.launcher_width {
             let min_launcher = 560.min(max_win_width);
@@ -389,10 +416,11 @@ pub fn compute_dock_bounds(
         layout
             .dock_content_span
             .filter(|&s| s >= 120)
-            .map(|s| s.clamp(120, collapsed_width))
+            .map(|s| s.clamp(120, resting_cap))
             .unwrap_or(collapsed_width)
     } else {
-        collapsed_width
+        let content_need = layout.dock_content_span.unwrap_or(0).clamp(0, resting_cap);
+        collapsed_width.max(content_need)
     };
     let base_height = if expanded {
         panel_height.clamp(300, 920)
@@ -432,6 +460,42 @@ pub fn compute_dock_bounds(
         width: dock_width,
         height: dock_height,
     }
+}
+
+/// Returns the maximum resting span (in DIP) permitted for the Dock on `work_area` under `layout`.
+/// Used by the renderer's viewport-scale self-healing check to distinguish an intentional width/screen
+/// cap from a WebView2 zoom or DPI mismatch.
+pub fn compute_dock_max_resting_span(work_area: Rect, layout: &DockLayout) -> i32 {
+    if matches!(layout.position, DockPosition::Left | DockPosition::Right) {
+        let max_win_len = (work_area.height - 16).max(120);
+        if layout.auto_expand_dock == Some(true) {
+            return max_win_len;
+        }
+        let max_shelf = (work_area.height - DOCK_SIDE_GUTTER * 2 - 16).max(460);
+        let min_shelf = 420.min(max_shelf);
+        let shelf_len = ((work_area.height as f64 * layout.dock_width as f64 / 100.0).round() as i32)
+            .clamp(min_shelf, max_shelf);
+        let module_reserve = if layout.auto_expand_dock == Some(false) {
+            0
+        } else {
+            layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf)
+        };
+        return (shelf_len + module_reserve + DOCK_SIDE_GUTTER * 2).min(max_win_len);
+    }
+    let max_win_width = (work_area.width - 16).max(120);
+    if layout.auto_expand_dock == Some(true) {
+        return max_win_width;
+    }
+    let max_shelf = (work_area.width - DOCK_SIDE_GUTTER * 2 - 16).max(600);
+    let min_shelf = 480.min(max_shelf);
+    let shelf_width = ((work_area.width as f64 * layout.dock_width as f64 / 100.0).round() as i32)
+        .clamp(min_shelf, max_shelf);
+    let module_reserve = if layout.auto_expand_dock == Some(false) {
+        0
+    } else {
+        layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf)
+    };
+    (shelf_width + module_reserve + DOCK_SIDE_GUTTER * 2).min(max_win_width)
 }
 
 /// Computes the visible glass pill rect (excluding transparent magnification
@@ -1554,6 +1618,40 @@ mod tests {
             false,
         );
         assert_eq!(clamped.width, 1920 - 16);
+
+        // auto_expand_dock = Some(true) lets the Dock grow freely up to work_area - 16 to show all
+        // icons without wheel scrolling while still tightly hugging dock_content_span.
+        let wa1080 = Rect { x: 0, y: 0, width: 1920, height: 1040 };
+        let auto_all = DockLayout {
+            icon_size: 56,
+            dock_width: 40,
+            dock_content_span: Some(1680),
+            dock_content_thickness: Some(152),
+            dock_module_span: Some(320),
+            auto_expand_dock: Some(true),
+            ..DockLayout::default()
+        };
+        let b_auto = compute_dock_bounds(wa1080, &auto_all, false, st.panel_height, false);
+        assert_eq!(b_auto.width, 1680);
+        assert_eq!(compute_dock_max_resting_span(wa1080, &auto_all), 1920 - 16);
+        let auto_over = DockLayout {
+            dock_content_span: Some(2400),
+            ..auto_all.clone()
+        };
+        assert_eq!(
+            compute_dock_bounds(wa1080, &auto_over, false, st.panel_height, false).width,
+            1920 - 16
+        );
+        // auto_expand_dock = Some(false) strictly enforces dock_width (%) so dragging the width
+        // slider visibly controls the cap and enables wheel scrolling when overflowing.
+        let manual_cap = DockLayout {
+            auto_expand_dock: Some(false),
+            ..auto_all
+        };
+        let b_manual = compute_dock_bounds(wa1080, &manual_cap, false, st.panel_height, false);
+        let expected_40 = (1920.0_f64 * 0.40).round() as i32 + DOCK_SIDE_GUTTER * 2;
+        assert_eq!(b_manual.width, expected_40);
+        assert_eq!(compute_dock_max_resting_span(wa1080, &manual_cap), expected_40);
     }
 
     #[test]

@@ -43,7 +43,7 @@ const defaultSettings = {
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
   showRecycleBin: true, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, showDockTray: true, dockTrayMode: 'expanded', showTrayCountBadge: false, hiddenTrayApps: [], windowFocusOnClick: true, hideOnFullscreen: true, dodgeExcludeApps: '',
-  accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, magnifyScale: 162, dockBottomGap: 8,
+  accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, autoExpandDock: true, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
   dockShape: 'pill', dockBorderWidth: 1, dockBorderColor: 'auto', dockPaddingX: 14, dockPaddingY: 12, separatorStyle: 'line',
@@ -323,6 +323,7 @@ function normalizeSettings(value) {
     ? source.dockClockCustomFont.replace(/[\x00-\x1f\x7f"'\\;{}<>]/g, '').trim().slice(0, 64)
     : '';
   result.dynamicIcons = source.dynamicIcons !== false;
+  result.autoExpandDock = source.autoExpandDock !== false;
   result.wheelSwitchDesktop = source.wheelSwitchDesktop === true;
   result.clipboardHistory = source.clipboardHistory === true;
   const rawClipSc = typeof source.clipboardShortcut === 'string' ? source.clipboardShortcut.trim() : '';
@@ -881,6 +882,10 @@ function collapsedHeight() {
 }
 let lastSentTightSpan = 0;
 let lastSentModuleSpan = -1;
+let effectiveViewportScale = 1;
+let dockSpanDeficitBoost = 0;
+let dockSpanDeficitRetries = 0;
+let lastNativeLayoutReport = null;
 function isBuiltInDockModuleCell(cell) {
   if (!cell?.classList) return false;
   return cell.classList.contains('dock-tray-item')
@@ -892,6 +897,15 @@ function isBuiltInDockModuleCell(cell) {
     || cell.classList.contains('drop-shelf-item')
     || cell.classList.contains('dock-drive-item')
     || cell.classList.contains('dock-drive-divider');
+}
+function isDockRowFullyResting(visibleCells) {
+  if (typeof dockMotion !== 'undefined' && dockMotion?.hasPointer?.()) return false;
+  for (const cell of visibleCells) {
+    const shift = Math.abs(parseFloat(cell.style.getPropertyValue('--dock-shift')) || 0);
+    const scale = parseFloat(cell.style.getPropertyValue('--dock-scale'));
+    if (shift >= 0.5 || (Number.isFinite(scale) && Math.abs(scale - 1) >= 0.01)) return false;
+  }
+  return true;
 }
 function measureRestingDockMetrics() {
   if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || !dockRow) return null;
@@ -932,27 +946,27 @@ function measureRestingDockMetrics() {
   }
   if (!visibleCells.length) return null;
   contentSpan += Math.max(0, visibleCells.length - 1) * gap;
-  // Cross-check against actual resting flex layout geometry so subpixel accumulation or wide
-  // inner tiles never under-measure relative to what Chromium renders.
-  const resting = typeof dockMotion === 'undefined' || !dockMotion?.hasPointer?.();
+  const sidePad = computeDockSidePad();
+  // Cross-check against actual resting flex layout geometry & scrollWidth so subpixel
+  // accumulation or wide inner tiles never under-measure relative to what Chromium renders.
+  const resting = isDockRowFullyResting(visibleCells);
   if (resting && visibleCells.length) {
     const firstCell = visibleCells[0];
     const lastCell = visibleCells[visibleCells.length - 1];
-    const firstShift = Math.abs(parseFloat(firstCell.style.getPropertyValue('--dock-shift')) || 0);
-    const lastShift = Math.abs(parseFloat(lastCell.style.getPropertyValue('--dock-shift')) || 0);
-    if (firstShift < 0.5 && lastShift < 0.5) {
-      const firstRect = firstCell.getBoundingClientRect();
-      const lastRect = lastCell.getBoundingClientRect();
-      const firstSt = getComputedStyle(firstCell);
-      const lastSt = getComputedStyle(lastCell);
-      const rectSpan = vertical
-        ? (lastRect.bottom - firstRect.top) + (parseFloat(firstSt.marginTop) || 0) + (parseFloat(lastSt.marginBottom) || 0)
-        : (lastRect.right - firstRect.left) + (parseFloat(firstSt.marginLeft) || 0) + (parseFloat(lastSt.marginRight) || 0);
-      if (Number.isFinite(rectSpan) && rectSpan > contentSpan) contentSpan = rectSpan;
+    const firstRect = firstCell.getBoundingClientRect();
+    const lastRect = lastCell.getBoundingClientRect();
+    const firstSt = getComputedStyle(firstCell);
+    const lastSt = getComputedStyle(lastCell);
+    const rectSpan = vertical
+      ? (lastRect.bottom - firstRect.top) + (parseFloat(firstSt.marginTop) || 0) + (parseFloat(lastSt.marginBottom) || 0)
+      : (lastRect.right - firstRect.left) + (parseFloat(firstSt.marginLeft) || 0) + (parseFloat(lastSt.marginRight) || 0);
+    if (Number.isFinite(rectSpan) && rectSpan > contentSpan) contentSpan = rectSpan;
+    const scrollPrimary = vertical ? dockRow.scrollHeight : dockRow.scrollWidth;
+    if (Number.isFinite(scrollPrimary) && scrollPrimary > contentSpan + sidePad * 2) {
+      contentSpan = scrollPrimary - sidePad * 2;
     }
   }
   if (contentSpan <= 0) return null;
-  const sidePad = computeDockSidePad();
   let totalSpan = contentSpan + sidePad * 2;
   if (settings.showDockClock && (settings.dockClockPosition === 'float-right' || settings.dockClockPosition === 'float-left')) {
     const floatGap = Number.isFinite(Number(settings.dockClockGap)) ? Number(settings.dockClockGap) : 12;
@@ -966,16 +980,60 @@ function measureRestingDockMetrics() {
     totalSpan += floatExtra;
     rawModuleSpan += floatExtra;
   }
+  const vpScale = window.__TAURI__ ? effectiveViewportScale : 1;
+  const boost = window.__TAURI__ ? dockSpanDeficitBoost : 0;
+  const scaledTotal = (totalSpan + boost) * vpScale;
+  const scaledModule = rawModuleSpan > 0 ? rawModuleSpan * vpScale : 0;
   // +12 DIP buffer snapped up to multiples of 8 (exact physical integers at 100/125/150/175/200% DPI)
   // prevents subpixel/DPI rounding from ever tripping .is-scrollable and clipping the trailing tile.
   return {
-    totalSpan: Math.max(160, Math.ceil((totalSpan + 12) / 8) * 8),
-    moduleSpan: rawModuleSpan > 0 ? Math.ceil((rawModuleSpan + 8) / 8) * 8 : 0,
+    rawCssSpan: totalSpan,
+    totalSpan: Math.max(160, Math.ceil((scaledTotal + 12) / 8) * 8),
+    moduleSpan: scaledModule > 0 ? Math.ceil((scaledModule + 8) / 8) * 8 : 0,
   };
 }
 function measureRestingDockSpan() {
   if (!window.__TAURI__) return null;
   return measureRestingDockMetrics()?.totalSpan ?? null;
+}
+function reconcileViewportScaleAndOverflow() {
+  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return false;
+  if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open')) return false;
+  if (document.hidden || !nativeVisible || !dockRow) return false;
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const actualViewport = vertical ? window.innerHeight : window.innerWidth;
+  let changed = false;
+  if (lastNativeLayoutReport
+      && lastNativeLayoutReport.vertical === vertical
+      && Number.isFinite(lastNativeLayoutReport.appliedSpan)
+      && lastNativeLayoutReport.appliedSpan >= 160
+      && actualViewport >= 120) {
+    const measuredRatio = lastNativeLayoutReport.appliedSpan / actualViewport;
+    const clampedRatio = Math.max(1, Math.min(2, measuredRatio));
+    const normalizedScale = Math.abs(clampedRatio - 1) <= 0.015 ? 1 : Number(clampedRatio.toFixed(4));
+    if (Math.abs(normalizedScale - effectiveViewportScale) > 0.015) {
+      effectiveViewportScale = normalizedScale;
+      dockSpanDeficitBoost = 0;
+      dockSpanDeficitRetries = 0;
+      changed = true;
+    }
+  }
+  if (!changed && dockRow.classList.contains('is-scrollable') && dockSpanDeficitRetries < 4) {
+    const canGrowMore = !lastNativeLayoutReport
+      || !Number.isFinite(lastNativeLayoutReport.appliedSpan)
+      || !Number.isFinite(lastNativeLayoutReport.maxAllowedSpan)
+      || lastNativeLayoutReport.appliedSpan < lastNativeLayoutReport.maxAllowedSpan - 8;
+    if (canGrowMore) {
+      const scrollNeed = vertical ? dockRow.scrollHeight : dockRow.scrollWidth;
+      const deficit = Math.ceil(scrollNeed - actualViewport);
+      if (deficit > 1) {
+        dockSpanDeficitBoost = Math.min(320, dockSpanDeficitBoost + deficit + 8);
+        dockSpanDeficitRetries++;
+        changed = true;
+      }
+    }
+  }
+  return changed;
 }
 let tightSpanSyncFrame = null;
 function scheduleSyncDockTightSpan() {
@@ -989,6 +1047,10 @@ function scheduleSyncDockTightSpan() {
 function verifyDockTightSpan() {
   if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
   if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open')) return;
+  if (reconcileViewportScaleAndOverflow()) {
+    scheduleSyncDockTightSpan();
+    return;
+  }
   const metrics = measureRestingDockMetrics();
   if (!metrics) return;
   if ((window.__TAURI__ && metrics.totalSpan !== lastSentTightSpan) || metrics.moduleSpan !== lastSentModuleSpan) {
@@ -1152,11 +1214,13 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   const oyVal = Number(settings.dockOffsetY) || 0;
   const zOrderVal = settings.dockZOrder || 'topmost';
   const isDockSurface = !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow;
+  const autoExpandVal = settings.autoExpandDock !== false;
   const restingMetrics = isDockSurface ? measureRestingDockMetrics() : null;
-  const measuredSpan = isTauriDock ? (restingMetrics?.totalSpan ?? null) : null;
+  const measuredSpan = isDockSurface ? (restingMetrics?.totalSpan ?? null) : null;
   const measuredModuleSpan = isDockSurface ? (restingMetrics?.moduleSpan ?? null) : null;
-  const tightThick = isTauriDock ? activeCollapsedH : null;
-  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}|${measuredSpan ?? ''}|${measuredModuleSpan ?? ''}|${tightThick ?? ''}|${isTauriDock ? sidePad : ''}`;
+  const tightThick = isTauriDock ? Math.max(84, Math.min(280, Math.ceil(activeCollapsedH * effectiveViewportScale))) : null;
+  const scaledSidePad = isTauriDock ? Math.max(8, Math.min(120, Math.ceil(sidePad * effectiveViewportScale))) : null;
+  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${autoExpandVal ? '1' : '0'}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}|${measuredSpan ?? ''}|${measuredModuleSpan ?? ''}|${tightThick ?? ''}|${scaledSidePad ?? ''}`;
   if (isSettingsWindow && lastAppliedLayoutKey === '' && forceLayout) {
     lastAppliedLayoutKey = layoutKey;
   } else if (!isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
@@ -1164,6 +1228,7 @@ function applyDockPreferences({ forceLayout = false } = {}) {
     const payload = {
       iconSize: settings.iconSize,
       dockWidth: settings.dockWidth,
+      autoExpandDock: autoExpandVal,
       bottomGap: settings.dockBottomGap,
       position: settings.dockPosition,
       align: alignVal,
@@ -1178,15 +1243,28 @@ function applyDockPreferences({ forceLayout = false } = {}) {
       payload.dockModuleSpan = measuredModuleSpan;
       lastSentModuleSpan = measuredModuleSpan;
     }
-    if (isTauriDock) {
-      if (measuredSpan) {
-        payload.dockContentSpan = measuredSpan;
-        lastSentTightSpan = measuredSpan;
-      }
-      if (tightThick) payload.dockContentThickness = tightThick;
-      payload.dockSidePad = sidePad;
+    if (measuredSpan) {
+      payload.dockContentSpan = measuredSpan;
+      if (isTauriDock) lastSentTightSpan = measuredSpan;
     }
-    void window.dockAPI?.setLayout?.(payload);
+    if (isTauriDock) {
+      if (tightThick) payload.dockContentThickness = tightThick;
+      if (scaledSidePad) payload.dockSidePad = scaledSidePad;
+    }
+    const reqVertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+    Promise.resolve(window.dockAPI?.setLayout?.(payload)).then((res) => {
+      if (!isTauriDock || !res || typeof res !== 'object') return;
+      if (Number.isFinite(res.appliedSpan)) {
+        lastNativeLayoutReport = {
+          vertical: reqVertical,
+          appliedSpan: Number(res.appliedSpan),
+          appliedThickness: Number.isFinite(res.appliedThickness) ? Number(res.appliedThickness) : null,
+          maxAllowedSpan: Number.isFinite(res.maxAllowedSpan) ? Number(res.maxAllowedSpan) : null,
+          scaleFactor: Number.isFinite(res.scaleFactor) ? Number(res.scaleFactor) : null,
+        };
+        requestAnimationFrame(() => verifyDockTightSpan());
+      }
+    }).catch(() => {});
   }
   if (typeof dockMotion !== 'undefined' && typeof dockMotion.syncOverflow === 'function') {
     dockMotion.syncOverflow();
@@ -1692,10 +1770,12 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarAllDisplays', 'dynamicIsland', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
+  for (const key of ['autoExpandDock', 'dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarAllDisplays', 'dynamicIsland', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
+  const dockWidthRow = document.querySelector('#dockWidthRow');
+  if (dockWidthRow) dockWidthRow.classList.toggle('is-dimmed', settings.autoExpandDock !== false);
   setVal('#desktopWidgetSkinSelect', settings.desktopWidgetSkin || 'glass');
   const lrcDirHint = document.querySelector('#localLyricsDirHint');
   const lrcDirClr = document.querySelector('#clearLyricsDirBtn');
@@ -4330,8 +4410,24 @@ function diagnosticSummary() {
   customIconStore.sync();
   const customRecords = customIconStore.export?.();
   const { lyricsTitle, lyricsArtist, lyricsText, quickBookmarks, quickSnippets, customSearchEngines, weatherCity, dockBgImage, customClickSoundData, customHoverSoundData, ...safePreferences } = settings;
+  const dockEl = document.querySelector('#dock');
   return {
     preferences: safePreferences,
+    dockGeometry: !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow ? {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio,
+      dockStyleWidth: dockEl?.style?.width || '',
+      dockClientWidth: dockEl?.clientWidth || 0,
+      rowScrollWidth: dockRow?.scrollWidth || 0,
+      rowClientWidth: dockRow?.clientWidth || 0,
+      isScrollable: Boolean(dockRow?.classList?.contains('is-scrollable')),
+      lastSentTightSpan,
+      lastSentModuleSpan,
+      effectiveViewportScale,
+      dockSpanDeficitBoost,
+      lastNativeLayoutReport,
+    } : undefined,
     counts: {
       pinnedItems: items.filter(item => item.type !== 'separator').length,
       separators: items.filter(item => item.type === 'separator').length,
@@ -5278,6 +5374,8 @@ function renderDock() {
   renderFloatClock();
   paintRunningIndicators();
   hydrateDockIcons();
+  dockSpanDeficitBoost = 0;
+  dockSpanDeficitRetries = 0;
   scheduleSyncDockTightSpan();
   scheduleReportHitRects();
 }
@@ -9037,6 +9135,7 @@ const launcher = window.createLauncher({
       await window.dockAPI?.setLayout?.({
         iconSize: settings.iconSize,
         dockWidth: settings.dockWidth,
+        autoExpandDock: settings.autoExpandDock !== false,
         bottomGap: settings.dockBottomGap,
         position: settings.dockPosition,
         align: settings.dockAlign || 'center',
@@ -10846,6 +10945,15 @@ async function toggleSystemAndDockTheme() {
     : (activeLocale() === 'en-US' ? 'Switched Windows & Dock to Light mode' : '已同步切换 Windows 与程序坞为浅色模式'));
 }
 document.querySelector('#toggleSystemThemeBtn')?.addEventListener('click', () => void toggleSystemAndDockTheme());
+document.querySelector('#autoExpandDockToggle')?.addEventListener('change', event => {
+  settings.autoExpandDock = Boolean(event.currentTarget.checked);
+  dockSpanDeficitBoost = 0;
+  dockSpanDeficitRetries = 0;
+  syncPreferenceControls();
+  applyDockPreferences({ forceLayout: true });
+  persistPreferences();
+  dockMotion.refresh();
+});
 document.querySelector('#compactDockSize')?.addEventListener('click', () => {
   settings.iconSize = 44;
   settings.iconGap = 3;
@@ -10859,9 +10967,10 @@ document.querySelector('#resetDockSize').addEventListener('click', () => {
   settings.iconSize = defaultSettings.iconSize;
   settings.iconGap = defaultSettings.iconGap;
   settings.dockWidth = defaultSettings.dockWidth;
+  settings.autoExpandDock = defaultSettings.autoExpandDock;
   settings.magnifyScale = defaultSettings.magnifyScale;
   settings.dockBottomGap = defaultSettings.dockBottomGap;
-  syncPreferenceControls(); applyDockPreferences(); persistPreferences(); dockMotion.refresh();
+  syncPreferenceControls(); applyDockPreferences({ forceLayout: true }); persistPreferences(); dockMotion.refresh();
 });
 for (const id of ['launcherWidth', 'launcherHeight', 'launcherOpacity', 'launcherBlur', 'launcherIconScale', 'launcherGridCols', 'launcherGridRows']) {
   document.querySelector(`#${id}`)?.addEventListener('input', event => {
@@ -11674,6 +11783,8 @@ function syncSharedState(hint = null) {
     || previous.dockPaddingY !== settings.dockPaddingY
     || previous.iconGap !== settings.iconGap
     || previous.iconSize !== settings.iconSize
+    || previous.dockWidth !== settings.dockWidth
+    || previous.autoExpandDock !== settings.autoExpandDock
     || previous.hoverEffect !== settings.hoverEffect
     || previous.magnify !== settings.magnify
     || previous.magnifyScale !== settings.magnifyScale
@@ -11682,6 +11793,10 @@ function syncSharedState(hint = null) {
     || previous.separatorStyle !== settings.separatorStyle
     || previous.hideDockBackground !== settings.hideDockBackground
     || previous.iconReflection !== settings.iconReflection;
+  if (tightSpanMetricChanged || clockLayoutChanged || clockMetricChanged) {
+    dockSpanDeficitBoost = 0;
+    dockSpanDeficitRetries = 0;
+  }
   if (previous.presentationMode !== settings.presentationMode) {
     if (settings.presentationMode) hideDynamicIsland({ immediate: true });
     renderFloatingLyrics();

@@ -59,7 +59,17 @@ window.createDockMotion = function createDockMotion(row) {
       visibleCount++;
       const cssPrimary = parseFloat(vertical ? style.height : style.width);
       const boxPrimary = vertical ? cell.offsetHeight : cell.offsetWidth;
-      const primary = (Number.isFinite(cssPrimary) && cssPrimary > 0) ? cssPrimary : (boxPrimary || 0);
+      let primary = (Number.isFinite(cssPrimary) && cssPrimary > 0) ? cssPrimary : (boxPrimary || 0);
+      if (cell.classList.contains('dock-clock-item')) {
+        const btn = cell.querySelector('.dock-clock-btn');
+        if (btn) {
+          const bst = getComputedStyle(btn);
+          const bCss = parseFloat(vertical ? bst.height : bst.width);
+          const bBox = vertical ? btn.offsetHeight : btn.offsetWidth;
+          const bPrimary = (Number.isFinite(bCss) && bCss > 0) ? bCss : (bBox || 0);
+          primary = Math.max(primary, bPrimary);
+        }
+      }
       const mStart = parseFloat(vertical ? style.marginTop : style.marginLeft) || 0;
       const mEnd = parseFloat(vertical ? style.marginBottom : style.marginRight) || 0;
       contentSpan += primary + mStart + mEnd;
@@ -76,20 +86,25 @@ window.createDockMotion = function createDockMotion(row) {
       if (shellW > 0 && shellH > 0 && shellW > shellH + 20) {
         dock.style.height = '';
         row.classList.remove('is-scrollable');
+        if (row.scrollTop !== 0) row.scrollTop = 0;
       } else {
         const availH = shellH || dock.clientHeight || 0;
         const scrollable = availH > 0 && contentSpan + sidePadTotal > availH + 1;
         dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.toggle('is-scrollable', scrollable);
+        if (!scrollable && row.scrollTop !== 0) row.scrollTop = 0;
       }
     } else {
       dock.style.height = '';
       if (shellW > 0 && shellH > 0 && shellH > shellW + 20) {
         dock.style.width = `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.remove('is-scrollable');
+        if (row.scrollLeft !== 0) row.scrollLeft = 0;
       } else {
         dock.style.width = `${Math.ceil(contentSpan + sidePadTotal)}px`;
-        row.classList.toggle('is-scrollable', contentSpan + sidePadTotal > dock.clientWidth + 1);
+        const scrollable = contentSpan + sidePadTotal > dock.clientWidth + 1;
+        row.classList.toggle('is-scrollable', scrollable);
+        if (!scrollable && row.scrollLeft !== 0) row.scrollLeft = 0;
       }
     }
     metricsDirty = true;

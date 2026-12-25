@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.6`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.7`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.6-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.6-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.7-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.7-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.6）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.7）</strong></summary>
+
+- **`v0.32.7`（新增「自动展开显示全部图标（不滚动）」开关 + 彻底根治 WebView2 缩放/DPI 偏差引起的误滚动）**：① **新增全量自动展开选项（默认开启）**：在「设置 → 图标与标签 → 程序坞与图标尺寸」新增「自动展开显示全部图标（不滚动）」开关，开启后只要总长度不超过屏幕工作区（`work_area - 16`）即按实际内容自动拉长 Dock 全部显示且保持紧贴胶囊的窄截图边界；关闭后严格按「最大宽度（%）」限制并允许滚轮滑动，拉动宽度滑块即时生效；② **锁定 WebView2 100% 缩放 + 真实视口比例自愈**：显式禁用 Dock 缩放热键并在启动/布局同步/跨屏 DPI 切换时调用 `set_zoom(1.0)` 清除历史残留缩放；`cmd_set_layout` 回传真实落地的 `appliedSpan / maxAllowedSpan`，前端实时复核 `appliedSpan / window.innerWidth` 与 `dockRow.scrollWidth` 并在系统文字缩放或跨屏 DPI 偏差下自动拉齐、退出滚动态自动归零 `scrollLeft / scrollTop`，彻底解决「拉满 100% 宽度仍然要滚动且末尾时钟看不全」的问题。
 
 - **`v0.32.6`（内置模块自动扩展 Dock 保留空间：默认 56% 宽度下开启托盘与时钟也不再被裁）**：前端实时测量已开启的内置扩展模块占宽（内置系统托盘条/分隔线、内置与悬浮时钟、Dock 实时仪表盘、文件暂存架、可移动磁盘）并通过 `dockModuleSpan` 上报给 Rust/Electron 布局引擎；横/竖屏 `compute_dock_bounds` 在用户设定的应用区「最大宽度（`dockWidth`）」基础上自动叠加模块预留空间（并严格钳制在屏幕工作区 `-16 DIP` 内），既保证所有内置模块完整显示、左右留白对称，又保持静息原生窗口紧贴可见 Dock 胶囊本体不留多余截图透明框；关闭模块后自动回缩。
 
