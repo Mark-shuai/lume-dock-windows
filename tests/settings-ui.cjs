@@ -1036,14 +1036,14 @@ app.whenReady().then(async () => {
     // allow clicking style cards & finishing smoothly, and collapse the Dock back to resting height on close.
     const preWelcomeDockH = dock.getBounds().height;
     await js('void welcomeStudio.open()');
-    await until(() => js('document.querySelector("#welcomeStudioDialog").open') && dock.getBounds().height >= 520, 'Main-window Welcome Studio auto-expands Dock window before showing modal');
+    await until(async () => (await js('document.querySelector("#welcomeStudioDialog").open')) && dock.getBounds().height >= 520, 'Main-window Welcome Studio auto-expands Dock window before showing modal');
     const welcomeRect = await js('(() => { const r = document.querySelector("#welcomeStudioDialog").getBoundingClientRect(); return { w: r.width, h: r.height, top: r.top, bottom: r.bottom, vh: window.innerHeight }; })()');
     assert.ok(welcomeRect.w >= 360 && welcomeRect.h >= 240, `Main-window Welcome Studio dialog must render at full interactive size, got ${JSON.stringify(welcomeRect)}`);
     assert.ok(welcomeRect.top >= 0 && welcomeRect.bottom <= welcomeRect.vh + 2, `Main-window Welcome Studio dialog must fit inside expanded viewport without clipping, got ${JSON.stringify(welcomeRect)}`);
     await js('document.querySelector("#welcomeStudioDialog [data-welcome-style=\\"win11-acrylic\\"]").click()');
     await until(() => js('settings.glassStyle === "acrylic" && document.documentElement.dataset.theme === "light"'), 'Clicking style card in main-window Welcome Studio updates Dock live without hanging');
     await js('document.querySelector("#welcomeStudioDialog #welcomeSkipBtn").click()');
-    await until(() => js('!document.querySelector("#welcomeStudioDialog").open') && dock.getBounds().height <= Math.max(preWelcomeDockH + 24, 240), 'Closing main-window Welcome Studio collapses Dock window cleanly back to resting height');
+    await until(async () => (await js('!document.querySelector("#welcomeStudioDialog").open')) && dock.getBounds().height <= Math.max(preWelcomeDockH + 24, 240), 'Closing main-window Welcome Studio collapses Dock window cleanly back to resting height');
 
     await prefs('document.querySelector("#openThemeGalleryBtn").click()');
     await until(() => prefs('document.querySelector("#themeGalleryDialog").open'), 'Theme Gallery opens for community sync');
