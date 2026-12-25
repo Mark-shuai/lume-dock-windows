@@ -886,6 +886,10 @@ let effectiveViewportScale = 1;
 let dockSpanDeficitBoost = 0;
 let dockSpanDeficitRetries = 0;
 let lastNativeLayoutReport = null;
+let layoutRequestSeq = 0;
+let lastLayoutDispatchedAt = 0;
+let settleVerifyTimer = null;
+let floatClockFrame = null;
 function isBuiltInDockModuleCell(cell) {
   if (!cell?.classList) return false;
   return cell.classList.contains('dock-tray-item')
@@ -996,6 +1000,17 @@ function measureRestingDockSpan() {
   if (!window.__TAURI__) return null;
   return measureRestingDockMetrics()?.totalSpan ?? null;
 }
+function computeStatelessViewportScale(nativeScaleFactor) {
+  if (!window.__TAURI__) return 1;
+  const dpr = Number(window.devicePixelRatio);
+  const sf = Number(nativeScaleFactor);
+  if (!Number.isFinite(dpr) || dpr < 0.5 || !Number.isFinite(sf) || sf < 0.5) return 1;
+  // Exact stateless identity: window.innerWidth = (boundsDip * sf) / dpr => boundsDip / innerWidth = dpr / sf.
+  // Never derived from (appliedSpan / window.innerWidth), which lags behind async WebView2 WM_SIZE
+  // and can otherwise create a positive-feedback resize runaway loop.
+  const ratio = Math.max(1, Math.min(1.75, dpr / sf));
+  return Math.abs(ratio - 1) <= 0.015 ? 1 : Number(ratio.toFixed(4));
+}
 function reconcileViewportScaleAndOverflow() {
   if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return false;
   if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open')) return false;
@@ -1003,37 +1018,47 @@ function reconcileViewportScaleAndOverflow() {
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const actualViewport = vertical ? window.innerHeight : window.innerWidth;
   let changed = false;
-  if (lastNativeLayoutReport
-      && lastNativeLayoutReport.vertical === vertical
-      && Number.isFinite(lastNativeLayoutReport.appliedSpan)
-      && lastNativeLayoutReport.appliedSpan >= 160
-      && actualViewport >= 120) {
-    const measuredRatio = lastNativeLayoutReport.appliedSpan / actualViewport;
-    const clampedRatio = Math.max(1, Math.min(2, measuredRatio));
-    const normalizedScale = Math.abs(clampedRatio - 1) <= 0.015 ? 1 : Number(clampedRatio.toFixed(4));
-    if (Math.abs(normalizedScale - effectiveViewportScale) > 0.015) {
-      effectiveViewportScale = normalizedScale;
+  if (lastNativeLayoutReport && Number.isFinite(lastNativeLayoutReport.scaleFactor)) {
+    const nextScale = computeStatelessViewportScale(lastNativeLayoutReport.scaleFactor);
+    if (Math.abs(nextScale - effectiveViewportScale) > 0.015) {
+      effectiveViewportScale = nextScale;
       dockSpanDeficitBoost = 0;
       dockSpanDeficitRetries = 0;
       changed = true;
     }
   }
-  if (!changed && dockRow.classList.contains('is-scrollable') && dockSpanDeficitRetries < 4) {
+  // Only check for residual CSS overflow after the native HWND + WebView2 child surface have
+  // completely settled (window.innerWidth matches appliedSpan / effectiveViewportScale within ±6px
+  // and at least 260ms have passed since the last setLayout dispatch).
+  const settled = performance.now() - lastLayoutDispatchedAt >= 260;
+  if (!changed && settled && dockRow.classList.contains('is-scrollable') && dockSpanDeficitRetries < 3) {
+    const expectedViewport = lastNativeLayoutReport && Number.isFinite(lastNativeLayoutReport.appliedSpan)
+      ? Math.round(lastNativeLayoutReport.appliedSpan / Math.max(1, effectiveViewportScale))
+      : 0;
+    const viewportCaughtUp = expectedViewport <= 0 || Math.abs(actualViewport - expectedViewport) <= 6;
     const canGrowMore = !lastNativeLayoutReport
       || !Number.isFinite(lastNativeLayoutReport.appliedSpan)
       || !Number.isFinite(lastNativeLayoutReport.maxAllowedSpan)
       || lastNativeLayoutReport.appliedSpan < lastNativeLayoutReport.maxAllowedSpan - 8;
-    if (canGrowMore) {
+    if (viewportCaughtUp && canGrowMore) {
       const scrollNeed = vertical ? dockRow.scrollHeight : dockRow.scrollWidth;
       const deficit = Math.ceil(scrollNeed - actualViewport);
-      if (deficit > 1) {
-        dockSpanDeficitBoost = Math.min(320, dockSpanDeficitBoost + deficit + 8);
+      if (deficit > 2) {
+        dockSpanDeficitBoost = Math.min(160, dockSpanDeficitBoost + deficit + 8);
         dockSpanDeficitRetries++;
         changed = true;
       }
     }
   }
   return changed;
+}
+function scheduleSettledTightSpanVerify(delayMs = 280) {
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  clearTimeout(settleVerifyTimer);
+  settleVerifyTimer = setTimeout(() => {
+    settleVerifyTimer = null;
+    verifyDockTightSpan();
+  }, delayMs);
 }
 let tightSpanSyncFrame = null;
 function scheduleSyncDockTightSpan() {
@@ -1072,7 +1097,7 @@ function hexHueDegrees(hex) {
 let lastAppliedLayoutKey = '';
 let launcherFullscreenActive = false;
 let launcherOpenState = false;
-function applyDockPreferences({ forceLayout = false } = {}) {
+function applyDockPreferences({ forceLayout = false, deferLayout = false } = {}) {
   const root = document.documentElement.style;
   const padX = Number.isFinite(Number(settings.dockPaddingX)) ? Number(settings.dockPaddingX) : 14;
   const padY = Number.isFinite(Number(settings.dockPaddingY)) ? Number(settings.dockPaddingY) : 12;
@@ -1215,7 +1240,7 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   const zOrderVal = settings.dockZOrder || 'topmost';
   const isDockSurface = !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow;
   const autoExpandVal = settings.autoExpandDock !== false;
-  const restingMetrics = isDockSurface ? measureRestingDockMetrics() : null;
+  const restingMetrics = (isDockSurface && !deferLayout) ? measureRestingDockMetrics() : null;
   const measuredSpan = isDockSurface ? (restingMetrics?.totalSpan ?? null) : null;
   const measuredModuleSpan = isDockSurface ? (restingMetrics?.moduleSpan ?? null) : null;
   const tightThick = isTauriDock ? Math.max(84, Math.min(280, Math.ceil(activeCollapsedH * effectiveViewportScale))) : null;
@@ -1223,7 +1248,7 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${autoExpandVal ? '1' : '0'}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}|${measuredSpan ?? ''}|${measuredModuleSpan ?? ''}|${tightThick ?? ''}|${scaledSidePad ?? ''}`;
   if (isSettingsWindow && lastAppliedLayoutKey === '' && forceLayout) {
     lastAppliedLayoutKey = layoutKey;
-  } else if (!isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
+  } else if (!deferLayout && !isSettingsWindow && !isMirrorDock && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
     lastAppliedLayoutKey = layoutKey;
     const payload = {
       iconSize: settings.iconSize,
@@ -1238,7 +1263,7 @@ function applyDockPreferences({ forceLayout = false } = {}) {
       launcherWidth: settings.launcherWidth,
       launcherOpen: launcherOpenState,
     };
-    if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
+    payload.launcherFullscreen = launcherFullscreenActive;
     if (measuredModuleSpan !== null) {
       payload.dockModuleSpan = measuredModuleSpan;
       lastSentModuleSpan = measuredModuleSpan;
@@ -1252,26 +1277,34 @@ function applyDockPreferences({ forceLayout = false } = {}) {
       if (scaledSidePad) payload.dockSidePad = scaledSidePad;
     }
     const reqVertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+    const reqSeq = ++layoutRequestSeq;
+    lastLayoutDispatchedAt = performance.now();
     Promise.resolve(window.dockAPI?.setLayout?.(payload)).then((res) => {
-      if (!isTauriDock || !res || typeof res !== 'object') return;
+      if (!isTauriDock || reqSeq !== layoutRequestSeq || !res || typeof res !== 'object') return;
       if (Number.isFinite(res.appliedSpan)) {
         lastNativeLayoutReport = {
+          seq: reqSeq,
           vertical: reqVertical,
           appliedSpan: Number(res.appliedSpan),
           appliedThickness: Number.isFinite(res.appliedThickness) ? Number(res.appliedThickness) : null,
           maxAllowedSpan: Number.isFinite(res.maxAllowedSpan) ? Number(res.maxAllowedSpan) : null,
           scaleFactor: Number.isFinite(res.scaleFactor) ? Number(res.scaleFactor) : null,
         };
-        requestAnimationFrame(() => verifyDockTightSpan());
+        scheduleSettledTightSpanVerify(280);
       }
     }).catch(() => {});
   }
   if (typeof dockMotion !== 'undefined' && typeof dockMotion.syncOverflow === 'function') {
     dockMotion.syncOverflow();
   }
-  if (typeof positionFloatClock === 'function') {
+  if (typeof positionFloatClock === 'function' && !isSettingsWindow) {
     positionFloatClock();
-    requestAnimationFrame(positionFloatClock);
+    if (floatClockFrame === null) {
+      floatClockFrame = requestAnimationFrame(() => {
+        floatClockFrame = null;
+        positionFloatClock();
+      });
+    }
   }
   if (typeof updateMiniDockPreview === 'function') updateMiniDockPreview();
   scheduleReportHitRects();
@@ -5401,52 +5434,51 @@ function positionFloatClock() {
     : null;
   const sampleRect = sampleIcon?.getBoundingClientRect?.() || null;
 
+  const padY = Number.isFinite(Number(settings.dockPaddingY)) ? Number(settings.dockPaddingY) : 12;
   if (!vertical) {
     shellEl.style.setProperty('--clock-float-reserve', `${Math.ceil(cw + gap + 14)}px`);
-    let dockRect = dockEl.getBoundingClientRect();
-    let pillLeft = dockRect.left - shellRect.left + glassInset;
-    let pillRight = dockRect.right - shellRect.left - glassInset;
-    let idealLeft = isRight ? (pillRight + gap) : (pillLeft - gap - cw);
-    const crowded = isRight ? (idealLeft + cw + 6 > shellRect.width) : (idealLeft < 6);
+    // Evaluate crowding from the invariant unshifted centered natural Dock geometry so toggling
+    // `.is-crowded-float` (which shifts `.dock` via translateX) never oscillates back and forth.
+    const naturalDockW = Math.min(shellRect.width, parseFloat(dockEl.style.width) || dockEl.offsetWidth || shellRect.width);
+    const unshiftedPillLeft = (shellRect.width - naturalDockW) / 2 + glassInset;
+    const unshiftedPillRight = (shellRect.width + naturalDockW) / 2 - glassInset;
+    const unshiftedIdealLeft = isRight ? (unshiftedPillRight + gap) : (unshiftedPillLeft - gap - cw);
+    const crowded = isRight ? (unshiftedIdealLeft + cw + 6 > shellRect.width) : (unshiftedIdealLeft < 6);
     shellEl.classList.toggle('is-crowded-float', crowded);
-    if (crowded) {
-      dockRect = dockEl.getBoundingClientRect();
-      pillLeft = dockRect.left - shellRect.left + glassInset;
-      pillRight = dockRect.right - shellRect.left - glassInset;
-      idealLeft = isRight ? (pillRight + gap) : (pillLeft - gap - cw);
-    }
+    const dockRect = dockEl.getBoundingClientRect();
+    const pillLeft = dockRect.left - shellRect.left + glassInset;
+    const pillRight = dockRect.right - shellRect.left - glassInset;
+    const idealLeft = isRight ? (pillRight + gap) : (pillLeft - gap - cw);
     const clampedLeft = Math.max(6, Math.min(Math.max(6, shellRect.width - cw - 6), Math.round(idealLeft)));
     dockFloatClock.style.left = `${clampedLeft}px`;
     dockFloatClock.style.right = '';
     if (settings.dockPosition === 'top') {
       const pillCenterY = sampleRect && sampleRect.height > 0
         ? (sampleRect.top + sampleRect.bottom) / 2
-        : (dockRect.top + 4 + (settings.iconSize + 32) / 2);
+        : (dockRect.top + 4 + (settings.iconSize + padY * 2 + 8) / 2);
       const topPx = Math.max(4, Math.round((pillCenterY - shellRect.top) - ch / 2 + offsetY));
       dockFloatClock.style.top = `${topPx}px`;
       dockFloatClock.style.bottom = '';
     } else {
       const pillCenterY = sampleRect && sampleRect.height > 0
         ? (sampleRect.top + sampleRect.bottom) / 2
-        : (dockRect.bottom - 4 - (settings.iconSize + 24) / 2);
+        : (dockRect.bottom - 4 - (settings.iconSize + padY * 2) / 2);
       const bottomPx = Math.max(4, Math.round((shellRect.bottom - pillCenterY) - ch / 2 - offsetY));
       dockFloatClock.style.bottom = `${bottomPx}px`;
       dockFloatClock.style.top = '';
     }
   } else {
     shellEl.style.setProperty('--clock-float-reserve', `${Math.ceil(ch + gap + 14)}px`);
-    let dockRect = dockEl.getBoundingClientRect();
-    let pillTop = dockRect.top - shellRect.top + glassInset;
-    let pillBottom = dockRect.bottom - shellRect.top - glassInset;
-    let idealTop = isRight ? (pillBottom + gap) : (pillTop - gap - ch);
-    const crowded = isRight ? (idealTop + ch + 6 > shellRect.height) : (idealTop < 6);
+    const naturalDockH = Math.min(shellRect.height, parseFloat(dockEl.style.height) || dockEl.offsetHeight || shellRect.height);
+    const unshiftedPillTop = (shellRect.height - naturalDockH) / 2 + glassInset;
+    const unshiftedPillBottom = (shellRect.height + naturalDockH) / 2 - glassInset;
+    const unshiftedIdealTop = isRight ? (unshiftedPillBottom + gap) : (unshiftedPillTop - gap - ch);
+    const crowded = isRight ? (unshiftedIdealTop + ch + 6 > shellRect.height) : (unshiftedIdealTop < 6);
     shellEl.classList.toggle('is-crowded-float', crowded);
-    if (crowded) {
-      dockRect = dockEl.getBoundingClientRect();
-      pillTop = dockRect.top - shellRect.top + glassInset;
-      pillBottom = dockRect.bottom - shellRect.top - glassInset;
-      idealTop = isRight ? (pillBottom + gap) : (pillTop - gap - ch);
-    }
+    const dockRect = dockEl.getBoundingClientRect();
+    const pillTop = dockRect.top - shellRect.top + glassInset;
+    const pillBottom = dockRect.bottom - shellRect.top - glassInset;
+    const idealTop = isRight ? (pillBottom + gap) : (pillTop - gap - ch);
     const clampedTop = Math.max(6, Math.min(Math.max(6, shellRect.height - ch - 6), Math.round(idealTop)));
     dockFloatClock.style.top = `${clampedTop}px`;
     dockFloatClock.style.bottom = '';
@@ -11410,12 +11442,14 @@ for (const [id, unit] of [['dockClockRadius', 'px'], ['dockClockWidth', 'px'], [
     const out = document.querySelector(`#${id}Value`);
     if (out) out.textContent = `${settings[id]}${unit}`;
     applyDockPreferences();
-    if (id === 'dockClockWidth' || id === 'dockClockHeight' || id === 'dockClockFontSize') {
-      updateSystemTime();
-      dockMotion.refresh({ preservePointer: false });
-      scheduleSyncDockTightSpan();
+    if (!isSettingsWindow) {
+      if (id === 'dockClockWidth' || id === 'dockClockHeight' || id === 'dockClockFontSize' || id === 'dockClockGap') {
+        updateSystemTime();
+        dockMotion.refresh({ preservePointer: false });
+        scheduleSyncDockTightSpan();
+      }
+      positionFloatClock();
     }
-    positionFloatClock();
     persistPreferences();
   });
 }
@@ -11544,7 +11578,7 @@ window.dockAPI?.onResized?.(() => {
       preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
     });
     positionFloatClock();
-    verifyDockTightSpan();
+    scheduleSettledTightSpanVerify(280);
     scheduleReportHitRects();
   });
 });
@@ -11577,7 +11611,7 @@ window.addEventListener('resize', () => {
       preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
     });
     positionFloatClock();
-    verifyDockTightSpan();
+    scheduleSettledTightSpanVerify(280);
   }
   if (isWidgetsWindow) renderDesktopWidgets();
   scheduleReportHitRects();
@@ -11714,7 +11748,31 @@ function syncSharedState(hint = null) {
   const savedThemesChanged = savedThemesJSON !== savedState.get(SAVED_THEMES_KEY);
   if (savedThemesChanged) savedThemes = incomingSavedThemes;
   savedState.set(SAVED_THEMES_KEY, savedThemesJSON);
-  syncPreferenceControls(); applyDockPreferences(); applyGlassSettings(); applyTheme();
+  const hiddenTrayChangedEarly = JSON.stringify(previous.hiddenTrayApps || []) !== JSON.stringify(settings.hiddenTrayApps || []);
+  const willRenderDockSoon = itemsChanged
+    || iconsChanged
+    || previous.showRecycleBin !== settings.showRecycleBin
+    || previous.showDropShelf !== settings.showDropShelf
+    || previous.showDockTray !== settings.showDockTray
+    || previous.dockTrayMode !== settings.dockTrayMode
+    || previous.showTrayCountBadge !== settings.showTrayCountBadge
+    || hiddenTrayChangedEarly
+    || previous.presentationMode !== settings.presentationMode
+    || previous.showDockClock !== settings.showDockClock
+    || previous.dockClockStyle !== settings.dockClockStyle
+    || previous.dockClockPosition !== settings.dockClockPosition
+    || previous.dockClockFont !== settings.dockClockFont
+    || previous.dockClockCustomFont !== settings.dockClockCustomFont
+    || (settings.showDockClock && (previous.dockPosition !== settings.dockPosition || previous.iconSize !== settings.iconSize || previous.language !== settings.language))
+    || previous.dockWidgetCpu !== settings.dockWidgetCpu
+    || previous.dockWidgetRam !== settings.dockWidgetRam
+    || previous.dockWidgetNet !== settings.dockWidgetNet
+    || previous.dockWidgetWeather !== settings.dockWidgetWeather
+    || previous.dockWidgetBattery !== settings.dockWidgetBattery
+    || previous.dockWidgetVolume !== settings.dockWidgetVolume
+    || previous.dockWidgetDisk !== settings.dockWidgetDisk
+    || previous.dockWidgetClock !== settings.dockWidgetClock;
+  syncPreferenceControls(); applyDockPreferences({ deferLayout: willRenderDockSoon }); applyGlassSettings(); applyTheme();
   if (!isSettingsWindow && previous.clickEffect !== settings.clickEffect && settings.clickEffect !== 'off') {
     const sample = dockRow?.querySelector('.dock-item');
     if (sample) pulseDockArticle(sample);

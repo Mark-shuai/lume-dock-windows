@@ -2919,7 +2919,16 @@ fn cmd_set_layout(
     let label = window.label().to_string();
     let is_dock_surface = label == "main" || label.starts_with("dock-mirror-");
     if is_dock_surface {
-        let _ = window.set_zoom(1.0);
+        static ZOOM_RESET_LABELS: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
+            std::sync::OnceLock::new();
+        let need_zoom_reset = ZOOM_RESET_LABELS
+            .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+            .lock()
+            .map(|mut set| set.insert(label.clone()))
+            .unwrap_or(false);
+        if need_zoom_reset {
+            let _ = window.set_zoom(1.0);
+        }
     }
     let mut clean = layout.sanitize();
     let changed = {

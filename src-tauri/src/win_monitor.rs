@@ -876,10 +876,16 @@ mod platform {
     }
 
     /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`,
-    /// preserving the active Z-order mode without stealing focus. Uses `SWP_NOCOPYBITS` whenever
-    /// resizing so Windows DWM never blits the previous bottom-anchored Dock frame upward.
-    pub fn set_window_bounds_phys(win: &WebviewWindow, rect: Rect, force_resync: bool) {
-        fn apply(win_clone: WebviewWindow, rect: Rect, force_resync: bool) {
+    /// preserving the active Z-order mode without stealing focus. Uses `SWP_NOCOPYBITS` only
+    /// on major vertical/axis/DPI transitions (launcher/popover expand-collapse) so smooth
+    /// incremental slider adjustments never blank or jitter the translucent Dock frame.
+    pub fn set_window_bounds_phys(
+        win: &WebviewWindow,
+        rect: Rect,
+        force_resync: bool,
+        no_copy_bits: bool,
+    ) {
+        fn apply(win_clone: WebviewWindow, rect: Rect, force_resync: bool, no_copy_bits: bool) {
             use windows::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
                 SWP_NOCOPYBITS,
@@ -894,7 +900,7 @@ mod platform {
                 crate::state::DockZOrder::Normal => HWND_NOTOPMOST,
                 crate::state::DockZOrder::Desktop => HWND_BOTTOM,
             };
-            let flags = if force_resync {
+            let flags = if no_copy_bits {
                 SWP_NOACTIVATE | SWP_NOCOPYBITS
             } else {
                 SWP_NOACTIVATE
@@ -955,14 +961,14 @@ mod platform {
         // exposing a black WebView2 band for a frame).
         let current = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
         if MAIN_THREAD_ID.load(Ordering::SeqCst) == current {
-            apply(win.clone(), rect, force_resync);
+            apply(win.clone(), rect, force_resync, no_copy_bits);
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let win_clone = win.clone();
         if win
             .run_on_main_thread(move || {
-                apply(win_clone, rect, force_resync);
+                apply(win_clone, rect, force_resync, no_copy_bits);
                 let _ = tx.send(());
             })
             .is_ok()
@@ -1189,19 +1195,29 @@ fn compute_phys_bounds_for_display(
     (bounds, phys_rect, sf)
 }
 
-fn apply_rect_to_window(win: &WebviewWindow, bounds: Rect, phys_rect: Rect, dpi_changed: bool) {
+fn apply_rect_to_window_opts(
+    win: &WebviewWindow,
+    bounds: Rect,
+    phys_rect: Rect,
+    force_resync: bool,
+    no_copy_bits: bool,
+) {
     #[cfg(windows)]
     {
-        platform::set_window_bounds_phys(win, phys_rect, dpi_changed);
+        platform::set_window_bounds_phys(win, phys_rect, force_resync, no_copy_bits);
         let _ = bounds;
         return;
     }
     #[cfg(not(windows))]
     {
-        let _ = (phys_rect, dpi_changed);
+        let _ = (phys_rect, force_resync, no_copy_bits);
         let _ = win.set_size(LogicalSize::new(bounds.width as f64, bounds.height as f64));
         let _ = win.set_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
     }
+}
+
+fn apply_rect_to_window(win: &WebviewWindow, bounds: Rect, phys_rect: Rect, dpi_changed: bool) {
+    apply_rect_to_window_opts(win, bounds, phys_rect, dpi_changed, dpi_changed);
 }
 
 pub fn apply_preview_window_rect(win: &WebviewWindow, bounds_dip: Rect, bounds_phys: Rect) {
@@ -1268,6 +1284,13 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
                     || (pb.width > pb.height) != (phys_rect.width > phys_rect.height)
             })
             .unwrap_or(true);
+        let major_transition = dpi_changed
+            || prev_bounds
+                .map(|pb| {
+                    (pb.height - phys_rect.height).abs() > 64
+                        || (pb.width > pb.height) != (phys_rect.width > phys_rect.height)
+                })
+                .unwrap_or(true);
         {
             let mut guard = state.lock().unwrap();
             if let Some(m) = guard.mirrors.get_mut(&label) {
@@ -1279,7 +1302,13 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         if dpi_changed {
             let _ = win.set_zoom(1.0);
         }
-        apply_rect_to_window(win, bounds, phys_rect, dpi_changed || size_or_axis_changed);
+        apply_rect_to_window_opts(
+            win,
+            bounds,
+            phys_rect,
+            dpi_changed || size_or_axis_changed,
+            major_transition,
+        );
         return;
     }
 
@@ -1336,6 +1365,13 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
                 || (pb.width > pb.height) != (phys_rect.width > phys_rect.height)
         })
         .unwrap_or(true);
+    let major_transition = dpi_changed
+        || prev_bounds
+            .map(|pb| {
+                (pb.height - phys_rect.height).abs() > 64
+                    || (pb.width > pb.height) != (phys_rect.width > phys_rect.height)
+            })
+            .unwrap_or(true);
     guard.dock_scale_factor = sf;
     guard.dock_bounds_phys = Some(phys_rect);
     guard.hit_rects_version = guard.hit_rects_version.wrapping_add(1);
@@ -1343,7 +1379,13 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     if dpi_changed {
         let _ = win.set_zoom(1.0);
     }
-    apply_rect_to_window(win, bounds, phys_rect, dpi_changed || size_or_axis_changed);
+    apply_rect_to_window_opts(
+        win,
+        bounds,
+        phys_rect,
+        dpi_changed || size_or_axis_changed,
+        major_transition,
+    );
 }
 
 /// Synchronizes secondary mirror Dock windows when `display_mode == "all"` (one independent
