@@ -880,8 +880,21 @@ function collapsedHeight() {
   return legacyCollapsedHeight();
 }
 let lastSentTightSpan = 0;
-function measureRestingDockSpan() {
-  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || !dockRow) return null;
+let lastSentModuleSpan = -1;
+function isBuiltInDockModuleCell(cell) {
+  if (!cell?.classList) return false;
+  return cell.classList.contains('dock-tray-item')
+    || cell.classList.contains('dock-tray-divider')
+    || cell.classList.contains('dock-clock-item')
+    || cell.classList.contains('dock-clock-divider')
+    || cell.classList.contains('dock-widget-item')
+    || cell.classList.contains('dock-widget-divider')
+    || cell.classList.contains('drop-shelf-item')
+    || cell.classList.contains('dock-drive-item')
+    || cell.classList.contains('dock-drive-divider');
+}
+function measureRestingDockMetrics() {
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || !dockRow) return null;
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const cells = [...dockRow.querySelectorAll(':scope > .dock-item')];
   if (!cells.length) return null;
@@ -891,6 +904,7 @@ function measureRestingDockSpan() {
   const gap = Math.max(Number.isFinite(cssGap) ? cssGap : 0, cfgGap);
   const visibleCells = [];
   let contentSpan = 0;
+  let rawModuleSpan = 0;
   for (const cell of cells) {
     const st = getComputedStyle(cell);
     if (st.display === 'none') continue;
@@ -910,7 +924,11 @@ function measureRestingDockSpan() {
     }
     const mStart = parseFloat(vertical ? st.marginTop : st.marginLeft) || 0;
     const mEnd = parseFloat(vertical ? st.marginBottom : st.marginRight) || 0;
-    contentSpan += primary + mStart + mEnd;
+    const cellSpan = primary + mStart + mEnd;
+    contentSpan += cellSpan;
+    if (isBuiltInDockModuleCell(cell)) {
+      rawModuleSpan += cellSpan + gap;
+    }
   }
   if (!visibleCells.length) return null;
   contentSpan += Math.max(0, visibleCells.length - 1) * gap;
@@ -944,15 +962,24 @@ function measureRestingDockSpan() {
     const ch = (dockFloatClock && !dockFloatClock.hidden && dockFloatClock.offsetHeight > 16)
       ? dockFloatClock.offsetHeight
       : (Number(settings.dockClockHeight) || 60);
-    totalSpan += Math.ceil((vertical ? ch : cw) + floatGap + 20);
+    const floatExtra = Math.ceil((vertical ? ch : cw) + floatGap + 20);
+    totalSpan += floatExtra;
+    rawModuleSpan += floatExtra;
   }
   // +12 DIP buffer snapped up to multiples of 8 (exact physical integers at 100/125/150/175/200% DPI)
   // prevents subpixel/DPI rounding from ever tripping .is-scrollable and clipping the trailing tile.
-  return Math.max(160, Math.ceil((totalSpan + 12) / 8) * 8);
+  return {
+    totalSpan: Math.max(160, Math.ceil((totalSpan + 12) / 8) * 8),
+    moduleSpan: rawModuleSpan > 0 ? Math.ceil((rawModuleSpan + 8) / 8) * 8 : 0,
+  };
+}
+function measureRestingDockSpan() {
+  if (!window.__TAURI__) return null;
+  return measureRestingDockMetrics()?.totalSpan ?? null;
 }
 let tightSpanSyncFrame = null;
 function scheduleSyncDockTightSpan() {
-  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
   if (tightSpanSyncFrame !== null) return;
   tightSpanSyncFrame = requestAnimationFrame(() => {
     tightSpanSyncFrame = null;
@@ -960,10 +987,11 @@ function scheduleSyncDockTightSpan() {
   });
 }
 function verifyDockTightSpan() {
-  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
   if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open')) return;
-  const needed = measureRestingDockSpan();
-  if (needed && needed !== lastSentTightSpan) {
+  const metrics = measureRestingDockMetrics();
+  if (!metrics) return;
+  if ((window.__TAURI__ && metrics.totalSpan !== lastSentTightSpan) || metrics.moduleSpan !== lastSentModuleSpan) {
     scheduleSyncDockTightSpan();
   }
 }
@@ -1123,9 +1151,12 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   const oxVal = Number(settings.dockOffsetX) || 0;
   const oyVal = Number(settings.dockOffsetY) || 0;
   const zOrderVal = settings.dockZOrder || 'topmost';
-  const measuredSpan = isTauriDock ? measureRestingDockSpan() : null;
+  const isDockSurface = !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow;
+  const restingMetrics = isDockSurface ? measureRestingDockMetrics() : null;
+  const measuredSpan = isTauriDock ? (restingMetrics?.totalSpan ?? null) : null;
+  const measuredModuleSpan = isDockSurface ? (restingMetrics?.moduleSpan ?? null) : null;
   const tightThick = isTauriDock ? activeCollapsedH : null;
-  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}|${measuredSpan ?? ''}|${tightThick ?? ''}|${isTauriDock ? sidePad : ''}`;
+  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}|${measuredSpan ?? ''}|${measuredModuleSpan ?? ''}|${tightThick ?? ''}|${isTauriDock ? sidePad : ''}`;
   if (isSettingsWindow && lastAppliedLayoutKey === '' && forceLayout) {
     lastAppliedLayoutKey = layoutKey;
   } else if (!isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
@@ -1143,6 +1174,10 @@ function applyDockPreferences({ forceLayout = false } = {}) {
       launcherOpen: launcherOpenState,
     };
     if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
+    if (measuredModuleSpan !== null) {
+      payload.dockModuleSpan = measuredModuleSpan;
+      lastSentModuleSpan = measuredModuleSpan;
+    }
     if (isTauriDock) {
       if (measuredSpan) {
         payload.dockContentSpan = measuredSpan;

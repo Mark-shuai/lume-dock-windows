@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.5`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.6`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.5-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.5-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.6-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.6-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.5）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.6）</strong></summary>
+
+- **`v0.32.6`（内置模块自动扩展 Dock 保留空间：默认 56% 宽度下开启托盘与时钟也不再被裁）**：前端实时测量已开启的内置扩展模块占宽（内置系统托盘条/分隔线、内置与悬浮时钟、Dock 实时仪表盘、文件暂存架、可移动磁盘）并通过 `dockModuleSpan` 上报给 Rust/Electron 布局引擎；横/竖屏 `compute_dock_bounds` 在用户设定的应用区「最大宽度（`dockWidth`）」基础上自动叠加模块预留空间（并严格钳制在屏幕工作区 `-16 DIP` 内），既保证所有内置模块完整显示、左右留白对称，又保持静息原生窗口紧贴可见 Dock 胶囊本体不留多余截图透明框；关闭模块后自动回缩。
 
 - **`v0.32.5`（修复紧致窗口下右侧内置时钟/托盘边缘裁剪与左右不对称）**：① **消除精简动效下的布局过渡误测**：将 `@media (prefers-reduced-motion: reduce)` 的 `transition-duration` 改为 `0s`（此前 `.01ms` 在 Windows 关闭系统动画时会触发 `width` / `padding` 假过渡，导致刚启动测量 `measureRestingDockSpan()` 读到旧默认尺寸、把原生窗口缩窄并裁掉右侧带秒时钟的一半）；② **移除窄窗口 `<= 760px` 强压 `gap: 2px` 规则**：防止托盘加载前窗口较窄时低估图标间距；③ **亚像素精确测宽 + DPI 整像素对齐 + 自愈重测**：`measureRestingDockSpan()` 与 `dock-motion.js` 均改用亚像素 CSS 宽度及静息首尾 `getBoundingClientRect()` 交叉校验（过滤隐藏项、实测 `.dock-clock-btn`），预留 `+12 DIP` 并按 8 的倍数向上对齐（100%/125%/150%/175%/200% DPI 均为整物理像素），同步补齐 `onResized` / `fonts.ready` / `dockClockFontSize` / 启动台关闭与横竖轴切换时的尺寸校核，保证左右玻璃留白完全对称、绝不误触发横向滚动裁剪。
 

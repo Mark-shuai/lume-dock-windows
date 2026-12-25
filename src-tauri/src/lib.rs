@@ -2917,6 +2917,9 @@ fn cmd_set_layout(
         if clean.dock_content_thickness.is_none() && !axis_changed {
             clean.dock_content_thickness = g.layout.dock_content_thickness;
         }
+        if clean.dock_module_span.is_none() && !axis_changed {
+            clean.dock_module_span = g.layout.dock_module_span;
+        }
         if clean.dock_side_pad.is_none() {
             clean.dock_side_pad = g.layout.dock_side_pad;
         }
@@ -3887,6 +3890,7 @@ pub fn run() {
                         if axis_changed {
                             g.layout.dock_content_span = None;
                             g.layout.dock_content_thickness = None;
+                            g.layout.dock_module_span = None;
                         }
                         g.auto_hide_policy.reset();
                     }

@@ -79,6 +79,12 @@ pub struct DockLayout {
     /// vertical) computed from active icon size, hover effect, labels, and status visibility.
     #[serde(default)]
     pub dock_content_thickness: Option<i32>,
+    /// Measured resting span occupied by enabled built-in Dock modules (inline system tray,
+    /// inline/floating clock, Dock dashboard widgets, drop shelf, recycle bin, removable drives)
+    /// so toggling them on automatically expands the Dock ceiling without clipping modules under
+    /// the user's `dock_width` app-strip budget.
+    #[serde(default)]
+    pub dock_module_span: Option<i32>,
     /// Active CSS side padding around the Dock glass pill in DIP so Smart Dodge trims the
     /// exact visual rim instead of hardcoding 56px gutters.
     #[serde(default)]
@@ -101,6 +107,7 @@ impl Default for DockLayout {
             launcher_open: None,
             dock_content_span: None,
             dock_content_thickness: None,
+            dock_module_span: None,
             dock_side_pad: None,
         }
     }
@@ -128,6 +135,7 @@ impl DockLayout {
                 .dock_content_thickness
                 .filter(|&v| v >= 64)
                 .map(|v| v.clamp(64, 280)),
+            dock_module_span: self.dock_module_span.map(|v| v.clamp(0, 4096)),
             dock_side_pad: self
                 .dock_side_pad
                 .filter(|&v| v >= 8)
@@ -323,7 +331,9 @@ pub fn compute_dock_bounds(
         let min_shelf = 420.min(max_shelf);
         let shelf_len = ((height as f64 * layout.dock_width as f64 / 100.0).round() as i32)
             .clamp(min_shelf, max_shelf);
-        let max_dock_len = (shelf_len + DOCK_SIDE_GUTTER * 2).min((height - 16).max(120));
+        let module_reserve = layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf);
+        let max_dock_len = (shelf_len + module_reserve + DOCK_SIDE_GUTTER * 2)
+            .min((height - 16).max(120));
         let dock_len = if !is_popover {
             layout
                 .dock_content_span
@@ -357,11 +367,15 @@ pub fn compute_dock_bounds(
     let min_shelf = 480.min(max_shelf);
     let shelf_width = ((width as f64 * layout.dock_width as f64 / 100.0).round() as i32)
         .clamp(min_shelf, max_shelf);
+    let module_reserve = layout.dock_module_span.unwrap_or(0).clamp(0, max_shelf);
     let max_win_width = (width - 16).max(120);
     // Only the launcher panel borrows the configured launcher width. Folder stacks, app groups
     // and in-dock dialogs expand vertically at the collapsed Dock width: changing width on open
     // reflowed (and visibly flickered) the Dock strip while the native window grew.
-    let collapsed_width = (shelf_width + DOCK_SIDE_GUTTER * 2).min(max_win_width);
+    // Built-in modules (inline tray, clock, widgets, drop shelf, recycle bin) automatically add
+    // their measured reserve on top of `shelf_width` (capped cleanly inside the display work area)
+    // so enabling modules never clips the trailing clock under the default 56% app-strip width.
+    let collapsed_width = (shelf_width + module_reserve + DOCK_SIDE_GUTTER * 2).min(max_win_width);
     let dock_width = if expanded && layout.launcher_open == Some(true) {
         if let Some(lw) = layout.launcher_width {
             let min_launcher = 560.min(max_win_width);
@@ -1499,18 +1513,47 @@ mod tests {
         // and never clips trailing inline clock tiles inside collapsed_width.
         let tray_clock_layout = DockLayout {
             icon_size: 64,
-            dock_width: 78,
+            dock_width: 56,
             dock_content_span: Some(1488),
             dock_content_thickness: Some(168),
+            dock_module_span: Some(624),
             dock_side_pad: Some(83),
             ..DockLayout::default()
         };
+        // Even under default 56% dock_width (base collapsed_width = 1339 DIP on 2048 work_area),
+        // built-in module reservation expands the ceiling so the full 1488 DIP Dock fits unclipped
+        // while still hugging the visible pill instead of expanding to the full screen width.
         let idle_tc = compute_dock_bounds(wa, &tray_clock_layout, false, st.panel_height, false);
         assert_eq!(idle_tc.width, 1488);
         for sf in [1.0_f64, 1.25, 1.5, 1.75, 2.0] {
             let phys = (idle_tc.width as f64 * sf).round();
             assert!((phys / sf - idle_tc.width as f64).abs() < 1e-6);
         }
+        // And on a narrower 1920 DIP display (base collapsed_width = 1267 DIP), enabled modules
+        // still fit unclipped while remaining strictly inside work_area - 16.
+        let idle_1080 = compute_dock_bounds(
+            Rect { x: 0, y: 0, width: 1920, height: 1040 },
+            &tray_clock_layout,
+            false,
+            st.panel_height,
+            false,
+        );
+        assert_eq!(idle_1080.width, 1488);
+        // Oversized content + modules always clamps cleanly inside work_area - 16.
+        let huge_layout = DockLayout {
+            dock_width: 56,
+            dock_content_span: Some(2600),
+            dock_module_span: Some(800),
+            ..DockLayout::default()
+        };
+        let clamped = compute_dock_bounds(
+            Rect { x: 0, y: 0, width: 1920, height: 1040 },
+            &huge_layout,
+            false,
+            st.panel_height,
+            false,
+        );
+        assert_eq!(clamped.width, 1920 - 16);
     }
 
     #[test]

@@ -453,7 +453,8 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
     const dockThickness = Math.min(isPopover ? baseThickness + 336 : baseThickness, width - 16);
     const maxShelfLen = Math.max(460, height - DOCK_SIDE_GUTTER * 2 - 16);
     const shelfLength = Math.min(Math.max(Math.round(height * layout.dockWidth / 100), 460), maxShelfLen);
-    const dockLength = Math.min(shelfLength + DOCK_SIDE_GUTTER * 2, height - 16);
+    const moduleReserveV = Math.max(0, Math.min(maxShelfLen, Math.round(Number(layout.dockModuleSpan) || 0)));
+    const dockLength = Math.min(shelfLength + moduleReserveV + DOCK_SIDE_GUTTER * 2, height - 16);
     const posX = layout.position === 'left'
       ? Math.min(x + width - dockThickness - 8, x + layout.bottomGap)
       : Math.max(x + 8, x + width - dockThickness - layout.bottomGap);
@@ -472,10 +473,11 @@ function dockBounds(display = targetDisplay({ allowCursorSwitch: !expanded && !c
   }
   const maxShelfWidth = Math.max(600, width - DOCK_SIDE_GUTTER * 2 - 16);
   const shelfWidth = Math.min(Math.max(Math.round(width * layout.dockWidth / 100), 600), maxShelfWidth);
+  const moduleReserveH = Math.max(0, Math.min(maxShelfWidth, Math.round(Number(layout.dockModuleSpan) || 0)));
   const maxWinWidth = Math.max(120, width - 16);
   const dockWidth = isExpanded && Number.isFinite(layout.launcherWidth)
     ? Math.min(Math.max(Math.round(width * layout.launcherWidth / 100), Math.min(560, maxWinWidth)), maxWinWidth)
-    : Math.min((isExpanded ? Math.max(720, shelfWidth) : shelfWidth) + DOCK_SIDE_GUTTER * 2, maxWinWidth);
+    : Math.min((isExpanded ? Math.max(720, shelfWidth + moduleReserveH) : (shelfWidth + moduleReserveH)) + DOCK_SIDE_GUTTER * 2, maxWinWidth);
   const baseHeight = isExpanded ? panelHeight : (isPopover ? Math.max(collapsedHeight() + 360, 540) : collapsedHeight());
   const dockHeight = Math.min(baseHeight, height - 16);
   const posY = !isExpanded && layout.position === 'top'
@@ -1359,6 +1361,8 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
   const zOrder = ['topmost', 'normal', 'desktop'].includes(value.zOrder) ? value.zOrder : (layout.zOrder || 'topmost');
   const rawOx = value.offsetX !== undefined && value.offsetX !== null && value.offsetX !== '' ? Number(value.offsetX) : NaN;
   const rawOy = value.offsetY !== undefined && value.offsetY !== null && value.offsetY !== '' ? Number(value.offsetY) : NaN;
+  const rawModSpan = value.dockModuleSpan !== undefined && value.dockModuleSpan !== null && value.dockModuleSpan !== '' ? Number(value.dockModuleSpan) : NaN;
+  const axisChanged = (position === 'left' || position === 'right') !== (layout.position === 'left' || layout.position === 'right');
   layout = {
     iconSize: Number.isFinite(size) ? Math.max(24, Math.min(128, size)) : layout.iconSize,
     dockWidth: Number.isFinite(width) ? Math.max(30, Math.min(100, width)) : layout.dockWidth,
@@ -1368,6 +1372,9 @@ ipcMain.handle('dock:set-layout', (_event, value) => {
     offsetX: Number.isFinite(rawOx) ? Math.max(-400, Math.min(400, Math.round(rawOx))) : (layout.offsetX || 0),
     offsetY: Number.isFinite(rawOy) ? Math.max(-400, Math.min(400, Math.round(rawOy))) : (layout.offsetY || 0),
     zOrder,
+    ...(Number.isFinite(rawModSpan)
+      ? { dockModuleSpan: Math.max(0, Math.min(4096, Math.round(rawModSpan))) }
+      : (!axisChanged && Number.isFinite(layout.dockModuleSpan) ? { dockModuleSpan: layout.dockModuleSpan } : {})),
     ...(Number.isFinite(launcherW)
       ? { launcherWidth: Math.max(45, Math.min(96, Math.round(launcherW))) }
       : (Number.isFinite(layout.launcherWidth) ? { launcherWidth: layout.launcherWidth } : {})),
