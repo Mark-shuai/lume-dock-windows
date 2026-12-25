@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.4`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.5`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.4-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.4-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.5-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.5-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.4）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.5）</strong></summary>
+
+- **`v0.32.5`（修复紧致窗口下右侧内置时钟/托盘边缘裁剪与左右不对称）**：① **消除精简动效下的布局过渡误测**：将 `@media (prefers-reduced-motion: reduce)` 的 `transition-duration` 改为 `0s`（此前 `.01ms` 在 Windows 关闭系统动画时会触发 `width` / `padding` 假过渡，导致刚启动测量 `measureRestingDockSpan()` 读到旧默认尺寸、把原生窗口缩窄并裁掉右侧带秒时钟的一半）；② **移除窄窗口 `<= 760px` 强压 `gap: 2px` 规则**：防止托盘加载前窗口较窄时低估图标间距；③ **亚像素精确测宽 + DPI 整像素对齐 + 自愈重测**：`measureRestingDockSpan()` 与 `dock-motion.js` 均改用亚像素 CSS 宽度及静息首尾 `getBoundingClientRect()` 交叉校验（过滤隐藏项、实测 `.dock-clock-btn`），预留 `+12 DIP` 并按 8 的倍数向上对齐（100%/125%/150%/175%/200% DPI 均为整物理像素），同步补齐 `onResized` / `fonts.ready` / `dockClockFontSize` / 启动台关闭与横竖轴切换时的尺寸校核，保证左右玻璃留白完全对称、绝不误触发横向滚动裁剪。
 
 - **`v0.32.4`（系统托盘唤醒专项修复：彻底根治 Win11 原生 5×3 溢出浮层错位弹出、卡死与半透明幽灵残影）**：① **优先静默单实例唤起 + 隐藏态 UIA 静默 `Invoke`**：针对 `Everything`、`ToDesk`、`AnyDesk`、`RustDesk`、`向日葵`、`Clash`、`Snipaste`、`PixPin`、`Discord`、`Spotify`、`uTools`、`Listary` 等已知非管理员单实例托盘软件，在走原生溢出浮层之前直接静默唤起主窗口（约 `60ms`，零系统弹窗；严格避开管理员程序 `HoYoPlay` 及多开 `QQ/TIM`，绝不弹 UAC）；必须走 UIA 通道的提权软件也会先对隐藏态 `TopLevelWindowForOverflowXamlIsland` 直接调用 `InvokePattern`；② **RAII 暂停隐藏任务栏守卫 + 4 步强力关闭 + 孤儿残影自动清扫**：在托盘唤醒期间暂停后台 350ms `enforce_full_hide` 守卫以防中途隐藏 `Shell_TrayWnd` 冻僵 Win11 XAML 淡出动画；无论唤醒成功或失败均在隐藏 `Shell_TrayWnd` 之前按「仅前台发 Esc（绝不误关已唤醒软件）→ `WM_CANCELMODE`/`WM_ACTIVATE` → UIA 折回箭头 → `SW_HIDE` 兜底」4 步彻底关闭溢出浮层并把焦点交回应用窗口；隐藏任务栏守卫同步新增失焦孤儿溢出弹窗自动清扫（保留主动打开的溢出窗与 `#32768` 右键菜单）。
 

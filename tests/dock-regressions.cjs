@@ -57,7 +57,67 @@ app.whenReady().then(async () => {
       const b = await js('(() => { const img=document.activeElement.querySelector("img").getBoundingClientRect(); const row=document.querySelector("#dockRow").getBoundingClientRect(); return {left:img.left,right:img.right,top:img.top,bottom:img.bottom,clipLeft:row.left,clipRight:row.right}; })()');
       assert.ok(b.left >= b.clipLeft-.5 && b.right <= b.clipRight+.5 && b.top >= 16 && b.bottom <= 180, 'Many-app edge clipped: '+JSON.stringify({edge,b}));
     }
-    console.log('Dock regressions passed: hidden hint, five drag cancellation paths, hidden settings, actual icon bounds at four widths, transparent corner, many-app scroll edges');
+    // v0.32.5 regression: under prefers-reduced-motion: reduce (Windows Animation Effects OFF),
+    // updating --icon-size / --clock-width / --icon-gap must apply synchronously (0s transition)
+    // and never collapse gap at narrow widths (<= 760px) or clip the trailing inline clock tile.
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+    win.setBounds({width:680, height:188});
+    await pause(200);
+    await js(`(() => {
+      items = items.slice(0, 8);
+      settings.iconSize = 64;
+      settings.iconGap = 6;
+      settings.showDockClock = true;
+      settings.dockClockPosition = 'right';
+      settings.dockClockStyle = 'time-seconds';
+      settings.dockClockWidth = 108;
+      settings.dockClockFontSize = 22;
+      applyDockPreferences();
+      renderDock();
+    })()`);
+    const reducedSync = await js(`(() => {
+      const row = document.querySelector('#dockRow');
+      const apps = row.querySelector('.launcher-dock-item');
+      const clk = row.querySelector('.dock-clock-item');
+      return {
+        gap: parseFloat(getComputedStyle(row).columnGap),
+        appsW: parseFloat(getComputedStyle(apps).width),
+        clkW: parseFloat(getComputedStyle(clk).width),
+        rowAnims: row.getAnimations().length,
+        clkAnims: clk.getAnimations().length,
+      };
+    })()`);
+    assert.equal(reducedSync.gap, 6, 'narrow <=760px viewport must not collapse user iconGap to 2px');
+    assert.equal(reducedSync.appsW, 64, 'reduced-motion must apply --icon-size synchronously without transition lag');
+    assert.ok(reducedSync.clkW >= 130, 'reduced-motion must apply time-seconds clock width synchronously: ' + JSON.stringify(reducedSync));
+    assert.equal(reducedSync.rowAnims, 0, 'reduced-motion must not start spurious CSS transitions on #dockRow');
+    assert.equal(reducedSync.clkAnims, 0, 'reduced-motion must not start spurious CSS transitions on clock tile');
+    // Fit the measured Dock span inside the window and verify symmetric pill margins & zero right-clock clipping.
+    const fitWidth = await js(`(() => {
+      const dock = document.querySelector('#dock');
+      dockMotion.syncOverflow();
+      return Math.ceil(parseFloat(dock.style.width) || 1200) + 16;
+    })()`);
+    win.setBounds({width:fitWidth, height:188});
+    await pause(250);
+    const symmetry = await js(`(() => {
+      const dock = document.querySelector('#dock');
+      const row = document.querySelector('#dockRow');
+      const apps = row.querySelector('.launcher-dock-item');
+      const clk = row.querySelector('.dock-clock-item');
+      const before = getComputedStyle(dock, '::before');
+      const dockR = dock.getBoundingClientRect();
+      const pillLeft = dockR.left + (parseFloat(before.left) || 0);
+      const pillRight = dockR.right - (parseFloat(before.right) || 0);
+      return {
+        scrollable: row.classList.contains('is-scrollable'),
+        leftM: +(apps.getBoundingClientRect().left - pillLeft).toFixed(1),
+        rightM: +(pillRight - clk.getBoundingClientRect().right).toFixed(1),
+      };
+    })()`);
+    assert.equal(symmetry.scrollable, false, 'inline right time-seconds clock must not trigger scrollable clipping: ' + JSON.stringify(symmetry));
+    assert.ok(Math.abs(symmetry.leftM - symmetry.rightM) <= 2 && symmetry.rightM >= 18, 'left/right pill margins must stay symmetric around trailing clock: ' + JSON.stringify(symmetry));
+    console.log('Dock regressions passed: hidden hint, five drag cancellation paths, hidden settings, actual icon bounds at four widths, transparent corner, many-app scroll edges, reduced-motion sync & right clock symmetry');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });

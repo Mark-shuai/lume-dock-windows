@@ -447,8 +447,8 @@ body:not(.settings-window) .toast { bottom: min(calc(var(--row-height) - var(--s
 @media (max-height: 480px) { .launcher-header { margin-bottom: 10px; } .launcher-toolbar { margin-top: 8px; } .launcher-header p, .launcher-bottom { display: none; } }
 
 @media (max-width: 820px) { .panel-body { gap: 18px; } .heading-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; } }
-@media (max-width: 760px) { .dock-row { gap: 2px; } .panel-body { grid-template-columns: 1fr; } .settings-panel { padding: 20px; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+@media (max-width: 760px) { .panel-body { grid-template-columns: 1fr; } .settings-panel { padding: 20px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: 0s !important; transition-delay: 0s !important; scroll-behavior: auto !important; } }
 
 @keyframes launcher-in {
   from { opacity: 0; transform: translate(calc(var(--launcher-dx, 0px) * .45), calc(var(--launcher-dy, 64px) * .45)) scale(.8); }

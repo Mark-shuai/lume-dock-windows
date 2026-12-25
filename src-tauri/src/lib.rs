@@ -2909,10 +2909,12 @@ fn cmd_set_layout(
         if clean.launcher_open.is_none() {
             clean.launcher_open = g.layout.launcher_open;
         }
-        if clean.dock_content_span.is_none() {
+        let axis_changed = matches!(clean.position, DockPosition::Left | DockPosition::Right)
+            != matches!(g.layout.position, DockPosition::Left | DockPosition::Right);
+        if clean.dock_content_span.is_none() && !axis_changed {
             clean.dock_content_span = g.layout.dock_content_span;
         }
-        if clean.dock_content_thickness.is_none() {
+        if clean.dock_content_thickness.is_none() && !axis_changed {
             clean.dock_content_thickness = g.layout.dock_content_thickness;
         }
         if clean.dock_side_pad.is_none() {
@@ -3879,7 +3881,13 @@ pub fn run() {
                     };
                     {
                         let mut g = shared_menu.state.lock().unwrap();
+                        let axis_changed = matches!(pos, DockPosition::Left | DockPosition::Right)
+                            != matches!(g.layout.position, DockPosition::Left | DockPosition::Right);
                         g.layout.position = pos;
+                        if axis_changed {
+                            g.layout.dock_content_span = None;
+                            g.layout.dock_content_thickness = None;
+                        }
                         g.auto_hide_policy.reset();
                     }
                     sync_tray_checks(&shared_menu);

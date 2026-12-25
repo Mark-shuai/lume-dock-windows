@@ -879,22 +879,60 @@ function collapsedHeight() {
   }
   return legacyCollapsedHeight();
 }
+let lastSentTightSpan = 0;
 function measureRestingDockSpan() {
   if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || !dockRow) return null;
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const cells = [...dockRow.querySelectorAll(':scope > .dock-item')];
   if (!cells.length) return null;
   const rowStyle = getComputedStyle(dockRow);
-  const gap = parseFloat(vertical ? rowStyle.rowGap : rowStyle.columnGap) || 0;
+  const cssGap = parseFloat(vertical ? rowStyle.rowGap : rowStyle.columnGap);
+  const cfgGap = Number.isFinite(Number(settings.iconGap)) ? Number(settings.iconGap) : 4;
+  const gap = Math.max(Number.isFinite(cssGap) ? cssGap : 0, cfgGap);
+  const visibleCells = [];
   let contentSpan = 0;
   for (const cell of cells) {
     const st = getComputedStyle(cell);
-    const primary = vertical ? cell.offsetHeight : cell.offsetWidth;
+    if (st.display === 'none') continue;
+    visibleCells.push(cell);
+    const cssPrimary = parseFloat(vertical ? st.height : st.width);
+    const boxPrimary = vertical ? cell.offsetHeight : cell.offsetWidth;
+    let primary = (Number.isFinite(cssPrimary) && cssPrimary > 0) ? cssPrimary : (boxPrimary || 0);
+    if (cell.classList.contains('dock-clock-item')) {
+      const btn = cell.querySelector('.dock-clock-btn');
+      if (btn) {
+        const bst = getComputedStyle(btn);
+        const bCss = parseFloat(vertical ? bst.height : bst.width);
+        const bBox = vertical ? btn.offsetHeight : btn.offsetWidth;
+        const bPrimary = (Number.isFinite(bCss) && bCss > 0) ? bCss : (bBox || 0);
+        primary = Math.max(primary, bPrimary);
+      }
+    }
     const mStart = parseFloat(vertical ? st.marginTop : st.marginLeft) || 0;
     const mEnd = parseFloat(vertical ? st.marginBottom : st.marginRight) || 0;
     contentSpan += primary + mStart + mEnd;
   }
-  contentSpan += Math.max(0, cells.length - 1) * gap;
+  if (!visibleCells.length) return null;
+  contentSpan += Math.max(0, visibleCells.length - 1) * gap;
+  // Cross-check against actual resting flex layout geometry so subpixel accumulation or wide
+  // inner tiles never under-measure relative to what Chromium renders.
+  const resting = typeof dockMotion === 'undefined' || !dockMotion?.hasPointer?.();
+  if (resting && visibleCells.length) {
+    const firstCell = visibleCells[0];
+    const lastCell = visibleCells[visibleCells.length - 1];
+    const firstShift = Math.abs(parseFloat(firstCell.style.getPropertyValue('--dock-shift')) || 0);
+    const lastShift = Math.abs(parseFloat(lastCell.style.getPropertyValue('--dock-shift')) || 0);
+    if (firstShift < 0.5 && lastShift < 0.5) {
+      const firstRect = firstCell.getBoundingClientRect();
+      const lastRect = lastCell.getBoundingClientRect();
+      const firstSt = getComputedStyle(firstCell);
+      const lastSt = getComputedStyle(lastCell);
+      const rectSpan = vertical
+        ? (lastRect.bottom - firstRect.top) + (parseFloat(firstSt.marginTop) || 0) + (parseFloat(lastSt.marginBottom) || 0)
+        : (lastRect.right - firstRect.left) + (parseFloat(firstSt.marginLeft) || 0) + (parseFloat(lastSt.marginRight) || 0);
+      if (Number.isFinite(rectSpan) && rectSpan > contentSpan) contentSpan = rectSpan;
+    }
+  }
   if (contentSpan <= 0) return null;
   const sidePad = computeDockSidePad();
   let totalSpan = contentSpan + sidePad * 2;
@@ -906,9 +944,11 @@ function measureRestingDockSpan() {
     const ch = (dockFloatClock && !dockFloatClock.hidden && dockFloatClock.offsetHeight > 16)
       ? dockFloatClock.offsetHeight
       : (Number(settings.dockClockHeight) || 60);
-    totalSpan += (vertical ? ch : cw) + floatGap + 14;
+    totalSpan += Math.ceil((vertical ? ch : cw) + floatGap + 20);
   }
-  return Math.max(160, Math.ceil((totalSpan + 4) / 8) * 8);
+  // +12 DIP buffer snapped up to multiples of 8 (exact physical integers at 100/125/150/175/200% DPI)
+  // prevents subpixel/DPI rounding from ever tripping .is-scrollable and clipping the trailing tile.
+  return Math.max(160, Math.ceil((totalSpan + 12) / 8) * 8);
 }
 let tightSpanSyncFrame = null;
 function scheduleSyncDockTightSpan() {
@@ -918,6 +958,14 @@ function scheduleSyncDockTightSpan() {
     tightSpanSyncFrame = null;
     applyDockPreferences();
   });
+}
+function verifyDockTightSpan() {
+  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open')) return;
+  const needed = measureRestingDockSpan();
+  if (needed && needed !== lastSentTightSpan) {
+    scheduleSyncDockTightSpan();
+  }
 }
 function persistPreferences() {
   return writeSharedState([[SETTINGS_KEY, JSON.stringify(settings)]]);
@@ -1096,7 +1144,10 @@ function applyDockPreferences({ forceLayout = false } = {}) {
     };
     if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
     if (isTauriDock) {
-      if (measuredSpan) payload.dockContentSpan = measuredSpan;
+      if (measuredSpan) {
+        payload.dockContentSpan = measuredSpan;
+        lastSentTightSpan = measuredSpan;
+      }
       if (tightThick) payload.dockContentThickness = tightThick;
       payload.dockSidePad = sidePad;
     }
@@ -8973,19 +9024,16 @@ const launcher = window.createLauncher({
       try {
         await window.dockAPI?.setHeight?.(collapsedHeight());
       } finally {
-        const alignVal = settings.dockAlign || 'center';
-        const oxVal = Number(settings.dockOffsetX) || 0;
-        const oyVal = Number(settings.dockOffsetY) || 0;
-        const zOrderVal = settings.dockZOrder || 'topmost';
-        lastAppliedLayoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|0|0`;
+        lastAppliedLayoutKey = '';
         syncRunningTimer();
         scheduleReportHitRects();
         if (typeof positionFloatClock === 'function') positionFloatClock();
         // Wait 2 rAFs after the single atomic SetWindowPos collapse so WebView2's swapchain
-        // is guaranteed settled at the final 188px bounds before smoothly fading the Dock in.
+        // is guaranteed settled at the final collapsed bounds before smoothly fading the Dock in.
         requestAnimationFrame(() => requestAnimationFrame(() => {
           dockShell?.classList.remove('is-dock-revealing');
           if (!launcher.isOpen()) {
+            scheduleSyncDockTightSpan();
             dockShell?.classList.add('is-dock-fade-in');
             setTimeout(() => dockShell?.classList.remove('is-dock-fade-in'), 170);
           }
@@ -11218,9 +11266,10 @@ for (const [id, unit] of [['dockClockRadius', 'px'], ['dockClockWidth', 'px'], [
     const out = document.querySelector(`#${id}Value`);
     if (out) out.textContent = `${settings[id]}${unit}`;
     applyDockPreferences();
-    if (id === 'dockClockWidth' || id === 'dockClockHeight') {
+    if (id === 'dockClockWidth' || id === 'dockClockHeight' || id === 'dockClockFontSize') {
       updateSystemTime();
       dockMotion.refresh({ preservePointer: false });
+      scheduleSyncDockTightSpan();
     }
     positionFloatClock();
     persistPreferences();
@@ -11346,15 +11395,14 @@ window.dockAPI?.onResized?.(() => {
   }
   positionFloatClock();
   scheduleReportHitRects();
-  if (spanChanged) {
-    requestAnimationFrame(() => {
-      dockMotion.refresh({
-        preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
-      });
-      positionFloatClock();
-      scheduleReportHitRects();
+  requestAnimationFrame(() => {
+    dockMotion.refresh({
+      preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
     });
-  }
+    positionFloatClock();
+    verifyDockTightSpan();
+    scheduleReportHitRects();
+  });
 });
 window.addEventListener('blur', () => {
   if (isSettingsWindow || isTopBarWindow) return;
@@ -11385,10 +11433,19 @@ window.addEventListener('resize', () => {
       preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
     });
     positionFloatClock();
+    verifyDockTightSpan();
   }
   if (isWidgetsWindow) renderDesktopWidgets();
   scheduleReportHitRects();
 });
+window.addEventListener('load', () => {
+  if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow) {
+    scheduleSyncDockTightSpan();
+  }
+});
+if (document.fonts?.ready && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow) {
+  void document.fonts.ready.then(() => scheduleSyncDockTightSpan());
+}
 dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
 window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
@@ -11574,9 +11631,22 @@ function syncSharedState(hint = null) {
   const clockMetricChanged = settings.showDockClock && (
     previous.dockClockWidth !== settings.dockClockWidth
     || previous.dockClockHeight !== settings.dockClockHeight
+    || previous.dockClockFontSize !== settings.dockClockFontSize
     || previous.dockClockGap !== settings.dockClockGap
     || previous.dockClockOffsetY !== settings.dockClockOffsetY
   );
+  const tightSpanMetricChanged = previous.dockPaddingX !== settings.dockPaddingX
+    || previous.dockPaddingY !== settings.dockPaddingY
+    || previous.iconGap !== settings.iconGap
+    || previous.iconSize !== settings.iconSize
+    || previous.hoverEffect !== settings.hoverEffect
+    || previous.magnify !== settings.magnify
+    || previous.magnifyScale !== settings.magnifyScale
+    || previous.magnifyRange !== settings.magnifyRange
+    || previous.magnifyCurve !== settings.magnifyCurve
+    || previous.separatorStyle !== settings.separatorStyle
+    || previous.hideDockBackground !== settings.hideDockBackground
+    || previous.iconReflection !== settings.iconReflection;
   if (previous.presentationMode !== settings.presentationMode) {
     if (settings.presentationMode) hideDynamicIsland({ immediate: true });
     renderFloatingLyrics();
@@ -11593,6 +11663,10 @@ function syncSharedState(hint = null) {
     updateSystemTime();
     dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
     positionFloatClock();
+    scheduleSyncDockTightSpan();
+  } else if (tightSpanMetricChanged) {
+    dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
+    scheduleSyncDockTightSpan();
   }
   const widgetsChanged = previous.dockWidgetCpu !== settings.dockWidgetCpu
     || previous.dockWidgetRam !== settings.dockWidgetRam

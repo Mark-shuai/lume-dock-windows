@@ -51,13 +51,20 @@ window.createDockMotion = function createDockMotion(row) {
     const padStart = parseFloat(vertical ? rowStyle.paddingTop : rowStyle.paddingLeft);
     const padEnd = parseFloat(vertical ? rowStyle.paddingBottom : rowStyle.paddingRight);
     const sidePadTotal = (Number.isFinite(padStart) ? padStart : 96) + (Number.isFinite(padEnd) ? padEnd : 96);
-    const contentSpan = cells.reduce((sum, cell) => {
+    let visibleCount = 0;
+    let contentSpan = 0;
+    for (const cell of cells) {
       const style = getComputedStyle(cell);
-      const primary = vertical ? cell.offsetHeight : cell.offsetWidth;
+      if (style.display === 'none') continue;
+      visibleCount++;
+      const cssPrimary = parseFloat(vertical ? style.height : style.width);
+      const boxPrimary = vertical ? cell.offsetHeight : cell.offsetWidth;
+      const primary = (Number.isFinite(cssPrimary) && cssPrimary > 0) ? cssPrimary : (boxPrimary || 0);
       const mStart = parseFloat(vertical ? style.marginTop : style.marginLeft) || 0;
       const mEnd = parseFloat(vertical ? style.marginBottom : style.marginRight) || 0;
-      return sum + primary + mStart + mEnd;
-    }, 0) + Math.max(0, cells.length - 1) * gap;
+      contentSpan += primary + mStart + mEnd;
+    }
+    contentSpan += Math.max(0, visibleCount - 1) * gap;
     const shell = dock.parentElement;
     const shellW = (shell && shell.clientWidth) || window.innerWidth || 0;
     const shellH = (shell && shell.clientHeight) || window.innerHeight || 0;

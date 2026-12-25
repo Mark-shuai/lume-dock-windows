@@ -1494,6 +1494,23 @@ mod tests {
         );
         assert_eq!(p_edge.x, -1920 + 7);
         assert!(p_edge.y >= 7);
+
+        // Multiples-of-8 tight resting span stays exact physical integer across 100/125/150/175/200% DPI
+        // and never clips trailing inline clock tiles inside collapsed_width.
+        let tray_clock_layout = DockLayout {
+            icon_size: 64,
+            dock_width: 78,
+            dock_content_span: Some(1488),
+            dock_content_thickness: Some(168),
+            dock_side_pad: Some(83),
+            ..DockLayout::default()
+        };
+        let idle_tc = compute_dock_bounds(wa, &tray_clock_layout, false, st.panel_height, false);
+        assert_eq!(idle_tc.width, 1488);
+        for sf in [1.0_f64, 1.25, 1.5, 1.75, 2.0] {
+            let phys = (idle_tc.width as f64 * sf).round();
+            assert!((phys / sf - idle_tc.width as f64).abs() < 1e-6);
+        }
     }
 
     #[test]
