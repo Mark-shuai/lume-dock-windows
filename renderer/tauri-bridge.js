@@ -97,6 +97,9 @@
     adjustVolume: (delta, mute = false) => invoke('cmd_adjust_volume', { delta: Number(delta) || 0, mute: mute === true }),
     setHeight: (height) => invoke('cmd_set_height', { height: Number(height) || 188 }),
     setPopoverOpen: (open) => invoke('cmd_set_popover_open', { open: open === true }),
+    showWindowPreview: (request) => invoke('cmd_show_window_preview', { request }),
+    hideWindowPreview: () => invoke('cmd_hide_window_preview').catch(() => {}),
+    onPreviewHoverState: (cb) => subscribe('preview:hover-state', (state) => cb(state === 'closed' ? 'closed' : state === true)),
     setHitRects: (rects) => {
       void invoke('cmd_set_hit_rects', { rects: Array.isArray(rects) ? rects : [] }).catch(() => {});
     },

@@ -12,6 +12,7 @@ window.createDockMotion = function createDockMotion(row) {
   let metricsDirty = true;
   let radius = 95;
   let rowSpan = 1;
+  let glassInsetTotal = 148;
   let wanted = [];
   let extra = [];
   let nativeVisible = true;
@@ -47,6 +48,9 @@ window.createDockMotion = function createDockMotion(row) {
     }
     const rowStyle = getComputedStyle(row);
     const gap = parseFloat(vertical ? rowStyle.rowGap : rowStyle.columnGap) || 0;
+    const padStart = parseFloat(vertical ? rowStyle.paddingTop : rowStyle.paddingLeft);
+    const padEnd = parseFloat(vertical ? rowStyle.paddingBottom : rowStyle.paddingRight);
+    const sidePadTotal = (Number.isFinite(padStart) ? padStart : 96) + (Number.isFinite(padEnd) ? padEnd : 96);
     const contentSpan = cells.reduce((sum, cell) => {
       const style = getComputedStyle(cell);
       const primary = vertical ? cell.offsetHeight : cell.offsetWidth;
@@ -67,27 +71,35 @@ window.createDockMotion = function createDockMotion(row) {
         row.classList.remove('is-scrollable');
       } else {
         const availH = shellH || dock.clientHeight || 0;
-        const scrollable = availH > 0 && contentSpan + 192 > availH + 1;
-        dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + 192)}px`;
+        const scrollable = availH > 0 && contentSpan + sidePadTotal > availH + 1;
+        dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.toggle('is-scrollable', scrollable);
       }
     } else {
       dock.style.height = '';
       if (shellW > 0 && shellH > 0 && shellH > shellW + 20) {
-        dock.style.width = `${Math.ceil(contentSpan + 192)}px`;
+        dock.style.width = `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.remove('is-scrollable');
       } else {
-        dock.style.width = `${Math.ceil(contentSpan + 192)}px`;
-        row.classList.toggle('is-scrollable', contentSpan + 192 > dock.clientWidth + 1);
+        dock.style.width = `${Math.ceil(contentSpan + sidePadTotal)}px`;
+        row.classList.toggle('is-scrollable', contentSpan + sidePadTotal > dock.clientWidth + 1);
       }
     }
     metricsDirty = true;
   }
   function measure() {
     const vertical = isVertical();
-    const baseRadius = parseFloat(getComputedStyle(row).getPropertyValue('--icon-size')) * 1.484375 || 95;
+    const rs = getComputedStyle(row);
+    const baseRadius = parseFloat(rs.getPropertyValue('--icon-size')) * 1.484375 || 95;
     radius = Math.max(40, baseRadius * (rangePct / 100));
     rowSpan = vertical ? row.clientHeight : row.clientWidth;
+    const padStart = parseFloat(vertical ? rs.paddingTop : rs.paddingLeft);
+    const padEnd = parseFloat(vertical ? rs.paddingBottom : rs.paddingRight);
+    const padX = parseFloat(rs.getPropertyValue('--dock-pad-x'));
+    const pS = Number.isFinite(padStart) ? padStart : 96;
+    const pE = Number.isFinite(padEnd) ? padEnd : 96;
+    const pX = Number.isFinite(padX) ? padX : 14;
+    glassInsetTotal = Math.max(8, Math.max(4, pS - 8 - pX) + Math.max(4, pE - 8 - pX));
     metrics = cells.map(cell => ({
       center: vertical ? (cell.offsetTop + cell.offsetHeight / 2) : (cell.offsetLeft + cell.offsetWidth / 2),
       span: vertical ? cell.offsetHeight : cell.offsetWidth,
@@ -169,7 +181,7 @@ window.createDockMotion = function createDockMotion(row) {
       cell.style.setProperty('--dock-lift', `${lift.toFixed(2)}px`);
       cell.style.setProperty('--icon-rise', `${(Math.max(0, scales[index] - 1) * metrics[index].cross + lift).toFixed(2)}px`);
     });
-    const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - 148) / Math.max(1, rowSpan) / 2;
+    const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - glassInsetTotal) / Math.max(1, rowSpan) / 2;
     dock.style.setProperty('--glass-expansion', `${expansion.toFixed(2)}px`);
     // Smooth edge auto-pan while hovering near either end of a scrollable strip.
     if (pointer !== null && row.classList.contains('is-scrollable')) {
@@ -320,6 +332,7 @@ window.createDockMotion = function createDockMotion(row) {
       syncOverflow();
       schedule();
     },
+    syncOverflow,
     hasPointer() { return pointer !== null; },
     reset() { pointer = null; schedule(); },
   };

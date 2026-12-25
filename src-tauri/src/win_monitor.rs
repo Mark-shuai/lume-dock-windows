@@ -834,7 +834,7 @@ mod platform {
 
     fn effective_z_order_for(win: &WebviewWindow) -> crate::state::DockZOrder {
         let lbl = win.label();
-        if lbl == "topbar" || lbl.starts_with("topbar-") || lbl == "snapzones" {
+        if lbl == "topbar" || lbl.starts_with("topbar-") || lbl == "snapzones" || lbl == "preview" {
             return crate::state::DockZOrder::Topmost;
         }
         if lbl == "widgets" {
@@ -1204,6 +1204,34 @@ fn apply_rect_to_window(win: &WebviewWindow, bounds: Rect, phys_rect: Rect, dpi_
     }
 }
 
+pub fn apply_preview_window_rect(win: &WebviewWindow, bounds_dip: Rect, bounds_phys: Rect) {
+    apply_rect_to_window(win, bounds_dip, bounds_phys, true);
+}
+
+pub fn hide_preview_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    let was_open = if let Ok(mut g) = state.lock() {
+        let prev = g.preview_open;
+        g.preview_open = false;
+        g.last_preview_payload = None;
+        prev
+    } else {
+        false
+    };
+    if let Some(pwin) = app.get_webview_window("preview") {
+        set_dock_visible(&pwin, false);
+    }
+    if was_open {
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.emit("preview:hover-state", "closed");
+        }
+        for (lbl, win) in app.webview_windows() {
+            if lbl.starts_with("dock-mirror-") {
+                let _ = win.emit("preview:hover-state", "closed");
+            }
+        }
+    }
+}
+
 pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, app: &AppHandle) {
     let label = win.label().to_string();
     let displays = enumerate_all_displays(app);
@@ -1254,7 +1282,8 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
 
     let mut guard = state.lock().unwrap();
     #[cfg_attr(not(windows), allow(unused_variables))]
-    let allow_cursor = !guard.expanded && !guard.context_menu_open && !guard.popover_open;
+    let allow_cursor =
+        !guard.expanded && !guard.context_menu_open && !guard.popover_open && !guard.preview_open;
     let display = {
         #[cfg(windows)]
         {
@@ -1821,6 +1850,7 @@ pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden
         (show_tb, show)
     };
     if hidden {
+        hide_preview_window(app, state);
         set_all_docks_visible(app, state, false);
         if let Some(tb) = app.get_webview_window("topbar") {
             set_dock_visible(&tb, false);
@@ -1994,6 +2024,7 @@ pub fn spawn_background_monitor(
                 expanded,
                 ctx_open,
                 pop_open,
+                preview_open,
                 settings_open,
                 _auto_hide,
                 dodge,
@@ -2013,6 +2044,7 @@ pub fn spawn_background_monitor(
                     g.expanded,
                     g.context_menu_open,
                     g.popover_open,
+                    g.preview_open,
                     g.is_settings_preview_active(loop_now_ms),
                     g.auto_hide,
                     g.dodge_window,
@@ -2039,6 +2071,8 @@ pub fn spawn_background_monitor(
             if boss_hidden {
                 continue;
             }
+            #[cfg(not(windows))]
+            let _ = preview_open;
 
             #[cfg(windows)]
             {
@@ -2313,11 +2347,11 @@ pub fn spawn_background_monitor(
                 // Cursor check: pixel-accurate transparent click-through + cursor display switch + auto-hide.
                 // Settings is an independent native window, so keep it from suppressing click-through
                 // on the Dock's transparent headroom while still pausing auto-hide for live preview.
-                let modal_open = expanded || ctx_open || pop_open || settings_open;
+                let modal_open = expanded || ctx_open || pop_open || preview_open || settings_open;
                 let click_modal_open = expanded || ctx_open || pop_open;
                 // Keep cursor-display switching active even while the floating Settings window is open
                 // so users immediately see multi-monitor cursor following take effect.
-                let cursor_switch_allowed = !expanded && !ctx_open && !pop_open && display_mode == "cursor";
+                let cursor_switch_allowed = !expanded && !ctx_open && !pop_open && !preview_open && display_mode == "cursor";
                 let cursor_phys = platform::cursor_phys_point();
                 let lbutton = platform::is_left_mouse_down();
                 let cursor_moved = cursor_phys != last_cursor_phys;
@@ -2340,6 +2374,9 @@ pub fn spawn_background_monitor(
                         g.is_effective_auto_hide(),
                     )
                 };
+                if immersive_hidden && preview_open {
+                    hide_preview_window(&app, &state);
+                }
                 if !modal_open && immersive_hidden && visible {
                     set_dock_visible(&win, false);
                     last_ignore_cursor = None;

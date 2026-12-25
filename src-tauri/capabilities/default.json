@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Lume Dock main, settings, topbar, widgets, snapzones, and mirror windows",
-  "windows": ["main", "settings", "topbar", "topbar-*", "widgets", "snapzones", "dock-mirror-*"],
+  "description": "Default capabilities for Lume Dock main, settings, topbar, widgets, snapzones, preview, and mirror windows",
+  "windows": ["main", "settings", "topbar", "topbar-*", "widgets", "snapzones", "preview", "dock-mirror-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

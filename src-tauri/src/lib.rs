@@ -43,10 +43,10 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListAppsResult, ScanDesktopResult};
 use win_icons::{decode_custom_icon_file, get_icon_cached};
 use win_monitor::{
-    apply_all_dock_bounds, apply_dock_bounds, get_displays_snapshot, set_all_docks_visible,
-    set_boss_hidden, set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
-    spawn_background_monitor, sync_desktop_widgets_window, sync_mirror_dock_windows,
-    sync_top_bar_window,
+    apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, get_displays_snapshot,
+    hide_preview_window, set_all_docks_visible, set_boss_hidden, set_click_through,
+    set_dock_visible, set_top_bar_height, show_dock_and_focus, spawn_background_monitor,
+    sync_desktop_widgets_window, sync_mirror_dock_windows, sync_top_bar_window,
 };
 use win_shell::{
     adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
@@ -2562,6 +2562,9 @@ fn cmd_set_height(
             (rev, should_focus)
         };
         let _ = set_click_through(&window, false);
+        if h >= 300 {
+            hide_preview_window(&app, &shared.state);
+        }
         apply_dock_bounds(&window, &shared.state, &app);
         if should_focus {
             show_dock_and_focus(&window);
@@ -2581,6 +2584,9 @@ fn cmd_set_height(
             g.layout.launcher_fullscreen = Some(false);
         }
         g.auto_hide_policy.reset();
+    }
+    if h >= 300 {
+        hide_preview_window(&app, &shared.state);
     }
     if let Some(win) = app.get_webview_window("main") {
         let _ = set_click_through(&win, false);
@@ -2626,6 +2632,7 @@ fn cmd_set_popover_open(
         };
         if changed {
             if open {
+                hide_preview_window(&app, &shared.state);
                 let _ = set_click_through(&window, false);
             }
             apply_dock_bounds(&window, &shared.state, &app);
@@ -2647,6 +2654,9 @@ fn cmd_set_popover_open(
         }
     };
     if changed {
+        if open {
+            hide_preview_window(&app, &shared.state);
+        }
         if let Some(win) = app.get_webview_window("main") {
             if open {
                 let _ = set_click_through(&win, false);
@@ -2683,6 +2693,207 @@ fn cmd_set_hit_rects(
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowPreviewRequest {
+    payload: serde_json::Value,
+    anchor_left: f64,
+    anchor_top: f64,
+    anchor_width: f64,
+    anchor_height: f64,
+    preview_width: i32,
+    preview_height: i32,
+}
+
+#[tauri::command]
+async fn cmd_show_window_preview(
+    app: AppHandle,
+    window: WebviewWindow,
+    shared: State<'_, Arc<SharedApp>>,
+    request: WindowPreviewRequest,
+) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PREVIEW_CREATING: AtomicBool = AtomicBool::new(false);
+
+    let caller_label = window.label().to_string();
+    let shared_arc = shared.inner().clone();
+    let (dock_bounds_phys, sf, dock_pos, target_disp_id) = {
+        let g = shared_arc.state.lock().unwrap();
+        if caller_label != "main" {
+            if let Some(m) = g.mirrors.get(&caller_label) {
+                (
+                    m.dock_bounds_phys,
+                    m.dock_scale_factor.max(0.5),
+                    g.layout.position,
+                    Some(m.display_id.clone()),
+                )
+            } else {
+                (
+                    g.dock_bounds_phys,
+                    g.dock_scale_factor.max(0.5),
+                    g.layout.position,
+                    g.current_display_id.clone(),
+                )
+            }
+        } else {
+            (
+                g.dock_bounds_phys,
+                g.dock_scale_factor.max(0.5),
+                g.layout.position,
+                g.current_display_id.clone(),
+            )
+        }
+    };
+    let Some(db) = dock_bounds_phys else {
+        return Ok(());
+    };
+    let displays = get_displays_snapshot(&app, &shared_arc.state).displays;
+    let display = target_disp_id
+        .as_deref()
+        .and_then(|id| displays.iter().find(|d| d.id == id))
+        .or_else(|| displays.iter().find(|d| d.primary))
+        .or_else(|| displays.first());
+    let work_phys = display
+        .and_then(|d| d.work_phys)
+        .or_else(|| {
+            display.map(|d| Rect {
+                x: (d.work_area.x as f64 * sf).round() as i32,
+                y: (d.work_area.y as f64 * sf).round() as i32,
+                width: (d.work_area.width as f64 * sf).round() as i32,
+                height: (d.work_area.height as f64 * sf).round() as i32,
+            })
+        })
+        .unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        });
+    let anchor_phys = Rect {
+        x: db.x + (request.anchor_left * sf).round() as i32,
+        y: db.y + (request.anchor_top * sf).round() as i32,
+        width: (request.anchor_width * sf).round().max(24.0) as i32,
+        height: (request.anchor_height * sf).round().max(24.0) as i32,
+    };
+    let pw_dip = request.preview_width.clamp(180, 960);
+    let ph_dip = request.preview_height.clamp(120, 560);
+    let pw_phys = ((pw_dip as f64) * sf).round() as i32;
+    let ph_phys = ((ph_dip as f64) * sf).round() as i32;
+    let gap_phys = (8.0 * sf).round() as i32;
+    let phys_rect = state::compute_preview_window_rect(
+        work_phys,
+        anchor_phys,
+        pw_phys,
+        ph_phys,
+        dock_pos,
+        gap_phys,
+    );
+    let dip_rect = Rect {
+        x: (phys_rect.x as f64 / sf).round() as i32,
+        y: (phys_rect.y as f64 / sf).round() as i32,
+        width: pw_dip,
+        height: ph_dip,
+    };
+
+    if let Ok(mut g) = shared_arc.state.lock() {
+        g.preview_open = true;
+        g.last_preview_payload = Some(request.payload.clone());
+    }
+
+    if let Some(w) = app.get_webview_window("preview") {
+        apply_preview_window_rect(&w, dip_rect, phys_rect);
+        let _ = w.emit("preview:update", request.payload);
+        set_dock_visible(&w, true);
+        return Ok(());
+    }
+
+    // Build WebView2 off the Win32 main UI thread so COM initialization never deadlocks.
+    if PREVIEW_CREATING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let app_build = app.clone();
+    let shared_build = shared_arc.clone();
+    let payload_build = request.payload;
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        struct ResetGuard<'a>(&'a AtomicBool);
+        impl Drop for ResetGuard<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = ResetGuard(&PREVIEW_CREATING);
+        let built = app_build.get_webview_window("preview").or_else(|| {
+            tauri::WebviewWindowBuilder::new(
+                &app_build,
+                "preview",
+                tauri::WebviewUrl::App("preview.html".into()),
+            )
+            .title("Lume Dock Preview")
+            .inner_size(dip_rect.width as f64, dip_rect.height as f64)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .resizable(false)
+            .visible(false)
+            .build()
+            .ok()
+        });
+        if let Some(w) = built {
+            let still_open = shared_build
+                .state
+                .lock()
+                .map(|g| g.preview_open)
+                .unwrap_or(false);
+            if !still_open {
+                set_dock_visible(&w, false);
+                return;
+            }
+            apply_preview_window_rect(&w, dip_rect, phys_rect);
+            let latest_payload = shared_build
+                .state
+                .lock()
+                .ok()
+                .and_then(|g| g.last_preview_payload.clone())
+                .unwrap_or(payload_build);
+            let _ = w.emit("preview:update", latest_payload);
+            set_dock_visible(&w, true);
+        }
+    })
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+fn cmd_hide_window_preview(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
+    hide_preview_window(&app, &shared.state);
+}
+
+#[tauri::command]
+fn cmd_preview_hover(app: AppHandle, hovered: bool) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.emit("preview:hover-state", hovered);
+    }
+    for (lbl, win) in app.webview_windows() {
+        if lbl.starts_with("dock-mirror-") {
+            let _ = win.emit("preview:hover-state", hovered);
+        }
+    }
+}
+
+#[tauri::command]
+fn cmd_get_window_preview_state(shared: State<'_, Arc<SharedApp>>) -> Option<serde_json::Value> {
+    shared
+        .state
+        .lock()
+        .ok()
+        .and_then(|g| g.last_preview_payload.clone())
+}
+
 #[tauri::command]
 fn cmd_set_layout(
     app: AppHandle,
@@ -2697,6 +2908,15 @@ fn cmd_set_layout(
         }
         if clean.launcher_open.is_none() {
             clean.launcher_open = g.layout.launcher_open;
+        }
+        if clean.dock_content_span.is_none() {
+            clean.dock_content_span = g.layout.dock_content_span;
+        }
+        if clean.dock_content_thickness.is_none() {
+            clean.dock_content_thickness = g.layout.dock_content_thickness;
+        }
+        if clean.dock_side_pad.is_none() {
+            clean.dock_side_pad = g.layout.dock_side_pad;
         }
         let diff = g.layout != clean;
         g.layout = clean.clone();
@@ -3987,6 +4207,10 @@ pub fn run() {
             cmd_adjust_volume,
             cmd_set_height,
             cmd_set_popover_open,
+            cmd_show_window_preview,
+            cmd_hide_window_preview,
+            cmd_preview_hover,
+            cmd_get_window_preview_state,
             cmd_set_hit_rects,
             cmd_set_layout,
             cmd_set_fullscreen_hide,

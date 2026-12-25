@@ -70,6 +70,19 @@ pub struct DockLayout {
     /// expand at the regular Dock width so opening them never reflows the Dock strip.
     #[serde(default)]
     pub launcher_open: Option<bool>,
+    /// Measured resting visible span of the Dock in DIP (width for horizontal, height for
+    /// vertical) so the idle native HWND tightly hugs the visible Dock pill rather than
+    /// spanning an oversized transparent rectangle across the screen during screenshots.
+    #[serde(default)]
+    pub dock_content_span: Option<i32>,
+    /// Measured tight resting thickness of the Dock in DIP (height for horizontal, width for
+    /// vertical) computed from active icon size, hover effect, labels, and status visibility.
+    #[serde(default)]
+    pub dock_content_thickness: Option<i32>,
+    /// Active CSS side padding around the Dock glass pill in DIP so Smart Dodge trims the
+    /// exact visual rim instead of hardcoding 56px gutters.
+    #[serde(default)]
+    pub dock_side_pad: Option<i32>,
 }
 
 impl Default for DockLayout {
@@ -86,6 +99,9 @@ impl Default for DockLayout {
             launcher_width: None,
             launcher_fullscreen: None,
             launcher_open: None,
+            dock_content_span: None,
+            dock_content_thickness: None,
+            dock_side_pad: None,
         }
     }
 }
@@ -104,11 +120,32 @@ impl DockLayout {
             launcher_width: self.launcher_width.map(|w| w.clamp(45, 96)),
             launcher_fullscreen: self.launcher_fullscreen,
             launcher_open: self.launcher_open,
+            dock_content_span: self
+                .dock_content_span
+                .filter(|&v| v >= 120)
+                .map(|v| v.clamp(120, 7680)),
+            dock_content_thickness: self
+                .dock_content_thickness
+                .filter(|&v| v >= 64)
+                .map(|v| v.clamp(64, 280)),
+            dock_side_pad: self
+                .dock_side_pad
+                .filter(|&v| v >= 8)
+                .map(|v| v.clamp(8, 120)),
         }
     }
 
     pub fn collapsed_height(&self) -> i32 {
         (DOCK_HEIGHT as f64 + (self.icon_size - 64) as f64 * 1.7).round().max(118.0) as i32
+    }
+
+    /// Tight resting thickness used for the idle native Dock HWND when the renderer has
+    /// measured exact pill + active hover/label requirements; falls back to `collapsed_height()`.
+    pub fn effective_collapsed_thickness(&self) -> i32 {
+        self.dock_content_thickness
+            .filter(|&h| h >= 64)
+            .map(|h| h.clamp(64, 280))
+            .unwrap_or_else(|| self.collapsed_height())
     }
 }
 
@@ -275,9 +312,9 @@ pub fn compute_dock_bounds(
     }
     let is_popover = !expanded && popover_open;
     if !expanded && matches!(layout.position, DockPosition::Left | DockPosition::Right) {
-        let base_thickness = layout.collapsed_height();
+        let base_thickness = layout.effective_collapsed_thickness();
         let dock_thickness = (if is_popover {
-            base_thickness + 336
+            layout.collapsed_height() + 336
         } else {
             base_thickness
         })
@@ -286,7 +323,16 @@ pub fn compute_dock_bounds(
         let min_shelf = 420.min(max_shelf);
         let shelf_len = ((height as f64 * layout.dock_width as f64 / 100.0).round() as i32)
             .clamp(min_shelf, max_shelf);
-        let dock_len = (shelf_len + DOCK_SIDE_GUTTER * 2).min((height - 16).max(120));
+        let max_dock_len = (shelf_len + DOCK_SIDE_GUTTER * 2).min((height - 16).max(120));
+        let dock_len = if !is_popover {
+            layout
+                .dock_content_span
+                .filter(|&s| s >= 120)
+                .map(|s| s.clamp(120, max_dock_len))
+                .unwrap_or(max_dock_len)
+        } else {
+            max_dock_len
+        };
         let pos_x = match layout.position {
             DockPosition::Left => (x + layout.bottom_gap).min(x + width - dock_thickness - 8),
             DockPosition::Right => (x + width - dock_thickness - layout.bottom_gap).max(x + 8),
@@ -325,6 +371,12 @@ pub fn compute_dock_bounds(
             let inner_width = shelf_width.max(720.min(max_shelf));
             (inner_width + DOCK_SIDE_GUTTER * 2).min(max_win_width)
         }
+    } else if !expanded && !is_popover {
+        layout
+            .dock_content_span
+            .filter(|&s| s >= 120)
+            .map(|s| s.clamp(120, collapsed_width))
+            .unwrap_or(collapsed_width)
     } else {
         collapsed_width
     };
@@ -333,7 +385,7 @@ pub fn compute_dock_bounds(
     } else if is_popover {
         (layout.collapsed_height() + 360).max(540)
     } else {
-        layout.collapsed_height()
+        layout.effective_collapsed_thickness()
     };
     let dock_height = base_height.min((height - 16).max(120));
     let pos_y = if !expanded && layout.position == DockPosition::Top {
@@ -379,13 +431,13 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
         }
         .max(48),
     );
+    let gutter = layout
+        .dock_side_pad
+        .map(|p| (p - 12).clamp(4, DOCK_SIDE_GUTTER))
+        .unwrap_or(DOCK_SIDE_GUTTER);
     match layout.position {
         DockPosition::Left => {
-            let trim_y = if bounds.height > DOCK_SIDE_GUTTER * 2 + 64 {
-                DOCK_SIDE_GUTTER
-            } else {
-                0
-            };
+            let trim_y = if bounds.height > gutter * 2 + 64 { gutter } else { 0 };
             Rect {
                 x: bounds.x + 4,
                 y: bounds.y + trim_y,
@@ -394,11 +446,7 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
             }
         }
         DockPosition::Right => {
-            let trim_y = if bounds.height > DOCK_SIDE_GUTTER * 2 + 64 {
-                DOCK_SIDE_GUTTER
-            } else {
-                0
-            };
+            let trim_y = if bounds.height > gutter * 2 + 64 { gutter } else { 0 };
             Rect {
                 x: bounds.x + bounds.width - pill_thickness - 4,
                 y: bounds.y + trim_y,
@@ -407,11 +455,7 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
             }
         }
         DockPosition::Top => {
-            let trim_x = if bounds.width > DOCK_SIDE_GUTTER * 2 + 64 {
-                DOCK_SIDE_GUTTER
-            } else {
-                0
-            };
+            let trim_x = if bounds.width > gutter * 2 + 64 { gutter } else { 0 };
             Rect {
                 x: bounds.x + trim_x,
                 y: bounds.y + 4,
@@ -420,11 +464,7 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
             }
         }
         DockPosition::Bottom => {
-            let trim_x = if bounds.width > DOCK_SIDE_GUTTER * 2 + 64 {
-                DOCK_SIDE_GUTTER
-            } else {
-                0
-            };
+            let trim_x = if bounds.width > gutter * 2 + 64 { gutter } else { 0 };
             Rect {
                 x: bounds.x + trim_x,
                 y: bounds.y + bounds.height - pill_thickness - 4,
@@ -432,6 +472,37 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
                 height: pill_thickness,
             }
         }
+    }
+}
+
+/// Computes the physical screen rectangle for the standalone hover window preview overlay
+/// anchored directly adjacent to the hovered Dock icon and clamped inside the monitor work area.
+pub fn compute_preview_window_rect(
+    work_area: Rect,
+    anchor: Rect,
+    preview_w: i32,
+    preview_h: i32,
+    position: DockPosition,
+    gap: i32,
+) -> Rect {
+    let margin = (gap / 2).max(6);
+    let w = preview_w.max(120).min((work_area.width - margin * 2).max(120));
+    let h = preview_h.max(100).min((work_area.height - margin * 2).max(100));
+    let min_x = work_area.x + margin;
+    let max_x = (work_area.x + work_area.width - w - margin).max(min_x);
+    let min_y = work_area.y + margin;
+    let max_y = (work_area.y + work_area.height - h - margin).max(min_y);
+    let (raw_x, raw_y) = match position {
+        DockPosition::Bottom => (anchor.x + (anchor.width - w) / 2, anchor.y - h - gap),
+        DockPosition::Top => (anchor.x + (anchor.width - w) / 2, anchor.y + anchor.height + gap),
+        DockPosition::Left => (anchor.x + anchor.width + gap, anchor.y + (anchor.height - h) / 2),
+        DockPosition::Right => (anchor.x - w - gap, anchor.y + (anchor.height - h) / 2),
+    };
+    Rect {
+        x: raw_x.clamp(min_x, max_x),
+        y: raw_y.clamp(min_y, max_y),
+        width: w,
+        height: h,
     }
 }
 
@@ -797,9 +868,13 @@ pub struct RuntimeState {
     pub layout: DockLayout,
     pub expanded: bool,
     pub popover_open: bool,
-    /// Keeps transparent popover headroom permanently reserved on Windows Tauri so opening
-    /// or dismissing window previews and status flyouts never resizes the HWND or flashes DWM.
+    /// Disabled by default so the idle Dock HWND tightly hugs the visible Dock pill (never
+    /// leaving a giant 540 DIP invisible rectangle for screenshot tools); hover window previews
+    /// live in an independent `preview` overlay window that stays `SW_HIDE` when unused.
     pub popover_headroom: bool,
+    /// True while the standalone `preview` window is visible so auto-hide & smart-dodge pause.
+    pub preview_open: bool,
+    pub last_preview_payload: Option<serde_json::Value>,
     pub panel_height: i32,
     pub auto_hide: bool,
     pub dodge_window: bool,
@@ -855,7 +930,7 @@ pub struct RuntimeState {
 impl RuntimeState {
     pub fn new() -> Self {
         Self {
-            popover_headroom: true,
+            popover_headroom: false,
             panel_height: 600,
             top_bar_height: 32,
             snap_zones_layout: "code-browse".to_string(),
@@ -1373,38 +1448,52 @@ mod tests {
     }
 
     #[test]
-    fn popover_headroom_bounds_remain_click_through_above_pill() {
-        let wa = Rect { x: 0, y: 0, width: 1920, height: 1040 };
-        let layout = DockLayout::default();
+    fn tight_resting_dock_bounds_hug_pill_and_expand_only_on_popover_or_launcher() {
+        let wa = Rect { x: 0, y: 0, width: 2048, height: 1152 };
         let st = RuntimeState::new();
-        assert!(st.popover_headroom, "Tauri reserves transparent popover headroom by default");
+        assert!(!st.popover_headroom, "idle Dock must not keep 540 DIP invisible headroom");
 
-        let bounds = compute_dock_bounds(wa, &layout, false, st.panel_height, st.popover_headroom);
-        assert!(bounds.height >= 540);
-        // Bottom glass pill occupies only the lower ~100px of the 548px transparent window.
-        let pill_hit = vec![Rect { x: 240, y: bounds.height - 96, width: 640, height: 88 }];
-        // Upper 360px headroom passes mouse clicks straight through when popover_open == false.
-        assert!(should_ignore_cursor_events(
-            Point { x: bounds.x + 420, y: bounds.y + 80 },
-            bounds,
-            &pill_hit,
-            1.0,
-            &layout,
-            false,
-            false,
-            false
-        ));
-        // Visible bottom glass pill stays interactive.
-        assert!(!should_ignore_cursor_events(
-            Point { x: bounds.x + 420, y: bounds.y + bounds.height - 48 },
-            bounds,
-            &pill_hit,
-            1.0,
-            &layout,
-            false,
-            false,
-            false
-        ));
+        let tight_layout = DockLayout {
+            icon_size: 56,
+            dock_width: 78,
+            dock_content_span: Some(1120),
+            dock_content_thickness: Some(124),
+            dock_side_pad: Some(44),
+            ..DockLayout::default()
+        };
+        let idle = compute_dock_bounds(wa, &tight_layout, false, st.panel_height, false);
+        assert_eq!(idle.width, 1120);
+        assert_eq!(idle.height, 124);
+        assert_eq!(idle.x, (2048 - 1120) / 2);
+        assert_eq!(idle.y, 1152 - 124 - 8);
+
+        // When a click popover opens, width expands to full dock_width and height expands to 540+.
+        let pop = compute_dock_bounds(wa, &tight_layout, false, st.panel_height, true);
+        assert!(pop.width > idle.width);
+        assert!(pop.height >= 540);
+
+        // Standalone hover preview overlay positions cleanly above/below/beside hovered icon and clamps inside work area.
+        let p_bot = compute_preview_window_rect(
+            Rect { x: 0, y: 0, width: 2560, height: 1440 },
+            Rect { x: 1200, y: 1340, width: 70, height: 70 },
+            500,
+            260,
+            DockPosition::Bottom,
+            14,
+        );
+        assert_eq!(p_bot.y, 1340 - 260 - 14);
+        assert_eq!(p_bot.x, 1200 + (70 - 500) / 2);
+
+        let p_edge = compute_preview_window_rect(
+            Rect { x: -1920, y: 0, width: 1920, height: 1080 },
+            Rect { x: -1910, y: 980, width: 64, height: 64 },
+            500,
+            260,
+            DockPosition::Bottom,
+            14,
+        );
+        assert_eq!(p_edge.x, -1920 + 7);
+        assert!(p_edge.y >= 7);
     }
 
     #[test]

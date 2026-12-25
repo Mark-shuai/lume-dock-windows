@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.2`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.3`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.2-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.2-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.3-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.3-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.2）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.3）</strong></summary>
+
+- **`v0.32.3`（紧致程序坞原生窗口边界 + 独立悬停预览覆盖层：截图识别选区缩小 85%+ 且彻底零闪动）**：① **空闲态原生窗口紧贴可见 Dock 本体**：取消常驻 540px 透明预览留白，按无缩放静态图标实际占宽（自动计入独立悬浮时钟）、动态侧留白 `--dock-side-pad`（关闭波浪放大时仅保留阴影留白）以及当前图标大小/放大倍率/标签/状态条可见状态动态收紧原生窗口 `GetWindowRect`，使微信/QQ/PixPin/Snipaste 等截图工具识别框面积直降 **82%–88%**，不再覆盖上方桌面与右侧便签组件，仅在打开启动台、文件夹栈、分组或状态面板时按需临时展开；② **独立超轻量悬停窗口预览覆盖层 (`preview.html`)**：将运行中应用的缩略图悬停预览抽离为独立无焦点覆盖窗口（后台线程初始化防 WebView2 COM 死锁），空闲时完全 `SW_HIDE`（截图工具零可见），悬停时精准贴附图标弹出且支持缩略图缓存/置顶/透明度/四分屏/平铺/新建/关闭，主 Dock 窗口全程零 resize、零 DWM 闪动。
 
 - **`v0.32.2`（全链路原生图标提取引擎升级：彻底解决大批应用/游戏图标变成同一张默认方块的问题）**：① **独立 STA 专用线程池 + 5 级原生图标提取管线**：彻底隔离 Tokio/WinRT MTA 线程导致的 `IShellItemImageFactory` 偶发失败（`RPC_E_CHANGED_MODE`），并将负缓存改为 15 秒短期 TTL（前端启动台同步取消 `null` 永久负缓存、并发升至 8）；针对 **Steam / Epic / Ubisoft `.url` 游戏快捷方式**直接解析 `IconFile`/`IconIndex` 读取真实游戏图标，针对 **`.lnk` 快捷方式**优先读取 `IShellLinkW::GetIconLocation`（保留 Edge/Chrome PWA、游戏启动器与绿色软件独立图标）并回退真实目标 `.exe`，针对 **微软商店 / UWP / MSIX 应用**增加去 `SIIGBF_ICONONLY` 与 64px 回退避免白块/失败，最后补齐 `PrivateExtractIconsW` / `ExtractIconExW` / `SHGetFileInfoW` 多级兜底、PARGB 反预乘防黑边与老 24-bit `HICON` 蒙版透明还原；② **补齐导入弹窗与设置页分组真实图标加载 + 12 色首字圆角徽标兜底**：修复「导入桌面快捷方式」弹窗未异步加载真实图标导致满屏相同方块的问题，设置页「应用管理」同步复用缓存并水合分组 2×2 小图标；极端无原生图标入口改按应用名生成 12 套渐变配色首字圆角徽标（文件夹/脚本自动配对应图标），彻底告别成排相同的 `generic.png`。
 

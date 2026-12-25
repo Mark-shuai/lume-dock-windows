@@ -819,7 +819,106 @@ let powerPaused = false;
 let gameModeActive = false;
 let iconRequestGeneration = 0;
 function isForegroundActive() { return nativeVisible && !document.hidden && !powerPaused && !gameModeActive; }
-function collapsedHeight() { return Math.max(118, Math.round(188 + (settings.iconSize - 64) * 1.7)); }
+function computeDockSidePad() {
+  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return 96;
+  const padX = Number.isFinite(Number(settings.dockPaddingX)) ? Number(settings.dockPaddingX) : 14;
+  const effHover = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
+  const useWave = effHover === 'magnify' || effHover === 'magnify-bounce';
+  if (!useWave) return Math.max(24, Math.min(48, Math.round(padX + 22)));
+  const maxScale = Math.max(1, (Number(settings.magnifyScale) || 135) / 100);
+  const rangeFactor = Math.max(0.5, Math.min(1.6, (Number(settings.magnifyRange) || 100) / 100));
+  const curveFactor = settings.magnifyCurve === 'wide' ? 1.18 : (settings.magnifyCurve === 'sharp' ? 0.82 : 1.0);
+  const halfExpand = 0.5 * (maxScale - 1) * settings.iconSize * (1 + 1.45 * rangeFactor * curveFactor);
+  return Math.max(36, Math.min(96, Math.ceil(padX + 20 + halfExpand)));
+}
+function currentGlassInset() {
+  const padX = Number.isFinite(Number(settings.dockPaddingX)) ? Number(settings.dockPaddingX) : 14;
+  return Math.max(4, computeDockSidePad() - 8 - padX);
+}
+function hasDockBannerVisible() {
+  if (welcomeTaskbarTip && !welcomeTaskbarTip.hidden) return true;
+  const dispBanner = document.querySelector('#displaySnapshotBanner');
+  if (dispBanner && !dispBanner.hidden) return true;
+  return false;
+}
+function isDockStatusCapsuleVisible() {
+  if (settings.topBar) return false;
+  if (settings.dockPosition === 'left' || settings.dockPosition === 'right') return false;
+  if (settings.systemInfo) return true;
+  return Boolean(dockShell && (dockShell.classList.contains('has-lyrics') || dockShell.classList.contains('has-media') || dockShell.classList.contains('has-sysmon')));
+}
+function legacyCollapsedHeight() { return Math.max(118, Math.round(188 + (settings.iconSize - 64) * 1.7)); }
+function tightCollapsedHeight() {
+  const iconSize = settings.iconSize;
+  const padY = Number.isFinite(Number(settings.dockPaddingY)) ? Number(settings.dockPaddingY) : 12;
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const effHover = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
+  const useWave = effHover === 'magnify' || effHover === 'magnify-bounce';
+  const maxScale = useWave ? Math.max(1, (Number(settings.magnifyScale) || 135) / 100) : 1;
+  const liftPx = Math.max(0, Math.min(22, Number(settings.hoverLift) || 0));
+  const bounceExtra = (effHover === 'bounce' || effHover === 'magnify-bounce' || settings.hoverSpring) ? 10 : (effHover === 'lift' ? 8 : 0);
+  const iconRise = Math.max(0, (maxScale - 1) * iconSize + liftPx + bounceExtra);
+  if (vertical) {
+    const labelExtra = settings.labelMode === 'never' ? 12 : 108;
+    const baseThick = iconSize + 36;
+    const tightV = Math.ceil(baseThick + Math.max(12, iconRise + labelExtra - 16));
+    return Math.max(92, Math.min(legacyCollapsedHeight(), tightV));
+  }
+  const clockH = settings.showDockClock ? (Number(settings.dockClockHeight) || 60) : 0;
+  const reflectExtra = (settings.hideDockBackground && settings.iconReflection && settings.dockPosition !== 'top') ? 6 : 0;
+  const pillBody = Math.max(iconSize + padY * 2, clockH + 8) + 12 + reflectExtra;
+  const labelNeed = settings.labelMode === 'never' ? 8 : 38;
+  let headroom = Math.max(8, Math.ceil(iconRise + labelNeed - padY));
+  if (isDockStatusCapsuleVisible()) headroom = Math.max(headroom, 48);
+  const bannerExtra = hasDockBannerVisible() ? 40 : 0;
+  return Math.max(84, Math.min(280, pillBody + headroom + bannerExtra));
+}
+function collapsedHeight() {
+  if (window.__TAURI__ && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow) {
+    return tightCollapsedHeight();
+  }
+  return legacyCollapsedHeight();
+}
+function measureRestingDockSpan() {
+  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || !dockRow) return null;
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const cells = [...dockRow.querySelectorAll(':scope > .dock-item')];
+  if (!cells.length) return null;
+  const rowStyle = getComputedStyle(dockRow);
+  const gap = parseFloat(vertical ? rowStyle.rowGap : rowStyle.columnGap) || 0;
+  let contentSpan = 0;
+  for (const cell of cells) {
+    const st = getComputedStyle(cell);
+    const primary = vertical ? cell.offsetHeight : cell.offsetWidth;
+    const mStart = parseFloat(vertical ? st.marginTop : st.marginLeft) || 0;
+    const mEnd = parseFloat(vertical ? st.marginBottom : st.marginRight) || 0;
+    contentSpan += primary + mStart + mEnd;
+  }
+  contentSpan += Math.max(0, cells.length - 1) * gap;
+  if (contentSpan <= 0) return null;
+  const sidePad = computeDockSidePad();
+  let totalSpan = contentSpan + sidePad * 2;
+  if (settings.showDockClock && (settings.dockClockPosition === 'float-right' || settings.dockClockPosition === 'float-left')) {
+    const floatGap = Number.isFinite(Number(settings.dockClockGap)) ? Number(settings.dockClockGap) : 12;
+    const cw = (dockFloatClock && !dockFloatClock.hidden && dockFloatClock.offsetWidth > 16)
+      ? dockFloatClock.offsetWidth
+      : (Number(settings.dockClockWidth) || 84);
+    const ch = (dockFloatClock && !dockFloatClock.hidden && dockFloatClock.offsetHeight > 16)
+      ? dockFloatClock.offsetHeight
+      : (Number(settings.dockClockHeight) || 60);
+    totalSpan += (vertical ? ch : cw) + floatGap + 14;
+  }
+  return Math.max(160, Math.ceil((totalSpan + 4) / 8) * 8);
+}
+let tightSpanSyncFrame = null;
+function scheduleSyncDockTightSpan() {
+  if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  if (tightSpanSyncFrame !== null) return;
+  tightSpanSyncFrame = requestAnimationFrame(() => {
+    tightSpanSyncFrame = null;
+    applyDockPreferences();
+  });
+}
 function persistPreferences() {
   return writeSharedState([[SETTINGS_KEY, JSON.stringify(settings)]]);
 }
@@ -839,12 +938,22 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   const root = document.documentElement.style;
   const padX = Number.isFinite(Number(settings.dockPaddingX)) ? Number(settings.dockPaddingX) : 14;
   const padY = Number.isFinite(Number(settings.dockPaddingY)) ? Number(settings.dockPaddingY) : 12;
+  const sidePad = computeDockSidePad();
+  const isTauriDock = Boolean(window.__TAURI__ && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow);
+  const activeCollapsedH = collapsedHeight();
+  const rowHeight = isTauriDock
+    ? Math.max(settings.iconSize + padY * 2 + 8, activeCollapsedH - (hasDockBannerVisible() ? 44 : 6))
+    : (activeCollapsedH - 24);
+  const shelfTop = isTauriDock
+    ? Math.max(4, rowHeight - settings.iconSize - padY * 2 - 4)
+    : (activeCollapsedH - 116 - (settings.iconSize - 64) - (padY - 12) * 2);
   root.setProperty('--icon-size', `${settings.iconSize}px`);
   root.setProperty('--icon-gap', `${settings.iconGap}px`);
   root.setProperty('--dock-pad-x', `${padX}px`);
   root.setProperty('--dock-pad-y', `${padY}px`);
-  root.setProperty('--row-height', `${collapsedHeight() - 24}px`);
-  root.setProperty('--shelf-top', `${collapsedHeight() - 116 - (settings.iconSize - 64) - (padY - 12) * 2}px`);
+  root.setProperty('--dock-side-pad', `${sidePad}px`);
+  root.setProperty('--row-height', `${rowHeight}px`);
+  root.setProperty('--shelf-top', `${shelfTop}px`);
   root.setProperty('--primary', settings.accentColor);
   root.setProperty('--accent', settings.accentColor);
   const rgb = settings.accentColor.slice(1).match(/../g).map(n => parseInt(n, 16) / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
@@ -966,7 +1075,9 @@ function applyDockPreferences({ forceLayout = false } = {}) {
   const oxVal = Number(settings.dockOffsetX) || 0;
   const oyVal = Number(settings.dockOffsetY) || 0;
   const zOrderVal = settings.dockZOrder || 'topmost';
-  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}`;
+  const measuredSpan = isTauriDock ? measureRestingDockSpan() : null;
+  const tightThick = isTauriDock ? activeCollapsedH : null;
+  const layoutKey = `${settings.iconSize}|${settings.dockWidth}|${settings.dockBottomGap}|${settings.dockPosition}|${alignVal}|${oxVal}|${oyVal}|${zOrderVal}|${settings.launcherWidth}|${fsPart}|${launcherOpenState ? '1' : '0'}|${measuredSpan ?? ''}|${tightThick ?? ''}|${isTauriDock ? sidePad : ''}`;
   if (isSettingsWindow && lastAppliedLayoutKey === '' && forceLayout) {
     lastAppliedLayoutKey = layoutKey;
   } else if (!isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (!isSettingsWindow || window.__TAURI__) && (forceLayout || layoutKey !== lastAppliedLayoutKey)) {
@@ -984,7 +1095,15 @@ function applyDockPreferences({ forceLayout = false } = {}) {
       launcherOpen: launcherOpenState,
     };
     if (!isSettingsWindow) payload.launcherFullscreen = launcherFullscreenActive;
+    if (isTauriDock) {
+      if (measuredSpan) payload.dockContentSpan = measuredSpan;
+      if (tightThick) payload.dockContentThickness = tightThick;
+      payload.dockSidePad = sidePad;
+    }
     void window.dockAPI?.setLayout?.(payload);
+  }
+  if (typeof dockMotion !== 'undefined' && typeof dockMotion.syncOverflow === 'function') {
+    dockMotion.syncOverflow();
   }
   if (typeof positionFloatClock === 'function') {
     positionFloatClock();
@@ -2671,6 +2790,7 @@ window.dockAPI?.onDisplaysChanged?.((snapshot) => {
           : `检测到显示器变化（当前 ${knownDisplays.length} 屏）· 是否一键恢复窗口快照「${snaps[0].name}」？`;
       }
       banner.hidden = false;
+      scheduleSyncDockTightSpan();
       scheduleReportHitRects();
     }
   }
@@ -2679,6 +2799,7 @@ window.dockAPI?.onDisplaysChanged?.((snapshot) => {
 document.querySelector('#displaySnapshotRestoreBtn')?.addEventListener('click', async () => {
   const banner = document.querySelector('#displaySnapshotBanner');
   if (banner) banner.hidden = true;
+  scheduleSyncDockTightSpan();
   scheduleReportHitRects();
   const snap = pendingHotplugSnapshot || (typeof readWindowSnapshots === 'function' ? readWindowSnapshots()[0] : null);
   if (!snap || !Array.isArray(snap.entries)) return;
@@ -2688,6 +2809,7 @@ document.querySelector('#displaySnapshotRestoreBtn')?.addEventListener('click', 
 document.querySelector('#displaySnapshotDismissBtn')?.addEventListener('click', () => {
   const banner = document.querySelector('#displaySnapshotBanner');
   if (banner) banner.hidden = true;
+  scheduleSyncDockTightSpan();
   scheduleReportHitRects();
 });
 document.querySelectorAll('[data-preset]').forEach(button => {
@@ -2846,6 +2968,7 @@ function renderLyrics({ reset = false } = {}) {
   lyricsLine.textContent = lines[lyricsIndex] || '在设置中添加歌词';
   lyricsStatus.title = settings.lyricsTitle ? `${settings.lyricsTitle}${settings.lyricsArtist ? ` · ${settings.lyricsArtist}` : ''}` : '状态栏歌词';
   document.querySelector('.dock-shell').classList.toggle('has-lyrics', hasLyrics);
+  if (!settings.topBar) scheduleSyncDockTightSpan();
   if (typeof renderFloatingLyrics === 'function') renderFloatingLyrics();
   clearInterval(lyricsTimer);
   lyricsTimer = null;
@@ -3089,7 +3212,9 @@ function renderSystemMonitor(snap) {
   if (!sysMonitorStatus) return;
   const visible = Boolean(!isSettingsWindow && settings.showSystemMonitor && snap?.supported);
   sysMonitorStatus.hidden = !visible;
+  const hadSysmon = dockShell.classList.contains('has-sysmon');
   dockShell.classList.toggle('has-sysmon', visible);
+  if (hadSysmon !== visible && !settings.topBar) scheduleSyncDockTightSpan();
   if (!visible) return;
   const down = formatCompactRate(snap.netDownBps);
   const up = formatCompactRate(snap.netUpBps);
@@ -3115,7 +3240,9 @@ function syncSystemMonitorTimer() {
   const needsMonitor = settings.showSystemMonitor || hasAnySystemWidget();
   if (isSettingsWindow || isTopBarWindow || isSnapZonesWindow || !needsMonitor || !isForegroundActive() || !window.dockAPI?.getSystemMonitor) {
     if (sysMonitorStatus) sysMonitorStatus.hidden = true;
+    const hadSysmon = dockShell.classList.contains('has-sysmon');
     dockShell.classList.remove('has-sysmon');
+    if (hadSysmon && !settings.topBar) scheduleSyncDockTightSpan();
     return;
   }
   void refreshSystemMonitor();
@@ -3534,6 +3661,8 @@ function hideDynamicIsland({ immediate = false } = {}) {
   hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive');
   if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
     void window.dockAPI?.setTopBarHeight?.(32);
+  } else if (!isTopBarWindow && window.__TAURI__ && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden) && !hasOpenStatusFlyout()) {
+    void window.dockAPI?.setPopoverOpen?.(false);
   }
   syncAudioMeterTimer();
   scheduleReportHitRects();
@@ -3579,6 +3708,8 @@ function showDynamicIsland({ mode = 'info', title = '', sub = '', cover = '', gl
   if (islandExpanded) paintIslandVolumeControls();
   if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
     void window.dockAPI?.setTopBarHeight?.(islandExpanded ? 184 : 110);
+  } else if (!isTopBarWindow && window.__TAURI__ && !launcher.isOpen() && !settingsPanel.classList.contains('is-open')) {
+    void window.dockAPI?.setPopoverOpen?.(true);
   }
   syncAudioMeterTimer();
   scheduleReportHitRects();
@@ -3664,7 +3795,9 @@ function renderMediaBar() {
   if (!mediaStatus) return;
   const visible = Boolean(!isSettingsWindow && !isTopBarWindow && settings.mediaBar && mediaState?.active);
   mediaStatus.hidden = !visible;
+  const hadMedia = dockShell.classList.contains('has-media');
   dockShell.classList.toggle('has-media', visible);
+  if (hadMedia !== visible && !settings.topBar) scheduleSyncDockTightSpan();
   if (!visible) return;
   if (mediaTrack) mediaTrack.textContent = label;
   mediaStatus.title = `${label}（滚轮调音量）`;
@@ -5059,6 +5192,7 @@ function renderDock() {
   renderFloatClock();
   paintRunningIndicators();
   hydrateDockIcons();
+  scheduleSyncDockTightSpan();
   scheduleReportHitRects();
 }
 
@@ -5074,6 +5208,7 @@ function positionFloatClock() {
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const gap = Number.isFinite(Number(settings.dockClockGap)) ? settings.dockClockGap : 12;
   const offsetY = Number.isFinite(Number(settings.dockClockOffsetY)) ? settings.dockClockOffsetY : 0;
+  const glassInset = currentGlassInset();
   const floatRect = dockFloatClock.getBoundingClientRect();
   const cw = floatRect.width || settings.dockClockWidth || 84;
   const ch = floatRect.height || settings.dockClockHeight || 60;
@@ -5085,15 +5220,15 @@ function positionFloatClock() {
   if (!vertical) {
     shellEl.style.setProperty('--clock-float-reserve', `${Math.ceil(cw + gap + 14)}px`);
     let dockRect = dockEl.getBoundingClientRect();
-    let pillLeft = dockRect.left - shellRect.left + 74;
-    let pillRight = dockRect.right - shellRect.left - 74;
+    let pillLeft = dockRect.left - shellRect.left + glassInset;
+    let pillRight = dockRect.right - shellRect.left - glassInset;
     let idealLeft = isRight ? (pillRight + gap) : (pillLeft - gap - cw);
     const crowded = isRight ? (idealLeft + cw + 6 > shellRect.width) : (idealLeft < 6);
     shellEl.classList.toggle('is-crowded-float', crowded);
     if (crowded) {
       dockRect = dockEl.getBoundingClientRect();
-      pillLeft = dockRect.left - shellRect.left + 74;
-      pillRight = dockRect.right - shellRect.left - 74;
+      pillLeft = dockRect.left - shellRect.left + glassInset;
+      pillRight = dockRect.right - shellRect.left - glassInset;
       idealLeft = isRight ? (pillRight + gap) : (pillLeft - gap - cw);
     }
     const clampedLeft = Math.max(6, Math.min(Math.max(6, shellRect.width - cw - 6), Math.round(idealLeft)));
@@ -5117,15 +5252,15 @@ function positionFloatClock() {
   } else {
     shellEl.style.setProperty('--clock-float-reserve', `${Math.ceil(ch + gap + 14)}px`);
     let dockRect = dockEl.getBoundingClientRect();
-    let pillTop = dockRect.top - shellRect.top + 74;
-    let pillBottom = dockRect.bottom - shellRect.top - 74;
+    let pillTop = dockRect.top - shellRect.top + glassInset;
+    let pillBottom = dockRect.bottom - shellRect.top - glassInset;
     let idealTop = isRight ? (pillBottom + gap) : (pillTop - gap - ch);
     const crowded = isRight ? (idealTop + ch + 6 > shellRect.height) : (idealTop < 6);
     shellEl.classList.toggle('is-crowded-float', crowded);
     if (crowded) {
       dockRect = dockEl.getBoundingClientRect();
-      pillTop = dockRect.top - shellRect.top + 74;
-      pillBottom = dockRect.bottom - shellRect.top - 74;
+      pillTop = dockRect.top - shellRect.top + glassInset;
+      pillBottom = dockRect.bottom - shellRect.top - glassInset;
       idealTop = isRight ? (pillBottom + gap) : (pillTop - gap - ch);
     }
     const clampedTop = Math.max(6, Math.min(Math.max(6, shellRect.height - ch - 6), Math.round(idealTop)));
@@ -5676,8 +5811,66 @@ function hydrateWindowThumbnails(generation) {
   }
 }
 
+function useStandaloneWindowPreview() {
+  return Boolean(window.__TAURI__ && typeof window.dockAPI?.showWindowPreview === 'function');
+}
+
+function buildStandalonePreviewRequest(group, article) {
+  const wins = Array.isArray(group?.windows) ? group.windows : [];
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const count = Math.max(1, wins.length);
+  const shown = Math.min(count, vertical ? 3 : 4);
+  const previewWidth = vertical
+    ? 264
+    : Math.min(920, Math.max(264, shown * 226 + Math.max(0, shown - 1) * 8 + 44));
+  const previewHeight = vertical
+    ? Math.min(540, Math.max(240, shown * 176 + Math.max(0, shown - 1) * 8 + 76))
+    : (count > 4 ? 258 : 246);
+  const iconEl = article?.querySelector?.('.dock-icon') || article;
+  const r = iconEl?.getBoundingClientRect?.() || { left: window.innerWidth / 2 - 32, top: 8, width: 64, height: 64 };
+  const resolvedTheme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  return {
+    anchorLeft: Math.round(r.left),
+    anchorTop: Math.round(r.top),
+    anchorWidth: Math.max(24, Math.round(r.width)),
+    anchorHeight: Math.max(24, Math.round(r.height)),
+    previewWidth,
+    previewHeight,
+    payload: {
+      exeKey: windowPopoverState?.exeKey || group?.exeKey || '',
+      name: windowPopoverState?.name || group?.appName || '窗口',
+      target: windowPopoverState?.target || null,
+      launchArgs: windowPopoverState?.launchArgs || '',
+      theme: resolvedTheme,
+      glassStyle: settings.glassStyle || 'classic',
+      accentColor: settings.accentColor || '#0A84FF',
+      dockPosition: settings.dockPosition || 'bottom',
+      lang: typeof activeLocale === 'function' ? activeLocale() : 'zh-CN',
+      windows: wins.map(w => ({
+        hwnd: String(w.hwnd),
+        title: w.title || '',
+        active: Boolean(w.active),
+        minimized: Boolean(w.minimized),
+        topmost: Boolean(w.topmost),
+        opacity: Number.isFinite(Number(w.opacity)) ? Math.round(Number(w.opacity)) : 100,
+      })),
+    },
+  };
+}
+
 function renderWindowPopover(group) {
-  if (!windowPopover || !windowPopoverState || !group) return;
+  if (!windowPopoverState || !group) return;
+  if (useStandaloneWindowPreview()) {
+    const anchorEl = windowPopoverState.article?.isConnected
+      ? windowPopoverState.article
+      : (windowPopoverState.itemId
+        ? dockRow?.querySelector(`.dock-item[data-id="${CSS.escape(windowPopoverState.itemId)}"]`)
+        : dockRow?.querySelector(`.dock-running-item[data-running-exe="${CSS.escape(windowPopoverState.exeKey || '')}"]`));
+    if (anchorEl) windowPopoverState.article = anchorEl;
+    void window.dockAPI.showWindowPreview(buildStandalonePreviewRequest(group, anchorEl));
+    return;
+  }
+  if (!windowPopover) return;
   const supportsThumbs = typeof window.dockAPI?.captureWindowThumbnail === 'function';
   windowPopover.classList.toggle('has-thumbs', supportsThumbs);
   windowPopoverTitle.textContent = windowPopoverState.name || group.appName || '窗口';
@@ -5820,7 +6013,8 @@ let popoverShrinkTimer = null;
 let nativePopoverExpanded = false;
 
 function openWindowPopover(ctx) {
-  if (!windowPopover || !ctx?.group?.windows?.length) return;
+  if (!ctx?.group?.windows?.length) return;
+  if (!useStandaloneWindowPreview() && !windowPopover) return;
   if (isSettingsWindow || !document.querySelector('#launcherPanel').hidden || (folderStackPanel && !folderStackPanel.hidden) || (groupPopover && !groupPopover.hidden) || contextMenuPending || draggingDockId) return;
   clearTimeout(windowPopoverOpenTimer);
   clearTimeout(windowPopoverCloseTimer);
@@ -5828,22 +6022,21 @@ function openWindowPopover(ctx) {
   popoverShrinkTimer = null;
   const seq = ++popoverOpenSeq;
   const wasOpen = Boolean(windowPopoverState);
-  windowPopoverState = { exeKey: ctx.exeKey, name: ctx.name, target: ctx.target, itemId: ctx.item?.id || null };
+  windowPopoverState = { exeKey: ctx.exeKey, name: ctx.name, target: ctx.target, launchArgs: ctx.item?.launchArgs || '', itemId: ctx.item?.id || null, article: ctx.article || null };
   document.body.classList.add('has-window-popover');
-  const isTauriHeadroom = Boolean(window.__TAURI__);
+  if (useStandaloneWindowPreview()) {
+    // Tauri renders hover previews in a dedicated standalone overlay window that stays
+    // SW_HIDE when idle: zero main-Dock SetWindowPos resize, zero DWM flicker, and tight
+    // idle screenshot bounds.
+    if (windowPopover) {
+      windowPopover.classList.remove('is-preparing');
+      windowPopover.hidden = true;
+    }
+    void window.dockAPI.showWindowPreview(buildStandalonePreviewRequest(ctx.group, ctx.article));
+    return;
+  }
   if (!wasOpen && !nativePopoverExpanded) {
     nativePopoverExpanded = true;
-    if (isTauriHeadroom) {
-      // Windows Tauri reserves transparent popover headroom permanently so opening
-      // a window preview performs zero SetWindowPos resizing and zero DWM flash.
-      windowPopover.classList.remove('is-preparing');
-      windowPopover.hidden = false;
-      renderWindowPopover(ctx.group);
-      positionWindowPopover(ctx.article);
-      scheduleReportHitRects();
-      void window.dockAPI?.setPopoverOpen?.(true);
-      return;
-    }
     // Keep opacity 0 while the Electron BrowserWindow expands to popover height so the
     // preview never renders a clipped frame or jumps during resize.
     windowPopover.classList.add('is-preparing');
@@ -5878,7 +6071,9 @@ function closeWindowPopover({ notify = true, immediate = false } = {}) {
   clearTimeout(windowPopoverCloseTimer);
   windowPopoverOpenTimer = null;
   windowPopoverCloseTimer = null;
+  const standalone = useStandaloneWindowPreview();
   if (!windowPopoverState && (!windowPopover || windowPopover.hidden)) {
+    if (standalone) void window.dockAPI?.hideWindowPreview?.();
     if (immediate && notify && nativePopoverExpanded) {
       clearTimeout(popoverShrinkTimer);
       popoverShrinkTimer = null;
@@ -5892,6 +6087,10 @@ function closeWindowPopover({ notify = true, immediate = false } = {}) {
   if (windowPopover) {
     windowPopover.classList.remove('is-preparing');
     windowPopover.hidden = true;
+  }
+  if (standalone) {
+    void window.dockAPI?.hideWindowPreview?.();
+    return;
   }
   scheduleReportHitRects();
   if (!notify) {
@@ -5978,7 +6177,11 @@ dockRow.addEventListener('pointerover', (event) => {
   windowPopoverCloseTimer = null;
   if (windowPopoverState) {
     if (windowPopoverState.exeKey === ctx.exeKey) {
-      if (mode !== 'dwell') positionWindowPopover(article);
+      windowPopoverState.article = article;
+      if (mode !== 'dwell') {
+        if (useStandaloneWindowPreview()) renderWindowPopover(ctx.group);
+        else positionWindowPopover(article);
+      }
       return;
     }
     if (mode === 'dwell') {
@@ -5994,7 +6197,20 @@ dockRow.addEventListener('pointerover', (event) => {
 dockRow.addEventListener('pointerleave', () => {
   hoverPopoverArticle = null;
   cancelPendingWindowPopover();
-  if (windowPopoverState) scheduleCloseWindowPopover(200);
+  if (windowPopoverState) scheduleCloseWindowPopover(useStandaloneWindowPreview() ? 260 : 200);
+});
+window.dockAPI?.onPreviewHoverState?.((hovered) => {
+  if (!windowPopoverState) return;
+  if (hovered === 'closed') {
+    closeWindowPopover({ notify: false });
+    return;
+  }
+  if (hovered) {
+    clearTimeout(windowPopoverCloseTimer);
+    windowPopoverCloseTimer = null;
+  } else {
+    scheduleCloseWindowPopover(180);
+  }
 });
 
 // Dwell mode only: moving the cursor along the dock dismisses the preview immediately,
@@ -8659,14 +8875,14 @@ function dismissFloatingSurfaces() {
   const hadLauncher = !isTopBarWindow && launcher.isOpen();
   const hadFolder = !isTopBarWindow && Boolean(folderStackPanel && !folderStackPanel.hidden);
   const hadGroup = !isTopBarWindow && Boolean(groupPopover && !groupPopover.hidden);
-  const hadWindowPopover = !isTopBarWindow && Boolean(windowPopover && !windowPopover.hidden);
+  const hadWindowPopover = !isTopBarWindow && (Boolean(windowPopoverState) || Boolean(windowPopover && !windowPopover.hidden));
   if (!hadLauncher && !hadFolder && !hadGroup && !hadWindowPopover && !hadFlyout) return false;
   if (hadLauncher) launcher.close(true);
   if (!isTopBarWindow) closeWindowPopover({ notify: false });
   if (hadFolder) closeFolderStack({ restoreHeight: false });
   if (hadGroup) closeGroupPopover({ restoreHeight: false });
   if (hadFlyout) closeAllStatusFlyouts({ restoreWindow: true });
-  if (!hadLauncher && !isTopBarWindow && !settingsPanel.classList.contains('is-open')) {
+  if (!hadLauncher && (hadFolder || hadGroup || (!useStandaloneWindowPreview() && hadWindowPopover)) && !isTopBarWindow && !settingsPanel.classList.contains('is-open')) {
     void window.dockAPI?.setHeight?.(collapsedHeight());
     syncRunningTimer();
   }
@@ -9011,11 +9227,13 @@ function maybeShowWelcomeTaskbarTip(importedCount = 0) {
       : '是否隐藏原生 Windows 任务栏防底部重复？退出软件会自动无损恢复';
   }
   welcomeTaskbarTip.hidden = false;
+  scheduleSyncDockTightSpan();
   scheduleReportHitRects();
 }
 function dismissWelcomeTaskbarTip() {
   try { localStorage.setItem(WELCOME_TASKBAR_DISMISSED_KEY, '1'); } catch {}
   if (welcomeTaskbarTip) welcomeTaskbarTip.hidden = true;
+  scheduleSyncDockTightSpan();
   scheduleReportHitRects();
 }
 document.querySelector('#welcomeFullHideBtn')?.addEventListener('click', () => {
