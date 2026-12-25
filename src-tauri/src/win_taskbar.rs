@@ -8,7 +8,44 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+
+static FULL_HIDE_SUSPEND_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// RAII guard that pauses `enforce_full_hide_if_needed()` while a native tray wake or
+/// overflow interaction momentarily touches `Shell_TrayWnd`, preventing the 350ms
+/// background monitor from hiding `Shell_TrayWnd` mid-animation and freezing Win11's
+/// `TopLevelWindowForOverflowXamlIsland` into a stuck / semi-transparent ghost popup.
+pub struct FullHideSuspendGuard;
+
+impl Drop for FullHideSuspendGuard {
+    fn drop(&mut self) {
+        let mut cur = FULL_HIDE_SUSPEND_COUNT.load(Ordering::SeqCst);
+        while cur > 0 {
+            match FULL_HIDE_SUSPEND_COUNT.compare_exchange_weak(
+                cur,
+                cur - 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(next) => cur = next,
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn suspend_full_hide_guard() -> FullHideSuspendGuard {
+    FULL_HIDE_SUSPEND_COUNT.fetch_add(1, Ordering::SeqCst);
+    FullHideSuspendGuard
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_full_hide_suspended() -> bool {
+    FULL_HIDE_SUSPEND_COUNT.load(Ordering::SeqCst) > 0
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
@@ -548,6 +585,19 @@ mod platform {
             if fg.0.is_null() {
                 return false;
             }
+            let mut cls_buf = [0u16; 128];
+            let cls_len = GetClassNameW(fg, &mut cls_buf);
+            if cls_len > 0 {
+                let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
+                if matches!(
+                    cls.as_str(),
+                    "TopLevelWindowForOverflowXamlIsland"
+                        | "NotifyIconOverflowWindow"
+                        | "#32768"
+                ) {
+                    return true;
+                }
+            }
             let mut pid = 0u32;
             let _ = GetWindowThreadProcessId(fg, Some(&mut pid));
             if pid == 0 {
@@ -579,6 +629,41 @@ mod platform {
                     | "shellexperiencehost.exe"
                     | "shellhost.exe"
             )
+        }
+    }
+
+    /// Sweeps any orphaned / half-faded Windows 11 `TopLevelWindowForOverflowXamlIsland` or
+    /// Windows 10 `NotifyIconOverflowWindow` left behind while the taskbar is full-hidden,
+    /// without touching an actively focused overflow flyout or an open `#32768` tray context menu.
+    fn sweep_orphaned_tray_overflow_if_hidden() -> bool {
+        let Some(tray_hwnd) = shell_tray_hwnd() else {
+            return false;
+        };
+        unsafe {
+            if IsWindowVisible(tray_hwnd).as_bool() {
+                return false;
+            }
+            let menu_wide: Vec<u16> = "#32768".encode_utf16().chain(Some(0)).collect();
+            if let Ok(menu_hwnd) = FindWindowW(PCWSTR(menu_wide.as_ptr()), PCWSTR::null()) {
+                if !menu_hwnd.0.is_null() && IsWindowVisible(menu_hwnd).as_bool() {
+                    return false;
+                }
+            }
+            let fg = GetForegroundWindow();
+            let mut swept = false;
+            for cls in ["TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow"] {
+                let wide: Vec<u16> = cls.encode_utf16().chain(Some(0)).collect();
+                if let Ok(ov_hwnd) = FindWindowW(PCWSTR(wide.as_ptr()), PCWSTR::null()) {
+                    if !ov_hwnd.0.is_null()
+                        && ov_hwnd != fg
+                        && IsWindowVisible(ov_hwnd).as_bool()
+                    {
+                        let _ = ShowWindow(ov_hwnd, SW_HIDE);
+                        swept = true;
+                    }
+                }
+            }
+            swept
         }
     }
 
@@ -818,6 +903,9 @@ mod platform {
                     changed = true;
                 }
             }
+        }
+        if sweep_orphaned_tray_overflow_if_hidden() {
+            changed = true;
         }
         if expand_work_areas_for_hidden_taskbars(saved_originals) {
             changed = true;
@@ -1307,6 +1395,9 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn enforce_full_hide_if_needed() -> bool {
+    if is_full_hide_suspended() {
+        return false;
+    }
     #[cfg(windows)]
     {
         if let Ok(mut guard) = RESTORE_LOCK.lock() {
@@ -1685,5 +1776,20 @@ mod tests {
         assert!(!g.can_attempt(mon, 999_999));
         g.reset();
         assert!(g.can_attempt(mon, 1_000_000));
+    }
+
+    #[test]
+    fn full_hide_suspend_guard_nests_and_restores_cleanly() {
+        assert!(!is_full_hide_suspended());
+        {
+            let _outer = suspend_full_hide_guard();
+            assert!(is_full_hide_suspended());
+            {
+                let _inner = suspend_full_hide_guard();
+                assert!(is_full_hide_suspended());
+            }
+            assert!(is_full_hide_suspended());
+        }
+        assert!(!is_full_hide_suspended());
     }
 }

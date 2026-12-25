@@ -430,7 +430,7 @@ mod platform {
     };
     use std::collections::HashSet;
     use windows::core::{Interface, PCWSTR};
-    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
@@ -449,7 +449,8 @@ mod platform {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
-        IsWindowVisible, SetCursorPos, SetForegroundWindow, ShowWindow, SW_HIDE, SW_SHOWNA,
+        IsWindowVisible, PostMessageW, SetCursorPos, SetForegroundWindow, ShowWindow, SW_HIDE,
+        SW_SHOWNA, WM_ACTIVATE, WM_CANCELMODE,
     };
 
     fn find_window_by_class(class_name: &str) -> Option<HWND> {
@@ -949,6 +950,136 @@ mod platform {
         }
     }
 
+    /// Invokes a matching tray button directly via UIA `InvokePattern` even when the overflow
+    /// container is hidden, avoiding exposing Windows 11's native overflow popup at all.
+    fn try_invoke_hidden_uia_in_hwnd(
+        automation: &IUIAutomation,
+        hwnd: HWND,
+        query_name: &str,
+        target_exe: Option<&str>,
+    ) -> bool {
+        unsafe {
+            let Ok(root) = automation.ElementFromHandle(hwnd) else {
+                return false;
+            };
+            let Ok(cond) = automation.CreateTrueCondition() else {
+                return false;
+            };
+            let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return false;
+            };
+            let len = arr.Length().unwrap_or(0).min(400);
+            let mut best: Option<(u8, IUIAutomationInvokePattern)> = None;
+            for i in 0..len {
+                let Ok(el) = arr.GetElement(i) else { continue };
+                if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
+                    continue;
+                }
+                let name = el
+                    .CurrentName()
+                    .map(|b| b.to_string())
+                    .unwrap_or_default();
+                let score = tray_button_match_score(&name, query_name, target_exe);
+                if score == 0 {
+                    continue;
+                }
+                if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
+                    if let Ok(inv) = unk.cast::<IUIAutomationInvokePattern>() {
+                        if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
+                            best = Some((score, inv));
+                            if score == 100 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, inv)) = best {
+                return inv.Invoke().is_ok();
+            }
+            false
+        }
+    }
+
+    fn toggle_overflow_chevron_uia(automation: &IUIAutomation, tray_hwnd: HWND) -> bool {
+        unsafe {
+            let Ok(root) = automation.ElementFromHandle(tray_hwnd) else {
+                return false;
+            };
+            let Ok(cond) = automation.CreateTrueCondition() else {
+                return false;
+            };
+            let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+                return false;
+            };
+            let len = arr.Length().unwrap_or(0).min(400);
+            for i in 0..len {
+                let Ok(el) = arr.GetElement(i) else { continue };
+                if el.CurrentControlType().ok() != Some(UIA_ButtonControlTypeId) {
+                    continue;
+                }
+                let auto_id = el.CurrentAutomationId().map(|b| b.to_string()).unwrap_or_default();
+                let name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                if !is_chevron_button(&auto_id, &name) {
+                    continue;
+                }
+                if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
+                    if let Ok(inv) = unk.cast::<IUIAutomationInvokePattern>() {
+                        if inv.Invoke().is_ok() {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    /// Cleanly dismisses Win11 `TopLevelWindowForOverflowXamlIsland` / Win10 `NotifyIconOverflowWindow`
+    /// without ever sending `VK_ESCAPE` to a newly activated user app window.
+    fn dismiss_overflow_popup(automation: &IUIAutomation, tray_hwnd: Option<HWND>) {
+        let Some(ov_hwnd) = find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+            .filter(|h| unsafe { IsWindowVisible(*h).as_bool() })
+            .or_else(|| {
+                find_window_by_class("NotifyIconOverflowWindow")
+                    .filter(|h| unsafe { IsWindowVisible(*h).as_bool() })
+            })
+        else {
+            return;
+        };
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg == ov_hwnd || tray_hwnd.map(|th| fg == th).unwrap_or(false) {
+                send_escape_key();
+                std::thread::sleep(std::time::Duration::from_millis(45));
+                if !IsWindowVisible(ov_hwnd).as_bool() {
+                    return;
+                }
+            }
+            let _ = PostMessageW(ov_hwnd, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(ov_hwnd, WM_ACTIVATE, WPARAM(0), LPARAM(0));
+            for _ in 0..5 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                if !IsWindowVisible(ov_hwnd).as_bool() {
+                    return;
+                }
+            }
+            if let Some(th) = tray_hwnd {
+                if toggle_overflow_chevron_uia(automation, th) {
+                    for _ in 0..6 {
+                        std::thread::sleep(std::time::Duration::from_millis(18));
+                        if !IsWindowVisible(ov_hwnd).as_bool() {
+                            return;
+                        }
+                    }
+                }
+            }
+            if IsWindowVisible(ov_hwnd).as_bool() {
+                let _ = ShowWindow(ov_hwnd, SW_HIDE);
+            }
+        }
+    }
+
     pub fn activate_system_tray_icon(
         target_name: &str,
         target_exe: Option<&str>,
@@ -1001,6 +1132,7 @@ mod platform {
                         }
                     }
                     if force_native_menu {
+                        let _full_hide_guard = crate::win_taskbar::suspend_full_hide_guard();
                         let tray_hwnd = find_window_by_class("Shell_TrayWnd");
                         let was_hidden = tray_hwnd
                             .map(|h| !IsWindowVisible(h).as_bool())
@@ -1034,7 +1166,7 @@ mod platform {
                                     return true;
                                 }
                             }
-                            send_escape_key();
+                            dismiss_overflow_popup(&automation, tray_hwnd);
                             if was_hidden {
                                 if let Some(th) = tray_hwnd {
                                     let _ = ShowWindow(th, SW_HIDE);
@@ -1135,6 +1267,23 @@ mod platform {
                             return true;
                         }
                     }
+                    // Try silent hidden-container UIA Invoke first so no overflow popup flashes.
+                    for hwnd_opt in [
+                        find_window_by_class("TopLevelWindowForOverflowXamlIsland"),
+                        find_window_by_class("NotifyIconOverflowWindow"),
+                    ] {
+                        if let Some(ov_hwnd) = hwnd_opt {
+                            if try_invoke_hidden_uia_in_hwnd(
+                                &automation,
+                                ov_hwnd,
+                                trimmed_name,
+                                resolved_target.as_deref(),
+                            ) {
+                                return true;
+                            }
+                        }
+                    }
+                    let _full_hide_guard = crate::win_taskbar::suspend_full_hide_guard();
                     let tray_hwnd = find_window_by_class("Shell_TrayWnd");
                     let was_hidden = tray_hwnd
                         .map(|h| !IsWindowVisible(h).as_bool())
@@ -1155,9 +1304,9 @@ mod platform {
                         } else {
                             false
                         };
-                        if !found {
-                            send_escape_key();
-                        }
+                        // Unconditionally dismiss overflow on BOTH success and failure BEFORE
+                        // re-hiding Shell_TrayWnd so the Win11 XAML flyout never gets stuck open.
+                        dismiss_overflow_popup(&automation, tray_hwnd);
                         if was_hidden {
                             if let Some(th) = tray_hwnd {
                                 let _ = ShowWindow(th, SW_HIDE);
