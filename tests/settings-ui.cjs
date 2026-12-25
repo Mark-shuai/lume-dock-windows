@@ -753,6 +753,42 @@ app.whenReady().then(async () => {
     assert.ok(Math.abs(dragRes.restoredDx) <= 2, `reset button restores anchored X: ${JSON.stringify(dragRes)}`);
     await js('closeAllStatusFlyouts()');
     await until(() => js('document.querySelector("#trayProxyPopover").hidden'), 'tray popover closes cleanly');
+    // v0.32.11: Removing an earlier tray item shifts array indexes; reused DOM nodes MUST still invoke their OWN app (never jumping to the neighbor app!).
+    ipcMain.removeHandler('dock:list-tray-icons');
+    ipcMain.handle('dock:list-tray-icons', () => ({
+      supported: true,
+      hasOverflow: false,
+      items: [
+        { id: 't-leigod', name: 'leigod', pid: 1001, source: 'resident', x: 0, y: 0, target: 'C:\\Apps\\Leigod\\leigod.exe', runningHidden: true },
+        { id: 't-cross', name: 'CrossDesk', pid: 1002, source: 'resident', x: 0, y: 0, target: 'C:\\Apps\\CrossDesk\\CrossDesk.exe', runningHidden: true },
+        { id: 't-ev', name: 'Everything', pid: 1003, source: 'resident', x: 0, y: 0, target: 'C:\\Apps\\Everything\\Everything.exe', runningHidden: true },
+        { id: 't-ls', name: 'Lossless Scaling', pid: 1004, source: 'resident', x: 0, y: 0, target: 'C:\\Apps\\LS\\LosslessScaling.exe', runningHidden: true },
+      ],
+    }));
+    await js('void refreshDockTray(true)');
+    await until(() => js('[...document.querySelectorAll(".dock-tray-item .dock-label")].map(e=>e.textContent).join(",") === "leigod,CrossDesk,Everything,Lossless Scaling"'), 'initial 4 tray items rendered');
+    // Now leigod leaves tray -> CrossDesk shifts from index 1 -> 0, Lossless Scaling shifts from 3 -> 2
+    ipcMain.removeHandler('dock:list-tray-icons');
+    ipcMain.handle('dock:list-tray-icons', () => ({
+      supported: true,
+      hasOverflow: false,
+      items: [
+        { id: 't-cross', name: 'CrossDesk', pid: 1002, source: 'resident', x: 0, y: 0, target: 'C:\\Apps\\CrossDesk\\CrossDesk.exe', runningHidden: true },
+        { id: 't-ev', name: 'Everything', pid: 1003, source: 'resident', x: 0, y: 0, target: 'C:\\Apps\\Everything\\Everything.exe', runningHidden: true },
+        { id: 't-ls', name: 'Lossless Scaling', pid: 1004, source: 'resident', x: 0, y: 0, target: 'C:\\Apps\\LS\\LosslessScaling.exe', runningHidden: true },
+      ],
+    }));
+    await js('void refreshDockTray(true)');
+    await until(() => js('[...document.querySelectorAll(".dock-tray-item .dock-label")].map(e=>e.textContent).join(",") === "CrossDesk,Everything,Lossless Scaling"'), 'tray items shifted cleanly after leigod exited');
+    const beforeClickCount = trayActivations.length;
+    await js('document.querySelectorAll(".dock-tray-item .dock-icon")[0].click()');
+    await js('document.querySelectorAll(".dock-tray-item .dock-icon")[2].click()');
+    await until(() => trayActivations.length >= beforeClickCount + 2, 'reused tray nodes dispatched clicks');
+    assert.equal(trayActivations[beforeClickCount].name, 'CrossDesk', 'clicking shifted CrossDesk node MUST activate CrossDesk, NOT Everything');
+    assert.equal(trayActivations[beforeClickCount].target, 'C:\\Apps\\CrossDesk\\CrossDesk.exe');
+    assert.equal(trayActivations[beforeClickCount + 1].name, 'Lossless Scaling', 'clicking shifted Lossless Scaling node MUST activate Lossless Scaling');
+    assert.equal(trayActivations[beforeClickCount + 1].target, 'C:\\Apps\\LS\\LosslessScaling.exe');
+    assert.equal(await js('document.querySelector(".dock-tray-item")?.hasAttribute("title")'), false, 'dock tray item omits redundant native HTML title so double tooltips never appear');
     await js(`(() => { items = items.filter(it => it.id !== 'pinned-qq-lnk'); resolvedTargetExes.delete(targetKey('C:\\\\Users\\\\Demo\\\\Desktop\\\\QQ.lnk')); renderDock(); })()`);
     assert.equal(await prefs('Boolean(document.querySelector("#dodgeExcludeAppsInput"))'), true, 'dodge/fullscreen exclusion input is present in settings');
     ipcMain.removeHandler('dock:list-tray-icons');
@@ -994,6 +1030,20 @@ app.whenReady().then(async () => {
     await until(() => js('settings.dockShape === "shelf-3d"'), 'Welcome Studio live-previews selected 3D shelf style');
     await prefs('document.querySelector("#welcomeNextBtn").click(); document.querySelector("#welcomeModTopBar").checked = false; document.querySelector("#welcomeModClock").checked = false; document.querySelector("#welcomeNextBtn").click(); document.querySelector("#welcomeFinishBtn").click();');
     await until(() => prefs('!document.querySelector("#welcomeStudioDialog").open && localStorage.getItem("lume-dock-welcome-done-v1") === "1"'), 'Welcome Studio finishes cleanly and persists completion flag');
+
+    // v0.32.11 regression: Brand-new first-run Welcome Studio opens directly in the main Dock window;
+    // it MUST auto-expand the Dock window (>= 520px) so the dialog is never clipped or click-through deadlocked,
+    // allow clicking style cards & finishing smoothly, and collapse the Dock back to resting height on close.
+    const preWelcomeDockH = dock.getBounds().height;
+    await js('void welcomeStudio.open()');
+    await until(() => js('document.querySelector("#welcomeStudioDialog").open') && dock.getBounds().height >= 520, 'Main-window Welcome Studio auto-expands Dock window before showing modal');
+    const welcomeRect = await js('(() => { const r = document.querySelector("#welcomeStudioDialog").getBoundingClientRect(); return { w: r.width, h: r.height, top: r.top, bottom: r.bottom, vh: window.innerHeight }; })()');
+    assert.ok(welcomeRect.w >= 360 && welcomeRect.h >= 240, `Main-window Welcome Studio dialog must render at full interactive size, got ${JSON.stringify(welcomeRect)}`);
+    assert.ok(welcomeRect.top >= 0 && welcomeRect.bottom <= welcomeRect.vh + 2, `Main-window Welcome Studio dialog must fit inside expanded viewport without clipping, got ${JSON.stringify(welcomeRect)}`);
+    await js('document.querySelector("#welcomeStudioDialog [data-welcome-style=\\"win11-acrylic\\"]").click()');
+    await until(() => js('settings.glassStyle === "acrylic" && document.documentElement.dataset.theme === "light"'), 'Clicking style card in main-window Welcome Studio updates Dock live without hanging');
+    await js('document.querySelector("#welcomeStudioDialog #welcomeSkipBtn").click()');
+    await until(() => js('!document.querySelector("#welcomeStudioDialog").open') && dock.getBounds().height <= Math.max(preWelcomeDockH + 24, 240), 'Closing main-window Welcome Studio collapses Dock window cleanly back to resting height');
 
     await prefs('document.querySelector("#openThemeGalleryBtn").click()');
     await until(() => prefs('document.querySelector("#themeGalleryDialog").open'), 'Theme Gallery opens for community sync');

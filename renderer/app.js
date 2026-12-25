@@ -806,6 +806,10 @@ function reportHitRectsNow() {
       if (cr.width > 4 && cr.height > 4) pushRect(cr.left, cr.top, cr.right, cr.bottom);
     }
   }
+  for (const dlg of document.querySelectorAll('dialog[open]')) {
+    const dr = dlg.getBoundingClientRect();
+    if (dr.width > 4 && dr.height > 4) pushRect(dr.left - 6, dr.top - 6, dr.right + 6, dr.bottom + 6);
+  }
   const key = rects.map(r => `${r.x},${r.y},${r.width},${r.height}`).join('|');
   if (key === lastHitRectsKey) return;
   lastHitRectsKey = key;
@@ -814,6 +818,57 @@ function reportHitRectsNow() {
 function scheduleReportHitRects() {
   if (isSettingsWindow || isWidgetsWindow || isSnapZonesWindow || !window.dockAPI?.setHitRects || hitRectsFrame !== null) return;
   hitRectsFrame = requestAnimationFrame(reportHitRectsNow);
+}
+let mainModalExpandedHost = false;
+let mainModalCollapseTimer = null;
+function modalPreferredHeightForDialog(dialogEl) {
+  const id = dialogEl?.id || '';
+  const tall = id === 'welcomeStudioDialog' || id === 'themeGalleryDialog' || id === 'healthCheckDialog' || id === 'shareCardDialog';
+  const availH = Number(window.screen?.availHeight) || 820;
+  const maxSafe = Math.max(520, Math.min(720, availH - 36));
+  return Math.min(maxSafe, tall ? 680 : 580);
+}
+function isMainDockDialogHost() {
+  return !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow;
+}
+function hasOtherExpandedDockSurface() {
+  const launcherOpen = typeof launcher !== 'undefined' && Boolean(launcher?.isOpen?.());
+  const settingsOpen = typeof settingsPanel !== 'undefined' && Boolean(settingsPanel?.classList?.contains?.('is-open'));
+  const folderOpen = typeof folderStackPanel !== 'undefined' && Boolean(folderStackPanel && !folderStackPanel.hidden);
+  const groupOpen = typeof groupPopover !== 'undefined' && Boolean(groupPopover && !groupPopover.hidden);
+  const flyoutOpen = typeof hasOpenStatusFlyout === 'function' && Boolean(hasOpenStatusFlyout());
+  return launcherOpen || settingsOpen || folderOpen || groupOpen || flyoutOpen;
+}
+async function expandMainWindowForDialog(dialogEl, preferredHeight = null) {
+  if (!isMainDockDialogHost()) return;
+  clearTimeout(mainModalCollapseTimer);
+  mainModalCollapseTimer = null;
+  if (typeof closeWindowPopover === 'function') closeWindowPopover({ notify: false });
+  if (!hasOtherExpandedDockSurface()) {
+    mainModalExpandedHost = true;
+    const targetH = Number.isFinite(Number(preferredHeight)) ? Number(preferredHeight) : modalPreferredHeightForDialog(dialogEl);
+    try { await window.dockAPI?.setHeight?.(targetH); } catch {}
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+  }
+  scheduleReportHitRects();
+}
+function scheduleMainWindowModalCollapse() {
+  if (!isMainDockDialogHost()) return;
+  clearTimeout(mainModalCollapseTimer);
+  mainModalCollapseTimer = setTimeout(() => {
+    mainModalCollapseTimer = null;
+    if (document.querySelector('dialog[open]')) {
+      scheduleReportHitRects();
+      return;
+    }
+    if (!mainModalExpandedHost) return;
+    mainModalExpandedHost = false;
+    if (!hasOtherExpandedDockSurface()) {
+      void window.dockAPI?.setHeight?.(collapsedHeight());
+      scheduleSyncDockTightSpan();
+    }
+    scheduleReportHitRects();
+  }, 40);
 }
 let nativeVisible = true;
 let powerPaused = false;
@@ -1013,7 +1068,7 @@ function computeStatelessViewportScale(nativeScaleFactor) {
 }
 function reconcileViewportScaleAndOverflow() {
   if (!window.__TAURI__ || isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return false;
-  if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open')) return false;
+  if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open') || document.querySelector('dialog[open]')) return false;
   if (document.hidden || !nativeVisible || !dockRow) return false;
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const actualViewport = vertical ? window.innerHeight : window.innerWidth;
@@ -1071,7 +1126,7 @@ function scheduleSyncDockTightSpan() {
 }
 function verifyDockTightSpan() {
   if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
-  if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open')) return;
+  if (launcherOpenState || windowPopoverState || settingsPanel?.classList?.contains('is-open') || document.querySelector('dialog[open]')) return;
   if (reconcileViewportScaleAndOverflow()) {
     scheduleSyncDockTightSpan();
     return;
@@ -1344,10 +1399,12 @@ function applyAppearancePreset(id, { silent = false, skipPersist = false } = {})
   for (const key of PRESET_KEYS) settings[key] = preset[key];
   for (const [key, defVal] of Object.entries(PRESET_EXTRAS)) settings[key] = preset[key] !== undefined ? preset[key] : defVal;
   if (id === 'floating-reflection' && settings.clickEffect === 'off') settings.clickEffect = 'ripple';
-  themeSelect.value = settings.theme;
+  if (themeSelect) themeSelect.value = settings.theme;
   for (const [controlId, outputId, unit] of glassControls) {
-    document.querySelector(`#${controlId}`).value = settings[controlId];
-    document.querySelector(`#${outputId}`).textContent = `${settings[controlId]}${unit}`;
+    const ctrl = document.querySelector(`#${controlId}`);
+    const out = document.querySelector(`#${outputId}`);
+    if (ctrl) ctrl.value = settings[controlId];
+    if (out) out.textContent = `${settings[controlId]}${unit}`;
   }
   applyTheme();
   applyGlassSettings();
@@ -5332,7 +5389,7 @@ function renderDock() {
       ? `后台托盘抽屉（${count} 个应用 · 左键展开 / 右键更多操作）`
       : '后台托盘抽屉（左键展开 / 右键展开系统托盘）';
     dockTraySection = `<article class="dock-item dock-separator dock-tray-divider" data-sep-role="tray" role="separator" aria-label="后台托盘分隔线"><span></span></article>`
-      + `<article class="dock-item dock-tray-item dock-tray-folder" data-system-id="tray-folder" data-tray-folder="1" title="${escapeHtml(tip)}">
+      + `<article class="dock-item dock-tray-item dock-tray-folder" data-system-id="tray-folder" data-tray-folder="1">
     <button class="dock-icon" type="button" aria-label="${escapeHtml(tip)}"><span class="dock-tray-folder-chevron" aria-hidden="true">⌃</span>${settings.showTrayCountBadge && count > 0 ? `<span class="dock-tray-count-badge">${count > 99 ? '99+' : count}</span>` : ''}</button>
     <span class="dock-label">托盘</span>
   </article>`;
@@ -5340,21 +5397,24 @@ function renderDock() {
     const maxInlineTray = 8;
     const shownTray = visibleTray.slice(0, maxInlineTray);
     const overflowTrayCount = Math.max(0, visibleTray.length - shownTray.length);
+    const usedTrayKeys = new Map();
     dockTraySection = `<article class="dock-item dock-separator dock-tray-divider" data-sep-role="tray" role="separator" aria-label="后台托盘分隔线"><span></span></article>` + shownTray.map((entry, idx) => {
-      const trayId = `dock-tray-${idx}`;
-      dockTrayById.set(trayId, entry);
+      const baseKey = `${String(entry.target || entry.exe || '').trim().toLowerCase()}|${Number(entry.pid) || 0}|${String(entry.name || '').trim().toLowerCase()}` || `tray-slot-${idx}`;
+      const seenCount = (usedTrayKeys.get(baseKey) || 0) + 1;
+      usedTrayKeys.set(baseKey, seenCount);
+      const trayStableKey = seenCount === 1 ? baseKey : `${baseKey}#${seenCount}`;
+      dockTrayById.set(trayStableKey, entry);
       const iconSrc = resolveLocalTrayIcon(entry);
       const tip = `${entry.name}（后台托盘 · 左键唤起 / 右键菜单）`;
       const visual = iconSrc
         ? `<img src="${escapeHtml(iconSrc)}" alt="" draggable="false" />`
         : `<span class="dock-tray-badge">${escapeHtml((entry.name || '?').slice(0, 1).toUpperCase())}</span>`;
-      const trayStableKey = String(entry.exe || entry.name || trayId).toLowerCase();
-      return `<article class="dock-item dock-tray-item${entry.runningHidden ? ' is-hidden-resident' : ''}" data-tray-id="${trayId}" data-tray-key="${escapeHtml(trayStableKey)}" title="${escapeHtml(tip)}">
+      return `<article class="dock-item dock-tray-item${entry.runningHidden ? ' is-hidden-resident' : ''}" data-tray-id="${escapeHtml(trayStableKey)}" data-tray-key="${escapeHtml(trayStableKey)}">
     <button class="dock-icon" type="button" aria-label="${escapeHtml(tip)}">${visual}</button>
     <span class="dock-label">${escapeHtml(entry.name)}</span>
   </article>`;
     }).join('') + (overflowTrayCount > 0
-      ? `<article class="dock-item dock-tray-item dock-tray-more" data-system-id="tray-more" data-tray-more="1" title="查看全部后台托盘应用（还有 ${overflowTrayCount} 个）">
+      ? `<article class="dock-item dock-tray-item dock-tray-more" data-system-id="tray-more" data-tray-more="1">
     <button class="dock-icon" type="button" aria-label="查看其余 ${overflowTrayCount} 个后台托盘应用">+${overflowTrayCount}</button>
     <span class="dock-label">更多托盘</span>
   </article>`
@@ -11032,20 +11092,25 @@ document.querySelector('#syncCommunityThemesBtn')?.addEventListener('click', asy
     if (btn) btn.disabled = false;
   }
 });
-document.querySelector('#openThemeGalleryBtn')?.addEventListener('click', () => {
+document.querySelector('#openThemeGalleryBtn')?.addEventListener('click', async () => {
   if (!themeGalleryDialog) return;
   if (themeGallerySearch) themeGallerySearch.value = '';
   activeGalleryCat = 'all';
   themeGalleryCats?.querySelectorAll('.gallery-cat-btn').forEach(b => b.setAttribute('aria-selected', String(b.dataset.cat === 'all')));
   renderThemeGallery();
-  themeGalleryDialog.showModal();
+  await expandMainWindowForDialog(themeGalleryDialog, 680);
+  if (!themeGalleryDialog.open) themeGalleryDialog.showModal();
+  scheduleReportHitRects();
 });
 themeGallerySearch?.addEventListener('input', () => renderThemeGallery());
 document.querySelector('#themeGallerySubmitLink')?.addEventListener('click', openThemeShowcase);
 
+const welcomeStudioDialogEl = document.querySelector('#welcomeStudioDialog');
 const welcomeStudio = window.lumeWelcomeStudio?.createWelcomeStudio({
-  dialogEl: document.querySelector('#welcomeStudioDialog'),
+  dialogEl: welcomeStudioDialogEl,
   getLocale: activeLocale,
+  beforeOpen: (dlg) => expandMainWindowForDialog(dlg, 680),
+  onClose: () => scheduleMainWindowModalCollapse(),
   applyPreset: (presetId) => applyAppearancePreset(presetId, { silent: true }),
   applyModules: ({ topBar, island, clock, hideTaskbar }) => {
     settings.topBar = Boolean(topBar);
@@ -11073,7 +11138,35 @@ const welcomeStudio = window.lumeWelcomeStudio?.createWelcomeStudio({
   openGallery: () => document.querySelector('#openThemeGalleryBtn')?.click(),
   onComplete: () => showToast('30 秒桌搭向导已完成，随时可在设置重新打开'),
 });
-document.querySelector('#openWelcomeStudioBtn')?.addEventListener('click', () => welcomeStudio?.open?.());
+document.querySelector('#openWelcomeStudioBtn')?.addEventListener('click', () => void welcomeStudio?.open?.());
+if (isMainDockDialogHost()) {
+  const modalHostObserver = new MutationObserver((mutations) => {
+    let anyOpened = null;
+    let anyClosed = false;
+    for (const m of mutations) {
+      const dlg = m.target;
+      if (dlg instanceof HTMLDialogElement) {
+        if (dlg.open) anyOpened = dlg;
+        else anyClosed = true;
+      }
+    }
+    if (anyOpened) {
+      if (!mainModalExpandedHost && !hasOtherExpandedDockSurface()) {
+        mainModalExpandedHost = true;
+        if (typeof closeWindowPopover === 'function') closeWindowPopover({ notify: false });
+        void window.dockAPI?.setHeight?.(modalPreferredHeightForDialog(anyOpened));
+      }
+      scheduleReportHitRects();
+      requestAnimationFrame(() => scheduleReportHitRects());
+    } else if (anyClosed) {
+      scheduleMainWindowModalCollapse();
+    }
+  });
+  document.querySelectorAll('dialog').forEach((dlg) => {
+    modalHostObserver.observe(dlg, { attributes: true, attributeFilter: ['open'] });
+    dlg.addEventListener('close', () => scheduleMainWindowModalCollapse());
+  });
+}
 function changeAccent(color) {
   settings.accentColor = normalizeSettings({ ...settings, accentColor: color }).accentColor;
   syncPreferenceControls(); applyDockPreferences(); persistPreferences();

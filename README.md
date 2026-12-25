@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.10`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.11`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.10-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.10-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.11-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.11-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.10）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.11）</strong></summary>
+
+- **`v0.32.11`（根治新用户首次启动「选风格」向导无响应死锁 + 彻底修复托盘移位乱跳串应用与空框/EVR白框）**：① **修复新用户首次启动卡在「1. 选桌搭风格」无响应**：自 `v0.32.5` 紧贴休眠窗口上线后，首次启动 900ms 在主 Dock 窗口弹出的 30 秒桌搭向导未先扩容主窗口且 `dialog[open]` 未纳入命中热区，导致弹窗本身被底层设成鼠标穿透而背后 Dock 又被模态锁死（重装/重启必现）；现新增主窗口全站 `<dialog>` 统一自动扩容/退出恢复托管与 `dialog[open]` 点击热区上报、支持 `Esc` / 点外部安全关闭并持久化完成标记、向导自动悬浮于真实 Dock 上方零遮挡实时预览风格，同步修复主题广场/添加入口/更新提示等主窗口弹窗；② **根治 Dock 系统托盘点击乱跳别的应用（`CrossDesk` → `Everything`、`Filee` → `微信输入法`、`Lossless Scaling` → `火绒安全`）**：将托盘节点标识由位置下标 `dock-tray-${idx}` 改为稳定的 `target|pid|name` 唯一键并纳入 `dock-patch.js` 增量签名，彻底消除托盘软件退出左移复用旧 DOM 下标导致的错位，同时收紧 `win_tray_proxy` 模糊匹配的词边界/字符数阈值并阻断「微信输入法」误配「微信」；③ **修复点雷神加速器弹半透明空框、点 `Lossless Scaling` 弹 `EVR Fullscreen Window` 白框**：托盘唤起顺序调整为「已开窗聚焦（兼容多进程）→ 官方热键/协议 → 官方单实例原地 IPC 唤起 → 静默零跳 UIA → 底层隐窗直显兜底」，并在隐窗筛选中严格过滤 `EVR Fullscreen Window`、`VideoRenderer`、`D3DWindow`、`DXGI`、`BorderWnd`、`HaloWnd` 与透明分层窗（`WS_EX_LAYERED` 且 `alpha < 20`）；同时移除 Dock 托盘图标多余原生 `title`，消除悬停黑+白双重 Tooltip。
 
 - **`v0.32.10`（Dock 系统托盘 100% 零跳转原地直唤 + 极简可拖拽锚定「更多托盘」宫格浮窗）**：① **彻底根治点击 Dock 托盘图标跳去系统任务栏 / 弹原生 5×3 溢出框**：修复因传入 `entry.pid` 导致所有单实例托盘软件被误判为多开账号（`specific_account_req = true`）进而短路零跳转直唤路径的根因，重构唤醒顺序为「已开窗聚焦 → 官方热键/协议 → Win32 隐窗直显（兼容 `WS_EX_TOOLWINDOW` 与管理员模式直放行）→ 全量安全单实例原地 IPC 直唤（覆盖 `CrossDesk` / `Everything` / `ToDesk` / `Clash` / `Argus Monitor` 等并严格排除多窗浏览器与编辑器）→ 零光标移动隐藏态 UIA `InvokePattern`（补齐 `ArgusMonitor`/`CrossDesk` 驼峰拆词匹配）」；普通左键与右键彻底不再瞬移光标或展开系统原生溢出框，仅当用户右键菜单主动选择「呼出原软件托盘菜单」时才触达原托盘，同时消除前端失败二次重调；② **重构「更多托盘（`+N`）」浮窗**：修复写死 `right: 18px` 导致浮窗飘到屏幕最右下角盖住桌面组件的问题，改为精准锚定在 `+N` 按钮正上方（四向停靠自适应 + 渲染后复校坐标与 Win32 点击热区 + 清理残留 tooltip）；按住顶栏可自由拖拽调整位置并持久化记忆（双击顶栏或点 `↺` 一键归位）；从 `+N` 打开时仅显示折叠的其余溢出项（零重复 Dock 已有 8 个图标），砍掉冗长副标题与厚重底栏，瘦身为极简 22px 顶栏 + 无边框 4 列 26px 图标宫格。
 

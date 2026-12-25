@@ -60,11 +60,14 @@
       applyModules,
       importTaskbar,
       openGallery,
+      beforeOpen,
+      onClose,
       onComplete,
     } = opts || {};
 
     let step = 1;
     let selectedStyle = 'liquid-glass';
+    let opening = false;
 
     function renderStep() {
       if (!dialogEl) return;
@@ -94,15 +97,29 @@
       });
     }
 
-    function open() {
-      if (!dialogEl) return;
-      step = 1;
-      renderStep();
-      if (!dialogEl.open) dialogEl.showModal();
+    async function open() {
+      if (!dialogEl || opening) return;
+      opening = true;
+      try {
+        step = 1;
+        renderStep();
+        if (typeof beforeOpen === 'function') {
+          await beforeOpen(dialogEl);
+        }
+        if (!dialogEl.open) dialogEl.showModal();
+      } finally {
+        opening = false;
+      }
     }
 
     function markDone() {
       try { localStorage.setItem(WELCOME_DONE_KEY, '1'); } catch {}
+    }
+
+    function dismiss() {
+      markDone();
+      if (dialogEl?.open) dialogEl.close();
+      onClose?.();
     }
 
     function finish({ openThemeGallery = false } = {}) {
@@ -114,7 +131,11 @@
       applyModules?.({ topBar, island, clock, hideTaskbar });
       if (dialogEl?.open) dialogEl.close();
       onComplete?.();
-      if (openThemeGallery) openGallery?.();
+      if (openThemeGallery) {
+        openGallery?.();
+      } else {
+        onClose?.();
+      }
     }
 
     if (dialogEl) {
@@ -133,9 +154,13 @@
       });
       dialogEl.querySelector('#welcomeFinishBtn')?.addEventListener('click', () => finish());
       dialogEl.querySelector('#welcomeOpenGalleryBtn')?.addEventListener('click', () => finish({ openThemeGallery: true }));
-      dialogEl.querySelector('#welcomeSkipBtn')?.addEventListener('click', () => {
+      dialogEl.querySelector('#welcomeSkipBtn')?.addEventListener('click', () => dismiss());
+      dialogEl.addEventListener('cancel', () => {
         markDone();
-        if (dialogEl.open) dialogEl.close();
+        onClose?.();
+      });
+      dialogEl.addEventListener('click', (event) => {
+        if (event.target === dialogEl) dismiss();
       });
       dialogEl.querySelector('#welcomeImportTaskbarBtn')?.addEventListener('click', async () => {
         const statusEl = dialogEl.querySelector('#welcomeImportStatus');
@@ -154,7 +179,7 @@
       });
     }
 
-    return { WELCOME_DONE_KEY, open, finish, renderStep, getStep: () => step, getSelectedStyle: () => selectedStyle };
+    return { WELCOME_DONE_KEY, open, finish, dismiss, renderStep, getStep: () => step, getSelectedStyle: () => selectedStyle };
   }
 
   return { WELCOME_DONE_KEY, WELCOME_STYLE_PRESETS, shouldAutoShowWelcome, createWelcomeStudio };

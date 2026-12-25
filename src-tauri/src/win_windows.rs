@@ -574,7 +574,17 @@ pub fn score_hidden_tray_window(
     has_frame_style: bool,
     is_app_window: bool,
 ) -> Option<i64> {
-    if title.trim().is_empty() || width < 240 || height < 160 {
+    let title_trimmed = title.trim();
+    if title_trimmed.is_empty() || width < 240 || height < 160 {
+        return None;
+    }
+    let title_low = title_trimmed.to_ascii_lowercase();
+    if title_low == "fullscreen window"
+        || title_low.contains("evr fullscreen")
+        || title_low.contains("videorenderer")
+        || title_low.contains("default ime")
+        || title_low.contains("msctfime")
+    {
         return None;
     }
     let cls_low = class_name.to_ascii_lowercase();
@@ -597,7 +607,8 @@ pub fn score_hidden_tray_window(
     ) {
         return None;
     }
-    // Never force-show hidden auxiliary/login/splash/toast/shadow/overlay windows (e.g. WeChatLoginWndForPC).
+    // Never force-show hidden auxiliary/login/splash/toast/shadow/overlay/renderer windows
+    // (e.g. WeChatLoginWndForPC, EVR Fullscreen Window, transparent border/halo frames).
     for reject in [
         "loginwnd",
         "splash",
@@ -610,6 +621,12 @@ pub fn score_hidden_tray_window(
         "snapshot",
         "overlay",
         "popup",
+        "evr",
+        "videorenderer",
+        "d3dwindow",
+        "dxgi",
+        "borderwnd",
+        "halownd",
     ] {
         if cls_low.contains(reject) {
             return None;
@@ -3255,7 +3272,8 @@ mod platform {
                     return act;
                 }
             }
-        } else if !specific_account_req {
+        }
+        if !specific_account_req {
             if let Some(vis_hwnd) = find_visible_app_window(own_pid, own_exe, &target_exe) {
                 let act = activate_window(&(vis_hwnd.0 as usize).to_string());
                 if act.ok {
@@ -3296,6 +3314,23 @@ mod platform {
             let is_tool = (ex & WS_EX_TOOLWINDOW.0) != 0 && !is_app;
             if (ex & WS_EX_NOACTIVATE.0) != 0 && !is_app {
                 return BOOL(1);
+            }
+            if (ex & WS_EX_LAYERED.0) != 0 {
+                let mut cr = COLORREF(0);
+                let mut alpha = 255u8;
+                let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                if GetLayeredWindowAttributes(
+                    hwnd,
+                    Some(&mut cr),
+                    Some(&mut alpha),
+                    Some(&mut flags),
+                )
+                .is_ok()
+                    && (flags.0 & LWA_ALPHA.0) != 0
+                    && alpha < 20
+                {
+                    return BOOL(1);
+                }
             }
             if !is_app {
                 if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
@@ -3454,43 +3489,16 @@ mod platform {
             };
         }
 
-        // Method 2: Direct Win32 hidden main-window reveal (<40ms, zero cursor jump, zero native tray popup).
-        // When Lume Dock runs as Administrator (`self_elevated == true`), this also directly wakes
-        // elevated tray apps such as Argus Monitor, HWiNFO, or MSI Afterburner without UAC.
-        if can_control_directly
-            && !is_qq_executable(&target_exe)
-            && target_base != "steam.exe"
-        {
-            if let Some((_, best_hwnd, cls, _)) = best_hidden {
-                if !is_qt_or_wechat_tray_app(&target_exe, cls) {
-                    unsafe {
-                        reveal_hwnd_async(*best_hwnd);
-                    }
-                    if let Some(woke) =
-                        wait_for_visible_app_window(own_pid, own_exe, &target_exe, 180)
-                    {
-                        unsafe {
-                            focus_hwnd(woke);
-                        }
-                        return WindowActionResult {
-                            ok: true,
-                            action: Some("revealed".into()),
-                            closed: None,
-                            total: None,
-                            message: None,
-                        };
-                    }
-                }
-            }
-        }
-
-        // Method 3: Direct single-instance app re-activation via ShellExecuteW("open") BEFORE any UIA.
-        // Wakes CrossDesk, Everything, ToDesk, AnyDesk, RustDesk, Clash, Snipaste, PixPin, Discord,
-        // Spotify, Argus Monitor (when admin), WeChat, etc. cleanly through their own single-instance
-        // IPC with ZERO cursor jump and ZERO native Windows overflow popup.
+        // Method 2: Direct single-instance app re-activation via ShellExecuteW("open") BEFORE any
+        // raw Win32 ShowWindowAsync or UIA. Letting the app restore itself through its own single-
+        // instance IPC ensures custom-chrome / layered / DirectUI / CEF / game-accelerator windows
+        // (e.g. leigod, CrossDesk, Everything, Lossless Scaling, Filee, Clash, Discord, WeChat)
+        // paint cleanly instead of exposing blank ghost frames or internal EVR helper windows,
+        // with ZERO cursor jump and ZERO native Windows overflow popup.
         let mut reopened_ok = false;
         if can_control_directly
             && !specific_account_req
+            && target_base != "steam.exe"
             && supports_single_instance_tray_reopen(&target_exe)
         {
             let reopen_target = if trimmed.to_ascii_lowercase().ends_with(".lnk")
@@ -3509,7 +3517,7 @@ mod platform {
             if !reopen_target.is_empty() && crate::win_shell::open_target(&reopen_target).ok {
                 reopened_ok = true;
                 if let Some(woke) =
-                    wait_for_visible_app_window(own_pid, own_exe, &target_exe, 520)
+                    wait_for_visible_app_window(own_pid, own_exe, &target_exe, 560)
                 {
                     unsafe {
                         focus_hwnd(woke);
@@ -3525,8 +3533,9 @@ mod platform {
             }
         }
 
-        // Method 4: Strictly silent UIA `InvokePattern` ONLY (NEVER teleports mouse to Windows'
+        // Method 3: Strictly silent UIA `InvokePattern` ONLY (NEVER teleports mouse to Windows'
         // taskbar, NEVER clicks the `v` chevron, NEVER pops open Windows 11's native 5x3 overflow).
+        // Also wakes elevated tray apps without Admin privileges and handles apps that ignore reopen.
         if try_wake_tray_silent_uia_only(own_pid, own_exe, &target_exe, &candidates).is_some() {
             return WindowActionResult {
                 ok: true,
@@ -3535,6 +3544,36 @@ mod platform {
                 total: None,
                 message: None,
             };
+        }
+
+        // Method 4: Safe fallback direct Win32 hidden main-window reveal ONLY after official single-
+        // instance IPC and silent UIA did not produce a visible window (avoids forcing unpainted
+        // custom-chrome ghost frames or internal EVR renderer windows visible ahead of the app).
+        if can_control_directly
+            && !is_qq_executable(&target_exe)
+            && target_base != "steam.exe"
+        {
+            if let Some((_, best_hwnd, cls, _)) = best_hidden {
+                if !is_qt_or_wechat_tray_app(&target_exe, cls) {
+                    unsafe {
+                        reveal_hwnd_async(*best_hwnd);
+                    }
+                    if let Some(woke) =
+                        wait_for_visible_app_window(own_pid, own_exe, &target_exe, 220)
+                    {
+                        unsafe {
+                            focus_hwnd(woke);
+                        }
+                        return WindowActionResult {
+                            ok: true,
+                            action: Some("revealed".into()),
+                            closed: None,
+                            total: None,
+                            message: None,
+                        };
+                    }
+                }
+            }
         }
 
         // Method 5: Safe QQNT Chromium (`Chrome_WidgetWin_*`) reveal fallback when user changed QQ's hotkey.
@@ -6540,5 +6579,11 @@ mod tests {
         assert!(!supports_single_instance_tray_reopen("C:\\Program Files\\Google\\Chrome\\chrome.exe"));
         assert!(!supports_single_instance_tray_reopen("C:\\Windows\\explorer.exe"));
         assert!(!supports_single_instance_tray_reopen("C:\\Program Files\\Microsoft VS Code\\Code.exe"));
+
+        // Hidden internal media/renderer/border helper windows must never be force-shown as main windows.
+        assert!(score_hidden_tray_window("EVRVideoHandler", "EVR Fullscreen Window", 1920, 1080, true, true).is_none());
+        assert!(score_hidden_tray_window("CustomWindow", "Fullscreen Window", 1280, 720, true, true).is_none());
+        assert!(score_hidden_tray_window("D3DWindowClass", "Lossless Scaling", 1280, 720, true, false).is_none());
+        assert!(score_hidden_tray_window("BorderWnd", "雷神加速器", 960, 640, true, false).is_none());
     }
 }

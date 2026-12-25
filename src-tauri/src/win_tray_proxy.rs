@@ -60,7 +60,11 @@ pub fn match_tray_name_to_target(
     }
 
     // Well-known Chinese/English tray label aliases -> exe/app keywords.
-    let aliases: &[&str] = if full_norm.contains("微信") || full_norm.contains("wechat") {
+    // Guard against input-method labels like "微信输入法" (WeType) matching WeChat desktop.
+    let aliases: &[&str] = if (full_norm.contains("微信") || full_norm.contains("wechat"))
+        && !full_norm.contains("输入法")
+        && !full_norm.contains("wetype")
+    {
         &["wechat", "weixin", "微信"]
     } else if full_norm.contains("网易云") || full_norm.contains("cloudmusic") {
         &["cloudmusic", "网易云音乐", "网易云"]
@@ -117,6 +121,40 @@ pub fn match_tray_name_to_target(
             .unwrap_or_default();
 
         let mut score = 0i32;
+        let has_word_boundary_prefix = |haystack: &str, needle: &str| -> bool {
+            let h = haystack.trim().to_ascii_lowercase();
+            let n = needle.trim().to_ascii_lowercase();
+            if n.chars().count() < 2 || h.len() <= n.len() {
+                return false;
+            }
+            if let Some(rest) = h.strip_prefix(&n) {
+                matches!(
+                    rest.chars().next(),
+                    Some(' ' | '-' | '_' | '.' | ':' | '：' | '(' | '（' | '[' | '【' | '/')
+                )
+            } else {
+                false
+            }
+        };
+        let safe_norm_prefix = |longer: &str, shorter: &str| -> bool {
+            if !longer.starts_with(shorter) {
+                return false;
+            }
+            let short_len = shorter.chars().count();
+            let long_len = longer.chars().count();
+            let min_ok = if shorter.is_ascii() { short_len >= 4 } else { short_len >= 3 };
+            if !min_ok {
+                return false;
+            }
+            let rest = &longer[shorter.len()..];
+            let rest_is_version = rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+                || (rest.starts_with('v') && rest[1..].chars().next().is_some_and(|c| c.is_ascii_digit()));
+            rest_is_version || short_len * 10 >= long_len * 6
+        };
+        let min_contains = |s: &str| {
+            let n = s.chars().count();
+            if s.is_ascii() { n >= 5 } else { n >= 4 }
+        };
         if !cn.is_empty() && (cn == base_norm || cn == full_norm) {
             score = 100;
         } else if !stem.is_empty() && (stem == base_norm || stem == full_norm) {
@@ -128,21 +166,22 @@ pub fn match_tray_name_to_target(
         } else if !aliases.is_empty()
             && aliases
                 .iter()
-                .any(|a| a.len() >= 3 && (cn.contains(a) || stem.contains(a)))
+                .any(|a| a.chars().count() >= 3 && (cn.contains(a) || stem.contains(a)))
         {
             score = 80;
-        } else if base_norm.chars().count() >= 3
-            && !cn.is_empty()
-            && (cn.starts_with(&base_norm) || base_norm.starts_with(&cn))
+        } else if !cn.is_empty()
+            && (has_word_boundary_prefix(base, cand_name)
+                || has_word_boundary_prefix(cand_name, base)
+                || safe_norm_prefix(&base_norm, &cn)
+                || safe_norm_prefix(&cn, &base_norm))
         {
             score = 72;
-        } else if base_norm.chars().count() >= 3
-            && !stem.is_empty()
-            && (stem.starts_with(&base_norm) || base_norm.starts_with(&stem))
+        } else if !stem.is_empty()
+            && (safe_norm_prefix(&base_norm, &stem) || safe_norm_prefix(&stem, &base_norm))
         {
             score = 68;
-        } else if base_norm.chars().count() >= 4
-            && !cn.is_empty()
+        } else if min_contains(&base_norm)
+            && min_contains(&cn)
             && (cn.contains(&base_norm) || full_norm.contains(&cn))
         {
             score = 55;
@@ -1443,6 +1482,18 @@ mod tests {
             match_tray_name_to_target("网易云音乐 - 正在播放", &cands).as_deref(),
             Some("C:\\Program Files\\Netease\\CloudMusic\\cloudmusic.exe")
         );
+        // Short 1–2 char app names must NEVER hijack unrelated tray labels like Filee or Lossless Scaling
+        let short_cands = vec![
+            ("A".to_string(), "C:\\Apps\\A\\a.exe".to_string()),
+            ("Fi".to_string(), "C:\\Apps\\Fi\\fi.exe".to_string()),
+            ("ee".to_string(), "C:\\Apps\\EE\\ee.exe".to_string()),
+        ];
+        assert_eq!(match_tray_name_to_target("Filee", &short_cands), None);
+        assert_eq!(match_tray_name_to_target("Lossless Scaling", &short_cands), None);
+        // Input method labels containing "微信" must NOT hijack WeChat desktop executable or vice versa.
+        assert_eq!(match_tray_name_to_target("微信输入法", &cands), None);
+        let ime_only = vec![("微信输入法".to_string(), "C:\\Program Files\\WeType\\WeType.exe".to_string())];
+        assert_eq!(match_tray_name_to_target("微信", &ime_only), None);
     }
 
     #[test]

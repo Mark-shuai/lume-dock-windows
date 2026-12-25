@@ -121,6 +121,39 @@ test('v0.30.0 welcome-studio only auto-shows on brand-new installs without prior
   assert.equal(welcomeStudio.shouldAutoShowWelcome(makeMem({ 'lume-dock-settings-v1': '{"theme":"dark"}' })), false);
 });
 
+test('v0.32.11 welcome-studio awaits beforeOpen before showModal and fires onClose on cancel/dismiss', async () => {
+  const order = [];
+  const listeners = new Map();
+  const fakeDialog = {
+    open: false,
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    addEventListener: (ev, fn) => listeners.set(ev, fn),
+    showModal() { order.push('showModal'); this.open = true; },
+    close() { order.push('close'); this.open = false; },
+  };
+  let closedCount = 0;
+  const studio = welcomeStudio.createWelcomeStudio({
+    dialogEl: fakeDialog,
+    beforeOpen: async () => {
+      order.push('beforeOpen:start');
+      await new Promise(r => setTimeout(r, 10));
+      order.push('beforeOpen:done');
+    },
+    onClose: () => { closedCount++; order.push('onClose'); },
+  });
+  await studio.open();
+  assert.deepEqual(order, ['beforeOpen:start', 'beforeOpen:done', 'showModal']);
+  assert.equal(fakeDialog.open, true);
+  // Esc cancel event marks done and invokes onClose
+  listeners.get('cancel')?.();
+  assert.equal(closedCount, 1);
+  // Backdrop click dismisses cleanly
+  listeners.get('click')?.({ target: fakeDialog });
+  assert.equal(fakeDialog.open, false);
+  assert.equal(closedCount, 2);
+});
+
 test('v0.30.0 theme-gallery normalizes and filters online community LUME1 themes safely', () => {
   assert.ok(themeGallery.CATEGORIES.some(c => c.id === 'community'));
   const validCode = themeShare.encodeThemeCode({ theme: 'dark', glassStyle: 'liquid', accentColor: '#38BDF8', dockShape: 'shelf-3d', iconReflection: true });
