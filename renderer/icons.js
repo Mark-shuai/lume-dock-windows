@@ -437,12 +437,76 @@
     }
     return null;
   }
-  function fallback(item) {
-    if (/^https?:\/\//i.test(String(item?.target || '').trim())) {
-      return webBadgeDataUrl(item.target, item.name);
+  const monogramCache = new Map();
+  function appMonogramDataUrl(name = '', target = '') {
+    const cleanName = String(name || '').trim();
+    const cleanTarget = String(target || '').trim();
+    const seed = `${cleanName}|${cleanTarget.toLowerCase()}`;
+    if (!cleanName && !cleanTarget) return `${base}generic.png`;
+    if (monogramCache.has(seed)) return monogramCache.get(seed);
+    const palettes = [
+      ['#38bdf8', '#2563eb'],
+      ['#60a5fa', '#4f46e5'],
+      ['#34d399', '#059669'],
+      ['#fbbf24', '#ea580c'],
+      ['#fb7185', '#e11d48'],
+      ['#a78bfa', '#7c3aed'],
+      ['#22d3ee', '#0284c7'],
+      ['#f472b6', '#db2777'],
+      ['#4ade80', '#15803d'],
+      ['#f97316', '#c2410c'],
+      ['#2dd4bf', '#0f766e'],
+      ['#818cf8', '#3730a3'],
+    ];
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
     }
-    const match = functionalIcons.get(String(item.name || '').toLocaleLowerCase());
-    return `${base}${match || 'generic'}.png`;
+    const [c1, c2] = palettes[hash % palettes.length];
+    const baseLabel = cleanName
+      || cleanTarget.split(/[\\/]/).pop()?.replace(/\.(?:exe|lnk|url|bat|cmd|ps1|com)$/i, '')
+      || 'A';
+    let glyph = 'A';
+    if (/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(baseLabel[0] || '')) {
+      glyph = baseLabel[0];
+    } else {
+      const words = baseLabel.replace(/[^A-Za-z0-9\s]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+      if (words.length >= 2) glyph = `${words[0][0]}${words[1][0]}`.toUpperCase();
+      else glyph = (words[0] || baseLabel).slice(0, 2).toUpperCase();
+    }
+    const safeGlyph = escapeSvgText(glyph.slice(0, 2) || 'A');
+    const fontSize = safeGlyph.length > 1 ? 44 : 52;
+    const textY = safeGlyph.length > 1 ? 79 : 82;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs>
+        <linearGradient id="mbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient>
+        <linearGradient id="mgloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/><stop offset="52%" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+      </defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#mbg)" stroke="#ffffff33" stroke-width="2"/>
+      <rect x="10" y="10" width="108" height="54" rx="24" fill="url(#mgloss)"/>
+      <text x="64" y="${textY}" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="${fontSize}" font-weight="800" fill="#ffffff" letter-spacing="0.5">${safeGlyph}</text>
+    </svg>`;
+    const url = svgDataUrl(svg);
+    monogramCache.set(seed, url);
+    while (monogramCache.size > 400) monogramCache.delete(monogramCache.keys().next().value);
+    return url;
+  }
+
+  function fallback(item) {
+    const target = String(item?.target || '').trim();
+    if (/^https?:\/\//i.test(target)) {
+      return webBadgeDataUrl(target, item?.name);
+    }
+    const match = functionalIcons.get(String(item?.name || '').toLocaleLowerCase());
+    if (match) return `${base}${match}.png`;
+    if (/^(?:[a-z]:[\\/]|\\\\)/i.test(target) && !/\.(?:exe|lnk|url|msi|bat|cmd|ps1|com|scr|cpl|appref-ms)$/i.test(target)) {
+      return `${base}folder.png`;
+    }
+    if (/\.(?:bat|cmd|ps1)$/i.test(target)) {
+      return `${base}terminal.png`;
+    }
+    return appMonogramDataUrl(item?.name, target);
   }
   function widgetBatteryDataUrl({ level = 100, charging = false, supported = true, style = 'ring', dark = true } = {}) {
     const pct = supported ? Math.max(0, Math.min(100, Math.round(Number(level) || 0))) : 100;

@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.1`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.2`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.1-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.1-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.2-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.2-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.1）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.2）</strong></summary>
+
+- **`v0.32.2`（全链路原生图标提取引擎升级：彻底解决大批应用/游戏图标变成同一张默认方块的问题）**：① **独立 STA 专用线程池 + 5 级原生图标提取管线**：彻底隔离 Tokio/WinRT MTA 线程导致的 `IShellItemImageFactory` 偶发失败（`RPC_E_CHANGED_MODE`），并将负缓存改为 15 秒短期 TTL（前端启动台同步取消 `null` 永久负缓存、并发升至 8）；针对 **Steam / Epic / Ubisoft `.url` 游戏快捷方式**直接解析 `IconFile`/`IconIndex` 读取真实游戏图标，针对 **`.lnk` 快捷方式**优先读取 `IShellLinkW::GetIconLocation`（保留 Edge/Chrome PWA、游戏启动器与绿色软件独立图标）并回退真实目标 `.exe`，针对 **微软商店 / UWP / MSIX 应用**增加去 `SIIGBF_ICONONLY` 与 64px 回退避免白块/失败，最后补齐 `PrivateExtractIconsW` / `ExtractIconExW` / `SHGetFileInfoW` 多级兜底、PARGB 反预乘防黑边与老 24-bit `HICON` 蒙版透明还原；② **补齐导入弹窗与设置页分组真实图标加载 + 12 色首字圆角徽标兜底**：修复「导入桌面快捷方式」弹窗未异步加载真实图标导致满屏相同方块的问题，设置页「应用管理」同步复用缓存并水合分组 2×2 小图标；极端无原生图标入口改按应用名生成 12 套渐变配色首字圆角徽标（文件夹/脚本自动配对应图标），彻底告别成排相同的 `generic.png`。
 
 - **`v0.32.1`（启动台开合防闪动形变 + 第三方文件管理器 Arke 精准定位专项修复）**：① **彻底消除启动台点击外部关闭/打开的 1 帧闪动与形变**：将收起时的 `cmd_set_layout` + `cmd_set_height` 合并为单次原子窗口收缩，隐藏 Dock 期间保持 WebView2 透明帧直至新尺寸合成就绪再柔和淡入（彻底消除 `SWP_NOCOPYBITS` 42ms 闪白/跳动），并把收起动画升级为居中对称、沿直线飞向 Dock 启动台图标的纯 GPU 缩放曲线（`cubic-bezier(.22, 1, .36, 1)`，无偏心扭曲与模糊卡顿）；② **全面适配 Arke 等第三方文件管理器 & 修复带空格路径定位失败**：新增注册表默认文件夹处理器识别（覆盖 `HKCU/HKCR` `Folder`/`Directory` 动词及自定义 `DelegateExecute`），已运行 **Arke** 时直连官方 `--api` 接口直达准确目录并高亮目标文件，冷启动或使用 **Files / OneCommander / Total Commander** 等第三方管理器时直接走系统目录动词打开，彻底消除“先弹原生 Explorer 再闪切 Arke、跳进错目录”；原生资源管理器路径升级为官方 Win32 `SHOpenFolderAndSelectItems`（兼容 Directory Opus 钩子与窗口复用），兜底命令行改用 `CommandExt::raw_arg` 严格转义 `/select,"<path>"` 根治带空格路径失效。
 

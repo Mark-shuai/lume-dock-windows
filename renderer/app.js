@@ -6945,9 +6945,28 @@ function hydrateManageIcons() {
   manageList.querySelectorAll('.manage-item').forEach((row) => {
     if (row.dataset.iconLoaded === 'true') return;
     const item = byId.get(row.dataset.id);
-    if (!item?.target || window.dockIcons.preferred(item)) { row.dataset.iconLoaded = 'true'; return; }
+    if (!item) { row.dataset.iconLoaded = 'true'; return; }
+    if (item.type === 'group') {
+      row.dataset.iconLoaded = 'true';
+      if (customIconStore.get(item) || item.coverIcon) return;
+      row.querySelectorAll('.dock-group-cell[data-child-target]').forEach((cell) => {
+        const target = cell.dataset.childTarget;
+        const child = (item.children || []).find(c => c.target === target);
+        if (!child || window.dockIcons.preferred(child) || dockIconCache.has(targetKey(target))) return;
+        window.dockAPI.getIcon(target).then((icon) => {
+          if (generation !== iconRequestGeneration || powerPaused || !icon) return;
+          rememberDockIcon(target, icon);
+          if (!cell.isConnected) return;
+          cell.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
+        }).catch(() => {});
+      });
+      return;
+    }
+    if (!item.target || window.dockIcons.preferred(item) || dockIconCache.has(targetKey(item.target))) { row.dataset.iconLoaded = 'true'; return; }
     window.dockAPI.getIcon(item.target).then((icon) => {
-      if (generation !== iconRequestGeneration || powerPaused || !icon || !row.isConnected || customIconStore.get(item)) return;
+      if (generation !== iconRequestGeneration || powerPaused || !icon) return;
+      rememberDockIcon(item.target, icon);
+      if (!row.isConnected || customIconStore.get(item)) return;
       row.dataset.iconLoaded = 'true';
       row.querySelector('.manage-icon').innerHTML = `<img src="${icon}" alt="" />`;
     }).catch(() => {});
@@ -8464,6 +8483,30 @@ function syncDesktopImportControls() {
   }
 }
 
+let desktopImportIconGen = 0;
+
+async function hydrateDesktopImportIcons(gen, entries) {
+  if (powerPaused || !window.dockAPI?.getIcon || !desktopImportList || !desktopImportDialog?.open) return;
+  const pending = entries.filter(entry => entry.target && !window.dockIcons.preferred(entry) && !dockIconCache.has(entry.key));
+  if (!pending.length) return;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < pending.length) {
+      if (gen !== desktopImportIconGen || powerPaused || !desktopImportDialog?.open) return;
+      const entry = pending[cursor++];
+      try {
+        const icon = await window.dockAPI.getIcon(entry.target);
+        if (gen !== desktopImportIconGen || powerPaused || !icon) continue;
+        rememberDockIcon(entry.target, icon);
+        const row = [...desktopImportList.querySelectorAll('.import-item')].find(el => el.dataset.key === entry.key);
+        const img = row?.querySelector('.import-item-art img');
+        if (img && img.isConnected) img.src = icon;
+      } catch {}
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, pending.length) }, worker));
+}
+
 function renderDesktopImportList() {
   if (!desktopImportList) return;
   const state = desktopImportState;
@@ -8477,11 +8520,13 @@ function renderDesktopImportList() {
   desktopImportList.innerHTML = state.loading ? '' : list.map((entry) => {
     const isPinned = pinnedKeys.has(entry.key);
     const checked = !isPinned && state.selected.has(entry.key);
-    const icon = window.dockIcons.preferred(entry) || window.dockIcons.fallback(entry);
+    const icon = window.dockIcons.preferred(entry) || dockIconCache.get(entry.key) || window.dockIcons.fallback(entry);
     const tag = isPinned ? '已固定' : hiddenTargets.has(entry.key) ? '已隐藏' : '桌面快捷方式';
     return `<label class="import-item${isPinned ? ' is-disabled' : ''}${checked ? ' is-selected' : ''}" data-key="${escapeHtml(entry.key)}"><input type="checkbox" ${checked ? 'checked' : ''} ${isPinned ? 'disabled' : ''} /><span class="import-item-art"><img src="${escapeHtml(icon)}" alt="" draggable="false" /></span><span class="import-item-name" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span><span class="import-item-tag${isPinned ? ' is-pinned' : ''}">${tag}</span></label>`;
   }).join('');
   syncDesktopImportControls();
+  const gen = ++desktopImportIconGen;
+  if (!state.loading && list.length) void hydrateDesktopImportIcons(gen, list);
 }
 
 async function openDesktopImportDialog() {

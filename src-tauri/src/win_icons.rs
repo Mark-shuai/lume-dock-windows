@@ -3,12 +3,21 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
+#[cfg(windows)]
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-const MAX_ICON_CACHE: usize = 320;
+const MAX_ICON_CACHE: usize = 480;
+const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(15);
+
+enum CacheEntry {
+    Hit(String),
+    Miss(Instant),
+}
 
 struct IconCache {
-    map: HashMap<String, Option<String>>,
+    map: HashMap<String, CacheEntry>,
     order: VecDeque<String>,
 }
 
@@ -20,15 +29,23 @@ impl IconCache {
         }
     }
 
-    fn get(&self, key: &str) -> Option<&Option<String>> {
-        self.map.get(key)
+    fn get(&self, key: &str) -> Option<Option<String>> {
+        match self.map.get(key)? {
+            CacheEntry::Hit(val) => Some(Some(val.clone())),
+            CacheEntry::Miss(at) if at.elapsed() < NEGATIVE_CACHE_TTL => Some(None),
+            CacheEntry::Miss(_) => None,
+        }
     }
 
     fn insert(&mut self, key: String, val: Option<String>) {
         if !self.map.contains_key(&key) {
             self.order.push_back(key.clone());
         }
-        self.map.insert(key, val);
+        let entry = match val {
+            Some(s) => CacheEntry::Hit(s),
+            None => CacheEntry::Miss(Instant::now()),
+        };
+        self.map.insert(key, entry);
         while self.order.len() > MAX_ICON_CACHE {
             if let Some(old) = self.order.pop_front() {
                 self.map.remove(&old);
@@ -37,7 +54,7 @@ impl IconCache {
     }
 
     fn clear_misses(&mut self) {
-        self.map.retain(|_, v| v.is_some());
+        self.map.retain(|_, v| matches!(v, CacheEntry::Hit(_)));
         self.order.retain(|k| self.map.contains_key(k));
     }
 }
@@ -198,109 +215,666 @@ pub fn decode_custom_icon_file(file_path: &str) -> Result<String, String> {
     decode_custom_icon_bytes(&bytes)
 }
 
+/// Returns true when `path` points directly to a standalone raster/icon image file.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_direct_image_icon_path(path: &str) -> bool {
+    let low = path.trim().to_ascii_lowercase();
+    low.ends_with(".ico")
+        || low.ends_with(".png")
+        || low.ends_with(".bmp")
+        || low.ends_with(".jpg")
+        || low.ends_with(".jpeg")
+        || low.ends_with(".webp")
+}
+
+/// Parses a Windows `.url` Internet Shortcut (Steam / Epic / Ubisoft / GOG / web shortcuts)
+/// and extracts `(IconFile, IconIndex)` if present. Handles UTF-8, UTF-16 LE/BE BOM, and
+/// ANSI/GBK-safe lossy decoding.
+pub fn parse_url_shortcut_icon(raw_bytes: &[u8]) -> Option<(String, i32)> {
+    if raw_bytes.is_empty() || raw_bytes.len() > 256 * 1024 {
+        return None;
+    }
+    let text = if raw_bytes.len() >= 2 && raw_bytes[0] == 0xFF && raw_bytes[1] == 0xFE {
+        let u16s: Vec<u16> = raw_bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else if raw_bytes.len() >= 2 && raw_bytes[0] == 0xFE && raw_bytes[1] == 0xFF {
+        let u16s: Vec<u16> = raw_bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        let slice = raw_bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw_bytes);
+        String::from_utf8_lossy(slice).into_owned()
+    };
+
+    let mut icon_file: Option<String> = None;
+    let mut icon_index: i32 = 0;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            let val = v.trim().trim_matches('"').trim();
+            if key.eq_ignore_ascii_case("IconFile") && !val.is_empty() {
+                icon_file = Some(crate::win_shell::expand_windows_env_vars(val));
+            } else if key.eq_ignore_ascii_case("IconIndex") {
+                if let Ok(idx) = val.parse::<i32>() {
+                    icon_index = idx;
+                }
+            }
+        }
+    }
+    icon_file.map(|f| (f, icon_index))
+}
+
+/// Converts a 32-bit BGRA (premultiplied PARGB from `IShellItemImageFactory`) buffer into
+/// straight RGBA, rejecting completely transparent/blank bitmaps so fallback extractors run.
+pub fn unpremultiply_bgra_to_rgba(bgra: &[u8]) -> Option<Vec<u8>> {
+    if bgra.is_empty() || bgra.len() % 4 != 0 {
+        return None;
+    }
+    let any_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
+    let mut rgba = Vec::with_capacity(bgra.len());
+    let mut any_visible = false;
+    for px in bgra.chunks_exact(4) {
+        let b = px[0];
+        let g = px[1];
+        let r = px[2];
+        let a = if any_alpha { px[3] } else { 255 };
+        let (sr, sg, sb) = if any_alpha && a > 0 && a < 255 {
+            let af = a as u32;
+            (
+                (((r as u32) * 255 + af / 2) / af).min(255) as u8,
+                (((g as u32) * 255 + af / 2) / af).min(255) as u8,
+                (((b as u32) * 255 + af / 2) / af).min(255) as u8,
+            )
+        } else {
+            (r, g, b)
+        };
+        if a >= 16 {
+            any_visible = true;
+        }
+        rgba.extend_from_slice(&[sr, sg, sb, a]);
+    }
+    if !any_visible {
+        return None;
+    }
+    Some(rgba)
+}
+
+/// Converts an `HICON`'s 32-bit `hbmColor` BGRA buffer (plus optional 32-bit `hbmMask` BGRA
+/// buffer for legacy 24-bit/8-bit icons whose alpha channel is all zero) into straight RGBA.
+pub fn combine_hicon_color_and_mask_to_rgba(
+    color_bgra: &[u8],
+    mask_bgra: Option<&[u8]>,
+) -> Option<Vec<u8>> {
+    if color_bgra.is_empty() || color_bgra.len() % 4 != 0 {
+        return None;
+    }
+    let any_alpha = color_bgra.chunks_exact(4).any(|px| px[3] != 0);
+    let mask = mask_bgra.filter(|m| m.len() == color_bgra.len());
+    let mut rgba = Vec::with_capacity(color_bgra.len());
+    let mut any_visible = false;
+    for (idx, px) in color_bgra.chunks_exact(4).enumerate() {
+        let b = px[0];
+        let g = px[1];
+        let r = px[2];
+        let a = if any_alpha {
+            px[3]
+        } else if let Some(m) = mask {
+            let m_px = &m[idx * 4..idx * 4 + 4];
+            if m_px[2] > 127 || m_px[1] > 127 || m_px[0] > 127 {
+                0
+            } else {
+                255
+            }
+        } else {
+            255
+        };
+        if a >= 16 {
+            any_visible = true;
+        }
+        rgba.extend_from_slice(&[r, g, b, a]);
+    }
+    if !any_visible {
+        return None;
+    }
+    Some(rgba)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn load_direct_image_icon_file(file_path: &str) -> Option<String> {
+    decode_custom_icon_file(file_path).ok()
+}
+
 #[cfg(windows)]
-fn extract_windows_icon_uncached(target: &str) -> Option<String> {
-    use windows::core::{HSTRING, PCWSTR};
+mod platform {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::{mpsc, Arc};
+    use windows::core::{Interface, GUID, HSTRING, PCWSTR};
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
         BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
     };
+    use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
     use windows::Win32::System::Com::{
-        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, STGM_READ,
     };
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
     use windows::Win32::UI::Shell::{
-        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
-        SIIGBF_ICONONLY,
+        ExtractIconExW, IShellItem2, IShellItemImageFactory, IShellLinkW,
+        SHCreateItemFromParsingName, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON,
+        SHGFI_LARGEICON, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, GetIconInfo, PrivateExtractIconsW, HICON, ICONINFO,
     };
 
-    let trimmed = target.trim();
-    if trimmed.is_empty() {
-        return None;
+    type StaJob = (String, mpsc::Sender<Option<String>>);
+
+    struct StaIconPool {
+        tx: Mutex<mpsc::Sender<StaJob>>,
     }
-    let parsing_name = if let Some(app_id) = trimmed.strip_prefix("apps-folder:") {
-        format!("shell:AppsFolder\\{app_id}")
-    } else if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("ms-")
-    {
-        return None;
-    } else {
-        trimmed.to_string()
-    };
 
-    unsafe {
-        let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let res = (|| -> Option<String> {
+    static STA_ICON_POOL: OnceLock<StaIconPool> = OnceLock::new();
+
+    fn sta_pool() -> &'static StaIconPool {
+        STA_ICON_POOL.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<StaJob>();
+            let shared_rx = Arc::new(Mutex::new(rx));
+            for idx in 0..2 {
+                let rx_clone = Arc::clone(&shared_rx);
+                let _ = std::thread::Builder::new()
+                    .name(format!("lume-icon-sta-{idx}"))
+                    .spawn(move || unsafe {
+                        let com_ok = CoInitializeEx(
+                            None,
+                            COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+                        )
+                        .is_ok();
+                        loop {
+                            let job = {
+                                let Ok(guard) = rx_clone.lock() else {
+                                    break;
+                                };
+                                guard.recv()
+                            };
+                            let Ok((target, reply)) = job else {
+                                break;
+                            };
+                            let icon = extract_on_sta_thread(&target);
+                            let _ = reply.send(icon);
+                        }
+                        if com_ok {
+                            CoUninitialize();
+                        }
+                    });
+            }
+            StaIconPool { tx: Mutex::new(tx) }
+        })
+    }
+
+    pub fn extract_windows_icon_uncached(target: &str) -> Option<String> {
+        let trimmed = target.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if low.starts_with("http://")
+            || low.starts_with("https://")
+            || low.starts_with("ms-")
+            || low.starts_with("lume-action:")
+            || low.starts_with("preview:")
+        {
+            return None;
+        }
+        let (reply_tx, reply_rx) = mpsc::channel();
+        {
+            let Ok(sender) = sta_pool().tx.lock() else {
+                return None;
+            };
+            if sender.send((trimmed.to_string(), reply_tx)).is_err() {
+                return None;
+            }
+        }
+        reply_rx.recv_timeout(Duration::from_secs(4)).ok().flatten()
+    }
+
+    unsafe fn read_hbitmap_32bit_bgra(hbm: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
+        if hbm.is_invalid() {
+            return None;
+        }
+        let mut bm = BITMAP::default();
+        let got_obj = GetObjectW(
+            hbm,
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bm as *mut BITMAP as *mut _),
+        );
+        if got_obj == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0 || bm.bmWidth > 4096 || bm.bmHeight > 4096 {
+            return None;
+        }
+        let width = bm.bmWidth as u32;
+        let height = bm.bmHeight as u32;
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32), // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bgra = vec![0u8; (width * height * 4) as usize];
+        let hdc = CreateCompatibleDC(None);
+        let lines = GetDIBits(
+            hdc,
+            hbm,
+            0,
+            height,
+            Some(bgra.as_mut_ptr() as *mut _),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteDC(hdc);
+        if lines == 0 {
+            return None;
+        }
+        Some((width, height, bgra))
+    }
+
+    unsafe fn hicon_to_png_data_url(hicon: HICON) -> Option<String> {
+        if hicon.is_invalid() {
+            return None;
+        }
+        let mut ii = ICONINFO::default();
+        if GetIconInfo(hicon, &mut ii).is_err() {
+            return None;
+        }
+        let result = if !ii.hbmColor.is_invalid() {
+            read_hbitmap_32bit_bgra(ii.hbmColor).and_then(|(w, h, color_bgra)| {
+                let any_alpha = color_bgra.chunks_exact(4).any(|px| px[3] != 0);
+                let mask_opt = if !any_alpha && !ii.hbmMask.is_invalid() {
+                    read_hbitmap_32bit_bgra(ii.hbmMask)
+                        .filter(|(mw, mh, _)| *mw == w && *mh == h)
+                        .map(|(_, _, buf)| buf)
+                } else {
+                    None
+                };
+                let rgba = combine_hicon_color_and_mask_to_rgba(&color_bgra, mask_opt.as_deref())?;
+                encode_normalized_rgba_png_data_url(w, h, rgba)
+            })
+        } else {
+            None
+        };
+        if !ii.hbmColor.is_invalid() {
+            let _ = DeleteObject(ii.hbmColor);
+        }
+        if !ii.hbmMask.is_invalid() {
+            let _ = DeleteObject(ii.hbmMask);
+        }
+        result
+    }
+
+    fn extract_via_shell_item_image_factory(parsing_name: &str, size_px: i32, flags: SIIGBF) -> Option<String> {
+        unsafe {
             let wide = HSTRING::from(parsing_name);
             let factory: IShellItemImageFactory =
                 SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
             let hbm: HBITMAP = factory
                 .GetImage(
-                    SIZE { cx: 128, cy: 128 },
-                    SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+                    SIZE {
+                        cx: size_px,
+                        cy: size_px,
+                    },
+                    flags,
                 )
                 .ok()?;
-
-            let mut bm = BITMAP::default();
-            let got_obj = GetObjectW(
-                hbm,
-                std::mem::size_of::<BITMAP>() as i32,
-                Some(&mut bm as *mut BITMAP as *mut _),
-            );
-            if got_obj == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
-                let _ = DeleteObject(hbm);
-                return None;
-            }
-            let width = bm.bmWidth as u32;
-            let height = bm.bmHeight as u32;
-
-            let mut bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width as i32,
-                    biHeight: -(height as i32), // top-down DIB
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bgra = vec![0u8; (width * height * 4) as usize];
-            let hdc = CreateCompatibleDC(None);
-            let lines = GetDIBits(
-                hdc,
-                hbm,
-                0,
-                height,
-                Some(bgra.as_mut_ptr() as *mut _),
-                &mut bmi,
-                DIB_RGB_COLORS,
-            );
-            let _ = DeleteDC(hdc);
+            let dib = read_hbitmap_32bit_bgra(hbm);
             let _ = DeleteObject(hbm);
-            if lines == 0 {
+            let (width, height, bgra) = dib?;
+            let rgba = unpremultiply_bgra_to_rgba(&bgra)?;
+            encode_normalized_rgba_png_data_url(width, height, rgba)
+        }
+    }
+
+    fn extract_icon_from_pe_or_ico(path: &str, index: i32) -> Option<String> {
+        if is_direct_image_icon_path(path) && index == 0 {
+            if let Some(encoded) = load_direct_image_icon_file(path) {
+                return Some(encoded);
+            }
+        }
+        let wide_units: Vec<u16> = OsStr::new(path).encode_wide().collect();
+        if wide_units.len() < 260 {
+            let mut fixed = [0u16; 260];
+            fixed[..wide_units.len()].copy_from_slice(&wide_units);
+            for size in [128i32, 64i32, 48i32] {
+                let mut icons = [HICON::default(); 1];
+                let count = unsafe {
+                    PrivateExtractIconsW(&fixed, index, size, size, Some(&mut icons), None, 0)
+                };
+                if count > 0 && count != u32::MAX && !icons[0].is_invalid() {
+                    let out = unsafe { hicon_to_png_data_url(icons[0]) };
+                    let _ = unsafe { DestroyIcon(icons[0]) };
+                    if out.is_some() {
+                        return out;
+                    }
+                }
+            }
+        }
+        let wide = HSTRING::from(path);
+        let mut large = HICON::default();
+        let extracted = unsafe {
+            ExtractIconExW(PCWSTR(wide.as_ptr()), index, Some(&mut large), None, 1)
+        };
+        if extracted > 0 && !large.is_invalid() {
+            let out = unsafe { hicon_to_png_data_url(large) };
+            let _ = unsafe { DestroyIcon(large) };
+            if out.is_some() {
+                return out;
+            }
+        }
+        None
+    }
+
+    fn extract_via_shgetfileinfo(path: &str) -> Option<String> {
+        unsafe {
+            let wide = HSTRING::from(path);
+            let mut sfi = SHFILEINFOW::default();
+            let ok = SHGetFileInfoW(
+                PCWSTR(wide.as_ptr()),
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                Some(&mut sfi),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            );
+            if ok == 0 || sfi.hIcon.is_invalid() {
                 return None;
             }
-
-            // Detect whether alpha channel is all zero (legacy 24-bit style mask icon).
-            let any_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
-            let mut rgba = Vec::with_capacity(bgra.len());
-            for px in bgra.chunks_exact(4) {
-                let b = px[0];
-                let g = px[1];
-                let r = px[2];
-                let a = if any_alpha { px[3] } else { 255 };
-                rgba.extend_from_slice(&[r, g, b, a]);
-            }
-            encode_normalized_rgba_png_data_url(width, height, rgba)
-        })();
-        if com_ok {
-            CoUninitialize();
+            let out = hicon_to_png_data_url(sfi.hIcon);
+            let _ = DestroyIcon(sfi.hIcon);
+            out
         }
-        res
     }
+
+    fn resolve_relative_icon_path(raw: &str, base_file: &str, working_dir: Option<&str>) -> Option<String> {
+        let expanded = crate::win_shell::expand_windows_env_vars(raw)
+            .trim()
+            .trim_matches('"')
+            .to_string();
+        if expanded.is_empty() {
+            return None;
+        }
+        let p = Path::new(&expanded);
+        if p.exists() {
+            return Some(expanded);
+        }
+        if !p.is_absolute() {
+            if let Some(wd) = working_dir.filter(|w| !w.trim().is_empty()) {
+                let cand = Path::new(wd).join(&expanded);
+                if cand.exists() {
+                    return Some(cand.to_string_lossy().to_string());
+                }
+            }
+            if let Some(parent) = Path::new(base_file).parent() {
+                let cand = parent.join(&expanded);
+                if cand.exists() {
+                    return Some(cand.to_string_lossy().to_string());
+                }
+            }
+        }
+        None
+    }
+
+    fn extract_url_shortcut_icon(url_path: &str) -> Option<String> {
+        if let Ok(bytes) = std::fs::read(url_path) {
+            if let Some((icon_file_raw, icon_index)) = parse_url_shortcut_icon(&bytes) {
+                if let Some(resolved_icon) = resolve_relative_icon_path(&icon_file_raw, url_path, None) {
+                    if let Some(encoded) = extract_icon_from_pe_or_ico(&resolved_icon, icon_index) {
+                        return Some(encoded);
+                    }
+                    if let Some(encoded) = extract_via_shell_item_image_factory(
+                        &resolved_icon,
+                        128,
+                        SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+                    ) {
+                        return Some(encoded);
+                    }
+                }
+            }
+        }
+        extract_via_shell_item_image_factory(url_path, 128, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+            .or_else(|| extract_via_shgetfileinfo(url_path))
+    }
+
+    struct LnkIconMetadata {
+        icon_path: Option<String>,
+        icon_index: i32,
+        target_path: Option<String>,
+        app_id: Option<String>,
+    }
+
+    fn inspect_lnk_for_icon(lnk_path: &str) -> Option<LnkIconMetadata> {
+        const PKEY_LINK_TARGET_PARSING_PATH: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25),
+            pid: 2,
+        };
+        const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+            pid: 5,
+        };
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let persist: IPersistFile = link.cast().ok()?;
+            let wide = HSTRING::from(lnk_path);
+            persist.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+
+            let mut wd_buf = [0u16; 1024];
+            let _ = link.GetWorkingDirectory(&mut wd_buf);
+            let wd_len = wd_buf.iter().position(|&c| c == 0).unwrap_or(wd_buf.len());
+            let wd = crate::win_shell::expand_windows_env_vars(
+                &String::from_utf16_lossy(&wd_buf[..wd_len]),
+            );
+
+            let mut icon_buf = [0u16; 1024];
+            let mut icon_index = 0i32;
+            let raw_icon = if link.GetIconLocation(&mut icon_buf, &mut icon_index).is_ok() {
+                let len = icon_buf.iter().position(|&c| c == 0).unwrap_or(icon_buf.len());
+                String::from_utf16_lossy(&icon_buf[..len]).trim().to_string()
+            } else {
+                String::new()
+            };
+            let icon_path = resolve_relative_icon_path(&raw_icon, lnk_path, Some(&wd));
+
+            let mut target_buf = [0u16; 1024];
+            let mut fd = std::mem::zeroed();
+            let mut raw_target = if link.GetPath(&mut target_buf, &mut fd, 0).is_ok() {
+                let len = target_buf.iter().position(|&c| c == 0).unwrap_or(target_buf.len());
+                String::from_utf16_lossy(&target_buf[..len]).trim().to_string()
+            } else {
+                String::new()
+            };
+
+            let mut app_id: Option<String> = None;
+            let item_res: windows::core::Result<IShellItem2> =
+                SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None);
+            if let Ok(item) = item_res {
+                if raw_target.is_empty() {
+                    if let Ok(pw) = item.GetString(&PKEY_LINK_TARGET_PARSING_PATH) {
+                        let s = pw.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(pw.0 as *const _));
+                        raw_target = s.trim().to_string();
+                    }
+                }
+                if let Ok(pw) = item.GetString(&PKEY_APP_USER_MODEL_ID) {
+                    let s = pw.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(pw.0 as *const _));
+                    if !s.trim().is_empty() {
+                        app_id = Some(s.trim().to_string());
+                    }
+                }
+            }
+            let target_path = if raw_target.is_empty() {
+                None
+            } else {
+                let expanded = crate::win_apps::expand_known_folder_guid_path(&raw_target)
+                    .unwrap_or_else(|| crate::win_shell::expand_windows_env_vars(&raw_target));
+                if Path::new(&expanded).exists() {
+                    Some(expanded)
+                } else {
+                    None
+                }
+            };
+
+            Some(LnkIconMetadata {
+                icon_path,
+                icon_index,
+                target_path,
+                app_id,
+            })
+        }
+    }
+
+    fn extract_apps_folder_icon(app_id: &str) -> Option<String> {
+        let parsing = format!("shell:AppsFolder\\{app_id}");
+        // 1) Transparent-background UWP/Win32 icon when available (cleanest on glass Dock).
+        if let Some(icon) = extract_via_shell_item_image_factory(
+            &parsing,
+            128,
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+        ) {
+            return Some(icon);
+        }
+        // 2) Many Microsoft Store / MSIX packages only expose artwork without SIIGBF_ICONONLY.
+        if let Some(icon) =
+            extract_via_shell_item_image_factory(&parsing, 128, SIIGBF_BIGGERSIZEOK)
+        {
+            return Some(icon);
+        }
+        // 3) Legacy Store packages with only 44–64px assets.
+        if let Some(icon) = extract_via_shell_item_image_factory(&parsing, 64, SIIGBF_RESIZETOFIT) {
+            return Some(icon);
+        }
+        // 4) Packaged/KnownFolder Win32 executables (`{GUID}\...\app.exe`).
+        let exe_candidate = crate::win_apps::expand_known_folder_guid_path(app_id).or_else(|| {
+            if app_id.to_ascii_lowercase().ends_with(".exe") {
+                Some(crate::win_shell::expand_windows_env_vars(app_id))
+            } else {
+                None
+            }
+        });
+        if let Some(exe) = exe_candidate.filter(|p| Path::new(p).is_file()) {
+            return extract_direct_file_icon(&exe);
+        }
+        None
+    }
+
+    fn extract_lnk_shortcut_icon(lnk_path: &str) -> Option<String> {
+        let meta = inspect_lnk_for_icon(lnk_path);
+        // 1) Explicit custom IconLocation (crucial for Chrome/Edge PWAs, game launchers, Squirrel).
+        if let Some(ref m) = meta {
+            if let Some(ref icon_file) = m.icon_path {
+                let low = icon_file.to_ascii_lowercase();
+                let is_generic_shell32_zero = low.ends_with("\\shell32.dll") && m.icon_index == 0;
+                if !is_generic_shell32_zero {
+                    if let Some(encoded) = extract_icon_from_pe_or_ico(icon_file, m.icon_index) {
+                        return Some(encoded);
+                    }
+                }
+            }
+        }
+        // 2) Windows Shell icon factory on the `.lnk` itself.
+        if let Some(encoded) = extract_via_shell_item_image_factory(
+            lnk_path,
+            128,
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+        ) {
+            return Some(encoded);
+        }
+        // 3) Target executable / file fallback (rescues broken/OneDrive/Squirrel shortcuts).
+        if let Some(ref m) = meta {
+            if let Some(ref target_file) = m.target_path {
+                if let Some(encoded) = extract_direct_file_icon(target_file) {
+                    return Some(encoded);
+                }
+            }
+            if let Some(ref app_id) = m.app_id {
+                if let Some(encoded) = extract_apps_folder_icon(app_id) {
+                    return Some(encoded);
+                }
+            }
+        }
+        // 4) Classic SHGetFileInfoW fallback.
+        extract_via_shgetfileinfo(lnk_path)
+    }
+
+    fn extract_direct_file_icon(path: &str) -> Option<String> {
+        if is_direct_image_icon_path(path) && Path::new(path).is_file() {
+            if let Some(encoded) = load_direct_image_icon_file(path) {
+                return Some(encoded);
+            }
+        }
+        if let Some(encoded) = extract_via_shell_item_image_factory(
+            path,
+            128,
+            SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+        ) {
+            return Some(encoded);
+        }
+        let low = path.to_ascii_lowercase();
+        if (low.ends_with(".exe")
+            || low.ends_with(".dll")
+            || low.ends_with(".scr")
+            || low.ends_with(".cpl")
+            || low.ends_with(".ico"))
+            && Path::new(path).is_file()
+        {
+            if let Some(encoded) = extract_icon_from_pe_or_ico(path, 0) {
+                return Some(encoded);
+            }
+        }
+        if let Some(encoded) = extract_via_shell_item_image_factory(path, 128, SIIGBF_RESIZETOFIT) {
+            return Some(encoded);
+        }
+        extract_via_shgetfileinfo(path)
+    }
+
+    fn extract_on_sta_thread(target: &str) -> Option<String> {
+        if let Some(app_id) = target.strip_prefix("apps-folder:") {
+            return extract_apps_folder_icon(app_id.trim());
+        }
+        let expanded = crate::win_apps::expand_known_folder_guid_path(target)
+            .unwrap_or_else(|| crate::win_shell::expand_windows_env_vars(target));
+        let normalized = crate::win_shell::normalize_windows_reveal_path(&expanded);
+        if normalized.is_empty() {
+            return None;
+        }
+        let low = normalized.to_ascii_lowercase();
+        if low.ends_with(".url") {
+            return extract_url_shortcut_icon(&normalized);
+        }
+        if low.ends_with(".lnk") {
+            return extract_lnk_shortcut_icon(&normalized);
+        }
+        extract_direct_file_icon(&normalized)
+    }
+}
+
+#[cfg(windows)]
+fn extract_windows_icon_uncached(target: &str) -> Option<String> {
+    platform::extract_windows_icon_uncached(target)
 }
 
 #[cfg(not(windows))]
@@ -316,7 +890,7 @@ pub fn get_icon_cached(target: &str) -> Option<String> {
     let cache = ICON_CACHE.get_or_init(|| Mutex::new(IconCache::new()));
     if let Ok(guard) = cache.lock() {
         if let Some(hit) = guard.get(&key) {
-            return hit.clone();
+            return hit;
         }
     }
     let extracted = extract_windows_icon_uncached(target);
@@ -412,5 +986,45 @@ mod tests {
             (96..=104).contains(&shadowed_span.0),
             "shadowed solid core should stay full optical size, got {shadowed_span:?}"
         );
+    }
+
+    #[test]
+    fn url_shortcut_parser_handles_steam_utf8_and_utf16_shortcuts() {
+        let steam_url = b"[InternetShortcut]\r\nURL=steam://rungameid/2358720\r\nIconIndex=0\r\nIconFile=C:\\Program Files (x86)\\Steam\\steam\\games\\b1.ico\r\n";
+        assert_eq!(
+            parse_url_shortcut_icon(steam_url),
+            Some(("C:\\Program Files (x86)\\Steam\\steam\\games\\b1.ico".into(), 0))
+        );
+
+        let utf16_text = "[InternetShortcut]\r\nIconFile=\"D:\\Games\\Icon.dll\"\r\nIconIndex=3\r\n";
+        let mut utf16_bytes = vec![0xFF, 0xFE];
+        for unit in utf16_text.encode_utf16() {
+            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(
+            parse_url_shortcut_icon(&utf16_bytes),
+            Some(("D:\\Games\\Icon.dll".into(), 3))
+        );
+        assert!(is_direct_image_icon_path("C:\\Steam\\games\\b1.ico"));
+        assert!(!is_direct_image_icon_path("C:\\Windows\\notepad.exe"));
+        assert_eq!(parse_url_shortcut_icon(b"[InternetShortcut]\nURL=https://example.com\n"), None);
+    }
+
+    #[test]
+    fn bgra_unpremultiply_and_hicon_mask_preserve_transparency_and_reject_blank() {
+        // Premultiplied semi-transparent red (r=128 at a=128 -> straight r=255)
+        let pargb = vec![0, 0, 128, 128, 0, 0, 0, 0];
+        let rgba = unpremultiply_bgra_to_rgba(&pargb).unwrap();
+        assert_eq!(rgba, vec![255, 0, 0, 128, 0, 0, 0, 0]);
+
+        // Completely transparent 1-pixel bitmap must return None so fallback runs
+        assert!(unpremultiply_bgra_to_rgba(&[0, 0, 0, 0, 10, 20, 30, 0]).is_some()); // all-zero alpha = opaque legacy 24-bit
+        assert!(unpremultiply_bgra_to_rgba(&[0, 0, 0, 5, 0, 0, 0, 0]).is_none()); // sub-threshold alpha = blank
+
+        // Legacy 24-bit HICON color (alpha=0) + 1-bit mask (white=transparent, black=opaque)
+        let color = vec![10, 20, 30, 0, 200, 100, 50, 0];
+        let mask = vec![255, 255, 255, 0, 0, 0, 0, 0];
+        let combined = combine_hicon_color_and_mask_to_rgba(&color, Some(&mask)).unwrap();
+        assert_eq!(combined, vec![30, 20, 10, 0, 50, 100, 200, 255]);
     }
 }

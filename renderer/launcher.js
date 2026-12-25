@@ -51,12 +51,14 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   const CLOSE_ANIM_MS = 200;
   const nameOrder = new Intl.Collator('zh-CN', { numeric: true });
   const iconCache = new Map();
+  const iconMissUntil = new Map();
   const iconPending = new Map();
   const iconQueue = [];
   const queuedIconKeys = new Set();
   const ICON_CACHE_LIMIT = 256;
   const ICON_MAX_DATA_URL_LENGTH = 128 * 1024;
   const ICON_CACHE_BYTES = 4 * 1024 * 1024;
+  const ICON_MISS_COOLDOWN_MS = 10_000;
   let iconCacheBytes = 0;
   let activeIcons = 0;
   const observer = new IntersectionObserver((entries) => {
@@ -80,6 +82,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         });
         continue;
       }
+      const missUntil = key ? (iconMissUntil.get(key) || 0) : 0;
+      if (missUntil > Date.now()) continue;
       if (fileTarget && key && !window.dockIcons.preferred(item) && !iconCache.has(key) && !iconPending.has(key) && !queuedIconKeys.has(key)) {
         queuedIconKeys.add(key);
         iconQueue.push({ item, node: entry.target });
@@ -89,7 +93,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }, { root: grid, rootMargin: '80px' });
 
   function pumpIcons() {
-    while (!powerPaused && activeIcons < 4 && iconQueue.length) {
+    while (!powerPaused && activeIcons < 8 && iconQueue.length) {
       const { item, node } = iconQueue.shift();
       const key = keyForTarget(item.target);
       queuedIconKeys.delete(key);
@@ -104,10 +108,15 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
 
   function cacheIcon(key, icon) {
     const value = typeof icon === 'string' && icon.length <= ICON_MAX_DATA_URL_LENGTH && icon.startsWith('data:image/png;base64,') ? icon : null;
+    if (!value) {
+      iconMissUntil.set(key, Date.now() + ICON_MISS_COOLDOWN_MS);
+      return null;
+    }
+    iconMissUntil.delete(key);
     iconCacheBytes -= (iconCache.get(key)?.length || 0) * 2;
     iconCache.delete(key);
     iconCache.set(key, value);
-    iconCacheBytes += (value?.length || 0) * 2;
+    iconCacheBytes += value.length * 2;
     while (iconCache.size > ICON_CACHE_LIMIT || iconCacheBytes > ICON_CACHE_BYTES) {
       const oldest = iconCache.keys().next().value;
       iconCacheBytes -= (iconCache.get(oldest)?.length || 0) * 2;
@@ -1061,6 +1070,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconGeneration++;
     iconPending.clear();
     iconCache.clear();
+    iconMissUntil.clear();
     iconCacheBytes = 0;
     document.querySelector('#dock').inert = false;
     // Wait one compositor frame after hiding panel (with Dock still hidden via is-dock-revealing)
