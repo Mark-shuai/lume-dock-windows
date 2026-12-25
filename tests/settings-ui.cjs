@@ -720,6 +720,7 @@ app.whenReady().then(async () => {
         popH: Math.round(pr.height),
         popCenterX: Math.round(pr.left + pr.width / 2),
         moreCenterX: Math.round(mr.left + mr.width / 2),
+        expectedCenterX: Math.round(Math.max(10 + pr.width / 2, Math.min(window.innerWidth - 10 - pr.width / 2, mr.left + mr.width / 2))),
         resetHidden: document.querySelector('#trayProxyResetPos')?.hidden,
       };
     })()`);
@@ -727,7 +728,7 @@ app.whenReady().then(async () => {
     assert.equal(trayPopMetrics.count, '10');
     assert.equal(trayPopMetrics.hasDupInline, false, `overflow popover must never duplicate inline Dock tray items: ${JSON.stringify(trayPopMetrics)}`);
     assert.ok(trayPopMetrics.popW <= 276 && trayPopMetrics.popH <= 320, `tray popover must stay compact: ${JSON.stringify(trayPopMetrics)}`);
-    assert.ok(Math.abs(trayPopMetrics.popCenterX - trayPopMetrics.moreCenterX) <= 130, `tray popover must stay anchored near +10 button rather than jumping to far screen corner: ${JSON.stringify(trayPopMetrics)}`);
+    assert.ok(Math.abs(trayPopMetrics.popCenterX - trayPopMetrics.expectedCenterX) <= 12, `tray popover must anchor cleanly to clamped +10 center: ${JSON.stringify(trayPopMetrics)}`);
     assert.equal(trayPopMetrics.resetHidden, true);
     // Drag header by (-36, -24) and verify position updates & reset button appears, then reset snaps back.
     const dragRes = await js(`(() => {
