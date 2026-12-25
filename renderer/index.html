@@ -1255,6 +1255,17 @@
                   <span><strong>启动时运行</strong><small>登录 Windows 后自动打开</small></span>
                   <input class="switch" id="launchToggle" type="checkbox" checked />
                 </label>
+                <label class="setting-row">
+                  <span><strong>开机以管理员权限静默自启（免弹 UAC）</strong><small id="launchElevatedHint">写入系统高权限计划任务，开机自动以管理员身份运行不弹盾牌，可直接切换与关闭高权限游戏和系统工具</small></span>
+                  <input class="switch" id="launchElevatedToggle" type="checkbox" />
+                </label>
+                <div class="setting-row privilege-setting-row" id="privilegeStatusRow">
+                  <span>
+                    <strong class="privilege-title-row">管理员权限模式 <span class="privilege-badge" id="privilegeStatusBadge">普通权限</span></strong>
+                    <small id="privilegeStatusHint">普通权限下已优先通过系统任务栏代理唤醒高权限窗口；若仍无法切出或关闭《燕云十六声》等高权限游戏，可点击右侧一键以管理员身份重启</small>
+                  </span>
+                  <button class="text-button privilege-action-btn" id="relaunchElevatedBtn" type="button">以管理员身份重启</button>
+                </div>
               </div>
               <div class="material-section" aria-labelledby="shortcutsTitle">
                 <div class="section-heading">

@@ -120,6 +120,13 @@
     setDisplayMode: (mode) => invoke('cmd_set_display_mode', { mode: String(mode || 'primary') }),
     onDisplaysChanged: (cb) => subscribe('displays:changed', (snap) => cb(snap)),
     setLoginItem: (enabled) => invoke('cmd_set_login_item', { enabled: Boolean(enabled) }),
+    getPrivilegeStatus: () => invoke('cmd_get_privilege_status'),
+    configureLoginItem: (enabled, elevated = false, interactive = true) => invoke('cmd_configure_login_item', {
+      enabled: Boolean(enabled),
+      elevated: Boolean(elevated),
+      interactive: interactive !== false,
+    }),
+    relaunchElevated: (openSettings = true) => invoke('cmd_relaunch_elevated', { openSettings: openSettings !== false }),
     setLauncherShortcut: (accelerator) => invoke('cmd_set_launcher_shortcut', { accelerator: String(accelerator || '') }),
     setSlotShortcutMode: (mode) => invoke('cmd_set_slot_shortcut_mode', { mode: String(mode || 'off') }),
     checkForUpdates: () => invoke('cmd_check_for_updates'),

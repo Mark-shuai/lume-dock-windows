@@ -122,6 +122,30 @@ ipcMain.handle('dock:fetch-community-themes', () => {
     }],
   };
 });
+const privilegeConfigureCalls = [];
+const relaunchElevatedCalls = [];
+let mockPrivilegeState = { supported: true, isElevated: false, autostartEnabled: false, autostartElevated: false };
+let mockCancelNextAutostartUac = false;
+for (const key of ['dock:get-privilege-status', 'dock:configure-login-item', 'dock:relaunch-elevated']) {
+  ipcMain.removeHandler(key);
+}
+ipcMain.handle('dock:get-privilege-status', () => ({ ...mockPrivilegeState }));
+ipcMain.handle('dock:configure-login-item', (_e, payload) => {
+  privilegeConfigureCalls.push({ ...payload });
+  if (payload?.interactive && mockCancelNextAutostartUac) {
+    mockCancelNextAutostartUac = false;
+    return { ok: false, enabled: mockPrivilegeState.autostartEnabled, elevated: mockPrivilegeState.autostartElevated, canceled: true, message: '已取消 UAC 授权，未更改开机自启设置' };
+  }
+  if (payload?.interactive) {
+    mockPrivilegeState.autostartEnabled = Boolean(payload?.enabled);
+    mockPrivilegeState.autostartElevated = Boolean(payload?.enabled && payload?.elevated);
+  }
+  return { ok: true, enabled: mockPrivilegeState.autostartEnabled, elevated: mockPrivilegeState.autostartElevated, message: mockPrivilegeState.autostartElevated ? '已开启管理员权限静默开机自启（开机不弹 UAC）' : '已更新开机自启' };
+});
+ipcMain.handle('dock:relaunch-elevated', (_e, payload) => {
+  relaunchElevatedCalls.push({ ...payload });
+  return { ok: true, message: '正在以管理员权限重启 Lume Dock…' };
+});
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 const near = (actual, expected, tol = 2, label = '') => assert.ok(Math.abs(actual - expected) <= tol, `${label ? label + ': ' : ''}expected ${actual} within ±${tol} of ${expected}`);
 const boundsNear = (actual, expected, tol = 2, label = '') => {
@@ -1008,6 +1032,23 @@ app.whenReady().then(async () => {
     await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "en-US"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
     await until(() => prefs('document.querySelector("#workspaceScenesTitle").textContent === "One-Click Workspace Scenes (Launch + Snap)" && document.querySelector("#dockClockFontSelect option[value=\\"neon-led\\"]").textContent === "Cyber Neon LED"'), 'en-US translates v0.32.0 controls cleanly');
     await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "zh-CN"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
+
+    // v0.32.9: Elevated relaunch & silent high-privilege ONLOGON autostart UI + UAC cancel rollback
+    await prefs('window.selectSettingsTab("position")');
+    await until(() => prefs('document.querySelector("#privilegeStatusBadge")?.textContent === "普通权限" && !document.querySelector("#relaunchElevatedBtn")?.hidden && !document.querySelector("#launchElevatedToggle")?.disabled'), 'privilege controls hydrate in non-elevated Windows mode');
+    mockCancelNextAutostartUac = true;
+    await prefs('document.querySelector("#launchElevatedToggle").click()');
+    await until(() => privilegeConfigureCalls.some(c => c.interactive && c.elevated) && prefs('document.querySelector("#launchElevatedToggle").checked === false'), 'UAC cancel reverts launchElevated toggle cleanly');
+    await prefs('document.querySelector("#launchElevatedToggle").click()');
+    await until(() => prefs('document.querySelector("#launchElevatedToggle").checked === true && document.querySelector("#launchToggle").checked === true && settings.launchElevated === true && settings.launch === true'), 'accepting UAC enables silent elevated autostart and launchToggle together');
+    await prefs('document.querySelector("#relaunchElevatedBtn").click()');
+    await until(() => relaunchElevatedCalls.length === 1 && relaunchElevatedCalls[0].openSettings === true, 'relaunchElevated button invokes elevated relaunch IPC');
+    mockPrivilegeState = { supported: true, isElevated: true, autostartEnabled: true, autostartElevated: true };
+    await prefs('void loadPrivilegeStatus()');
+    await until(() => prefs('document.querySelector("#privilegeStatusBadge").textContent === "管理员运行中" && document.querySelector("#privilegeStatusBadge").classList.contains("is-elevated") && document.querySelector("#relaunchElevatedBtn").hidden === true'), 'elevated runtime shows green admin badge and hides relaunch button');
+    // Restore clean non-elevated state before subsequent reload assertions
+    await prefs('document.querySelector("#launchToggle").click()');
+    await until(() => prefs('settings.launch === false && settings.launchElevated === false && document.querySelector("#launchElevatedToggle").checked === false'), 'disabling launchToggle clears elevated autostart cleanly');
 
     await prefs('window.selectSettingsTab("appearance")');
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');

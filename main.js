@@ -1489,6 +1489,26 @@ ipcMain.handle('dock:set-login-item', (_event, enabled) => {
   app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
   return app.getLoginItemSettings().openAtLogin;
 });
+ipcMain.handle('dock:get-privilege-status', () => ({
+  supported: false,
+  isElevated: false,
+  autostartEnabled: process.platform === 'win32' ? Boolean(app.getLoginItemSettings().openAtLogin) : false,
+  autostartElevated: false,
+}));
+ipcMain.handle('dock:configure-login-item', (_event, payload) => {
+  const enabled = Boolean(payload?.enabled);
+  const elevated = Boolean(payload?.elevated);
+  if (process.platform !== 'win32') {
+    return { ok: !elevated, enabled, elevated: false, message: elevated ? '高权限计划任务自启仅在 Windows Tauri 正式版可用' : undefined };
+  }
+  app.setLoginItemSettings({ openAtLogin: enabled });
+  const now = Boolean(app.getLoginItemSettings().openAtLogin);
+  return { ok: !elevated, enabled: now, elevated: false, message: elevated ? '高权限计划任务自启仅在 Windows Tauri 正式版可用' : undefined };
+});
+ipcMain.handle('dock:relaunch-elevated', () => ({
+  ok: false,
+  message: '管理员权限重启仅在 Windows Tauri 正式版可用',
+}));
 
 ipcMain.handle('dock:set-top-bar', (_event, enabled) => {
   topBarEnabled = enabled === true;

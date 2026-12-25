@@ -59,6 +59,13 @@ contextBridge.exposeInMainWorld('dockAPI', {
     return () => ipcRenderer.removeListener('displays:changed', listener);
   },
   setLoginItem: (enabled) => ipcRenderer.invoke('dock:set-login-item', enabled),
+  getPrivilegeStatus: () => ipcRenderer.invoke('dock:get-privilege-status'),
+  configureLoginItem: (enabled, elevated = false, interactive = true) => ipcRenderer.invoke('dock:configure-login-item', {
+    enabled: Boolean(enabled),
+    elevated: Boolean(elevated),
+    interactive: interactive !== false,
+  }),
+  relaunchElevated: (openSettings = true) => ipcRenderer.invoke('dock:relaunch-elevated', { openSettings: openSettings !== false }),
   setLauncherShortcut: (accelerator) => ipcRenderer.invoke('dock:set-shortcut', accelerator),
   setSlotShortcutMode: (mode) => ipcRenderer.invoke('dock:set-slot-shortcut', mode),
   checkForUpdates: () => ipcRenderer.invoke('app:check-update'),

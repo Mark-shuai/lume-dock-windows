@@ -897,6 +897,256 @@ pub fn is_overflow_chevron_button(automation_id: &str, name: &str) -> bool {
         || low.contains("隐藏图标")
 }
 
+/// Strips Windows 10 / Windows 11 localized running-window suffixes from a Taskbar button
+/// accessible name (e.g. `"燕云十六声 - 1 个运行窗口"` or `"Task Manager - 1 running window"`),
+/// returning `(clean_base_name, parsed_running_window_count)`.
+pub fn strip_taskbar_button_suffix(name: &str) -> (String, Option<u32>) {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return (String::new(), None);
+    }
+    let parse_count_phrase = |raw_suffix: &str| -> Option<u32> {
+        let s = raw_suffix.trim().to_ascii_lowercase();
+        if s == "正在运行" || s == "running" {
+            return Some(1);
+        }
+        for marker in ["个运行窗口", "running windows", "running window"] {
+            if let Some(num_part) = s.strip_suffix(marker) {
+                let digits = num_part.trim();
+                if let Ok(n) = digits.parse::<u32>() {
+                    return Some(n);
+                }
+            }
+        }
+        None
+    };
+    if let Some((head, tail)) = trimmed.rsplit_once(" - ") {
+        if let Some(count) = parse_count_phrase(tail) {
+            return (head.trim().to_string(), Some(count));
+        }
+    }
+    for (open, close) in [('(', ')'), ('（', '）')] {
+        if let Some(inner_tail) = trimmed.strip_suffix(close) {
+            if let Some((head, tail)) = inner_tail.rsplit_once(open) {
+                if let Some(count) = parse_count_phrase(tail) {
+                    return (head.trim().to_string(), Some(count));
+                }
+            }
+        }
+    }
+    (trimmed.to_string(), None)
+}
+
+fn is_generic_launcher_exe_name(base_low: &str) -> bool {
+    matches!(
+        base_low,
+        "launcher.exe"
+            | "client.exe"
+            | "game.exe"
+            | "start.exe"
+            | "app.exe"
+            | "main.exe"
+            | "bootstrap.exe"
+            | "updater.exe"
+            | "loader.exe"
+            | "shell.exe"
+            | "bin.exe"
+    )
+}
+
+fn is_generic_parent_folder(folder_low: &str) -> bool {
+    matches!(
+        folder_low,
+        "" | "bin"
+            | "bin64"
+            | "win32"
+            | "win64"
+            | "win64r"
+            | "x64"
+            | "x86"
+            | "binaries"
+            | "release"
+            | "client"
+            | "app"
+            | "program files"
+            | "program files (x86)"
+            | "windows"
+            | "system32"
+            | "syswow64"
+            | "games"
+    )
+}
+
+/// Scores whether a Windows Taskbar (`Shell_TrayWnd` / `Shell_SecondaryTrayWnd`) UIA element
+/// represents the running app button for `(exe_path, window_title)`. Returns `Some(score)`
+/// (`score >= 100`) for confident app-button matches and `None` for system chrome or tray icons.
+pub fn score_taskbar_app_button(
+    automation_id: &str,
+    name: &str,
+    exe_path: &str,
+    window_title: &str,
+) -> Option<i32> {
+    if is_overflow_chevron_button(automation_id, name) {
+        return None;
+    }
+    let aid_low = automation_id.trim().to_ascii_lowercase();
+    if matches!(
+        aid_low.as_str(),
+        "startbutton"
+            | "searchbutton"
+            | "taskviewbutton"
+            | "widgetsbutton"
+            | "showdesktop"
+            | "systemtrayicon"
+            | "notifyitemicon"
+            | "chevron"
+            | "notificationchevron"
+            | "clockbutton"
+            | "volume"
+            | "network"
+            | "battery"
+            | "taskbarframerepeater"
+    ) || aid_low.contains("notify")
+        || aid_low.contains("tray")
+        || aid_low.contains("chevron")
+        || aid_low.contains("clock")
+    {
+        return None;
+    }
+
+    let is_appid = aid_low.starts_with("appid:");
+    let exe_norm = exe_path.trim().replace('/', "\\").to_ascii_lowercase();
+    let exe_base = exe_basename(&exe_norm);
+    let exe_stem = exe_base.strip_suffix(".exe").unwrap_or(exe_base);
+    let exe_parent = exe_norm
+        .rsplit_once('\\')
+        .and_then(|(dir, _)| dir.rsplit('\\').next())
+        .unwrap_or("");
+    let generic_exe = is_generic_launcher_exe_name(exe_base);
+
+    let mut score: i32 = 0;
+
+    if is_appid && !exe_norm.is_empty() {
+        let appid_val = aid_low
+            .strip_prefix("appid:")
+            .unwrap_or("")
+            .trim()
+            .replace('/', "\\");
+        if !appid_val.is_empty() {
+            let parent_suffix = if !exe_parent.is_empty() && !is_generic_parent_folder(exe_parent) {
+                Some(format!("\\{exe_parent}\\{exe_base}"))
+            } else {
+                None
+            };
+            if appid_val == exe_norm {
+                score += 300;
+            } else if parent_suffix
+                .as_deref()
+                .is_some_and(|suf| appid_val.ends_with(suf))
+            {
+                score += 260;
+            } else if !exe_base.is_empty()
+                && (appid_val == exe_base || appid_val.ends_with(&format!("\\{exe_base}")))
+            {
+                let appid_parent = appid_val
+                    .rsplit_once('\\')
+                    .and_then(|(dir, _)| dir.rsplit('\\').next())
+                    .unwrap_or("");
+                let conflicting_parent = !exe_parent.is_empty()
+                    && !appid_parent.is_empty()
+                    && !is_generic_parent_folder(exe_parent)
+                    && !is_generic_parent_folder(appid_parent)
+                    && appid_parent != exe_parent;
+                if !conflicting_parent {
+                    score += if generic_exe { 40 } else { 190 };
+                }
+            } else if !generic_exe
+                && exe_stem.len() >= 3
+                && appid_val
+                    .split(['\\', '/', '.', '!', '_', '-', ' '])
+                    .any(|tok| tok == exe_stem)
+            {
+                score += 90;
+            }
+        }
+    }
+
+    let (clean_name, running_count) = strip_taskbar_button_suffix(name);
+    let btn_low = clean_name.trim().to_ascii_lowercase();
+    let title_low = window_title.trim().to_ascii_lowercase();
+
+    let min_meaningful_len = |s: &str| -> bool {
+        let count = s.chars().count();
+        if s.is_ascii() {
+            count >= 3
+        } else {
+            count >= 2
+        }
+    };
+    let min_contains_len = |s: &str| -> bool {
+        let count = s.chars().count();
+        if s.is_ascii() {
+            count >= 4
+        } else {
+            count >= 2
+        }
+    };
+
+    let mut title_score: i32 = 0;
+    if !btn_low.is_empty() && !title_low.is_empty() {
+        if btn_low == title_low {
+            title_score = 220;
+        } else {
+            let shorter = if btn_low.len() <= title_low.len() {
+                btn_low.as_str()
+            } else {
+                title_low.as_str()
+            };
+            if min_meaningful_len(shorter)
+                && (title_low.starts_with(&btn_low) || btn_low.starts_with(&title_low))
+            {
+                title_score = 150;
+            } else if min_contains_len(shorter)
+                && (title_low.contains(&btn_low) || btn_low.contains(&title_low))
+            {
+                title_score = 110;
+            }
+        }
+    }
+    if title_score == 0 && !btn_low.is_empty() {
+        let fallback_key = if !generic_exe && min_meaningful_len(exe_stem) {
+            exe_stem
+        } else if !is_generic_parent_folder(exe_parent) && min_meaningful_len(exe_parent) {
+            exe_parent
+        } else {
+            ""
+        };
+        if !fallback_key.is_empty() {
+            if btn_low == fallback_key {
+                title_score = 105;
+            } else if btn_low.starts_with(fallback_key) {
+                title_score = 75;
+            }
+        }
+    }
+    score += title_score;
+
+    if score == 0 {
+        return None;
+    }
+    if is_appid {
+        score += 30;
+    }
+    if let Some(c) = running_count {
+        if c == 1 {
+            score += 20;
+        } else if c >= 2 {
+            score -= 25;
+        }
+    }
+    (score >= 100).then_some(score)
+}
+
 /// Canonical display name for popular Windows apps that commonly minimize to the system tray
 /// when closed with X (even if they hide or destroy their main top-level window).
 pub fn known_tray_resident_app_name(exe_key: &str) -> Option<&'static str> {
@@ -1399,13 +1649,14 @@ mod platform {
         TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Threading::{
-        AttachThreadInput, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+        AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
         QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, TreeScope_Descendants,
-        UIA_ButtonControlTypeId, UIA_InvokePatternId,
+        UIA_ButtonControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
+        UIA_MenuItemControlTypeId,
     };
     use windows::Win32::UI::HiDpi::{
         SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -1895,6 +2146,407 @@ mod platform {
         }
     }
 
+    /// Returns true if the current Lume Dock process itself is running with an elevated
+    /// (Administrator) token.
+    pub fn is_current_process_elevated() -> bool {
+        unsafe {
+            let mut token = HANDLE::default();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+                return false;
+            }
+            let mut elev = TOKEN_ELEVATION::default();
+            let mut ret_len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut elev as *mut TOKEN_ELEVATION as *mut std::ffi::c_void),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut ret_len,
+            )
+            .is_ok();
+            let _ = CloseHandle(token);
+            ok && elev.TokenIsElevated != 0
+        }
+    }
+
+    unsafe fn query_hwnd_title(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        let len = GetWindowTextW(hwnd, &mut buf);
+        if len > 0 {
+            String::from_utf16_lossy(&buf[..len as usize])
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    fn collect_taskbar_hwnds() -> Vec<HWND> {
+        let mut out: Vec<HWND> = Vec::new();
+        if let Some(primary) = find_window_by_class("Shell_TrayWnd") {
+            out.push(primary);
+        }
+        struct SecCtx {
+            list: Vec<HWND>,
+        }
+        unsafe extern "system" fn sec_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam.0 as *mut SecCtx);
+            let mut cls_buf = [0u16; 64];
+            let len = GetClassNameW(hwnd, &mut cls_buf);
+            if len > 0 {
+                let cls = String::from_utf16_lossy(&cls_buf[..len as usize]);
+                if cls == "Shell_SecondaryTrayWnd" {
+                    ctx.list.push(hwnd);
+                }
+            }
+            BOOL(1)
+        }
+        let mut ctx = SecCtx { list: Vec::new() };
+        unsafe {
+            let _ = EnumWindows(Some(sec_cb), LPARAM(&mut ctx as *mut SecCtx as isize));
+        }
+        for h in ctx.list {
+            if !out.contains(&h) {
+                out.push(h);
+            }
+        }
+        out
+    }
+
+    unsafe fn is_hwnd_activated(hwnd: HWND, pid: u32, was_iconic: bool) -> bool {
+        if !IsWindow(hwnd).as_bool() {
+            return false;
+        }
+        if was_iconic && IsIconic(hwnd).as_bool() {
+            return false;
+        }
+        let fg = GetForegroundWindow();
+        if fg == hwnd {
+            return true;
+        }
+        if !fg.0.is_null() {
+            let mut fg_pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            if fg_pid == pid {
+                return true;
+            }
+        }
+        false
+    }
+
+    unsafe fn wait_for_hwnd_state(
+        hwnd: HWND,
+        pid: u32,
+        want_minimize: bool,
+        was_iconic: bool,
+        timeout_ms: u64,
+    ) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed().as_millis() < timeout_ms as u128 {
+            let done = if want_minimize {
+                IsIconic(hwnd).as_bool()
+            } else {
+                is_hwnd_activated(hwnd, pid, was_iconic)
+            };
+            if done {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if want_minimize {
+            IsIconic(hwnd).as_bool()
+        } else {
+            is_hwnd_activated(hwnd, pid, was_iconic)
+        }
+    }
+
+    unsafe fn find_best_taskbar_button_uia(
+        automation: &IUIAutomation,
+        tb_hwnd: HWND,
+        exe: &str,
+        title: &str,
+    ) -> Option<(i32, Option<IUIAutomationInvokePattern>, Option<(i32, i32)>)> {
+        let Ok(root) = automation.ElementFromHandle(tb_hwnd) else {
+            return None;
+        };
+        let Ok(cond) = automation.CreateTrueCondition() else {
+            return None;
+        };
+        let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+            return None;
+        };
+        let mut tb_rect = RECT::default();
+        let has_tb_rect = GetWindowRect(tb_hwnd, &mut tb_rect).is_ok();
+        let len = arr.Length().unwrap_or(0).min(420);
+        let mut best: Option<(i32, Option<IUIAutomationInvokePattern>, Option<(i32, i32)>)> = None;
+        for i in 0..len {
+            let Ok(el) = arr.GetElement(i) else { continue };
+            let Ok(ct) = el.CurrentControlType() else { continue };
+            if ct != UIA_ButtonControlTypeId
+                && ct != UIA_MenuItemControlTypeId
+                && ct != UIA_ListItemControlTypeId
+            {
+                continue;
+            }
+            let auto_id = el
+                .CurrentAutomationId()
+                .map(|b| b.to_string())
+                .unwrap_or_default();
+            let name = el
+                .CurrentName()
+                .map(|b| b.to_string())
+                .unwrap_or_default();
+            let Some(score) = score_taskbar_app_button(&auto_id, &name, exe, title) else {
+                continue;
+            };
+            let inv = el
+                .GetCurrentPattern(UIA_InvokePatternId)
+                .ok()
+                .and_then(|u| u.cast::<IUIAutomationInvokePattern>().ok());
+            let pt = el.CurrentBoundingRectangle().ok().and_then(|r| {
+                let w = r.right - r.left;
+                let h = r.bottom - r.top;
+                if w >= 12 && h >= 12 && w <= 480 && h <= 160 {
+                    let cx = r.left + w / 2;
+                    let cy = r.top + h / 2;
+                    if !has_tb_rect
+                        || (cx >= tb_rect.left
+                            && cx <= tb_rect.right
+                            && cy >= tb_rect.top
+                            && cy <= tb_rect.bottom)
+                    {
+                        return Some((cx, cy));
+                    }
+                }
+                None
+            });
+            if inv.is_none() && pt.is_none() {
+                continue;
+            }
+            if best.as_ref().map(|(bs, _, _)| score > *bs).unwrap_or(true) {
+                best = Some((score, inv, pt));
+            }
+        }
+        best
+    }
+
+    /// If invoking a combined multi-window Taskbar button opened Windows' thumbnail flyout
+    /// (`TaskListThumbnailWnd`), finds and invokes the matching window entry inside it.
+    unsafe fn try_invoke_taskbar_thumbnail_item(automation: &IUIAutomation, title: &str) -> bool {
+        let title_low = title.trim().to_ascii_lowercase();
+        if title_low.is_empty() {
+            return false;
+        }
+        let Some(thumb_hwnd) = find_window_by_class("TaskListThumbnailWnd")
+            .filter(|h| IsWindowVisible(*h).as_bool())
+        else {
+            return false;
+        };
+        let Ok(root) = automation.ElementFromHandle(thumb_hwnd) else {
+            return false;
+        };
+        let Ok(cond) = automation.CreateTrueCondition() else {
+            return false;
+        };
+        let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+            return false;
+        };
+        let len = arr.Length().unwrap_or(0).min(120);
+        let mut best: Option<(i32, IUIAutomationInvokePattern)> = None;
+        for i in 0..len {
+            let Ok(el) = arr.GetElement(i) else { continue };
+            let Ok(ct) = el.CurrentControlType() else { continue };
+            if ct != UIA_ListItemControlTypeId && ct != UIA_ButtonControlTypeId {
+                continue;
+            }
+            let name = el
+                .CurrentName()
+                .map(|b| b.to_string())
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            if name.is_empty() || name.contains("关闭") || name == "close" {
+                continue;
+            }
+            let score = if name == title_low {
+                200
+            } else if name.contains(&title_low) || title_low.contains(&name) {
+                120
+            } else {
+                0
+            };
+            if score == 0 {
+                continue;
+            }
+            if let Ok(unk) = el.GetCurrentPattern(UIA_InvokePatternId) {
+                if let Ok(inv) = unk.cast::<IUIAutomationInvokePattern>() {
+                    if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
+                        best = Some((score, inv));
+                    }
+                }
+            }
+        }
+        if let Some((_, inv)) = best {
+            return inv.Invoke().is_ok();
+        }
+        false
+    }
+
+    /// Proxies activation (or active-window toggle-minimize) of an elevated (High-IL) window
+    /// through `explorer.exe`'s own Windows Taskbar app button via documented UI Automation
+    /// (`IUIAutomationInvokePattern`), enabling zero-UAC switching without elevating Lume Dock.
+    fn try_taskbar_uia_toggle_window(
+        hwnd: HWND,
+        pid: u32,
+        exe: &str,
+        title: &str,
+        want_minimize: bool,
+        was_iconic: bool,
+    ) -> bool {
+        if exe.is_empty() && title.is_empty() {
+            return false;
+        }
+        let taskbars = collect_taskbar_hwnds();
+        if taskbars.is_empty() {
+            return false;
+        }
+        let _full_hide_guard = crate::win_taskbar::suspend_full_hide_guard();
+        unsafe {
+            let prev_dpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let mut orig = POINT::default();
+            let saved = GetCursorPos(&mut orig).is_ok().then_some(orig);
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let mut done = false;
+
+            if let Ok(automation) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            {
+                // Stage 1: Zero-flicker UIA Invoke across primary & secondary taskbars without
+                // exposing a full-hidden taskbar.
+                let mut best_overall: Option<(
+                    i32,
+                    HWND,
+                    Option<IUIAutomationInvokePattern>,
+                    Option<(i32, i32)>,
+                )> = None;
+                for &tb in &taskbars {
+                    if let Some((score, inv, pt)) =
+                        find_best_taskbar_button_uia(&automation, tb, exe, title)
+                    {
+                        if best_overall
+                            .as_ref()
+                            .map(|(bs, _, _, _)| score > *bs)
+                            .unwrap_or(true)
+                        {
+                            best_overall = Some((score, tb, inv, pt));
+                        }
+                    }
+                }
+
+                let mut matched_tb_visible_pt: Option<(HWND, (i32, i32))> = None;
+                if let Some((_, tb, inv_opt, pt_opt)) = best_overall {
+                    if let Some(pt) = pt_opt {
+                        if is_taskbar_truly_visible(tb) {
+                            matched_tb_visible_pt = Some((tb, pt));
+                        }
+                    }
+                    if let Some(inv) = inv_opt {
+                        if inv.Invoke().is_ok() {
+                            done = wait_for_hwnd_state(hwnd, pid, want_minimize, was_iconic, 240);
+                            if !done && !want_minimize {
+                                // Combined 2+ window button may have opened thumbnail preview.
+                                if try_invoke_taskbar_thumbnail_item(&automation, title) {
+                                    done = wait_for_hwnd_state(hwnd, pid, false, was_iconic, 200);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Stage 2: If Stage 1 did not succeed and primary Shell_TrayWnd was hidden
+                // (full-hide), briefly reveal without activating, invoke/click, then re-hide.
+                let primary_tb = taskbars[0];
+                let primary_was_hidden = !IsWindowVisible(primary_tb).as_bool();
+                if !done && primary_was_hidden {
+                    let _ = ShowWindow(primary_tb, SW_SHOWNA);
+                    std::thread::sleep(std::time::Duration::from_millis(55));
+                    if let Some((_, inv_opt, pt_opt)) =
+                        find_best_taskbar_button_uia(&automation, primary_tb, exe, title)
+                    {
+                        if let Some(inv) = inv_opt {
+                            if inv.Invoke().is_ok() {
+                                done =
+                                    wait_for_hwnd_state(hwnd, pid, want_minimize, was_iconic, 200);
+                                if !done
+                                    && !want_minimize
+                                    && try_invoke_taskbar_thumbnail_item(&automation, title)
+                                {
+                                    done = wait_for_hwnd_state(hwnd, pid, false, was_iconic, 180);
+                                }
+                            }
+                        }
+                        if !done {
+                            if let Some((cx, cy)) = pt_opt {
+                                click_screen_point_and_restore_cursor(cx, cy, false, saved);
+                                done =
+                                    wait_for_hwnd_state(hwnd, pid, want_minimize, was_iconic, 200);
+                                if !done
+                                    && !want_minimize
+                                    && try_invoke_taskbar_thumbnail_item(&automation, title)
+                                {
+                                    done = wait_for_hwnd_state(hwnd, pid, false, was_iconic, 180);
+                                }
+                            }
+                        }
+                    }
+                    if !done {
+                        let _ = PostMessageW(primary_tb, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+                    }
+                    let _ = ShowWindow(primary_tb, SW_HIDE);
+                }
+
+                // Stage 3: If taskbar was already visible and Invoke alone didn't commit, try one
+                // real click on the matched taskbar button center.
+                if !done {
+                    if let Some((tb, (cx, cy))) = matched_tb_visible_pt {
+                        if is_taskbar_truly_visible(tb) {
+                            click_screen_point_and_restore_cursor(cx, cy, false, saved);
+                            done = wait_for_hwnd_state(hwnd, pid, want_minimize, was_iconic, 220);
+                            if !done
+                                && !want_minimize
+                                && try_invoke_taskbar_thumbnail_item(&automation, title)
+                            {
+                                done = wait_for_hwnd_state(hwnd, pid, false, was_iconic, 180);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !done
+                && !want_minimize
+                && was_iconic
+                && IsWindow(hwnd).as_bool()
+                && !IsIconic(hwnd).as_bool()
+                && IsWindowVisible(hwnd).as_bool()
+            {
+                focus_hwnd(hwnd);
+                done = true;
+            }
+
+            if com_ok {
+                CoUninitialize();
+            }
+            if let Some(pt) = saved {
+                let _ = SetCursorPos(pt.x, pt.y);
+            }
+            if !prev_dpi.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(prev_dpi);
+            }
+            done
+        }
+    }
+
     pub fn activate_window(raw: &str) -> WindowActionResult {
         let Some(hwnd) = parse_hwnd(raw) else {
             return WindowActionResult {
@@ -1913,28 +2565,37 @@ mod platform {
         unsafe {
             focus_hwnd(hwnd);
         }
-        if elevated {
+        if elevated && !is_current_process_elevated() {
             std::thread::sleep(std::time::Duration::from_millis(45));
-            let still_blocked = unsafe {
-                let fg = GetForegroundWindow();
-                let mut fg_pid = 0u32;
-                if !fg.0.is_null() {
-                    GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-                }
-                (was_iconic && IsIconic(hwnd).as_bool()) || (fg != hwnd && fg_pid != pid)
-            };
+            let still_blocked = unsafe { !is_hwnd_activated(hwnd, pid, was_iconic) };
             if still_blocked {
                 let exe = query_process_path(pid);
+                let title = unsafe { query_hwnd_title(hwnd) };
+                // 1) First try proxying through explorer.exe's native Taskbar app button via UIA
+                //    (zero UAC, works for elevated games/tools like 燕云十六声 without tray icons!).
+                if try_taskbar_uia_toggle_window(hwnd, pid, &exe, &title, false, was_iconic) {
+                    return WindowActionResult {
+                        ok: true,
+                        action: Some("activated".into()),
+                        closed: None,
+                        total: None,
+                        message: None,
+                    };
+                }
                 if !exe.is_empty() {
-                    // First try waking via explorer.exe's real tray icon (zero UAC even for High-IL apps like HoYoPlay!).
+                    // 2) Next try waking via explorer.exe's real tray icon (zero UAC for tray apps like HoYoPlay).
                     let own_exe = std::env::current_exe()
                         .ok()
                         .map(|p| p.to_string_lossy().to_string())
                         .unwrap_or_default();
                     let target_key = executable_key(&exe);
-                    let candidates = build_tray_match_candidates(&target_key, "");
-                    let (woke_vis, chev) =
-                        try_wake_visible_tray_uia(std::process::id(), &own_exe, &target_key, &candidates);
+                    let candidates = build_tray_match_candidates(&target_key, &title);
+                    let (woke_vis, chev) = try_wake_visible_tray_uia(
+                        std::process::id(),
+                        &own_exe,
+                        &target_key,
+                        &candidates,
+                    );
                     if woke_vis.is_some()
                         || try_wake_overflow_via_shell(
                             std::process::id(),
@@ -1953,6 +2614,7 @@ mod platform {
                             message: None,
                         };
                     }
+                    // 3) Single-instance system tools (Taskmgr / Regedit) cleanly focus on re-exec.
                     if is_single_instance_elevated_tool(&exe)
                         && crate::win_shell::open_target(&exe).ok
                     {
@@ -1971,7 +2633,7 @@ mod platform {
                     closed: None,
                     total: None,
                     message: Some(
-                        "该窗口以管理员权限运行，受 Windows UIPI 保护已跳过重开以防重复弹 UAC；请按 Alt+Tab 或右键原托盘唤起"
+                        "该窗口以管理员权限运行，受 Windows UIPI 保护未能直接切出；可在设置 → 位置与行为开启管理员权限模式，或按 Alt+Tab 切换"
                             .into(),
                     ),
                 };
@@ -3479,10 +4141,48 @@ mod platform {
                 message: Some("窗口已关闭".into()),
             };
         };
+        let mut pid = 0u32;
+        let (elevated, was_foreground) = unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let fg = GetForegroundWindow();
+            let mut fg_pid = 0u32;
+            if !fg.0.is_null() {
+                GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            }
+            (is_process_elevated(pid), fg == hwnd || (pid != 0 && fg_pid == pid))
+        };
         // Snapshot the live frame before minimizing so hover preview keeps showing its content.
         let _ = capture_window_thumbnail(raw, 240, 150);
         unsafe {
             let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+        }
+        if elevated && !is_current_process_elevated() {
+            std::thread::sleep(std::time::Duration::from_millis(45));
+            if unsafe { IsWindow(hwnd).as_bool() && !IsIconic(hwnd).as_bool() } {
+                if was_foreground {
+                    let exe = query_process_path(pid);
+                    let title = unsafe { query_hwnd_title(hwnd) };
+                    if try_taskbar_uia_toggle_window(hwnd, pid, &exe, &title, true, false) {
+                        return WindowActionResult {
+                            ok: true,
+                            action: Some("minimized".into()),
+                            closed: None,
+                            total: None,
+                            message: None,
+                        };
+                    }
+                }
+                return WindowActionResult {
+                    ok: false,
+                    action: Some("uipi_blocked".into()),
+                    closed: None,
+                    total: None,
+                    message: Some(
+                        "该窗口以管理员权限运行，受 Windows UIPI 保护无法最小化；可在设置 → 位置与行为开启管理员权限模式"
+                            .into(),
+                    ),
+                };
+            }
         }
         WindowActionResult {
             ok: true,
@@ -3516,14 +4216,14 @@ mod platform {
                     closed: None,
                     total: None,
                     message: Some(
-                        "该程序以管理员权限运行，受 Windows 安全限制无法直接关闭，请在系统任务栏关闭"
+                        "该程序以管理员权限运行，受 Windows 安全限制无法直接关闭；可在设置 → 位置与行为开启管理员权限模式，或在系统任务栏关闭"
                             .into(),
                     ),
                 };
             }
             if let Err(close_err) = unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) } {
                 let msg = if close_err.code() == E_ACCESSDENIED {
-                    "该程序以管理员权限运行，受 Windows 安全限制无法直接关闭，请在系统任务栏关闭"
+                    "该程序以管理员权限运行，受 Windows 安全限制无法直接关闭；可在设置 → 位置与行为开启管理员权限模式，或在系统任务栏关闭"
                 } else {
                     "发送关闭请求失败，请重试"
                 };
@@ -4661,7 +5361,7 @@ mod platform {
 #[cfg(windows)]
 pub use platform::{
     activate_window, capture_window_thumbnail, close_window, find_music_player_window_track,
-    get_running_targets, list_hidden_tray_resident_apps,
+    get_running_targets, is_current_process_elevated, list_hidden_tray_resident_apps,
     list_hidden_tray_resident_apps_with_snapshot, list_running_process_paths, list_windows,
     list_windows_with_attention, minimize_other_windows, minimize_window,
     prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app,
@@ -4669,6 +5369,11 @@ pub use platform::{
     reveal_hidden_app_window_with_hint, reveal_hidden_app_window_with_hint_and_pid,
     set_window_opacity, snap_window, tile_windows, toggle_window_topmost,
 };
+
+#[cfg(not(windows))]
+pub fn is_current_process_elevated() -> bool {
+    false
+}
 
 #[cfg(not(windows))]
 #[allow(dead_code)]
@@ -6098,5 +6803,86 @@ mod tests {
         assert!(!prefers_silent_single_instance_before_overflow("C:\\Program Files\\HoYoPlay\\HYP.exe"));
         assert!(!prefers_silent_single_instance_before_overflow("C:\\Program Files (x86)\\Steam\\steam.exe"));
         assert!(!prefers_silent_single_instance_before_overflow("C:\\Apps\\RandomTool\\custom_unknown.exe"));
+    }
+
+    #[test]
+    fn taskbar_button_suffix_parser_strips_zh_and_en_running_counts() {
+        assert_eq!(
+            strip_taskbar_button_suffix("燕云十六声 - 1 个运行窗口"),
+            ("燕云十六声".into(), Some(1))
+        );
+        assert_eq!(
+            strip_taskbar_button_suffix("Microsoft Edge - 3 个运行窗口"),
+            ("Microsoft Edge".into(), Some(3))
+        );
+        assert_eq!(
+            strip_taskbar_button_suffix("Task Manager - 1 running window"),
+            ("Task Manager".into(), Some(1))
+        );
+        assert_eq!(
+            strip_taskbar_button_suffix("Visual Studio Code - 2 running windows"),
+            ("Visual Studio Code".into(), Some(2))
+        );
+        assert_eq!(
+            strip_taskbar_button_suffix("燕云十六声（1 个运行窗口）"),
+            ("燕云十六声".into(), Some(1))
+        );
+        assert_eq!(
+            strip_taskbar_button_suffix("燕云十六声"),
+            ("燕云十六声".into(), None)
+        );
+    }
+
+    #[test]
+    fn taskbar_app_button_scorer_matches_elevated_games_and_rejects_chrome_or_wrong_launcher() {
+        // Exact Win11 Appid + Chinese running suffix (e.g. 燕云十六声)
+        let exact = score_taskbar_app_button(
+            "Appid: D:\\Games\\yysls\\launcher.exe",
+            "燕云十六声 - 1 个运行窗口",
+            "D:\\Games\\yysls\\launcher.exe",
+            "燕云十六声",
+        );
+        assert!(exact.is_some_and(|s| s >= 500), "exact score: {exact:?}");
+
+        // Win11 KnownFolder GUID / AutoGenerated Appid where title matches
+        let title_only = score_taskbar_app_button(
+            "Appid: Microsoft.AutoGenerated.{AAAA-BBBB}",
+            "燕云十六声 - 1 个运行窗口",
+            "D:\\Games\\yysls\\Engine\\Binaries\\Win64r\\wwm.exe",
+            "燕云十六声",
+        );
+        assert!(title_only.is_some_and(|s| s >= 250), "title_only score: {title_only:?}");
+
+        // Win10 MSTaskListWClass button (empty AutomationId)
+        let win10 = score_taskbar_app_button(
+            "",
+            "燕云十六声 - 1 个运行窗口",
+            "D:\\Games\\yysls\\launcher.exe",
+            "燕云十六声",
+        );
+        assert!(win10.is_some_and(|s| s >= 220), "win10 score: {win10:?}");
+
+        // Generic `launcher.exe` belonging to a DIFFERENT game must NOT cross threshold
+        let wrong_launcher = score_taskbar_app_button(
+            "Appid: D:\\Games\\HoYoPlay\\launcher.exe",
+            "米哈游启动器 - 1 个运行窗口",
+            "D:\\Games\\yysls\\launcher.exe",
+            "燕云十六声",
+        );
+        assert_eq!(wrong_launcher, None);
+
+        // System chrome & tray icons must ALWAYS be rejected
+        assert_eq!(
+            score_taskbar_app_button("StartButton", "开始", "D:\\Games\\yysls\\launcher.exe", "燕云十六声"),
+            None
+        );
+        assert_eq!(
+            score_taskbar_app_button("NotifyItemIcon", "燕云十六声", "D:\\Games\\yysls\\launcher.exe", "燕云十六声"),
+            None
+        );
+        assert_eq!(
+            score_taskbar_app_button("SystemTrayIcon", "显示隐藏的图标", "D:\\Games\\yysls\\launcher.exe", "燕云十六声"),
+            None
+        );
     }
 }

@@ -35,7 +35,7 @@ const colorMap = {
 const allowedColors = new Set(Object.keys(colorMap));
 const allowedThemes = new Set(['system', 'light', 'dark']);
 const defaultSettings = {
-  autoHide: false, dodgeWindow: false, hideTaskbar: false, taskbarMode: 'off', taskbarAppearance: 'default', launch: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
+  autoHide: false, dodgeWindow: false, hideTaskbar: false, taskbarMode: 'off', taskbarAppearance: 'default', launch: false, launchElevated: false, magnify: true, systemInfo: false, showSystemMonitor: false, theme: 'dark',
   language: 'zh-CN',
   nativeBackdrop: 'mica', folderStackView: 'grid',
   displayMode: 'primary', dockPosition: 'bottom', launcherShortcut: 'CommandOrControl+Alt+Space', bossKey: '', slotShortcutMode: 'off',
@@ -255,7 +255,7 @@ async function dedupePinnedPrograms() {
 function normalizeSettings(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const result = { ...defaultSettings };
-  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'showDockTray', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
+  for (const key of ['autoHide', 'dodgeWindow', 'hideTaskbar', 'launch', 'launchElevated', 'magnify', 'systemInfo', 'showSystemMonitor', 'lyricsBar', 'lyricsAutoPlay', 'mediaBar', 'showRecycleBin', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'showDockTray', 'windowFocusOnClick', 'hideOnFullscreen', 'trashCollectedShortcuts']) result[key] = source[key] === undefined ? defaultSettings[key] : source[key] === true;
   result.dockTrayMode = ['expanded', 'collapsed', 'off'].includes(source.dockTrayMode)
     ? source.dockTrayMode
     : (result.showDockTray === false ? 'off' : 'expanded');
@@ -4614,7 +4614,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   void window.dockAPI?.setClipboardShortcut?.(settings.clipboardShortcut || '');
   void window.dockAPI?.setWindowSnapHotkeys?.(Boolean(settings.winSnapHotkeys));
   void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
-  void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
+  if (!settings.launchElevated) void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
   syncSystemInfoTimers();
   syncDynamicRunningSection();
   renderDock();
@@ -8495,6 +8495,7 @@ function openSettings() {
     try { window.dockAPI?.reportRuntimeError?.('settings:renderManageList', error?.message || String(error)); } catch {}
   }
   void loadIntegrationStatus();
+  void loadPrivilegeStatus();
   void loadTaskbarStatus();
   void checkLegacyMigration();
   void loadDisplays();
@@ -8510,10 +8511,12 @@ function closeSettings() {
 }
 
 function showToast(message) {
-  toast.textContent = message;
+  const text = String(message || '');
+  toast.textContent = text;
   toast.classList.add('show');
   clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toast.classList.remove('show'), 2200);
+  const durationMs = text.length > 26 ? 3800 : 2200;
+  showToast.timer = setTimeout(() => toast.classList.remove('show'), durationMs);
 }
 
 function escapeHtml(value) { return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char])); }
@@ -8799,9 +8802,47 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
   const toggle = document.querySelector(`#${key}Toggle`);
   toggle.checked = Boolean(settings[key]);
   toggle.addEventListener('change', async () => {
+    if (key === 'launch') {
+      const desired = toggle.checked;
+      const desiredElevated = desired && Boolean(settings.launchElevated);
+      if (window.dockAPI?.configureLoginItem) {
+        toggle.disabled = true;
+        if (launchElevatedToggle) launchElevatedToggle.disabled = true;
+        try {
+          const res = await window.dockAPI.configureLoginItem(desired, desiredElevated, true);
+          if (res?.ok) {
+            settings.launch = Boolean(res.enabled);
+            settings.launchElevated = Boolean(res.enabled && res.elevated);
+            toggle.checked = settings.launch;
+            if (launchElevatedToggle) launchElevatedToggle.checked = settings.launchElevated;
+            persistPreferences();
+            if (res.message) showToast(res.message);
+          } else {
+            settings.launch = Boolean(res?.enabled);
+            settings.launchElevated = Boolean(res?.enabled && res?.elevated);
+            toggle.checked = settings.launch;
+            if (launchElevatedToggle) launchElevatedToggle.checked = settings.launchElevated;
+            persistPreferences();
+            if (res?.message) showToast(res.message);
+          }
+        } catch {
+          toggle.checked = Boolean(settings.launch);
+          showToast('更新开机自启设置失败，请重试');
+        } finally {
+          toggle.disabled = false;
+          if (launchElevatedToggle) launchElevatedToggle.disabled = !privilegeRuntimeSupported;
+        }
+      } else {
+        settings.launch = desired;
+        if (!desired) settings.launchElevated = false;
+        if (launchElevatedToggle) launchElevatedToggle.checked = Boolean(settings.launchElevated);
+        persistPreferences();
+        await window.dockAPI?.setLoginItem?.(desired);
+      }
+      return;
+    }
     settings[key] = toggle.checked;
     persistPreferences();
-    if (key === 'launch') await window.dockAPI?.setLoginItem?.(toggle.checked);
     if (key === 'autoHide') await window.dockAPI?.setAutoHide?.(toggle.checked);
     if (key === 'magnify') {
       const isWave = settings.hoverEffect === 'magnify' || settings.hoverEffect === 'magnify-bounce';
@@ -8817,6 +8858,117 @@ document.querySelector('#addForm').addEventListener('submit', (event) => {
       scheduleReportHitRects();
     }
   });
+});
+
+const launchElevatedToggle = document.querySelector('#launchElevatedToggle');
+const launchElevatedHint = document.querySelector('#launchElevatedHint');
+const privilegeStatusBadge = document.querySelector('#privilegeStatusBadge');
+const privilegeStatusHint = document.querySelector('#privilegeStatusHint');
+const relaunchElevatedBtn = document.querySelector('#relaunchElevatedBtn');
+let privilegeRuntimeSupported = false;
+
+function renderPrivilegeUi(status) {
+  const supported = Boolean(status?.supported);
+  const isElevated = Boolean(status?.isElevated);
+  privilegeRuntimeSupported = supported;
+  if (privilegeStatusBadge) {
+    privilegeStatusBadge.textContent = isElevated ? '管理员运行中' : '普通权限';
+    privilegeStatusBadge.classList.toggle('is-elevated', isElevated);
+  }
+  if (privilegeStatusHint) {
+    if (!supported) {
+      privilegeStatusHint.textContent = '管理员权限重启与高权限静默自启仅在 Windows 正式版可用';
+    } else if (isElevated) {
+      privilegeStatusHint.textContent = '当前已以管理员权限运行，可直接聚焦、最小化并关闭《燕云十六声》等所有高权限窗口（提示：受 Windows 限制，管理员窗口不接收普通资源管理器拖入文件）';
+    } else {
+      privilegeStatusHint.textContent = '普通权限下已优先通过系统任务栏代理唤醒高权限窗口；若仍无法切出或关闭《燕云十六声》等高权限游戏，可点击右侧一键以管理员身份重启';
+    }
+  }
+  if (relaunchElevatedBtn) {
+    relaunchElevatedBtn.hidden = !supported || isElevated;
+    relaunchElevatedBtn.disabled = !supported || isElevated;
+  }
+  if (launchElevatedToggle) {
+    launchElevatedToggle.disabled = !supported;
+    if (supported && typeof status?.autostartElevated === 'boolean') {
+      settings.launchElevated = Boolean(status.autostartElevated);
+      if (status.autostartElevated && status.autostartEnabled) {
+        settings.launch = true;
+        const launchToggleEl = document.querySelector('#launchToggle');
+        if (launchToggleEl) launchToggleEl.checked = true;
+      }
+    }
+    launchElevatedToggle.checked = Boolean(settings.launchElevated);
+  }
+  if (launchElevatedHint && !supported) {
+    launchElevatedHint.textContent = '写入系统高权限计划任务仅在 Windows 正式版中可用';
+  }
+}
+
+async function loadPrivilegeStatus() {
+  if (!window.dockAPI?.getPrivilegeStatus) {
+    renderPrivilegeUi({ supported: false, isElevated: false });
+    return;
+  }
+  try {
+    const status = await window.dockAPI.getPrivilegeStatus();
+    renderPrivilegeUi(status);
+  } catch {
+    renderPrivilegeUi({ supported: false, isElevated: false });
+  }
+}
+
+launchElevatedToggle?.addEventListener('change', async () => {
+  const desired = launchElevatedToggle.checked;
+  const launchToggleEl = document.querySelector('#launchToggle');
+  const targetEnabled = desired ? true : Boolean(settings.launch);
+  if (!window.dockAPI?.configureLoginItem) {
+    launchElevatedToggle.checked = false;
+    showToast('高权限静默自启仅在 Windows 正式版中可用');
+    return;
+  }
+  launchElevatedToggle.disabled = true;
+  if (launchToggleEl) launchToggleEl.disabled = true;
+  try {
+    const res = await window.dockAPI.configureLoginItem(targetEnabled, desired, true);
+    settings.launch = Boolean(res?.enabled);
+    settings.launchElevated = Boolean(res?.enabled && res?.elevated);
+    launchElevatedToggle.checked = settings.launchElevated;
+    if (launchToggleEl) launchToggleEl.checked = settings.launch;
+    persistPreferences();
+    if (res?.message) showToast(res.message);
+    else showToast(settings.launchElevated ? '已开启管理员权限静默开机自启' : '已切换为普通权限开机自启');
+  } catch {
+    launchElevatedToggle.checked = Boolean(settings.launchElevated);
+    showToast('更新高权限开机自启失败，请重试');
+  } finally {
+    launchElevatedToggle.disabled = !privilegeRuntimeSupported;
+    if (launchToggleEl) launchToggleEl.disabled = false;
+  }
+});
+
+relaunchElevatedBtn?.addEventListener('click', async () => {
+  if (!window.dockAPI?.relaunchElevated) {
+    showToast('管理员权限重启仅在 Windows 正式版中可用');
+    return;
+  }
+  relaunchElevatedBtn.disabled = true;
+  const oldLabel = relaunchElevatedBtn.textContent;
+  relaunchElevatedBtn.textContent = '等待授权…';
+  try {
+    const res = await window.dockAPI.relaunchElevated(true);
+    if (res?.ok) {
+      showToast(res.message || '正在以管理员权限重启 Lume Dock…');
+    } else {
+      relaunchElevatedBtn.disabled = false;
+      relaunchElevatedBtn.textContent = oldLabel;
+      showToast(res?.message || '已取消管理员权限重启');
+    }
+  } catch {
+    relaunchElevatedBtn.disabled = false;
+    relaunchElevatedBtn.textContent = oldLabel;
+    showToast('管理员权限重启失败，请重试');
+  }
 });
 
 lyricsToggle.checked = Boolean(settings.lyricsBar);
@@ -9488,12 +9640,20 @@ window.dockReady = (async () => {
     }
     if (!isMirrorDock) setTimeout(() => { void dedupePinnedPrograms(); }, 1600);
     await loadIntegrationStatus();
+    await loadPrivilegeStatus();
     await receiveDesktopImports();
   }
 })();
 // The launch preference is persisted in localStorage, while Windows startup
-// is controlled by Electron. Sync it once when the renderer is ready.
-if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
+// is controlled by OS task scheduler / login items. Sync non-interactively once
+// at startup (never triggers UAC and never overwrites an elevated ONLOGON task).
+if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
+  if (window.dockAPI?.configureLoginItem) {
+    void window.dockAPI.configureLoginItem(Boolean(settings.launch), Boolean(settings.launchElevated), false);
+  } else {
+    void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
+  }
+}
 
 for (const id of ['iconSize', 'iconGap', 'iconCornerRadius', 'iconShadow', 'iconSaturation', 'iconBrightness', 'reflectionOpacity', 'reflectionHeight', 'reflectionGap', 'labelFontSize', 'labelBgOpacity', 'indicatorSize', 'dockBorderWidth', 'dockPaddingX', 'dockPaddingY', 'dockBgImageOpacity', 'dockWidth', 'magnifyScale', 'magnifyRange', 'hoverSpeed', 'hoverLift', 'dockBottomGap', 'dockOffsetX', 'dockOffsetY']) {
   document.querySelector(`#${id}`)?.addEventListener('input', event => {
@@ -11955,7 +12115,9 @@ function syncSharedState(hint = null) {
     if (previous.clipboardShortcut !== settings.clipboardShortcut) void window.dockAPI?.setClipboardShortcut?.(settings.clipboardShortcut || '');
     if (previous.winSnapHotkeys !== settings.winSnapHotkeys) void window.dockAPI?.setWindowSnapHotkeys?.(Boolean(settings.winSnapHotkeys));
     if (previous.slotShortcutMode !== settings.slotShortcutMode) void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
-    if (previous.launch !== settings.launch) void window.dockAPI?.setLoginItem?.(settings.launch);
+    if (previous.launch !== settings.launch && !settings.launchElevated && !window.dockAPI?.configureLoginItem) {
+      void window.dockAPI?.setLoginItem?.(settings.launch);
+    }
   } else if (isMirrorDock && previous.mediaBar !== settings.mediaBar) {
     renderMediaBar();
   }

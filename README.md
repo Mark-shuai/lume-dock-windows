@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.8`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.9`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.8-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.8-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.9-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.9-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.8）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.9）</strong></summary>
+
+- **`v0.32.9`（免提权原生任务栏 UIA 代理唤醒管理员游戏窗口 + 可选一键管理员重启与高权限静默开机自启）**：① **普通权限优先借道原生任务栏 UIA 代理唤醒高权限窗口**：针对《燕云十六声》等以管理员权限运行、受 Windows UIPI 隔离且未驻留系统托盘的游戏与系统工具，在直连 `focus_hwnd` 被拦截后优先通过官方 `IUIAutomationInvokePattern` 扫描主/副屏任务栏（兼容 Windows 11 XAML `Appid:` 按钮与 Windows 10 `MSTaskListWClass`，自动剥离中英文运行窗数量后缀、区分同名 `launcher.exe`、支持多窗缩略图条目命中并兼容全隐藏任务栏零闪烁唤醒），实现免 UAC 直接切出与前台点击最小化；② **设置页新增「管理员权限模式」与「高权限静默开机自启」**：在「设置 → 位置与行为」新增当前运行权限状态徽章（`普通权限` / `管理员运行中`）、一键「以管理员身份重启」（采用 `--relaunch-wait-pid` 内核态等待旧进程释放单实例锁，杜绝重开竞态，取消 UAC 原样保留）以及「开机以管理员权限静默自启（免弹 UAC）」开关（生成标准 UTF-16LE Task Scheduler 1.2 XML：`HighestAvailable`、不限电池与 `PT0S` 无时长上限，仅手动开关时经一次 UAC 授权，开机与后台冷启动绝不弹盾牌）。
 
 - **`v0.32.8`（根治打开新应用及调节模块位置/大小/圆角时 Dock 抽搐乱跳与闪屏）**：① **无状态视口比例取代滞后测宽反馈回路**：将视口比例计算由容易受 `wry` 异步 `SWP_ASYNCWINDOWPOS` 延迟触发滚雪球正反馈的 `appliedSpan / window.innerWidth`，改为严格无状态恒等式 `window.devicePixelRatio / scaleFactor`，并增加单调序号 `layoutRequestSeq` 丢弃乱序回包与 `280ms` 静置溢出复核，彻底杜绝打开其他应用（新增运行中图标）或拖动滑块时 Dock 瞬间拉爆跳向屏幕左下角浮空再弹回；② **修复悬浮时钟 60Hz 左右横跳**：`positionFloatClock()` 改为基于未偏移的自然居中 Dock 宽度计算 `.is-crowded-float`，调节时间方块圆角/大小/间距不再逐帧来回跳动；③ **消除跨窗双发与模块切换双倍计宽**：主 Dock 窗作为唯一权威布局上报源，`syncSharedState()` 在即将 `renderDock()` 时延后合并一次原子上报；④ **按需锁定缩放与 `SWP_NOCOPYBITS`**：每个 Dock 窗仅在首次布局与跨屏 DPI 切换时锁定 `set_zoom(1.0)`，小幅增宽/滑块拖动不再携带 `SWP_NOCOPYBITS` 清空上一帧 DWM 画面。
 

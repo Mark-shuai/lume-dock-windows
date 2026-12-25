@@ -49,10 +49,12 @@ use win_monitor::{
     sync_desktop_widgets_window, sync_mirror_dock_windows, sync_top_bar_window,
 };
 use win_shell::{
-    adjust_system_volume, control_media, desktop_integration_enabled, empty_recycle_bin_confirmed,
-    get_battery, open_recycle_bin, open_target, open_target_with, open_target_with_args,
-    query_media_state, query_recycle_bin, reveal_target, set_desktop_integration, set_login_item,
-    trash_files, BasicResult, BatteryState, MediaState, RecycleBinInfo, TrashResult,
+    adjust_system_volume, configure_login_item, control_media, desktop_integration_enabled,
+    empty_recycle_bin_confirmed, get_battery, get_privilege_autostart_status, open_recycle_bin,
+    open_target, open_target_with, open_target_with_args, query_media_state, query_recycle_bin,
+    reveal_target, set_desktop_integration, set_login_item, spawn_elevated_relaunch, trash_files,
+    AutostartUpdateResult, BasicResult, BatteryState, MediaState, PrivilegeAutostartStatus,
+    RecycleBinInfo, TrashResult,
 };
 use win_sysmon::{query_system_monitor, SystemMonitorSnapshot};
 use win_updater::{
@@ -3257,6 +3259,65 @@ fn cmd_set_login_item(enabled: bool) -> bool {
     set_login_item(enabled)
 }
 
+#[tauri::command]
+async fn cmd_get_privilege_status() -> PrivilegeAutostartStatus {
+    tauri::async_runtime::spawn_blocking(get_privilege_autostart_status)
+        .await
+        .unwrap_or(PrivilegeAutostartStatus {
+            supported: false,
+            is_elevated: false,
+            autostart_enabled: false,
+            autostart_elevated: false,
+        })
+}
+
+#[tauri::command]
+async fn cmd_configure_login_item(
+    enabled: bool,
+    elevated: bool,
+    interactive: Option<bool>,
+) -> AutostartUpdateResult {
+    let allow_prompt = interactive.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        configure_login_item(enabled, elevated, allow_prompt)
+    })
+    .await
+    .unwrap_or(AutostartUpdateResult {
+        ok: false,
+        enabled: false,
+        elevated: false,
+        canceled: None,
+        message: Some("更新开机自启任务异常".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_relaunch_elevated(
+    app: AppHandle,
+    open_settings: Option<bool>,
+) -> BasicResult {
+    let already_elevated = win_windows::is_current_process_elevated();
+    let reopen = open_settings.unwrap_or(true);
+    let res = tauri::async_runtime::spawn_blocking(move || spawn_elevated_relaunch(reopen))
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("请求管理员权限重启失败".into()),
+            count: None,
+            canceled: None,
+        });
+    if res.ok && !already_elevated {
+        let app_clone = app.clone();
+        let shared_clone = app.state::<Arc<SharedApp>>().inner().clone();
+        std::thread::spawn(move || {
+            // Brief grace delay so the invoke response reaches the renderer cleanly before exit.
+            std::thread::sleep(std::time::Duration::from_millis(160));
+            graceful_quit_app(&app_clone, &shared_clone);
+        });
+    }
+    res
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ShortcutResult {
@@ -3823,6 +3884,8 @@ fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
 }
 
 pub fn run() {
+    let startup_args: Vec<String> = std::env::args().collect();
+    win_shell::wait_for_relaunch_parent_exit(&startup_args);
     let win_events_signal = Arc::new(win_events::WindowEventSignal::new());
     let shared = Arc::new(SharedApp {
         state: Arc::new(Mutex::new(RuntimeState::new())),
@@ -4188,6 +4251,14 @@ pub fn run() {
                     queue_desktop_import(&handle, &shared_setup, src);
                 }
             }
+            if win_shell::should_open_settings_on_relaunch(&args) {
+                let handle_for_settings = handle.clone();
+                let shared_for_settings = shared_setup.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(450));
+                    let _ = open_settings_window_inner(&handle_for_settings, &shared_for_settings);
+                });
+            }
 
             let win_events_signal = shared_setup.events.clone();
             win_events::spawn_win_event_hook(win_events_signal.clone());
@@ -4309,6 +4380,9 @@ pub fn run() {
             cmd_capture_window_thumbnail,
             cmd_window_action,
             cmd_set_login_item,
+            cmd_get_privilege_status,
+            cmd_configure_login_item,
+            cmd_relaunch_elevated,
             cmd_set_launcher_shortcut,
             cmd_set_boss_key,
             cmd_set_slot_shortcut_mode,
