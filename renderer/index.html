@@ -276,20 +276,34 @@
       </div>
 
       <section class="tray-proxy-popover" id="trayProxyPopover" aria-labelledby="trayProxyTitle" hidden>
-        <header class="tray-proxy-header">
-          <div>
-            <h2 id="trayProxyTitle">系统托盘与后台应用</h2>
-            <small id="trayProxyHint">左键一键唤起 · 右键呼出原软件菜单或快捷操作（零注入）</small>
+        <header class="tray-proxy-header" id="trayProxyHeader" title="按住拖动可调整位置 · 双击回到默认位置">
+          <div class="tray-proxy-heading">
+            <span class="tray-proxy-grip" aria-hidden="true">
+              <svg viewBox="0 0 10 14" width="8" height="11"><circle cx="2.5" cy="3" r="1.1"/><circle cx="7.5" cy="3" r="1.1"/><circle cx="2.5" cy="7" r="1.1"/><circle cx="7.5" cy="7" r="1.1"/><circle cx="2.5" cy="11" r="1.1"/><circle cx="7.5" cy="11" r="1.1"/></svg>
+            </span>
+            <h2 id="trayProxyTitle">更多托盘</h2>
+            <span class="tray-proxy-count" id="trayProxyCount" hidden>0</span>
           </div>
-          <button class="icon-button" id="trayProxyClose" type="button" aria-label="关闭托盘列表">×</button>
+          <div class="tray-proxy-actions">
+            <button class="tray-proxy-icon-btn" id="trayProxyResetPos" type="button" aria-label="恢复默认位置" title="恢复默认位置" hidden>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 1 1.5 3.6"/><path d="M3 4.5V8h3.5"/></svg>
+            </button>
+            <button class="tray-proxy-icon-btn" id="trayProxyShowHidden" type="button" aria-label="显示已隐藏托盘" title="显示已隐藏托盘" hidden>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4Z"/><circle cx="8" cy="8" r="1.7"/></svg>
+            </button>
+            <button class="tray-proxy-icon-btn" id="trayProxyRefresh" type="button" aria-label="刷新托盘列表" title="刷新托盘列表">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.3-3.4"/><path d="M13 3.2v3.3H9.7"/></svg>
+            </button>
+            <button class="tray-proxy-icon-btn" id="trayProxyOverflow" type="button" aria-label="展开系统原托盘 (Win+B)" title="展开系统原托盘 (Win+B)">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>
+            </button>
+            <button class="tray-proxy-icon-btn" id="trayProxyClose" type="button" aria-label="关闭托盘浮窗" title="关闭">
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </div>
         </header>
         <div class="tray-proxy-list" id="trayProxyList" role="list" aria-label="后台托盘应用"></div>
-        <p class="tray-proxy-empty" id="trayProxyEmpty" hidden>暂未检测到最小化到托盘的后台软件；若系统还有其他常驻图标在“^”溢出区，可点下方直接展开系统隐藏托盘</p>
-        <footer class="tray-proxy-footer">
-          <button class="text-button" id="trayProxyRefresh" type="button">刷新列表</button>
-          <button class="text-button" id="trayProxyShowHidden" type="button" hidden>显示已隐藏</button>
-          <button class="text-button" id="trayProxyOverflow" type="button">展开系统隐藏托盘 (Win+B)</button>
-        </footer>
+        <p class="tray-proxy-empty" id="trayProxyEmpty" hidden>暂无更多隐藏托盘应用</p>
       </section>
 
       <section class="status-flyout calendar-flyout" id="calendarPopover" aria-labelledby="calMonthLabel" hidden>

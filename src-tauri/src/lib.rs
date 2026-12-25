@@ -737,14 +737,20 @@ async fn cmd_activate_system_tray_icon(
     target: Option<String>,
     force_native_menu: Option<bool>,
     pid: Option<u32>,
-) -> bool {
+) -> WindowActionResult {
     let rc = right_click.unwrap_or(false);
     let force_native = force_native_menu.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         win_tray_proxy::activate_system_tray_icon(&name, target.as_deref(), rc, force_native, pid)
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("托盘唤醒任务异常".into()),
+    })
 }
 
 #[tauri::command]

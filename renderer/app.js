@@ -6599,18 +6599,13 @@ async function activateTrayEntry(entry, { article = null, closeFlyout = false } 
   if (!entry) return;
   if (closeFlyout) closeAllStatusFlyouts();
   const pid = Number(entry.pid) > 0 ? Number(entry.pid) : null;
-  let ok = await window.dockAPI?.activateSystemTrayIcon?.(entry.name, false, entry.target || '', false, pid).catch(() => false);
-  if (!ok && entry.target && window.dockAPI?.windowAction) {
-    const rev = await window.dockAPI.windowAction({ action: 'reveal-app', target: entry.target }).catch(() => null);
-    if (rev?.ok) {
-      ok = true;
-      if (rev.action === 'tray_hint' && rev.message) showToast(rev.message);
-    } else if (rev?.message) {
-      showToast(rev.message);
-    }
-  }
+  const res = await window.dockAPI?.activateSystemTrayIcon?.(entry.name, false, entry.target || '', false, pid).catch(() => null);
+  const ok = res === true || (Boolean(res?.ok) && res?.action !== 'tray_hint');
+  const msg = typeof res === 'object' && res ? String(res.message || '') : '';
   if (ok) {
     if (article) pulseDockArticle(article);
+  } else if (msg) {
+    showToast(msg);
   } else {
     showToast(`暂时无法唤起 ${entry.name}，可右键呼出原软件托盘菜单`);
   }
@@ -6627,7 +6622,8 @@ async function handleTrayContextAction(action, trayEntry, { fromFlyout = false }
     await activateTrayEntry(trayEntry, { closeFlyout: fromFlyout });
   } else if (action === 'native-tray-menu') {
     if (fromFlyout) closeAllStatusFlyouts();
-    const ok = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, true, trayEntry.target || '', true, pid).catch(() => false);
+    const res = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, true, trayEntry.target || '', true, pid).catch(() => null);
+    const ok = res === true || Boolean(res?.ok);
     if (!ok) {
       showToast(`未在系统托盘定位到 ${trayEntry.name}，已展开系统隐藏托盘`);
       await window.dockAPI?.openNativeTrayOverflow?.().catch(() => false);
@@ -6660,11 +6656,6 @@ async function handleTrayContextAction(action, trayEntry, { fromFlyout = false }
 
 async function openTrayEntryContextMenu(trayEntry, event, { anchorEl = null, fromFlyout = false } = {}) {
   if (!trayEntry || contextMenuPending) return;
-  const nativeHandled = await window.dockAPI?.activateSystemTrayIcon?.(trayEntry.name, true, trayEntry.target || '', false).catch(() => false);
-  if (nativeHandled) {
-    if (fromFlyout) closeAllStatusFlyouts();
-    return;
-  }
   if (!window.dockAPI?.showDockContextMenu) {
     if (fromFlyout) closeAllStatusFlyouts();
     await window.dockAPI?.openNativeTrayOverflow?.().catch(() => false);
@@ -6752,7 +6743,10 @@ dockRow.addEventListener('click', event => {
       closeWindowPopover();
       closeFolderStack();
       closeGroupPopover();
-      void openTrayProxyPopover();
+      void openTrayProxyPopover({
+        anchorEl: article,
+        mode: article.dataset.trayMore ? 'overflow' : 'all',
+      });
       return;
     }
     if (article?.dataset?.trayId) {
@@ -7141,7 +7135,8 @@ dockRow.addEventListener('contextmenu', async event => {
     if (res?.ok) setTimeout(() => void refreshRemovableDrives(true), 250);
   }
   else if (action === 'open-tray-drawer') {
-    void openTrayProxyPopover();
+    const anchorEl = document.querySelector('.dock-tray-more, .dock-tray-folder');
+    void openTrayProxyPopover({ anchorEl, mode: anchorEl?.dataset?.trayMore ? 'overflow' : 'all' });
   }
   else if (action === 'toggle-tray-badge') {
     settings.showTrayCountBadge = !settings.showTrayCountBadge;
@@ -12333,6 +12328,90 @@ function resolveLocalTrayIcon(entry) {
   return '';
 }
 
+const TRAY_POPOVER_OFFSET_KEY = 'lume-dock-tray-popover-offset-v1';
+const DOCK_TRAY_INLINE_LIMIT = 8;
+let trayProxyAnchorEl = null;
+let trayProxyMode = 'all';
+let trayProxyCustomOffset = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TRAY_POPOVER_OFFSET_KEY) || 'null');
+    if (raw && Number.isFinite(raw.dx) && Number.isFinite(raw.dy)) {
+      return { dx: Math.round(raw.dx), dy: Math.round(raw.dy) };
+    }
+  } catch {}
+  return { dx: 0, dy: 0 };
+})();
+
+function saveTrayProxyCustomOffset(dx, dy) {
+  trayProxyCustomOffset = { dx: Math.round(dx), dy: Math.round(dy) };
+  try {
+    if (trayProxyCustomOffset.dx === 0 && trayProxyCustomOffset.dy === 0) {
+      localStorage.removeItem(TRAY_POPOVER_OFFSET_KEY);
+    } else {
+      localStorage.setItem(TRAY_POPOVER_OFFSET_KEY, JSON.stringify(trayProxyCustomOffset));
+    }
+  } catch {}
+  const resetBtn = document.querySelector('#trayProxyResetPos');
+  if (resetBtn) resetBtn.hidden = Math.abs(trayProxyCustomOffset.dx) <= 4 && Math.abs(trayProxyCustomOffset.dy) <= 4;
+}
+
+function computeTrayProxyBasePosition() {
+  if (!trayProxyPopover || trayProxyPopover.hidden || isTopBarWindow) return null;
+  const popRect = trayProxyPopover.getBoundingClientRect();
+  const popW = Math.max(196, Math.ceil(popRect.width || trayProxyPopover.offsetWidth || 244));
+  const popH = Math.max(88, Math.ceil(popRect.height || trayProxyPopover.offsetHeight || 168));
+  const vw = Math.max(240, window.innerWidth || 0);
+  const vh = Math.max(160, window.innerHeight || 0);
+  const dockEl = document.querySelector('#dock');
+  const dockRect = dockEl?.getBoundingClientRect?.() || { left: 0, top: vh - 76, right: vw, bottom: vh, width: vw, height: 76 };
+  const liveAnchor = (trayProxyAnchorEl && document.contains(trayProxyAnchorEl))
+    ? trayProxyAnchorEl
+    : (document.querySelector('.dock-tray-more') || document.querySelector('.dock-tray-folder') || document.querySelector('#trayProxyBtn') || dockEl);
+  const anchorRect = liveAnchor?.getBoundingClientRect?.() || dockRect;
+  const pos = settings.dockPosition || 'bottom';
+  let baseLeft = anchorRect.left + anchorRect.width / 2 - popW / 2;
+  let baseTop = dockRect.top - popH - 10;
+  let origin = 'bottom center';
+  if (pos === 'top') {
+    baseTop = dockRect.bottom + 10;
+    origin = 'top center';
+  } else if (pos === 'left') {
+    baseLeft = dockRect.right + 10;
+    baseTop = anchorRect.top + anchorRect.height / 2 - popH / 2;
+    origin = 'left center';
+  } else if (pos === 'right') {
+    baseLeft = dockRect.left - popW - 10;
+    baseTop = anchorRect.top + anchorRect.height / 2 - popH / 2;
+    origin = 'right center';
+  }
+  const margin = 10;
+  baseLeft = Math.max(margin, Math.min(vw - popW - margin, Math.round(baseLeft)));
+  baseTop = Math.max(margin, Math.min(vh - popH - margin, Math.round(baseTop)));
+  return { baseLeft, baseTop, popW, popH, vw, vh, margin, origin };
+}
+
+function positionTrayProxyPopover() {
+  if (!trayProxyPopover || trayProxyPopover.hidden) return;
+  if (isTopBarWindow) {
+    trayProxyPopover.style.left = '';
+    trayProxyPopover.style.top = '';
+    trayProxyPopover.style.right = '';
+    return;
+  }
+  const geom = computeTrayProxyBasePosition();
+  if (!geom) return;
+  const { baseLeft, baseTop, popW, popH, vw, vh, margin, origin } = geom;
+  const left = Math.max(margin, Math.min(vw - popW - margin, baseLeft + trayProxyCustomOffset.dx));
+  const top = Math.max(margin, Math.min(vh - popH - margin, baseTop + trayProxyCustomOffset.dy));
+  trayProxyPopover.style.left = `${Math.round(left)}px`;
+  trayProxyPopover.style.top = `${Math.round(top)}px`;
+  trayProxyPopover.style.right = 'auto';
+  trayProxyPopover.style.bottom = 'auto';
+  trayProxyPopover.style.transformOrigin = origin;
+  const resetBtn = document.querySelector('#trayProxyResetPos');
+  if (resetBtn) resetBtn.hidden = Math.abs(trayProxyCustomOffset.dx) <= 4 && Math.abs(trayProxyCustomOffset.dy) <= 4;
+}
+
 async function refreshTrayProxyList() {
   if (!trayProxyList || trayProxyLoading) return;
   trayProxyLoading = true;
@@ -12349,26 +12428,46 @@ async function refreshTrayProxyList() {
     }
     const activeTray = computeVisibleDockTrayItems(rawList, { respectMode: false });
     const hiddenEntries = rawList.filter(entry => isTrayEntryHidden(entry));
-    const list = trayProxyShowHidden
-      ? rawList.filter(entry => !isTrayEntryAlreadyOnDock(entry) || isTrayEntryHidden(entry))
-      : activeTray;
+    const isOverflowOnly = trayProxyMode === 'overflow'
+      && !isTopBarWindow
+      && (settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded')) === 'expanded'
+      && activeTray.length > DOCK_TRAY_INLINE_LIMIT;
+    const baseVisible = isOverflowOnly ? activeTray.slice(DOCK_TRAY_INLINE_LIMIT) : activeTray;
+    const list = trayProxyShowHidden ? [...baseVisible, ...hiddenEntries] : baseVisible;
+    const isEn = activeLocale() === 'en-US';
     const titleEl = document.querySelector('#trayProxyTitle');
     if (titleEl) {
-      const baseTitle = activeLocale() === 'en-US' ? 'System Tray & Background Apps' : '系统托盘与后台应用';
-      titleEl.textContent = list.length > 0 ? `${baseTitle} (${list.length})` : baseTitle;
+      titleEl.textContent = isOverflowOnly
+        ? (isEn ? 'More Tray' : '更多托盘')
+        : (isEn ? 'System Tray' : '系统托盘');
+    }
+    const countEl = document.querySelector('#trayProxyCount');
+    if (countEl) {
+      countEl.textContent = String(list.length);
+      countEl.hidden = list.length === 0;
     }
     const showHiddenBtn = document.querySelector('#trayProxyShowHidden');
     if (showHiddenBtn) {
       showHiddenBtn.hidden = hiddenEntries.length === 0;
-      showHiddenBtn.textContent = trayProxyShowHidden
-        ? (activeLocale() === 'en-US' ? 'Hide Muted' : '收起已隐藏')
-        : (activeLocale() === 'en-US' ? `Hidden (${hiddenEntries.length})` : `显示已隐藏 (${hiddenEntries.length})`);
+      showHiddenBtn.classList.toggle('is-active', trayProxyShowHidden);
+      const hiddenTip = trayProxyShowHidden
+        ? (isEn ? 'Hide muted tray items' : '收起已隐藏托盘')
+        : (isEn ? `Show hidden (${hiddenEntries.length})` : `显示已隐藏 (${hiddenEntries.length})`);
+      showHiddenBtn.title = hiddenTip;
+      showHiddenBtn.setAttribute('aria-label', hiddenTip);
     }
+    const cols = Math.max(2, Math.min(4, list.length || 3));
+    trayProxyList.style.setProperty('--tray-cols', String(cols));
     const hadItems = trayProxyList.children.length > 0;
     trayProxyList.replaceChildren();
     if (!hadItems) trayProxyList.scrollTop = 0;
     if (!list.length) {
-      if (trayProxyEmpty) trayProxyEmpty.hidden = false;
+      if (trayProxyEmpty) {
+        trayProxyEmpty.textContent = isEn ? 'No hidden tray apps right now' : '暂无更多后台托盘应用';
+        trayProxyEmpty.hidden = false;
+      }
+      positionTrayProxyPopover();
+      scheduleReportHitRects();
       return;
     }
     if (trayProxyEmpty) trayProxyEmpty.hidden = true;
@@ -12377,20 +12476,29 @@ async function refreshTrayProxyList() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `tray-proxy-item${hiddenEntry ? ' is-hidden-tray' : ''}`;
-      btn.title = `${entry.name}${hiddenEntry ? '（已隐藏）' : ''} · 左键唤起 · 右键菜单 / 退出 / 隐藏`;
+      btn.title = `${entry.name}${hiddenEntry ? '（已隐藏）' : ''} · 左键直唤 · 右键菜单`;
+      btn.setAttribute('aria-label', btn.title);
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'tray-proxy-icon-wrap';
       const iconSrc = resolveLocalTrayIcon(entry);
       if (iconSrc) {
         const img = document.createElement('img');
         img.className = 'tray-proxy-img';
         img.src = iconSrc;
         img.alt = '';
-        btn.appendChild(img);
+        iconWrap.appendChild(img);
       } else {
         const badge = document.createElement('span');
         badge.className = 'tray-proxy-badge';
         badge.textContent = (entry.name || '?').slice(0, 1).toUpperCase();
-        btn.appendChild(badge);
+        iconWrap.appendChild(badge);
       }
+      if (entry.runningHidden && !hiddenEntry) {
+        const dot = document.createElement('span');
+        dot.className = 'tray-proxy-dot';
+        iconWrap.appendChild(dot);
+      }
+      btn.appendChild(iconWrap);
       const label = document.createElement('span');
       label.className = 'tray-proxy-name';
       label.textContent = entry.name;
@@ -12405,6 +12513,11 @@ async function refreshTrayProxyList() {
       });
       trayProxyList.appendChild(btn);
     }
+    positionTrayProxyPopover();
+    requestAnimationFrame(() => {
+      positionTrayProxyPopover();
+      scheduleReportHitRects();
+    });
   } catch {
     if (trayProxyEmpty) trayProxyEmpty.hidden = false;
   } finally {
@@ -12412,10 +12525,23 @@ async function refreshTrayProxyList() {
   }
 }
 
-async function openTrayProxyPopover() {
-  if (!(await openStatusFlyout(trayProxyPopover, 310))) return;
+async function openTrayProxyPopover({ anchorEl = null, mode = 'all' } = {}) {
+  trayProxyAnchorEl = anchorEl || document.querySelector('.dock-tray-more, .dock-tray-folder, #trayProxyBtn, #tbTrayProxyBtn');
+  trayProxyMode = mode === 'overflow' ? 'overflow' : 'all';
+  if (!isTopBarWindow) {
+    dockMotion.reset();
+    if (document.activeElement && document.activeElement !== document.body && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+  }
+  if (!(await openStatusFlyout(trayProxyPopover, 260))) return;
   if (trayProxyList) trayProxyList.scrollTop = 0;
+  positionTrayProxyPopover();
   await refreshTrayProxyList();
+  requestAnimationFrame(() => {
+    positionTrayProxyPopover();
+    scheduleReportHitRects();
+  });
 }
 
 function renderCalendarFlyout() {
@@ -12864,9 +12990,14 @@ document.querySelector('#perfOpenTaskMgrBtn')?.addEventListener('click', () => {
   void window.dockAPI?.openTarget?.('taskmgr.exe');
 });
 
-document.querySelector('#trayProxyBtn')?.addEventListener('click', () => void openTrayProxyPopover());
-document.querySelector('#tbTrayProxyBtn')?.addEventListener('click', () => void openTrayProxyPopover());
+document.querySelector('#trayProxyBtn')?.addEventListener('click', ev => void openTrayProxyPopover({ anchorEl: ev.currentTarget, mode: 'all' }));
+document.querySelector('#tbTrayProxyBtn')?.addEventListener('click', ev => void openTrayProxyPopover({ anchorEl: ev.currentTarget, mode: 'all' }));
 document.querySelector('#trayProxyClose')?.addEventListener('click', () => closeAllStatusFlyouts());
+document.querySelector('#trayProxyResetPos')?.addEventListener('click', () => {
+  saveTrayProxyCustomOffset(0, 0);
+  positionTrayProxyPopover();
+  scheduleReportHitRects();
+});
 document.querySelector('#trayProxyRefresh')?.addEventListener('click', () => void refreshTrayProxyList());
 document.querySelector('#trayProxyShowHidden')?.addEventListener('click', () => {
   trayProxyShowHidden = !trayProxyShowHidden;
@@ -12875,6 +13006,69 @@ document.querySelector('#trayProxyShowHidden')?.addEventListener('click', () => 
 document.querySelector('#trayProxyOverflow')?.addEventListener('click', () => {
   closeAllStatusFlyouts();
   void window.dockAPI?.openNativeTrayOverflow?.();
+});
+(() => {
+  const header = document.querySelector('#trayProxyHeader');
+  if (!header || !trayProxyPopover || isTopBarWindow) return;
+  let dragState = null;
+  header.addEventListener('dblclick', (ev) => {
+    if (ev.target.closest('button')) return;
+    saveTrayProxyCustomOffset(0, 0);
+    positionTrayProxyPopover();
+    scheduleReportHitRects();
+  });
+  header.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || ev.target.closest('button')) return;
+    const geom = computeTrayProxyBasePosition();
+    if (!geom) return;
+    const rect = trayProxyPopover.getBoundingClientRect();
+    dragState = {
+      pointerId: ev.pointerId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      startLeft: rect.left,
+      startTop: rect.top,
+      geom,
+      moved: false,
+    };
+    trayProxyPopover.classList.add('is-dragging');
+    try { header.setPointerCapture(ev.pointerId); } catch {}
+    ev.preventDefault();
+  });
+  header.addEventListener('pointermove', (ev) => {
+    if (!dragState || ev.pointerId !== dragState.pointerId) return;
+    const dxMove = ev.clientX - dragState.startX;
+    const dyMove = ev.clientY - dragState.startY;
+    if (!dragState.moved && Math.hypot(dxMove, dyMove) < 3) return;
+    dragState.moved = true;
+    const { popW, popH, vw, vh, margin } = dragState.geom;
+    const nextLeft = Math.max(margin, Math.min(vw - popW - margin, Math.round(dragState.startLeft + dxMove)));
+    const nextTop = Math.max(margin, Math.min(vh - popH - margin, Math.round(dragState.startTop + dyMove)));
+    trayProxyPopover.style.left = `${nextLeft}px`;
+    trayProxyPopover.style.top = `${nextTop}px`;
+    trayProxyPopover.style.right = 'auto';
+    trayProxyPopover.style.bottom = 'auto';
+  });
+  const finishDrag = (ev) => {
+    if (!dragState || ev.pointerId !== dragState.pointerId) return;
+    const state = dragState;
+    dragState = null;
+    trayProxyPopover.classList.remove('is-dragging');
+    try { header.releasePointerCapture(ev.pointerId); } catch {}
+    if (state.moved) {
+      const rect = trayProxyPopover.getBoundingClientRect();
+      saveTrayProxyCustomOffset(rect.left - state.geom.baseLeft, rect.top - state.geom.baseTop);
+      scheduleReportHitRects();
+    }
+  };
+  header.addEventListener('pointerup', finishDrag);
+  header.addEventListener('pointercancel', finishDrag);
+})();
+window.addEventListener('resize', () => {
+  if (trayProxyPopover && !trayProxyPopover.hidden) {
+    positionTrayProxyPopover();
+    scheduleReportHitRects();
+  }
 });
 document.querySelector('#dropShelfClose')?.addEventListener('click', () => closeAllStatusFlyouts());
 document.querySelector('#dropShelfCopyAllBtn')?.addEventListener('click', async () => {

@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.9`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.10`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.9-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.9-x64.zip`（`~3.6 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.10-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.10-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.9）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.10）</strong></summary>
+
+- **`v0.32.10`（Dock 系统托盘 100% 零跳转原地直唤 + 极简可拖拽锚定「更多托盘」宫格浮窗）**：① **彻底根治点击 Dock 托盘图标跳去系统任务栏 / 弹原生 5×3 溢出框**：修复因传入 `entry.pid` 导致所有单实例托盘软件被误判为多开账号（`specific_account_req = true`）进而短路零跳转直唤路径的根因，重构唤醒顺序为「已开窗聚焦 → 官方热键/协议 → Win32 隐窗直显（兼容 `WS_EX_TOOLWINDOW` 与管理员模式直放行）→ 全量安全单实例原地 IPC 直唤（覆盖 `CrossDesk` / `Everything` / `ToDesk` / `Clash` / `Argus Monitor` 等并严格排除多窗浏览器与编辑器）→ 零光标移动隐藏态 UIA `InvokePattern`（补齐 `ArgusMonitor`/`CrossDesk` 驼峰拆词匹配）」；普通左键与右键彻底不再瞬移光标或展开系统原生溢出框，仅当用户右键菜单主动选择「呼出原软件托盘菜单」时才触达原托盘，同时消除前端失败二次重调；② **重构「更多托盘（`+N`）」浮窗**：修复写死 `right: 18px` 导致浮窗飘到屏幕最右下角盖住桌面组件的问题，改为精准锚定在 `+N` 按钮正上方（四向停靠自适应 + 渲染后复校坐标与 Win32 点击热区 + 清理残留 tooltip）；按住顶栏可自由拖拽调整位置并持久化记忆（双击顶栏或点 `↺` 一键归位）；从 `+N` 打开时仅显示折叠的其余溢出项（零重复 Dock 已有 8 个图标），砍掉冗长副标题与厚重底栏，瘦身为极简 22px 顶栏 + 无边框 4 列 26px 图标宫格。
 
 - **`v0.32.9`（免提权原生任务栏 UIA 代理唤醒管理员游戏窗口 + 可选一键管理员重启与高权限静默开机自启）**：① **普通权限优先借道原生任务栏 UIA 代理唤醒高权限窗口**：针对《燕云十六声》等以管理员权限运行、受 Windows UIPI 隔离且未驻留系统托盘的游戏与系统工具，在直连 `focus_hwnd` 被拦截后优先通过官方 `IUIAutomationInvokePattern` 扫描主/副屏任务栏（兼容 Windows 11 XAML `Appid:` 按钮与 Windows 10 `MSTaskListWClass`，自动剥离中英文运行窗数量后缀、区分同名 `launcher.exe`、支持多窗缩略图条目命中并兼容全隐藏任务栏零闪烁唤醒），实现免 UAC 直接切出与前台点击最小化；② **设置页新增「管理员权限模式」与「高权限静默开机自启」**：在「设置 → 位置与行为」新增当前运行权限状态徽章（`普通权限` / `管理员运行中`）、一键「以管理员身份重启」（采用 `--relaunch-wait-pid` 内核态等待旧进程释放单实例锁，杜绝重开竞态，取消 UAC 原样保留）以及「开机以管理员权限静默自启（免弹 UAC）」开关（生成标准 UTF-16LE Task Scheduler 1.2 XML：`HighestAvailable`、不限电池与 `PT0S` 无时长上限，仅手动开关时经一次 UAC 授权，开机与后台冷启动绝不弹盾牌）。
 

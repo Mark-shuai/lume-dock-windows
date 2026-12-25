@@ -702,6 +702,56 @@ app.whenReady().then(async () => {
       return { text: btn?.textContent, sw: btn?.scrollWidth || 0, cw: btn?.clientWidth || 0, w: Math.round(r?.width || 0) };
     })()`);
     assert.ok(trayMoreLayout.cw > 0 && trayMoreLayout.sw <= trayMoreLayout.cw + 1, `tray +10 button must not overflow/clip: ${JSON.stringify(trayMoreLayout)}`);
+    // v0.32.10: Clicking "+10" opens compact anchored 4-col popover showing ONLY the 10 overflow items (zero duplicates), supports drag-to-reposition + reset.
+    await js('document.querySelector(".dock-tray-more .dock-icon").click()');
+    await until(() => js('!document.querySelector("#trayProxyPopover").hidden && document.querySelectorAll("#trayProxyList .tray-proxy-item").length === 10'), 'tray +10 popover opens with strictly the 10 overflow items (no inline duplicates)');
+    const trayPopMetrics = await js(`(() => {
+      const pop = document.querySelector('#trayProxyPopover');
+      const more = document.querySelector('.dock-tray-more');
+      const pr = pop.getBoundingClientRect();
+      const mr = more.getBoundingClientRect();
+      const names = [...document.querySelectorAll('#trayProxyList .tray-proxy-name')].map(el => el.textContent);
+      return {
+        title: document.querySelector('#trayProxyTitle')?.textContent,
+        count: document.querySelector('#trayProxyCount')?.textContent,
+        first: names[0],
+        hasDupInline: names.includes('小黑盒') || names.includes('后台工具1'),
+        popW: Math.round(pr.width),
+        popH: Math.round(pr.height),
+        popCenterX: Math.round(pr.left + pr.width / 2),
+        moreCenterX: Math.round(mr.left + mr.width / 2),
+        resetHidden: document.querySelector('#trayProxyResetPos')?.hidden,
+      };
+    })()`);
+    assert.equal(trayPopMetrics.title, '更多托盘');
+    assert.equal(trayPopMetrics.count, '10');
+    assert.equal(trayPopMetrics.hasDupInline, false, `overflow popover must never duplicate inline Dock tray items: ${JSON.stringify(trayPopMetrics)}`);
+    assert.ok(trayPopMetrics.popW <= 276 && trayPopMetrics.popH <= 320, `tray popover must stay compact: ${JSON.stringify(trayPopMetrics)}`);
+    assert.ok(Math.abs(trayPopMetrics.popCenterX - trayPopMetrics.moreCenterX) <= 130, `tray popover must stay anchored near +10 button rather than jumping to far screen corner: ${JSON.stringify(trayPopMetrics)}`);
+    assert.equal(trayPopMetrics.resetHidden, true);
+    // Drag header by (-36, -24) and verify position updates & reset button appears, then reset snaps back.
+    const dragRes = await js(`(() => {
+      const hdr = document.querySelector('#trayProxyHeader');
+      const pop = document.querySelector('#trayProxyPopover');
+      const before = pop.getBoundingClientRect();
+      const hr = hdr.getBoundingClientRect();
+      const sx = Math.round(hr.left + 20), sy = Math.round(hr.top + hr.height / 2);
+      hdr.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: sx, clientY: sy, bubbles: true }));
+      hdr.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, button: 0, clientX: sx - 36, clientY: sy - 24, bubbles: true }));
+      hdr.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, button: 0, clientX: sx - 36, clientY: sy - 24, bubbles: true }));
+      const after = pop.getBoundingClientRect();
+      const resetVisible = !document.querySelector('#trayProxyResetPos')?.hidden;
+      document.querySelector('#trayProxyResetPos').click();
+      const restored = pop.getBoundingClientRect();
+      const resetHiddenAfter = Boolean(document.querySelector('#trayProxyResetPos')?.hidden);
+      return { dx: Math.round(after.left - before.left), dy: Math.round(after.top - before.top), resetVisible, restoredDx: Math.round(restored.left - before.left), resetHiddenAfter };
+    })()`);
+    assert.ok(dragRes.dx <= -10 || dragRes.dy <= -10, `dragging tray popover header must reposition popover: ${JSON.stringify(dragRes)}`);
+    assert.equal(dragRes.resetVisible, true, 'reset button appears after custom drag');
+    assert.equal(dragRes.resetHiddenAfter, true, 'reset button hides after snapping back to anchor');
+    assert.ok(Math.abs(dragRes.restoredDx) <= 2, `reset button restores anchored X: ${JSON.stringify(dragRes)}`);
+    await js('closeAllStatusFlyouts()');
+    await until(() => js('document.querySelector("#trayProxyPopover").hidden'), 'tray popover closes cleanly');
     await js(`(() => { items = items.filter(it => it.id !== 'pinned-qq-lnk'); resolvedTargetExes.delete(targetKey('C:\\\\Users\\\\Demo\\\\Desktop\\\\QQ.lnk')); renderDock(); })()`);
     assert.equal(await prefs('Boolean(document.querySelector("#dodgeExcludeAppsInput"))'), true, 'dodge/fullscreen exclusion input is present in settings');
     ipcMain.removeHandler('dock:list-tray-icons');

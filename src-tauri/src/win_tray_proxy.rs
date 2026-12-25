@@ -1086,16 +1086,31 @@ mod platform {
         right_click: bool,
         force_native_menu: bool,
         target_pid: Option<u32>,
-    ) -> bool {
+    ) -> crate::win_windows::WindowActionResult {
+        let make_res = |ok: bool, action: Option<&str>, message: Option<&str>| {
+            crate::win_windows::WindowActionResult {
+                ok,
+                action: action.map(str::to_string),
+                closed: None,
+                total: None,
+                message: message.map(str::to_string),
+            }
+        };
         let trimmed_name = target_name.trim();
         let clean_exe = target_exe
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         if trimmed_name.is_empty() && clean_exe.is_none() {
-            return false;
+            return make_res(false, None, None);
         }
 
         if right_click {
+            // Never jump the cursor to Windows' native taskbar on an ordinary right-click;
+            // only open/click the native tray icon when the user explicitly chooses
+            // "呼出原软件托盘菜单" (`force_native_menu == true`).
+            if !force_native_menu {
+                return make_res(false, None, None);
+            }
             unsafe {
                 let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
                 let uia_ok = (|| -> bool {
@@ -1131,46 +1146,44 @@ mod platform {
                             return true;
                         }
                     }
-                    if force_native_menu {
-                        let _full_hide_guard = crate::win_taskbar::suspend_full_hide_guard();
-                        let tray_hwnd = find_window_by_class("Shell_TrayWnd");
-                        let was_hidden = tray_hwnd
-                            .map(|h| !IsWindowVisible(h).as_bool())
-                            .unwrap_or(false);
-                        if open_native_tray_overflow() {
-                            std::thread::sleep(std::time::Duration::from_millis(160));
-                            if let Some(ov_hwnd) =
-                                find_window_by_class("TopLevelWindowForOverflowXamlIsland")
-                                    .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
-                            {
-                                if try_activate_uia_in_hwnd(
+                    let _full_hide_guard = crate::win_taskbar::suspend_full_hide_guard();
+                    let tray_hwnd = find_window_by_class("Shell_TrayWnd");
+                    let was_hidden = tray_hwnd
+                        .map(|h| !IsWindowVisible(h).as_bool())
+                        .unwrap_or(false);
+                    if open_native_tray_overflow() {
+                        std::thread::sleep(std::time::Duration::from_millis(160));
+                        if let Some(ov_hwnd) =
+                            find_window_by_class("TopLevelWindowForOverflowXamlIsland")
+                                .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
+                        {
+                            if try_activate_uia_in_hwnd(
+                                &automation,
+                                ov_hwnd,
+                                trimmed_name,
+                                clean_exe.as_deref(),
+                                true,
+                            ) {
+                                return true;
+                            }
+                        }
+                        if let Some(th) = tray_hwnd {
+                            if is_taskbar_truly_visible(th)
+                                && try_activate_uia_in_hwnd(
                                     &automation,
-                                    ov_hwnd,
+                                    th,
                                     trimmed_name,
                                     clean_exe.as_deref(),
                                     true,
-                                ) {
-                                    return true;
-                                }
+                                )
+                            {
+                                return true;
                             }
+                        }
+                        dismiss_overflow_popup(&automation, tray_hwnd);
+                        if was_hidden {
                             if let Some(th) = tray_hwnd {
-                                if is_taskbar_truly_visible(th)
-                                    && try_activate_uia_in_hwnd(
-                                        &automation,
-                                        th,
-                                        trimmed_name,
-                                        clean_exe.as_deref(),
-                                        true,
-                                    )
-                                {
-                                    return true;
-                                }
-                            }
-                            dismiss_overflow_popup(&automation, tray_hwnd);
-                            if was_hidden {
-                                if let Some(th) = tray_hwnd {
-                                    let _ = ShowWindow(th, SW_HIDE);
-                                }
+                                let _ = ShowWindow(th, SW_HIDE);
                             }
                         }
                     }
@@ -1179,7 +1192,7 @@ mod platform {
                 if com_ok {
                     CoUninitialize();
                 }
-                return uia_ok;
+                return make_res(uia_ok, uia_ok.then_some("native_menu"), None);
             }
         }
 
@@ -1224,13 +1237,11 @@ mod platform {
                 hint,
                 target_pid,
             );
-            // Never swallow non-activating "tray_hint" notices as silent success.
-            if res.ok && res.action.as_deref() != Some("tray_hint") {
-                return true;
-            }
-            return false;
+            return res;
         }
 
+        // Pure UIA-only tray entry (no mapped executable): ONLY attempt silent zero-cursor-jump
+        // UIA `InvokePattern` without ever moving the cursor or opening Windows' native overflow.
         if !trimmed_name.is_empty() {
             unsafe {
                 let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
@@ -1240,42 +1251,15 @@ mod platform {
                     else {
                         return false;
                     };
-                    if let Some(tray_hwnd) = find_window_by_class("Shell_TrayWnd") {
-                        if is_taskbar_truly_visible(tray_hwnd)
-                            && try_activate_uia_in_hwnd(
-                                &automation,
-                                tray_hwnd,
-                                trimmed_name,
-                                resolved_target.as_deref(),
-                                false,
-                            )
-                        {
-                            return true;
-                        }
-                    }
-                    if let Some(ov_hwnd) =
-                        find_window_by_class("TopLevelWindowForOverflowXamlIsland")
-                            .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
-                    {
-                        if try_activate_uia_in_hwnd(
-                            &automation,
-                            ov_hwnd,
-                            trimmed_name,
-                            resolved_target.as_deref(),
-                            false,
-                        ) {
-                            return true;
-                        }
-                    }
-                    // Try silent hidden-container UIA Invoke first so no overflow popup flashes.
                     for hwnd_opt in [
+                        find_window_by_class("Shell_TrayWnd"),
                         find_window_by_class("TopLevelWindowForOverflowXamlIsland"),
                         find_window_by_class("NotifyIconOverflowWindow"),
                     ] {
-                        if let Some(ov_hwnd) = hwnd_opt {
+                        if let Some(h) = hwnd_opt {
                             if try_invoke_hidden_uia_in_hwnd(
                                 &automation,
-                                ov_hwnd,
+                                h,
                                 trimmed_name,
                                 resolved_target.as_deref(),
                             ) {
@@ -1283,48 +1267,21 @@ mod platform {
                             }
                         }
                     }
-                    let _full_hide_guard = crate::win_taskbar::suspend_full_hide_guard();
-                    let tray_hwnd = find_window_by_class("Shell_TrayWnd");
-                    let was_hidden = tray_hwnd
-                        .map(|h| !IsWindowVisible(h).as_bool())
-                        .unwrap_or(false);
-                    if open_native_tray_overflow() {
-                        std::thread::sleep(std::time::Duration::from_millis(160));
-                        let found = if let Some(ov_hwnd) =
-                            find_window_by_class("TopLevelWindowForOverflowXamlIsland")
-                                .or_else(|| find_window_by_class("NotifyIconOverflowWindow"))
-                        {
-                            try_activate_uia_in_hwnd(
-                                &automation,
-                                ov_hwnd,
-                                trimmed_name,
-                                resolved_target.as_deref(),
-                                false,
-                            )
-                        } else {
-                            false
-                        };
-                        // Unconditionally dismiss overflow on BOTH success and failure BEFORE
-                        // re-hiding Shell_TrayWnd so the Win11 XAML flyout never gets stuck open.
-                        dismiss_overflow_popup(&automation, tray_hwnd);
-                        if was_hidden {
-                            if let Some(th) = tray_hwnd {
-                                let _ = ShowWindow(th, SW_HIDE);
-                            }
-                        }
-                        return found;
-                    }
                     false
                 })();
                 if com_ok {
                     CoUninitialize();
                 }
                 if uia_ok {
-                    return true;
+                    return make_res(true, Some("revealed"), None);
                 }
             }
         }
-        false
+        make_res(
+            false,
+            Some("tray_hint"),
+            Some("该软件未开放直接唤起接口，可右键点击图标选「呼出原软件托盘菜单」"),
+        )
     }
 
     pub fn open_native_tray_overflow() -> bool {
@@ -1431,8 +1388,14 @@ pub fn activate_system_tray_icon(
     _right_click: bool,
     _force_native_menu: bool,
     _target_pid: Option<u32>,
-) -> bool {
-    false
+) -> crate::win_windows::WindowActionResult {
+    crate::win_windows::WindowActionResult {
+        ok: false,
+        action: None,
+        closed: None,
+        total: None,
+        message: Some("托盘控制仅支持 Windows".into()),
+    }
 }
 
 #[cfg(not(windows))]
