@@ -170,3 +170,43 @@ test('v0.30.0 theme-gallery normalizes and filters online community LUME1 themes
   assert.equal(themeGallery.filterGalleryThemes('community', '极光', normalized).length, 1);
   assert.equal(themeGallery.filterGalleryThemes('all', '', normalized).length, themeGallery.CURATED_THEMES.length + 1);
 });
+
+test('v0.32.12 startup Win32/WinRT commands stay async off UI thread and never use unbounded WinRT .get()', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const shellRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_shell.rs'), 'utf8');
+  const monitorRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_monitor.rs'), 'utf8');
+
+  for (const cmd of [
+    'cmd_set_media_enabled',
+    'cmd_control_media',
+    'cmd_set_layout',
+    'cmd_set_height',
+    'cmd_set_popover_open',
+    'cmd_set_window_backdrop',
+    'cmd_taskbar_status',
+    'cmd_get_default_targets',
+    'cmd_integration_status',
+    'cmd_set_desktop_integration',
+    'cmd_set_login_item',
+    'cmd_adjust_volume',
+    'cmd_run_health_check',
+    'cmd_get_diagnostics',
+    'cmd_detect_legacy_config',
+    'cmd_migrate_legacy_config',
+  ]) {
+    assert.match(libRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must be async so it never blocks or deadlocks the Win32 STA UI thread`);
+  }
+
+  // No unbounded WinRT `op.get()` (WaitForSingleObject INFINITE) in win_shell.rs SMTC code
+  const nonCommentShell = shellRs.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
+  assert.equal(/\.\s*get\(\s*\)/.test(nonCommentShell), false, 'win_shell.rs must use bounded wait_winrt_info() instead of unbounded WinRT .get()');
+  assert.match(shellRs, /fn wait_winrt_info\b/);
+  assert.match(shellRs, /COINIT_MULTITHREADED/);
+
+  // WebView2 set_zoom(1.0) must ONLY run asynchronously via schedule_zoom_reset (never inline inside WebMessageReceived/setup)
+  assert.equal(/\.set_zoom\(/.test(libRs), false, 'lib.rs must use schedule_zoom_reset() instead of direct .set_zoom()');
+  const zoomMatches = monitorRs.match(/\.set_zoom\(/g) || [];
+  assert.equal(zoomMatches.length, 1, 'win_monitor.rs should only call .set_zoom() inside schedule_zoom_reset()');
+});

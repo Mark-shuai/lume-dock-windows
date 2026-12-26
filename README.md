@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.11`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.12`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.11-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.11-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.12-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.12-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.11）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.12）</strong></summary>
+
+- **`v0.32.12`（彻底根治开机自启 / 冷启动「`Lume Dock (未响应)`」白框幽灵窗口与主 UI 线程死锁）**：① **消除开机登录瞬间 STA 主 UI 线程 WinRT 死锁**：将每次启动立刻触发的 `cmd_set_media_enabled` 与 `cmd_control_media` 改为 `async fn` + `spawn_blocking` 后台执行，并在 `win_shell.rs` 用带硬超时（1.0–1.2s）与主动 `Cancel()` 的 `wait_winrt_info()` 彻底替换全部 7 处无超时 `WaitForSingleObject(INFINITE)` 的 WinRT `.get()` 调用，同时在独立线程启用 `COINIT_MULTITHREADED`（MTA）与单飞守卫 `MEDIA_IN_FLIGHT`，杜绝开机系统媒体代理未就绪时把主消息泵永久卡死；② **消除 WebView2 `WebMessageReceived` 回调内重入 `set_zoom(1.0)` / `SetWindowPos` COM 卡死风险**：新增异步事件循环派发的 `schedule_zoom_reset()` 替代所有直接 `.set_zoom(1.0)` 调用，并将 `cmd_set_layout`、`cmd_set_height`（同时将 `is_visible()` 移出互斥锁外杜绝 ABBA 互锁）、`cmd_set_popover_open`、`cmd_set_window_backdrop` 全部改为 `async fn`；③ **全面清扫主线程阻塞命令**：将 `cmd_taskbar_status`（`SHAppBarMessage` 同步发消息到任务栏）、`cmd_get_default_targets`、`cmd_integration_status`、`cmd_set_desktop_integration`、`cmd_set_login_item`、`cmd_adjust_volume`（CoreAudio COM）、`cmd_run_health_check`、`cmd_get_diagnostics`、`cmd_detect_legacy_config`、`cmd_migrate_legacy_config`、`cmd_open_recycle_bin`、`cmd_trash_files`、`cmd_copy_clipboard_image`、`cmd_sample_cursor_pixel`、`cmd_set_keep_awake` 全部迁入 `async fn` + `spawn_blocking`，确保主 UI 线程在冷启动与日常使用中零阻塞。
 
 - **`v0.32.11`（根治新用户首次启动「选风格」向导无响应死锁 + 彻底修复托盘移位乱跳串应用与空框/EVR白框）**：① **修复新用户首次启动卡在「1. 选桌搭风格」无响应**：自 `v0.32.5` 紧贴休眠窗口上线后，首次启动 900ms 在主 Dock 窗口弹出的 30 秒桌搭向导未先扩容主窗口且 `dialog[open]` 未纳入命中热区，导致弹窗本身被底层设成鼠标穿透而背后 Dock 又被模态锁死（重装/重启必现）；现新增主窗口全站 `<dialog>` 统一自动扩容/退出恢复托管与 `dialog[open]` 点击热区上报、支持 `Esc` / 点外部安全关闭并持久化完成标记、向导自动悬浮于真实 Dock 上方零遮挡实时预览风格，同步修复主题广场/添加入口/更新提示等主窗口弹窗；② **根治 Dock 系统托盘点击乱跳别的应用（`CrossDesk` → `Everything`、`Filee` → `微信输入法`、`Lossless Scaling` → `火绒安全`）**：将托盘节点标识由位置下标 `dock-tray-${idx}` 改为稳定的 `target|pid|name` 唯一键并纳入 `dock-patch.js` 增量签名，彻底消除托盘软件退出左移复用旧 DOM 下标导致的错位，同时收紧 `win_tray_proxy` 模糊匹配的词边界/字符数阈值并阻断「微信输入法」误配「微信」；③ **修复点雷神加速器弹半透明空框、点 `Lossless Scaling` 弹 `EVR Fullscreen Window` 白框**：托盘唤起顺序调整为「已开窗聚焦（兼容多进程）→ 官方热键/协议 → 官方单实例原地 IPC 唤起 → 静默零跳 UIA → 底层隐窗直显兜底」，并在隐窗筛选中严格过滤 `EVR Fullscreen Window`、`VideoRenderer`、`D3DWindow`、`DXGI`、`BorderWnd`、`HaloWnd` 与透明分层窗（`WS_EX_LAYERED` 且 `alpha < 20`）；同时移除 Dock 托盘图标多余原生 `title`，消除悬停黑+白双重 Tooltip。
 

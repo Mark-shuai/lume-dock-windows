@@ -44,9 +44,10 @@ use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListApp
 use win_icons::{decode_custom_icon_file, get_icon_cached};
 use win_monitor::{
     apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, get_displays_snapshot,
-    hide_preview_window, set_all_docks_visible, set_boss_hidden, set_click_through,
-    set_dock_visible, set_top_bar_height, show_dock_and_focus, spawn_background_monitor,
-    sync_desktop_widgets_window, sync_mirror_dock_windows, sync_top_bar_window,
+    hide_preview_window, schedule_zoom_reset, set_all_docks_visible, set_boss_hidden,
+    set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
+    spawn_background_monitor, sync_desktop_widgets_window, sync_mirror_dock_windows,
+    sync_top_bar_window,
 };
 use win_shell::{
     adjust_system_volume, configure_login_item, control_media, desktop_integration_enabled,
@@ -518,12 +519,12 @@ async fn cmd_list_folder(
 }
 
 #[tauri::command]
-fn cmd_set_window_backdrop(
+async fn cmd_set_window_backdrop(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     backdrop: String,
     dark: bool,
-) -> bool {
+) -> Result<bool, String> {
     let norm = win_backdrop::normalize_backdrop(&backdrop).to_string();
     {
         let mut g = shared.state.lock().unwrap();
@@ -531,9 +532,9 @@ fn cmd_set_window_backdrop(
         g.settings_dark = dark;
     }
     if let Some(settings_win) = app.get_webview_window("settings") {
-        return win_backdrop::apply_settings_backdrop(&settings_win, &norm, dark);
+        return Ok(win_backdrop::apply_settings_backdrop(&settings_win, &norm, dark));
     }
-    cfg!(windows)
+    Ok(cfg!(windows))
 }
 
 #[tauri::command]
@@ -638,8 +639,15 @@ async fn cmd_show_dock_context_menu(
 }
 
 #[tauri::command]
-fn cmd_open_recycle_bin() -> BasicResult {
-    open_recycle_bin()
+async fn cmd_open_recycle_bin() -> BasicResult {
+    tauri::async_runtime::spawn_blocking(open_recycle_bin)
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("打开回收站失败".into()),
+            count: None,
+            canceled: None,
+        })
 }
 
 #[tauri::command]
@@ -654,9 +662,17 @@ async fn cmd_query_recycle_bin() -> RecycleBinInfo {
 }
 
 #[tauri::command]
-fn cmd_trash_files(app: AppHandle, paths: Vec<String>) -> TrashResult {
+async fn cmd_trash_files(app: AppHandle, paths: Vec<String>) -> TrashResult {
     let dir = app_data_dir(&app).to_string_lossy().to_string();
-    trash_files(&paths, &dir)
+    tauri::async_runtime::spawn_blocking(move || trash_files(&paths, &dir))
+        .await
+        .unwrap_or(TrashResult {
+            ok: false,
+            trashed: 0,
+            skipped: 0,
+            failed: 0,
+            message: Some("移入回收站失败".into()),
+        })
 }
 
 #[tauri::command]
@@ -1059,8 +1075,8 @@ fn cmd_pin_clipboard_entry(id: u64, pinned: bool) -> bool {
 }
 
 #[tauri::command]
-fn cmd_copy_clipboard_image(id: u64) -> win_desktop::SystemActionResult {
-    match win_clipboard::copy_image(id) {
+async fn cmd_copy_clipboard_image(id: u64) -> win_desktop::SystemActionResult {
+    tauri::async_runtime::spawn_blocking(move || match win_clipboard::copy_image(id) {
         Ok(()) => win_desktop::SystemActionResult {
             ok: true,
             message: Some("已复制图片到剪贴板".into()),
@@ -1069,7 +1085,12 @@ fn cmd_copy_clipboard_image(id: u64) -> win_desktop::SystemActionResult {
             ok: false,
             message: Some(msg),
         },
-    }
+    })
+    .await
+    .unwrap_or(win_desktop::SystemActionResult {
+        ok: false,
+        message: Some("复制图片到剪贴板失败".into()),
+    })
 }
 
 #[tauri::command]
@@ -1809,114 +1830,124 @@ struct HealthCheckReport {
 }
 
 #[tauri::command]
-fn cmd_run_health_check(
+async fn cmd_run_health_check(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
-) -> HealthCheckReport {
-    let ver = app.package_info().version.to_string();
-    let displays = win_monitor::enumerate_all_displays(&app);
-    let scales: std::collections::HashSet<u32> = displays
-        .iter()
-        .map(|d| (d.scale_factor * 100.0).round() as u32)
-        .collect();
-    let displays_count = displays.len().max(1);
-    let mixed_dpi = scales.len() > 1;
-    let (taskbar_mode, fullscreen_hide, top_bar_on, err_count) =
-        if let Ok(g) = shared.state.lock() {
-            (
-                g.taskbar_mode.clone(),
-                g.fullscreen_hide,
-                g.top_bar_enabled,
-                g.recent_errors.len(),
-            )
-        } else {
-            ("off".into(), true, false, 0)
-        };
-    let mut checks = vec![
-        HealthCheckItem {
-            id: "runtime".into(),
-            title: "Rust + Tauri v2 原生引擎".into(),
-            status: "ok".into(),
-            detail: format!("运行正常（v{ver}，WebView2 轻量化架构，零后台残留）"),
-            fix_action: None,
-            fix_label: None,
-        },
-        HealthCheckItem {
-            id: "displays".into(),
-            title: "显示器与高分屏 DPI 缩放".into(),
-            status: if mixed_dpi { "info".into() } else { "ok".into() },
-            detail: if mixed_dpi {
-                format!("检测到 {displays_count} 台混合 DPI 显示器，已自动启用 PerMonitorV2 物理像素校准")
+) -> Result<HealthCheckReport, String> {
+    let shared_arc = shared.inner().clone();
+    let app_clone = app.clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let ver = app_clone.package_info().version.to_string();
+        let displays = win_monitor::enumerate_all_displays(&app_clone);
+        let scales: std::collections::HashSet<u32> = displays
+            .iter()
+            .map(|d| (d.scale_factor * 100.0).round() as u32)
+            .collect();
+        let displays_count = displays.len().max(1);
+        let mixed_dpi = scales.len() > 1;
+        let (taskbar_mode, fullscreen_hide, top_bar_on, err_count) =
+            if let Ok(g) = shared_arc.state.lock() {
+                (
+                    g.taskbar_mode.clone(),
+                    g.fullscreen_hide,
+                    g.top_bar_enabled,
+                    g.recent_errors.len(),
+                )
             } else {
-                format!("检测到 {displays_count} 台显示器，DPI 比例一致")
+                ("off".into(), true, false, 0)
+            };
+        let checks = vec![
+            HealthCheckItem {
+                id: "runtime".into(),
+                title: "Rust + Tauri v2 原生引擎".into(),
+                status: "ok".into(),
+                detail: format!("运行正常（v{ver}，WebView2 轻量化架构，零后台残留）"),
+                fix_action: None,
+                fix_label: None,
             },
-            fix_action: None,
-            fix_label: None,
-        },
-        HealthCheckItem {
-            id: "taskbar".into(),
-            title: "Windows 原生任务栏联动".into(),
-            status: if taskbar_mode == "off" { "info".into() } else { "ok".into() },
-            detail: match taskbar_mode.as_str() {
-                "full-hide" => "已开启「彻底隐藏任务栏」，退出程序时自动还原".into(),
-                "auto-hide" => "已开启「系统任务栏自动隐藏」".into(),
-                _ => "系统任务栏保持默认可见；若感觉底部重叠可一键隐藏".into(),
+            HealthCheckItem {
+                id: "displays".into(),
+                title: "显示器与高分屏 DPI 缩放".into(),
+                status: if mixed_dpi { "info".into() } else { "ok".into() },
+                detail: if mixed_dpi {
+                    format!("检测到 {displays_count} 台混合 DPI 显示器，已自动启用 PerMonitorV2 物理像素校准")
+                } else {
+                    format!("检测到 {displays_count} 台显示器，DPI 比例一致")
+                },
+                fix_action: None,
+                fix_label: None,
             },
-            fix_action: if taskbar_mode == "off" {
-                Some("taskbar-full-hide".into())
-            } else {
-                Some("taskbar-restore".into())
+            HealthCheckItem {
+                id: "taskbar".into(),
+                title: "Windows 原生任务栏联动".into(),
+                status: if taskbar_mode == "off" { "info".into() } else { "ok".into() },
+                detail: match taskbar_mode.as_str() {
+                    "full-hide" => "已开启「彻底隐藏任务栏」，退出程序时自动还原".into(),
+                    "auto-hide" => "已开启「系统任务栏自动隐藏」".into(),
+                    _ => "系统任务栏保持默认可见；若感觉底部重叠可一键隐藏".into(),
+                },
+                fix_action: if taskbar_mode == "off" {
+                    Some("taskbar-full-hide".into())
+                } else {
+                    Some("taskbar-restore".into())
+                },
+                fix_label: if taskbar_mode == "off" {
+                    Some("开启彻底隐藏".into())
+                } else {
+                    Some("恢复原生任务栏".into())
+                },
             },
-            fix_label: if taskbar_mode == "off" {
-                Some("开启彻底隐藏".into())
-            } else {
-                Some("恢复原生任务栏".into())
+            HealthCheckItem {
+                id: "fullscreen".into(),
+                title: "全屏游戏与反作弊防误弹".into(),
+                status: if fullscreen_hide { "ok".into() } else { "warn".into() },
+                detail: if fullscreen_hide {
+                    "全屏自动隐藏与 3D 视角锁防误弹已开启（适配 LOL / FPS / 模拟器）".into()
+                } else {
+                    "当前关闭了全屏自动隐藏，玩全屏游戏时可能被 Dock 遮挡".into()
+                },
+                fix_action: if fullscreen_hide { None } else { Some("enable-fullscreen-hide".into()) },
+                fix_label: if fullscreen_hide { None } else { Some("立即开启".into()) },
             },
-        },
-        HealthCheckItem {
-            id: "fullscreen".into(),
-            title: "全屏游戏与反作弊防误弹".into(),
-            status: if fullscreen_hide { "ok".into() } else { "warn".into() },
-            detail: if fullscreen_hide {
-                "全屏自动隐藏与 3D 视角锁防误弹已开启（适配 LOL / FPS / 模拟器）".into()
-            } else {
-                "当前关闭了全屏自动隐藏，玩全屏游戏时可能被 Dock 遮挡".into()
+            HealthCheckItem {
+                id: "topbar".into(),
+                title: "独立顶部状态栏与工作区".into(),
+                status: "ok".into(),
+                detail: if top_bar_on {
+                    "独立顶栏已开启，已启用静默工作区隔离（防 Edge 最大化跳动）".into()
+                } else {
+                    "独立顶栏当前未开启，可随时在「位置与行为」中开启（含悬浮分段风格）".into()
+                },
+                fix_action: None,
+                fix_label: None,
             },
-            fix_action: if fullscreen_hide { None } else { Some("enable-fullscreen-hide".into()) },
-            fix_label: if fullscreen_hide { None } else { Some("立即开启".into()) },
-        },
-        HealthCheckItem {
-            id: "topbar".into(),
-            title: "独立顶部状态栏与工作区".into(),
-            status: "ok".into(),
-            detail: if top_bar_on {
-                "独立顶栏已开启，已启用静默工作区隔离（防 Edge 最大化跳动）".into()
-            } else {
-                "独立顶栏当前未开启，可随时在「位置与行为」中开启（含悬浮分段风格）".into()
+            HealthCheckItem {
+                id: "errors".into(),
+                title: "运行期异常监控".into(),
+                status: if err_count == 0 { "ok".into() } else { "warn".into() },
+                detail: if err_count == 0 {
+                    "本次会话零运行时异常，各模块健康".into()
+                } else {
+                    format!("捕获到 {err_count} 条可恢复异常，建议导出脱敏诊断报告排查")
+                },
+                fix_action: if err_count > 0 { Some("export-diagnostics".into()) } else { None },
+                fix_label: if err_count > 0 { Some("导出诊断".into()) } else { None },
             },
-            fix_action: None,
-            fix_label: None,
-        },
-        HealthCheckItem {
-            id: "errors".into(),
-            title: "运行期异常监控".into(),
-            status: if err_count == 0 { "ok".into() } else { "warn".into() },
-            detail: if err_count == 0 {
-                "本次会话零运行时异常，各模块健康".into()
-            } else {
-                format!("捕获到 {err_count} 条可恢复异常，建议导出脱敏诊断报告排查")
-            },
-            fix_action: if err_count > 0 { Some("export-diagnostics".into()) } else { None },
-            fix_label: if err_count > 0 { Some("导出诊断".into()) } else { None },
-        },
-    ];
-    let _ = &mut checks;
-    HealthCheckReport {
-        ok: true,
+        ];
+        HealthCheckReport {
+            ok: true,
+            runtime: "tauri-v2".into(),
+            version: ver,
+            checks,
+        }
+    })
+    .await
+    .unwrap_or_else(|_| HealthCheckReport {
+        ok: false,
         runtime: "tauri-v2".into(),
-        version: ver,
-        checks,
-    }
+        version: env!("CARGO_PKG_VERSION").into(),
+        checks: Vec::new(),
+    }))
 }
 
 #[tauri::command]
@@ -1979,13 +2010,28 @@ fn cmd_get_keep_awake() -> win_desktop::KeepAwakeState {
 }
 
 #[tauri::command]
-fn cmd_set_keep_awake(enabled: bool, minutes: Option<u32>) -> win_desktop::KeepAwakeState {
-    win_desktop::set_keep_awake(enabled, minutes.unwrap_or(0))
+async fn cmd_set_keep_awake(enabled: bool, minutes: Option<u32>) -> win_desktop::KeepAwakeState {
+    tauri::async_runtime::spawn_blocking(move || win_desktop::set_keep_awake(enabled, minutes.unwrap_or(0)))
+        .await
+        .unwrap_or_else(|_| win_desktop::get_keep_awake())
 }
 
 #[tauri::command]
-fn cmd_sample_cursor_pixel() -> win_desktop::CursorPixelSample {
-    win_desktop::sample_cursor_pixel()
+async fn cmd_sample_cursor_pixel() -> win_desktop::CursorPixelSample {
+    tauri::async_runtime::spawn_blocking(win_desktop::sample_cursor_pixel)
+        .await
+        .unwrap_or(win_desktop::CursorPixelSample {
+            supported: false,
+            hex: String::new(),
+            r: 0,
+            g: 0,
+            b: 0,
+            x: 0,
+            y: 0,
+            left_down: false,
+            right_down: false,
+            esc_down: false,
+        })
 }
 
 #[tauri::command]
@@ -2280,8 +2326,10 @@ async fn cmd_pick_custom_icon(app: AppHandle) -> PickCustomIconResult {
 }
 
 #[tauri::command]
-fn cmd_get_default_targets() -> DefaultTargets {
-    default_targets()
+async fn cmd_get_default_targets() -> DefaultTargets {
+    tauri::async_runtime::spawn_blocking(default_targets)
+        .await
+        .unwrap_or_else(|_| default_targets())
 }
 
 #[derive(Debug, Serialize)]
@@ -2462,12 +2510,20 @@ fn build_diagnostics_report(
 }
 
 #[tauri::command]
-fn cmd_get_diagnostics(
+async fn cmd_get_diagnostics(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     summary: Option<serde_json::Value>,
-) -> serde_json::Value {
-    build_diagnostics_report(&app, &shared, summary)
+) -> Result<serde_json::Value, String> {
+    let shared_arc = shared.inner().clone();
+    let app_clone = app.clone();
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || {
+            build_diagnostics_report(&app_clone, &shared_arc, summary)
+        })
+        .await
+        .unwrap_or_else(|_| serde_json::json!({})),
+    )
 }
 
 #[tauri::command]
@@ -2533,145 +2589,165 @@ async fn cmd_get_system_monitor() -> SystemMonitorSnapshot {
 }
 
 #[tauri::command]
-fn cmd_adjust_volume(delta: i32, mute: Option<bool>) -> BasicResult {
-    adjust_system_volume(delta, mute.unwrap_or(false))
+async fn cmd_adjust_volume(delta: i32, mute: Option<bool>) -> BasicResult {
+    let m = mute.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || adjust_system_volume(delta, m))
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("音量控制异常".into()),
+            count: None,
+            canceled: None,
+        })
 }
 
 #[tauri::command]
-fn cmd_set_height(
+async fn cmd_set_height(
     app: AppHandle,
     window: WebviewWindow,
     shared: State<'_, Arc<SharedApp>>,
     height: f64,
-) {
-    let h = height.round() as i32;
-    let label = window.label().to_string();
-    if label != "main" {
-        let (should_reveal, should_focus) = {
-            let mut g = shared.state.lock().unwrap();
-            let expanded_now = h >= 300;
-            let (rev, should_focus) = {
-                let Some(m) = g.mirrors.get_mut(&label) else {
-                    return;
+) -> Result<(), String> {
+    let shared_arc = shared.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let h = height.round() as i32;
+        let label = window.label().to_string();
+        if label != "main" {
+            let win_vis_before = window.is_visible().unwrap_or(true);
+            let (should_reveal, should_focus) = {
+                let mut g = shared_arc.state.lock().unwrap();
+                let expanded_now = h >= 300;
+                let (rev, should_focus) = {
+                    let Some(m) = g.mirrors.get_mut(&label) else {
+                        return;
+                    };
+                    m.expanded = expanded_now;
+                    m.popover_open = false;
+                    if m.expanded {
+                        m.panel_height = h.clamp(300, 920);
+                    }
+                    m.auto_hide_policy.reset();
+                    let rev = !m.fullscreen_policy.should_hide() && !win_vis_before;
+                    (rev, m.expanded)
                 };
-                m.expanded = expanded_now;
-                m.popover_open = false;
-                if m.expanded {
-                    m.panel_height = h.clamp(300, 920);
+                if !expanded_now {
+                    g.layout.launcher_open = Some(false);
+                    g.layout.launcher_fullscreen = Some(false);
                 }
-                m.auto_hide_policy.reset();
-                let rev = !m.fullscreen_policy.should_hide() && !window.is_visible().unwrap_or(true);
-                (rev, m.expanded)
+                (rev, should_focus)
             };
-            if !expanded_now {
+            let _ = set_click_through(&window, false);
+            if h >= 300 {
+                hide_preview_window(&app, &shared_arc.state);
+            }
+            apply_dock_bounds(&window, &shared_arc.state, &app);
+            if should_focus {
+                show_dock_and_focus(&window);
+            } else if should_reveal {
+                set_dock_visible(&window, true);
+            }
+            return;
+        }
+        {
+            let mut g = shared_arc.state.lock().unwrap();
+            g.expanded = h >= 300;
+            g.popover_open = false;
+            if g.expanded {
+                g.panel_height = h.clamp(300, 920);
+            } else {
                 g.layout.launcher_open = Some(false);
                 g.layout.launcher_fullscreen = Some(false);
             }
-            (rev, should_focus)
-        };
-        let _ = set_click_through(&window, false);
+            g.auto_hide_policy.reset();
+        }
         if h >= 300 {
-            hide_preview_window(&app, &shared.state);
+            hide_preview_window(&app, &shared_arc.state);
         }
-        apply_dock_bounds(&window, &shared.state, &app);
-        if should_focus {
-            show_dock_and_focus(&window);
-        } else if should_reveal {
-            set_dock_visible(&window, true);
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = set_click_through(&win, false);
+            apply_dock_bounds(&win, &shared_arc.state, &app);
+            let win_vis_now = win.is_visible().unwrap_or(true);
+            let (should_reveal, should_focus) = {
+                let g = shared_arc.state.lock().unwrap();
+                let reveal = !g.dock_immersive.should_hide() && !win_vis_now;
+                (reveal, g.expanded)
+            };
+            if should_focus {
+                show_dock_and_focus(&win);
+            } else if should_reveal {
+                set_dock_visible(&win, true);
+            }
         }
-        return;
-    }
-    {
-        let mut g = shared.state.lock().unwrap();
-        g.expanded = h >= 300;
-        g.popover_open = false;
-        if g.expanded {
-            g.panel_height = h.clamp(300, 920);
-        } else {
-            g.layout.launcher_open = Some(false);
-            g.layout.launcher_fullscreen = Some(false);
-        }
-        g.auto_hide_policy.reset();
-    }
-    if h >= 300 {
-        hide_preview_window(&app, &shared.state);
-    }
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = set_click_through(&win, false);
-        apply_dock_bounds(&win, &shared.state, &app);
-        let (should_reveal, should_focus) = {
-            let g = shared.state.lock().unwrap();
-            let reveal = !g.dock_immersive.should_hide() && !win.is_visible().unwrap_or(true);
-            (reveal, g.expanded)
-        };
-        if should_focus {
-            show_dock_and_focus(&win);
-        } else if should_reveal {
-            set_dock_visible(&win, true);
-        }
-    }
+    })
+    .await;
+    Ok(())
 }
 
 #[tauri::command]
-fn cmd_set_popover_open(
+async fn cmd_set_popover_open(
     app: AppHandle,
     window: WebviewWindow,
     shared: State<'_, Arc<SharedApp>>,
     open: bool,
-) {
-    let label = window.label().to_string();
-    if label != "main" {
-        let changed = {
-            let mut g = shared.state.lock().unwrap();
-            let Some(m) = g.mirrors.get_mut(&label) else {
-                return;
+) -> Result<(), String> {
+    let shared_arc = shared.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let label = window.label().to_string();
+        if label != "main" {
+            let changed = {
+                let mut g = shared_arc.state.lock().unwrap();
+                let Some(m) = g.mirrors.get_mut(&label) else {
+                    return;
+                };
+                if m.expanded {
+                    m.popover_open = false;
+                    return;
+                }
+                if m.popover_open == open {
+                    false
+                } else {
+                    m.popover_open = open;
+                    m.auto_hide_policy.reset();
+                    true
+                }
             };
-            if m.expanded {
-                m.popover_open = false;
+            if changed {
+                if open {
+                    hide_preview_window(&app, &shared_arc.state);
+                    let _ = set_click_through(&window, false);
+                }
+                apply_dock_bounds(&window, &shared_arc.state, &app);
+            }
+            return;
+        }
+        let changed = {
+            let mut g = shared_arc.state.lock().unwrap();
+            if g.expanded {
+                g.popover_open = false;
                 return;
             }
-            if m.popover_open == open {
+            if g.popover_open == open {
                 false
             } else {
-                m.popover_open = open;
-                m.auto_hide_policy.reset();
+                g.popover_open = open;
+                g.auto_hide_policy.reset();
                 true
             }
         };
         if changed {
             if open {
-                hide_preview_window(&app, &shared.state);
-                let _ = set_click_through(&window, false);
+                hide_preview_window(&app, &shared_arc.state);
             }
-            apply_dock_bounds(&window, &shared.state, &app);
-        }
-        return;
-    }
-    let changed = {
-        let mut g = shared.state.lock().unwrap();
-        if g.expanded {
-            g.popover_open = false;
-            return;
-        }
-        if g.popover_open == open {
-            false
-        } else {
-            g.popover_open = open;
-            g.auto_hide_policy.reset();
-            true
-        }
-    };
-    if changed {
-        if open {
-            hide_preview_window(&app, &shared.state);
-        }
-        if let Some(win) = app.get_webview_window("main") {
-            if open {
-                let _ = set_click_through(&win, false);
+            if let Some(win) = app.get_webview_window("main") {
+                if open {
+                    let _ = set_click_through(&win, false);
+                }
+                apply_dock_bounds(&win, &shared_arc.state, &app);
             }
-            apply_dock_bounds(&win, &shared.state, &app);
         }
-    }
+    })
+    .await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -2918,100 +2994,112 @@ struct DockLayoutResponse {
 }
 
 #[tauri::command]
-fn cmd_set_layout(
+async fn cmd_set_layout(
     app: AppHandle,
     window: WebviewWindow,
     shared: State<'_, Arc<SharedApp>>,
     layout: DockLayout,
-) -> DockLayoutResponse {
-    let label = window.label().to_string();
-    let is_dock_surface = label == "main" || label.starts_with("dock-mirror-");
-    if is_dock_surface {
-        static ZOOM_RESET_LABELS: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
-            std::sync::OnceLock::new();
-        let need_zoom_reset = ZOOM_RESET_LABELS
-            .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
-            .lock()
-            .map(|mut set| set.insert(label.clone()))
-            .unwrap_or(false);
-        if need_zoom_reset {
-            let _ = window.set_zoom(1.0);
-        }
-    }
-    let mut clean = layout.sanitize();
-    let changed = {
-        let mut g = shared.state.lock().unwrap();
-        if clean.launcher_fullscreen.is_none() {
-            clean.launcher_fullscreen = g.layout.launcher_fullscreen;
-        }
-        if clean.launcher_open.is_none() {
-            clean.launcher_open = g.layout.launcher_open;
-        }
-        let axis_changed = matches!(clean.position, DockPosition::Left | DockPosition::Right)
-            != matches!(g.layout.position, DockPosition::Left | DockPosition::Right);
-        if clean.dock_content_span.is_none() && !axis_changed {
-            clean.dock_content_span = g.layout.dock_content_span;
-        }
-        if clean.dock_content_thickness.is_none() && !axis_changed {
-            clean.dock_content_thickness = g.layout.dock_content_thickness;
-        }
-        if clean.dock_module_span.is_none() && !axis_changed {
-            clean.dock_module_span = g.layout.dock_module_span;
-        }
-        if clean.dock_side_pad.is_none() {
-            clean.dock_side_pad = g.layout.dock_side_pad;
-        }
-        if clean.auto_expand_dock.is_none() {
-            clean.auto_expand_dock = g.layout.auto_expand_dock;
-        }
-        let diff = g.layout != clean;
-        g.layout = clean.clone();
-        diff
-    };
-    if changed {
-        sync_tray_checks(&shared);
-        apply_all_dock_bounds(&app, &shared.state);
-    }
-    let (applied_span, applied_thickness, max_allowed_span, scale_factor) = if is_dock_surface {
-        let displays = win_monitor::enumerate_all_displays(&app);
-        let vertical = matches!(clean.position, DockPosition::Left | DockPosition::Right);
-        let g = shared.state.lock().unwrap();
-        let (bounds_phys, sf, disp_id) = if label != "main" {
-            g.mirrors
-                .get(&label)
-                .map(|m| (m.dock_bounds_phys, m.dock_scale_factor.max(0.5), Some(m.display_id.clone())))
-                .unwrap_or((None, 1.0, None))
-        } else {
-            (g.dock_bounds_phys, g.dock_scale_factor.max(0.5), g.current_display_id.clone())
-        };
-        let target_disp = disp_id
-            .as_deref()
-            .and_then(|id| displays.iter().find(|d| d.id == id))
-            .or_else(|| displays.iter().find(|d| d.primary))
-            .or_else(|| displays.first());
-        let max_span = target_disp.map(|d| compute_dock_max_resting_span(d.work_area, &clean));
-        let (a_span, a_thick) = if let Some(b) = bounds_phys {
-            let dip_w = (b.width as f64 / sf).round() as i32;
-            let dip_h = (b.height as f64 / sf).round() as i32;
-            if vertical {
-                (Some(dip_h), Some(dip_w))
-            } else {
-                (Some(dip_w), Some(dip_h))
+) -> Result<DockLayoutResponse, String> {
+    let shared_arc = shared.inner().clone();
+    let fallback_clean = layout.clone().sanitize();
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let label = window.label().to_string();
+        let is_dock_surface = label == "main" || label.starts_with("dock-mirror-");
+        if is_dock_surface {
+            static ZOOM_RESET_LABELS: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
+                std::sync::OnceLock::new();
+            let need_zoom_reset = ZOOM_RESET_LABELS
+                .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+                .lock()
+                .map(|mut set| set.insert(label.clone()))
+                .unwrap_or(false);
+            if need_zoom_reset {
+                schedule_zoom_reset(&window);
             }
-        } else {
-            (None, None)
+        }
+        let mut clean = layout.sanitize();
+        let changed = {
+            let mut g = shared_arc.state.lock().unwrap();
+            if clean.launcher_fullscreen.is_none() {
+                clean.launcher_fullscreen = g.layout.launcher_fullscreen;
+            }
+            if clean.launcher_open.is_none() {
+                clean.launcher_open = g.layout.launcher_open;
+            }
+            let axis_changed = matches!(clean.position, DockPosition::Left | DockPosition::Right)
+                != matches!(g.layout.position, DockPosition::Left | DockPosition::Right);
+            if clean.dock_content_span.is_none() && !axis_changed {
+                clean.dock_content_span = g.layout.dock_content_span;
+            }
+            if clean.dock_content_thickness.is_none() && !axis_changed {
+                clean.dock_content_thickness = g.layout.dock_content_thickness;
+            }
+            if clean.dock_module_span.is_none() && !axis_changed {
+                clean.dock_module_span = g.layout.dock_module_span;
+            }
+            if clean.dock_side_pad.is_none() {
+                clean.dock_side_pad = g.layout.dock_side_pad;
+            }
+            if clean.auto_expand_dock.is_none() {
+                clean.auto_expand_dock = g.layout.auto_expand_dock;
+            }
+            let diff = g.layout != clean;
+            g.layout = clean.clone();
+            diff
         };
-        (a_span, a_thick, max_span, Some(sf))
-    } else {
-        (None, None, None, None)
-    };
-    DockLayoutResponse {
-        layout: clean,
-        applied_span,
-        applied_thickness,
-        max_allowed_span,
-        scale_factor,
-    }
+        if changed {
+            sync_tray_checks(&shared_arc);
+            apply_all_dock_bounds(&app, &shared_arc.state);
+        }
+        let (applied_span, applied_thickness, max_allowed_span, scale_factor) = if is_dock_surface {
+            let displays = win_monitor::enumerate_all_displays(&app);
+            let vertical = matches!(clean.position, DockPosition::Left | DockPosition::Right);
+            let g = shared_arc.state.lock().unwrap();
+            let (bounds_phys, sf, disp_id) = if label != "main" {
+                g.mirrors
+                    .get(&label)
+                    .map(|m| (m.dock_bounds_phys, m.dock_scale_factor.max(0.5), Some(m.display_id.clone())))
+                    .unwrap_or((None, 1.0, None))
+            } else {
+                (g.dock_bounds_phys, g.dock_scale_factor.max(0.5), g.current_display_id.clone())
+            };
+            let target_disp = disp_id
+                .as_deref()
+                .and_then(|id| displays.iter().find(|d| d.id == id))
+                .or_else(|| displays.iter().find(|d| d.primary))
+                .or_else(|| displays.first());
+            let max_span = target_disp.map(|d| compute_dock_max_resting_span(d.work_area, &clean));
+            let (a_span, a_thick) = if let Some(b) = bounds_phys {
+                let dip_w = (b.width as f64 / sf).round() as i32;
+                let dip_h = (b.height as f64 / sf).round() as i32;
+                if vertical {
+                    (Some(dip_h), Some(dip_w))
+                } else {
+                    (Some(dip_w), Some(dip_h))
+                }
+            } else {
+                (None, None)
+            };
+            (a_span, a_thick, max_span, Some(sf))
+        } else {
+            (None, None, None, None)
+        };
+        DockLayoutResponse {
+            layout: clean,
+            applied_span,
+            applied_thickness,
+            max_allowed_span,
+            scale_factor,
+        }
+    })
+    .await
+    .unwrap_or(DockLayoutResponse {
+        layout: fallback_clean,
+        applied_span: None,
+        applied_thickness: None,
+        max_allowed_span: None,
+        scale_factor: None,
+    }))
 }
 
 #[tauri::command]
@@ -3261,8 +3349,10 @@ async fn cmd_window_action(
 }
 
 #[tauri::command]
-fn cmd_set_login_item(enabled: bool) -> bool {
-    set_login_item(enabled)
+async fn cmd_set_login_item(enabled: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || set_login_item(enabled))
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -3673,27 +3763,37 @@ fn cmd_cancel_update() {
 }
 
 #[tauri::command]
-fn cmd_set_media_enabled(
+async fn cmd_set_media_enabled(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
-) -> MediaState {
+) -> Result<MediaState, String> {
     shared.state.lock().unwrap().media_enabled = enabled;
     let state = if enabled {
-        query_media_state()
+        tauri::async_runtime::spawn_blocking(query_media_state)
+            .await
+            .unwrap_or_default()
     } else {
         MediaState::default()
     };
     let _ = app.emit("dock:media-state", state.clone());
-    state
+    Ok(state)
 }
 
 #[tauri::command]
-fn cmd_control_media(app: AppHandle, action: String) -> BasicResult {
-    let res = control_media(&action);
+async fn cmd_control_media(app: AppHandle, action: String) -> BasicResult {
+    let act = action.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || control_media(&act))
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("媒体控制异常".into()),
+            count: None,
+            canceled: None,
+        });
     if res.ok {
         let app_clone = app.clone();
-        std::thread::spawn(move || {
+        tauri::async_runtime::spawn_blocking(move || {
             std::thread::sleep(std::time::Duration::from_millis(280));
             let next = query_media_state();
             let _ = app_clone.emit("dock:media-state", next);
@@ -3710,16 +3810,26 @@ struct IntegrationStatus {
 }
 
 #[tauri::command]
-fn cmd_integration_status() -> IntegrationStatus {
+async fn cmd_integration_status() -> IntegrationStatus {
+    let enabled = tauri::async_runtime::spawn_blocking(desktop_integration_enabled)
+        .await
+        .unwrap_or(false);
     IntegrationStatus {
         supported: cfg!(windows),
-        enabled: desktop_integration_enabled(),
+        enabled,
     }
 }
 
 #[tauri::command]
-fn cmd_set_desktop_integration(enabled: bool) -> BasicResult {
-    set_desktop_integration(enabled)
+async fn cmd_set_desktop_integration(enabled: bool) -> BasicResult {
+    tauri::async_runtime::spawn_blocking(move || set_desktop_integration(enabled))
+        .await
+        .unwrap_or(BasicResult {
+            ok: false,
+            message: Some("更新桌面右键集成失败".into()),
+            count: None,
+            canceled: None,
+        })
 }
 
 #[derive(Debug, Serialize)]
@@ -3776,8 +3886,18 @@ fn cmd_acknowledge_desktop_import(
 }
 
 #[tauri::command]
-fn cmd_taskbar_status(app: AppHandle) -> win_taskbar::TaskbarStatus {
-    win_taskbar::get_status(&app_data_dir(&app))
+async fn cmd_taskbar_status(app: AppHandle) -> win_taskbar::TaskbarStatus {
+    let dir = app_data_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || win_taskbar::get_status(&dir))
+        .await
+        .unwrap_or(win_taskbar::TaskbarStatus {
+            supported: cfg!(windows),
+            managed: false,
+            system_auto_hide: false,
+            mode: "off".into(),
+            ok: false,
+            message: Some("读取任务栏状态超时".into()),
+        })
 }
 
 #[tauri::command]
@@ -3846,13 +3966,32 @@ async fn cmd_set_taskbar_appearance(
 }
 
 #[tauri::command]
-fn cmd_detect_legacy_config(app: AppHandle) -> win_migration::LegacyDetectResult {
-    win_migration::detect_legacy(&app_data_dir(&app))
+async fn cmd_detect_legacy_config(app: AppHandle) -> win_migration::LegacyDetectResult {
+    let dir = app_data_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || win_migration::detect_legacy(&dir))
+        .await
+        .unwrap_or(win_migration::LegacyDetectResult {
+            found: false,
+            source_dir: None,
+            item_count: 0,
+            profile_count: 0,
+            custom_icon_count: 0,
+            shortcut_files: 0,
+        })
 }
 
 #[tauri::command]
-fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResult {
-    win_migration::migrate_legacy(&app_data_dir(&app))
+async fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigrateResult {
+    let dir = app_data_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || win_migration::migrate_legacy(&dir))
+        .await
+        .unwrap_or(win_migration::LegacyMigrateResult {
+            ok: false,
+            message: Some("迁移旧版配置异常".into()),
+            source_dir: None,
+            copied_shortcuts: 0,
+            data: None,
+        })
 }
 
 fn stop_taskbar_enforcement(shared: &SharedApp) {
@@ -4243,7 +4382,7 @@ pub fn run() {
                         let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
                     }
                 });
-                let _ = win.set_zoom(1.0);
+                schedule_zoom_reset(&win);
                 apply_dock_bounds(&win, &shared_setup.state, &handle);
                 set_dock_visible(&win, true);
             }

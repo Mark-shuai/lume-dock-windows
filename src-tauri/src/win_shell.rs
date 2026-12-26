@@ -615,6 +615,7 @@ mod platform {
     use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0};
     use windows::Win32::System::Com::{
         CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        COINIT_MULTITHREADED,
     };
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -2032,7 +2033,7 @@ mod platform {
         let (title, artist, thumbnail) = session
             .TryGetMediaPropertiesAsync()
             .ok()
-            .and_then(|p| p.get().ok())
+            .and_then(|op| if wait_winrt_info(&op, 1000) { op.GetResults().ok() } else { None })
             .map(|props| {
                 let t = props.Title().map(|s| s.to_string()).unwrap_or_default();
                 let a = props.Artist().map(|s| s.to_string()).unwrap_or_default();
@@ -2129,14 +2130,22 @@ mod platform {
         }
         let decoded = (|| -> Option<String> {
             let thumb_ref = props.Thumbnail().ok()?;
-            let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+            let open_op = thumb_ref.OpenReadAsync().ok()?;
+            if !wait_winrt_info(&open_op, 1000) {
+                return None;
+            }
+            let stream = open_op.GetResults().ok()?;
             let size = stream.Size().ok()?;
             if size == 0 || size > 4 * 1024 * 1024 {
                 return None;
             }
             let input = stream.GetInputStreamAt(0).ok()?;
             let reader = DataReader::CreateDataReader(&input).ok()?;
-            let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()?;
+            let load_op = reader.LoadAsync(size as u32).ok()?;
+            if !wait_winrt_info(&load_op, 1000) {
+                return None;
+            }
+            let loaded = load_op.GetResults().ok()?;
             if loaded == 0 {
                 return None;
             }
@@ -2212,50 +2221,123 @@ mod platform {
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
     }
 
-    pub fn query_media_state() -> MediaState {
-        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-        let smtc_available = if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
-            if let Ok(mgr) = op.get() {
-                if let Some((_session, st)) = pick_best_smtc_session(&mgr) {
-                    return st;
+    /// Waits on any WinRT async operation (`IAsyncOperation<T>`, `DataReaderLoadOperation`, etc.)
+    /// with a hard deadline and cooperative `Cancel()`, NEVER using unbounded `op.get()`
+    /// (`WaitForSingleObject(INFINITE)`) which can hang indefinitely during Windows cold boot.
+    fn wait_winrt_info<I: windows::core::Interface>(op: &I, timeout_ms: u64) -> bool {
+        use windows::core::Interface;
+        use windows::Foundation::{AsyncStatus, IAsyncInfo};
+        let Ok(info) = op.cast::<IAsyncInfo>() else {
+            return false;
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        loop {
+            match info.Status() {
+                Ok(AsyncStatus::Completed) => return true,
+                Ok(AsyncStatus::Started) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = info.Cancel();
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(12));
                 }
-                true
+                _ => return false,
+            }
+        }
+    }
+
+    struct MtaComGuard(bool);
+    impl MtaComGuard {
+        fn enter() -> Self {
+            let ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+            Self(ok)
+        }
+    }
+    impl Drop for MtaComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    pub fn query_media_state() -> MediaState {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Mutex, OnceLock};
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+
+        static MEDIA_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+        static LAST_MEDIA_CACHE: OnceLock<Mutex<MediaState>> = OnceLock::new();
+        let cache = LAST_MEDIA_CACHE.get_or_init(|| Mutex::new(MediaState::default()));
+
+        if MEDIA_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return cache.lock().map(|g| g.clone()).unwrap_or_default();
+        }
+        struct InFlightGuard;
+        impl Drop for InFlightGuard {
+            fn drop(&mut self) {
+                MEDIA_IN_FLIGHT.store(false, Ordering::SeqCst);
+            }
+        }
+        let _in_flight = InFlightGuard;
+        let _com = MtaComGuard::enter();
+
+        let result = (|| -> MediaState {
+            let smtc_available = if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
+                if wait_winrt_info(&op, 1200) {
+                    if let Ok(mgr) = op.GetResults() {
+                        if let Some((_session, st)) = pick_best_smtc_session(&mgr) {
+                            return st;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
             } else {
                 false
-            }
-        } else {
-            false
-        };
-
-        // Zero-injection desktop music player fallback (NetEase Cloud Music, QQ Music, Kugou,
-        // Soda Music, LX Music, Spotify, etc.) when SMTC is disabled or idle in the player.
-        if let Some((exe_base, title, artist)) =
-            crate::win_windows::find_music_player_window_track(std::process::id())
-        {
-            let audio = crate::win_desktop::list_audio_sessions();
-            let is_playing = audio.sessions.iter().any(|s| {
-                s.exe_name.eq_ignore_ascii_case(&exe_base)
-                    && s.active
-                    && !s.muted
-                    && s.percent > 0
-            });
-            return MediaState {
-                available: true,
-                active: true,
-                title,
-                artist,
-                status: if is_playing { "Playing" } else { "Paused" }.into(),
-                thumbnail: None,
-                position_ms: 0,
-                duration_ms: 0,
-                sampled_at_ms: 0,
             };
-        }
 
-        MediaState {
-            available: smtc_available || true,
-            ..Default::default()
+            // Zero-injection desktop music player fallback (NetEase Cloud Music, QQ Music, Kugou,
+            // Soda Music, LX Music, Spotify, etc.) when SMTC is disabled or idle in the player.
+            if let Some((exe_base, title, artist)) =
+                crate::win_windows::find_music_player_window_track(std::process::id())
+            {
+                let audio = crate::win_desktop::list_audio_sessions();
+                let is_playing = audio.sessions.iter().any(|s| {
+                    s.exe_name.eq_ignore_ascii_case(&exe_base)
+                        && s.active
+                        && !s.muted
+                        && s.percent > 0
+                });
+                return MediaState {
+                    available: true,
+                    active: true,
+                    title,
+                    artist,
+                    status: if is_playing { "Playing" } else { "Paused" }.into(),
+                    thumbnail: None,
+                    position_ms: 0,
+                    duration_ms: 0,
+                    sampled_at_ms: 0,
+                };
+            }
+
+            MediaState {
+                available: smtc_available || true,
+                ..Default::default()
+            }
+        })();
+
+        if let Ok(mut g) = cache.lock() {
+            *g = result.clone();
         }
+        result
     }
 
     pub fn control_media(action: &str) -> BasicResult {
@@ -2275,22 +2357,34 @@ mod platform {
             };
         };
 
+        let _com = MtaComGuard::enter();
         if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
-            if let Ok(mgr) = op.get() {
-                if let Some((session, _)) = pick_best_smtc_session(&mgr) {
-                    let res = match action {
-                        "play-pause" => session.TryTogglePlayPauseAsync().and_then(|o| o.get()),
-                        "next" => session.TrySkipNextAsync().and_then(|o| o.get()),
-                        "previous" => session.TrySkipPreviousAsync().and_then(|o| o.get()),
-                        _ => Ok(false),
-                    };
-                    if res.unwrap_or(false) {
-                        return BasicResult {
-                            ok: true,
-                            message: None,
-                            count: None,
-                            canceled: None,
+            if wait_winrt_info(&op, 1200) {
+                if let Ok(mgr) = op.GetResults() {
+                    if let Some((session, _)) = pick_best_smtc_session(&mgr) {
+                        let res = match action {
+                            "play-pause" => session
+                                .TryTogglePlayPauseAsync()
+                                .ok()
+                                .and_then(|o| if wait_winrt_info(&o, 1000) { o.GetResults().ok() } else { None }),
+                            "next" => session
+                                .TrySkipNextAsync()
+                                .ok()
+                                .and_then(|o| if wait_winrt_info(&o, 1000) { o.GetResults().ok() } else { None }),
+                            "previous" => session
+                                .TrySkipPreviousAsync()
+                                .ok()
+                                .and_then(|o| if wait_winrt_info(&o, 1000) { o.GetResults().ok() } else { None }),
+                            _ => Some(false),
                         };
+                        if res.unwrap_or(false) {
+                            return BasicResult {
+                                ok: true,
+                                message: None,
+                                count: None,
+                                canceled: None,
+                            };
+                        }
                     }
                 }
             }

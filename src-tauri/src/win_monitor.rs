@@ -1300,7 +1300,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
             }
         }
         if dpi_changed {
-            let _ = win.set_zoom(1.0);
+            schedule_zoom_reset(win);
         }
         apply_rect_to_window_opts(
             win,
@@ -1377,7 +1377,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     guard.hit_rects_version = guard.hit_rects_version.wrapping_add(1);
     drop(guard);
     if dpi_changed {
-        let _ = win.set_zoom(1.0);
+        schedule_zoom_reset(win);
     }
     apply_rect_to_window_opts(
         win,
@@ -1493,7 +1493,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
             .zoom_hotkeys_enabled(false)
             .visible(false);
         if let Ok(win) = builder.build() {
-            let _ = win.set_zoom(1.0);
+            schedule_zoom_reset(&win);
             let win_for_dismiss = win.clone();
             win.on_window_event(move |event| {
                 if let tauri::WindowEvent::Focused(false) = event {
@@ -1963,6 +1963,16 @@ fn reassert_all_overlays_topmost_inner(
 pub fn remember_main_thread() {
     #[cfg(windows)]
     platform::remember_main_thread();
+}
+
+/// Resets WebView2 zoom to 1.0 asynchronously on the main event loop so
+/// `ICoreWebView2Controller::SetZoomFactor` is never invoked re-entrantly inside a
+/// `WebMessageReceived` IPC handler or during `setup()`, preventing Windows COM deadlocks.
+pub fn schedule_zoom_reset(win: &WebviewWindow) {
+    let win_c = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        let _ = win_c.set_zoom(1.0);
+    });
 }
 
 pub fn set_click_through(win: &WebviewWindow, ignore: bool) -> bool {
