@@ -1,0 +1,93 @@
+name: 🐛 Bug Report / 问题反馈
+description: Report a crash, freeze, layout glitch, or unexpected behavior / 反馈卡顿、闪屏、托盘、布局或功能异常
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **English & 简体中文 both welcome! / 中英文均可反馈！**
+        Screenshots, short screen recordings (drag & drop PNG/MP4 directly below), and the built-in redacted diagnostic report help us pinpoint and fix bugs much faster.
+
+  - type: input
+    id: version
+    attributes:
+      label: Lume Dock Version & Build / 版本号与安装包类型
+      description: Check in Settings footer or the installer filename / 可在设置页底部或安装包文件名查看
+      placeholder: "e.g. v0.32.12 Setup.exe (or Portable.zip)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Windows Version & Display Setup / 系统版本与显示器环境
+      options:
+        - Windows 11 (24H2 / 25H2)
+        - Windows 11 (23H2 / 22H2 or earlier)
+        - Windows 10 (22H2 / 1809+)
+        - Multi-monitor / Mixed DPI (please note resolutions & scaling below)
+        - Other / 其他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area / 问题模块
+      options:
+        - Startup / Autostart / Freeze (启动 / 开机自启 / 无响应)
+        - Dock Layout / Position / Clipping / Multi-monitor (布局 / 位置 / 截断 / 多屏)
+        - System Tray / Window Switch / Admin Apps (系统托盘 / 窗口切换 / 管理员程序)
+        - Fullscreen Games / Auto-Hide / Dodge Window (全屏游戏 / 自动隐藏 / 智能避让)
+        - Top Status Bar / Dynamic Island / Desktop Widgets (顶栏 / 灵动岛 / 桌面组件)
+        - Icons / Launcher / File Search (图标 / 启动台 / 文件搜索)
+        - Appearance / Glass / Theme / Animations (外观 / 毛玻璃 / 主题 / 动效)
+        - Other (其他)
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened? / 问题描述
+      description: Briefly describe what went wrong and what you expected instead / 请简述实际现象与你期望的行为
+      placeholder: "Actual behavior / 实际现象:\n\nExpected behavior / 期望行为:"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      description: How can we trigger this issue on our machine? / 如何稳定复现这个问题？
+      placeholder: |
+        1. Open Lume Dock and enable ...
+        2. Click / hover ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or Screen Recording (Recommended) / 截图或录屏（强烈推荐）
+      description: Drag & drop PNG/JPG/MP4 files directly into this box / 直接把截图或短视频拖进输入框即可
+      placeholder: "Drop screenshots or a short video here..."
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted Diagnostic Report (Optional) / 脱敏诊断报告（可选）
+      description: "In Settings → Export Diagnostics (设置 → 导出诊断). Personal paths & usernames are automatically redacted. / 自动脱敏本机用户名与私密路径，可放心粘贴。"
+      render: json
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Quick Checks / 提交前确认
+      options:
+        - label: I tested on the latest GitHub Release / 我已确认在最新版上复现
+          required: false
+        - label: I am using third-party taskbar tools (e.g. Windhawk, StartAllBack, ExplorerPatcher, TranslucentTB) — if checked, please mention which one above / 我同时使用了第三方任务栏美化工具（若勾选请顺便在上方注明工具名）
+          required: false

@@ -1,0 +1,49 @@
+name: ✨ Feature Request / 功能建议
+description: Suggest a new customization option, module, or workflow improvement / 提出新的桌搭外观、实用模块或交互建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **English & 简体中文 both welcome! / 中英文均可提交！**
+        Thank you for helping make Lume Dock better. Note that Lume Dock prioritizes a lightweight (~5 MiB), zero-injection, calm desktop experience.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category / 建议分类
+      options:
+        - Dock Appearance / Skins / Animations (外观 / 皮肤 / 动效)
+        - Productivity & Built-in Modules (效率工具 / 内置模块)
+        - Multi-monitor / Taskbar / Window Management (多屏 / 任务栏 / 窗口管理)
+        - Launcher / Search / Hotkeys (启动台 / 搜索 / 快捷键)
+        - Localization & Accessibility (多语言 / 无障碍)
+        - Other (其他)
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use Case or Pain Point / 使用场景或痛点
+      description: What problem does this solve in your daily desktop workflow? / 这能解决你日常桌面使用中的什么痛点？
+      placeholder: "When I ..., it would be much smoother if ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 期望实现方式
+      description: Describe how you envision this feature working / 你希望这个功能如何交互或展示？
+      placeholder: "Add an option in Settings → ... that ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: Visual References or Examples (Optional) / 参考截图或对标案例（可选）
+      description: Feel free to drag & drop mockups or mention similar behavior in macOS / Nexus / Seelen UI / 可直接拖入参考图或说明参考软件
+      placeholder: "Optional screenshots, links, or examples..."

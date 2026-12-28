@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🎨 Theme Showcase / 主题分享码广场
+    url: https://github.com/Mark-shuai/lume-dock-windows/issues/2
+    about: Browse or share LUME1 theme setup codes & desktop screenshots / 浏览或分享 LUME1 桌搭主题码与桌面截图
+  - name: 📦 Latest Release / 最新版本下载
+    url: https://github.com/Mark-shuai/lume-dock-windows/releases/latest
+    about: Download the latest Windows x64 build first to see if your issue is already fixed / 建议先更新到最新版本确认问题是否已修复
