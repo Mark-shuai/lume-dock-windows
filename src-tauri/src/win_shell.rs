@@ -512,6 +512,7 @@ pub fn build_autostart_task_xml(
   <Triggers>
     <LogonTrigger>
       <Enabled>true</Enabled>{trigger_user}
+      <Delay>PT3S</Delay>
     </LogonTrigger>
   </Triggers>
   <Principals>
@@ -553,6 +554,21 @@ pub fn parse_autostart_task_xml(xml: &str) -> (bool, bool) {
     }
     let highest = low.contains("<runlevel>highestavailable</runlevel>");
     (true, highest)
+}
+
+/// Returns true when an existing Task Scheduler XML already points to `exe_path` with matching
+/// run level and logon settle delay, avoiding redundant `schtasks /Create /F` calls on every boot.
+pub fn autostart_task_matches(xml: &str, exe_path: &str, run_elevated: bool) -> bool {
+    let (exists, is_highest) = parse_autostart_task_xml(xml);
+    if !exists || is_highest != run_elevated {
+        return false;
+    }
+    let low = xml.to_ascii_lowercase();
+    let expected_cmd = format!(
+        "<command>{}</command>",
+        xml_escape(exe_path.trim().trim_matches('"')).to_ascii_lowercase()
+    );
+    low.contains(&expected_cmd) && low.contains("<delay>pt3s</delay>")
 }
 
 /// Parses `--relaunch-wait-pid <PID>` from CLI arguments so a freshly elevated instance
@@ -612,7 +628,9 @@ mod platform {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_CANCELLED, LPARAM, WAIT_OBJECT_0, WPARAM,
+    };
     use windows::Win32::System::Com::{
         CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
         COINIT_MULTITHREADED,
@@ -642,7 +660,9 @@ mod platform {
         SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
         SHERB_NOSOUND, SHELLEXECUTEINFOW, SHFILEOPSTRUCTW, SHQUERYRBINFO,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOWNORMAL, WM_NULL,
+    };
 
     const DETACHED_PROCESS: u32 = 0x00000008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
@@ -1583,7 +1603,7 @@ mod platform {
         Some(user.to_string())
     }
 
-    fn query_autostart_task_state() -> (bool, bool) {
+    fn query_autostart_task_xml() -> (bool, bool, Option<String>) {
         if let Ok(out) = Command::new("schtasks.exe")
             .args(["/Query", "/TN", AUTOSTART_TASK_NAME, "/XML"])
             .creation_flags(0x0800_0000)
@@ -1593,17 +1613,22 @@ mod platform {
                 let text = decode_windows_cli_bytes(&out.stdout);
                 let (exists, elevated) = parse_autostart_task_xml(&text);
                 if exists {
-                    return (true, elevated);
+                    return (true, elevated, Some(text));
                 }
             } else if is_access_denied_cli_bytes(&out.stderr)
                 || is_access_denied_cli_bytes(&out.stdout)
             {
                 // Medium-IL query hitting Access Denied on an existing task means it is
                 // owned by an elevated High-IL principal.
-                return (true, true);
+                return (true, true, None);
             }
         }
-        (has_run_registry_entry(), false)
+        (has_run_registry_entry(), false, None)
+    }
+
+    fn query_autostart_task_state() -> (bool, bool) {
+        let (exists, elevated, _) = query_autostart_task_xml();
+        (exists, elevated)
     }
 
     pub fn get_privilege_autostart_status() -> PrivilegeAutostartStatus {
@@ -1687,13 +1712,14 @@ mod platform {
 
     /// Configures instant login autostart (either standard `/RL LIMITED` or silent-admin
     /// `/RL HIGHEST` via Windows Task Scheduler). When `interactive == false` (background
-    /// startup sync), never prompts UAC and never clobbers an existing elevated task.
+    /// startup sync), never prompts UAC, never clobbers an existing elevated task, and skips
+    /// redundant `schtasks /Create` writes when the existing task already matches.
     pub fn configure_login_item(
         enabled: bool,
         elevated: bool,
         interactive: bool,
     ) -> AutostartUpdateResult {
-        let (prev_enabled, prev_elevated) = query_autostart_task_state();
+        let (prev_enabled, prev_elevated, prev_xml) = query_autostart_task_xml();
         let self_elevated = crate::win_windows::is_current_process_elevated();
 
         if !interactive && prev_elevated && !self_elevated {
@@ -1720,6 +1746,19 @@ mod platform {
                     canceled: None,
                     message: Some("无法获取当前程序路径".into()),
                 };
+            }
+            if !interactive {
+                if let Some(ref existing_xml) = prev_xml {
+                    if autostart_task_matches(existing_xml, &exe_path, elevated) {
+                        return AutostartUpdateResult {
+                            ok: true,
+                            enabled: true,
+                            elevated,
+                            canceled: None,
+                            message: None,
+                        };
+                    }
+                }
             }
             let exe_quoted = format!("\"{exe_path}\"");
             let allow_uac = interactive && (elevated || prev_elevated);
@@ -1906,6 +1945,45 @@ mod platform {
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(160));
+    }
+
+    /// Ensures the Windows desktop shell (`Shell_TrayWnd` in `explorer.exe`) exists and is
+    /// actively pumping messages before Lume Dock creates its WebView2/tray windows.
+    /// Returns in <1ms on an already-logged-in desktop; on cold Windows logon autostart,
+    /// waits cleanly up to 8 seconds so WebView2/Shell_NotifyIcon/Taskbar APIs never race
+    /// an initializing or hung `explorer.exe`.
+    pub fn wait_for_explorer_shell_ready() {
+        let tray_cls = to_wide("Shell_TrayWnd");
+        let is_shell_responsive = || unsafe {
+            let Ok(hwnd) = FindWindowW(PCWSTR(tray_cls.as_ptr()), PCWSTR::null()) else {
+                return false;
+            };
+            if hwnd.0.is_null() {
+                return false;
+            }
+            SendMessageTimeoutW(
+                hwnd,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                300,
+                None,
+            )
+            .0 != 0
+        };
+        if is_shell_responsive() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if is_shell_responsive() {
+                // Brief settle window after Shell_TrayWnd first becomes responsive on logon.
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                return;
+            }
+        }
     }
 
     pub fn desktop_integration_enabled() -> bool {
@@ -2466,7 +2544,8 @@ pub use platform::{
     empty_recycle_bin_confirmed, get_battery, get_privilege_autostart_status, open_recycle_bin,
     open_target, open_target_elevated, open_target_with, open_target_with_args, query_media_state,
     query_recycle_bin, reveal_target, set_desktop_integration, set_login_item,
-    spawn_elevated_relaunch, trash_files, wait_for_relaunch_parent_exit,
+    spawn_elevated_relaunch, trash_files, wait_for_explorer_shell_ready,
+    wait_for_relaunch_parent_exit,
 };
 
 #[cfg(not(windows))]
@@ -2541,6 +2620,8 @@ pub fn spawn_elevated_relaunch(_open_settings: bool) -> BasicResult {
 }
 #[cfg(not(windows))]
 pub fn wait_for_relaunch_parent_exit(_args: &[String]) {}
+#[cfg(not(windows))]
+pub fn wait_for_explorer_shell_ready() {}
 #[cfg(not(windows))]
 pub fn set_login_item(_enabled: bool) -> bool { false }
 #[cfg(not(windows))]
@@ -2761,17 +2842,35 @@ mod tests {
             Some("MYPC\\张三"),
         );
         assert!(elev_xml.contains("<RunLevel>HighestAvailable</RunLevel>"));
+        assert!(elev_xml.contains("<Delay>PT3S</Delay>"));
         assert!(elev_xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(elev_xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));
         assert!(elev_xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
         assert!(elev_xml.contains("Lume &amp; Dock\\Lume Dock.exe"));
         assert!(elev_xml.contains("<UserId>MYPC\\张三</UserId>"));
         assert_eq!(parse_autostart_task_xml(&elev_xml), (true, true));
+        assert!(autostart_task_matches(
+            &elev_xml,
+            "C:\\Program Files\\Lume & Dock\\Lume Dock.exe",
+            true
+        ));
+        assert!(!autostart_task_matches(
+            &elev_xml,
+            "C:\\Program Files\\Lume & Dock\\Lume Dock.exe",
+            false
+        ));
+        assert!(!autostart_task_matches(
+            &elev_xml.replace("<Delay>PT3S</Delay>", ""),
+            "C:\\Program Files\\Lume & Dock\\Lume Dock.exe",
+            true
+        ));
 
         let lim_xml = build_autostart_task_xml("D:\\LumeDock\\Lume Dock.exe", false, None);
         assert!(lim_xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        assert!(lim_xml.contains("<Delay>PT3S</Delay>"));
         assert!(!lim_xml.contains("<UserId>"));
         assert_eq!(parse_autostart_task_xml(&lim_xml), (true, false));
+        assert!(autostart_task_matches(&lim_xml, "D:\\LumeDock\\Lume Dock.exe", false));
         assert_eq!(parse_autostart_task_xml(""), (false, false));
     }
 

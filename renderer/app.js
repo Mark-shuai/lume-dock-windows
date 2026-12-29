@@ -9743,14 +9743,16 @@ window.dockReady = (async () => {
   }
 })();
 // The launch preference is persisted in localStorage, while Windows startup
-// is controlled by OS task scheduler / login items. Sync non-interactively once
-// at startup (never triggers UAC and never overwrites an elevated ONLOGON task).
+// is controlled by OS task scheduler / login items. Defer non-interactive sync
+// until after initial boot settles so it never competes with logon I/O.
 if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
-  if (window.dockAPI?.configureLoginItem) {
-    void window.dockAPI.configureLoginItem(Boolean(settings.launch), Boolean(settings.launchElevated), false);
-  } else {
-    void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
-  }
+  setTimeout(() => {
+    if (window.dockAPI?.configureLoginItem) {
+      void window.dockAPI.configureLoginItem(Boolean(settings.launch), Boolean(settings.launchElevated), false);
+    } else {
+      void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
+    }
+  }, 3500);
 }
 
 for (const id of ['iconSize', 'iconGap', 'iconCornerRadius', 'iconShadow', 'iconSaturation', 'iconBrightness', 'reflectionOpacity', 'reflectionHeight', 'reflectionGap', 'labelFontSize', 'labelBgOpacity', 'indicatorSize', 'dockBorderWidth', 'dockPaddingX', 'dockPaddingY', 'dockBgImageOpacity', 'dockWidth', 'magnifyScale', 'magnifyRange', 'hoverSpeed', 'hoverLift', 'dockBottomGap', 'dockOffsetX', 'dockOffsetY']) {

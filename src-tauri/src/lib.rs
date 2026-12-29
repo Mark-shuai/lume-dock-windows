@@ -79,6 +79,7 @@ struct PendingDesktopImport {
     target: String,
 }
 
+#[derive(Clone)]
 struct TrayControls {
     show: MenuItem<tauri::Wry>,
     auto_hide: CheckMenuItem<tauri::Wry>,
@@ -103,36 +104,39 @@ struct TrayControls {
     quit: MenuItem<tauri::Wry>,
 }
 
-fn apply_tray_language(shared: &SharedApp, lang: &str) {
+/// Applies tray menu labels asynchronously on the main UI thread after dropping `tray_controls`
+/// lock, eliminating cross-thread ABBA deadlocks against `sync_tray_checks` during startup.
+fn apply_tray_language(app: &AppHandle, shared: &SharedApp, lang: &str) {
     let is_en = lang == "en-US";
-    let tr = |zh: &'static str, en: &'static str| if is_en { en } else { zh };
-    if let Ok(slot) = shared.tray_controls.lock() {
-        if let Some(ctrl) = slot.as_ref() {
-            let _ = ctrl.show.set_text(tr("打开 Lume Dock", "Show Lume Dock"));
-            let _ = ctrl.auto_hide.set_text(tr("自动隐藏", "Auto-Hide Dock"));
-            let _ = ctrl.dodge_window.set_text(tr("智能避让窗口", "Smart Window Dodge"));
-            let _ = ctrl
-                .hide_taskbar
-                .set_text(tr("联动隐藏系统任务栏", "Auto-Hide Windows Taskbar"));
-            let _ = ctrl.pos_submenu.set_text(tr("停靠位置", "Dock Position"));
-            let _ = ctrl.pos_bottom.set_text(tr("屏幕底部（横排）", "Bottom (Horizontal)"));
-            let _ = ctrl.pos_top.set_text(tr("屏幕顶部（横排）", "Top (Horizontal)"));
-            let _ = ctrl.pos_left.set_text(tr("屏幕左侧（竖排）", "Left (Vertical)"));
-            let _ = ctrl.pos_right.set_text(tr("屏幕右侧（竖排）", "Right (Vertical)"));
-            let _ = ctrl.disp_submenu.set_text(tr("停靠显示器", "Dock Monitor"));
-            let _ = ctrl.disp_primary.set_text(tr("主显示器", "Primary Display"));
-            let _ = ctrl.disp_cursor.set_text(tr("跟随鼠标所在屏幕", "Follow Cursor Display"));
-            let _ = ctrl.disp_all.set_text(tr("全部显示器（每屏独立）", "All Displays"));
-            let _ = ctrl.power_submenu.set_text(tr("电源操作", "Power"));
-            let _ = ctrl.power_lock.set_text(tr("锁屏", "Lock Screen"));
-            let _ = ctrl.power_sleep.set_text(tr("睡眠", "Sleep"));
-            let _ = ctrl.power_restart.set_text(tr("重启…", "Restart…"));
-            let _ = ctrl.power_shutdown.set_text(tr("关机…", "Shut Down…"));
-            let _ = ctrl.power_sign_out.set_text(tr("注销…", "Sign Out…"));
-            let _ = ctrl.settings.set_text(tr("打开设置", "Dock Settings"));
-            let _ = ctrl.quit.set_text(tr("退出 Lume Dock", "Quit Lume Dock"));
-        }
-    }
+    let Some(ctrl) = shared.tray_controls.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        let tr = |zh: &'static str, en: &'static str| if is_en { en } else { zh };
+        let _ = ctrl.show.set_text(tr("打开 Lume Dock", "Show Lume Dock"));
+        let _ = ctrl.auto_hide.set_text(tr("自动隐藏", "Auto-Hide Dock"));
+        let _ = ctrl.dodge_window.set_text(tr("智能避让窗口", "Smart Window Dodge"));
+        let _ = ctrl
+            .hide_taskbar
+            .set_text(tr("联动隐藏系统任务栏", "Auto-Hide Windows Taskbar"));
+        let _ = ctrl.pos_submenu.set_text(tr("停靠位置", "Dock Position"));
+        let _ = ctrl.pos_bottom.set_text(tr("屏幕底部（横排）", "Bottom (Horizontal)"));
+        let _ = ctrl.pos_top.set_text(tr("屏幕顶部（横排）", "Top (Horizontal)"));
+        let _ = ctrl.pos_left.set_text(tr("屏幕左侧（竖排）", "Left (Vertical)"));
+        let _ = ctrl.pos_right.set_text(tr("屏幕右侧（竖排）", "Right (Vertical)"));
+        let _ = ctrl.disp_submenu.set_text(tr("停靠显示器", "Dock Monitor"));
+        let _ = ctrl.disp_primary.set_text(tr("主显示器", "Primary Display"));
+        let _ = ctrl.disp_cursor.set_text(tr("跟随鼠标所在屏幕", "Follow Cursor Display"));
+        let _ = ctrl.disp_all.set_text(tr("全部显示器（每屏独立）", "All Displays"));
+        let _ = ctrl.power_submenu.set_text(tr("电源操作", "Power"));
+        let _ = ctrl.power_lock.set_text(tr("锁屏", "Lock Screen"));
+        let _ = ctrl.power_sleep.set_text(tr("睡眠", "Sleep"));
+        let _ = ctrl.power_restart.set_text(tr("重启…", "Restart…"));
+        let _ = ctrl.power_shutdown.set_text(tr("关机…", "Shut Down…"));
+        let _ = ctrl.power_sign_out.set_text(tr("注销…", "Sign Out…"));
+        let _ = ctrl.settings.set_text(tr("打开设置", "Dock Settings"));
+        let _ = ctrl.quit.set_text(tr("退出 Lume Dock", "Quit Lume Dock"));
+    });
 }
 
 struct SharedApp {
@@ -151,7 +155,9 @@ struct SharedApp {
     win_slot_hook: Mutex<win_hotkeys::WinSlotHookManager>,
 }
 
-fn sync_tray_checks(shared: &SharedApp) {
+/// Syncs tray menu checkmarks asynchronously on the main UI thread with zero locks held so
+/// worker-thread `set_checked()` can never ABBA-deadlock against main-thread IPC.
+fn sync_tray_checks(app: &AppHandle, shared: &SharedApp) {
     let (auto_hide, dodge_window, hide_taskbar, position, display_mode) = {
         let g = shared.state.lock().unwrap();
         (
@@ -162,20 +168,21 @@ fn sync_tray_checks(shared: &SharedApp) {
             g.display_mode.clone(),
         )
     };
-    if let Ok(slot) = shared.tray_controls.lock() {
-        if let Some(ctrl) = slot.as_ref() {
-            let _ = ctrl.auto_hide.set_checked(auto_hide);
-            let _ = ctrl.dodge_window.set_checked(dodge_window);
-            let _ = ctrl.hide_taskbar.set_checked(hide_taskbar);
-            let _ = ctrl.pos_bottom.set_checked(position == DockPosition::Bottom);
-            let _ = ctrl.pos_top.set_checked(position == DockPosition::Top);
-            let _ = ctrl.pos_left.set_checked(position == DockPosition::Left);
-            let _ = ctrl.pos_right.set_checked(position == DockPosition::Right);
-            let _ = ctrl.disp_primary.set_checked(display_mode == "primary");
-            let _ = ctrl.disp_cursor.set_checked(display_mode == "cursor");
-            let _ = ctrl.disp_all.set_checked(display_mode == "all");
-        }
-    }
+    let Some(ctrl) = shared.tray_controls.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        let _ = ctrl.auto_hide.set_checked(auto_hide);
+        let _ = ctrl.dodge_window.set_checked(dodge_window);
+        let _ = ctrl.hide_taskbar.set_checked(hide_taskbar);
+        let _ = ctrl.pos_bottom.set_checked(position == DockPosition::Bottom);
+        let _ = ctrl.pos_top.set_checked(position == DockPosition::Top);
+        let _ = ctrl.pos_left.set_checked(position == DockPosition::Left);
+        let _ = ctrl.pos_right.set_checked(position == DockPosition::Right);
+        let _ = ctrl.disp_primary.set_checked(display_mode == "primary");
+        let _ = ctrl.disp_cursor.set_checked(display_mode == "cursor");
+        let _ = ctrl.disp_all.set_checked(display_mode == "all");
+    });
 }
 
 fn app_data_dir(app: &AppHandle) -> PathBuf {
@@ -404,8 +411,9 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
 }
 
 #[tauri::command]
-fn cmd_set_language(shared: State<'_, Arc<SharedApp>>, lang: String) {
-    apply_tray_language(&shared, lang.trim());
+async fn cmd_set_language(app: AppHandle, shared: State<'_, Arc<SharedApp>>, lang: String) -> Result<(), String> {
+    apply_tray_language(&app, &shared, lang.trim());
+    Ok(())
 }
 
 #[tauri::command]
@@ -438,12 +446,12 @@ struct SharedStateSyncPayload {
 /// so hidden/auto-hidden Dock windows never miss updates even when WebView2 suspends DOM
 /// `storage` events on hidden controllers.
 #[tauri::command]
-fn cmd_notify_shared_state(
+async fn cmd_notify_shared_state(
     app: AppHandle,
     window: WebviewWindow,
     shared: State<'_, Arc<SharedApp>>,
     settings_json: Option<String>,
-) {
+) -> Result<(), String> {
     let label = window.label().to_string();
     if label == "settings" {
         if let Ok(mut g) = shared.state.lock() {
@@ -460,6 +468,7 @@ fn cmd_notify_shared_state(
             settings_json: safe_json,
         },
     );
+    Ok(())
 }
 
 #[tauri::command]
@@ -722,18 +731,24 @@ async fn cmd_scan_taskbar_pinned() -> ScanDesktopResult {
 }
 
 #[tauri::command]
-fn cmd_open_winx_menu() -> bool {
-    win_windows::open_winx_menu()
+async fn cmd_open_winx_menu() -> bool {
+    tauri::async_runtime::spawn_blocking(win_windows::open_winx_menu)
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
-fn cmd_open_task_view() -> bool {
-    win_windows::open_task_view()
+async fn cmd_open_task_view() -> bool {
+    tauri::async_runtime::spawn_blocking(win_windows::open_task_view)
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
-fn cmd_switch_virtual_desktop(direction: i32) -> bool {
-    win_windows::switch_virtual_desktop(direction)
+async fn cmd_switch_virtual_desktop(direction: i32) -> bool {
+    tauri::async_runtime::spawn_blocking(move || win_windows::switch_virtual_desktop(direction))
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -1071,8 +1086,10 @@ async fn cmd_restore_window_snapshot(
 }
 
 #[tauri::command]
-fn cmd_pin_clipboard_entry(id: u64, pinned: bool) -> bool {
-    win_clipboard::pin_entry(id, pinned)
+async fn cmd_pin_clipboard_entry(id: u64, pinned: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || win_clipboard::pin_entry(id, pinned))
+        .await
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -1235,123 +1252,148 @@ async fn cmd_import_lume_pack(app: AppHandle) -> win_desktop::LumePackImportResu
 }
 
 #[tauri::command]
-fn cmd_set_clipboard_shortcut(
+async fn cmd_set_clipboard_shortcut(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     accelerator: String,
-) -> ShortcutResult {
-    if let Ok(mut prev) = shared.registered_clipboard_shortcut.lock() {
-        if let Some(old) = prev.take() {
+) -> Result<ShortcutResult, String> {
+    let shared_arc = shared.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let prev_combo = shared_arc
+            .registered_clipboard_shortcut
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(old) = prev_combo {
             let _ = app.global_shortcut().unregister(old.as_str());
         }
-    }
-    let Some(norm) = normalize_accelerator(&accelerator) else {
-        return ShortcutResult {
-            ok: false,
-            accelerator: String::new(),
-            registered: false,
-            disabled: None,
-            message: Some("快捷键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）".into()),
-        };
-    };
-    if norm.is_empty() {
-        return ShortcutResult {
-            ok: true,
-            accelerator: String::new(),
-            registered: false,
-            disabled: Some(true),
-            message: None,
-        };
-    }
-    let combo = norm.replace("CommandOrControl", "CmdOrCtrl");
-    let shared_clone = shared.inner().clone();
-    match app.global_shortcut().on_shortcut(combo.as_str(), move |app_handle, _sc, ev| {
-        if ev.state == ShortcutState::Pressed {
-            show_dock_window(app_handle, &shared_clone, true);
-            let _ = app_handle.emit("dock:open-clipboard", ());
-        }
-    }) {
-        Ok(_) => {
-            if let Ok(mut prev) = shared.registered_clipboard_shortcut.lock() {
-                *prev = Some(combo);
-            }
-            ShortcutResult {
-                ok: true,
-                accelerator: norm,
-                registered: true,
+        let Some(norm) = normalize_accelerator(&accelerator) else {
+            return ShortcutResult {
+                ok: false,
+                accelerator: String::new(),
+                registered: false,
                 disabled: None,
+                message: Some("快捷键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）".into()),
+            };
+        };
+        if norm.is_empty() {
+            return ShortcutResult {
+                ok: true,
+                accelerator: String::new(),
+                registered: false,
+                disabled: Some(true),
                 message: None,
-            }
+            };
         }
-        Err(_) => ShortcutResult {
-            ok: false,
-            accelerator: norm.clone(),
-            registered: false,
-            disabled: None,
-            message: Some(format!("快捷键 {} 已被其他软件占用", norm.replace("CommandOrControl", "Ctrl"))),
-        },
-    }
+        let combo = norm.replace("CommandOrControl", "CmdOrCtrl");
+        let shared_clone = shared_arc.clone();
+        match app.global_shortcut().on_shortcut(combo.as_str(), move |app_handle, _sc, ev| {
+            if ev.state == ShortcutState::Pressed {
+                show_dock_window(app_handle, &shared_clone, true);
+                let _ = app_handle.emit("dock:open-clipboard", ());
+            }
+        }) {
+            Ok(_) => {
+                if let Ok(mut prev) = shared_arc.registered_clipboard_shortcut.lock() {
+                    *prev = Some(combo);
+                }
+                ShortcutResult {
+                    ok: true,
+                    accelerator: norm,
+                    registered: true,
+                    disabled: None,
+                    message: None,
+                }
+            }
+            Err(_) => ShortcutResult {
+                ok: false,
+                accelerator: norm.clone(),
+                registered: false,
+                disabled: None,
+                message: Some(format!("快捷键 {} 已被其他软件占用", norm.replace("CommandOrControl", "Ctrl"))),
+            },
+        }
+    })
+    .await
+    .unwrap_or_else(|_| ShortcutResult {
+        ok: false,
+        accelerator: String::new(),
+        registered: false,
+        disabled: None,
+        message: Some("设置剪贴板快捷键失败".into()),
+    }))
 }
 
 #[tauri::command]
-fn cmd_set_window_snap_hotkeys(
+async fn cmd_set_window_snap_hotkeys(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
-) -> win_desktop::SystemActionResult {
-    if let Ok(mut prev) = shared.registered_win_snap_shortcuts.lock() {
-        for combo in prev.drain(..) {
+) -> Result<win_desktop::SystemActionResult, String> {
+    let shared_arc = shared.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        let old_combos: Vec<String> = shared_arc
+            .registered_win_snap_shortcuts
+            .lock()
+            .map(|mut g| g.drain(..).collect())
+            .unwrap_or_default();
+        for combo in old_combos {
             let _ = app.global_shortcut().unregister(combo.as_str());
         }
-    }
-    if !enabled {
-        return win_desktop::SystemActionResult {
-            ok: true,
-            message: Some("已关闭全局窗口分屏快捷键".into()),
-        };
-    }
-    let specs: [(&str, &'static str); 6] = [
-        ("CmdOrCtrl+Alt+ArrowLeft", "snap-left"),
-        ("CmdOrCtrl+Alt+ArrowRight", "snap-right"),
-        ("CmdOrCtrl+Alt+ArrowUp", "snap-center"),
-        ("CmdOrCtrl+Alt+ArrowDown", "minimize"),
-        ("CmdOrCtrl+Alt+Shift+ArrowLeft", "monitor-prev"),
-        ("CmdOrCtrl+Alt+Shift+ArrowRight", "monitor-next"),
-    ];
-    let own_pid = std::process::id();
-    let mut added = Vec::new();
-    for (combo, mode) in specs {
-        let m = mode;
-        if app
-            .global_shortcut()
-            .on_shortcut(combo, move |_app_handle, _sc, ev| {
-                if ev.state == ShortcutState::Pressed {
-                    tauri::async_runtime::spawn_blocking(move || match m {
-                        "monitor-prev" => {
-                            let _ = win_windows::move_foreground_window_to_monitor(-1, own_pid);
-                        }
-                        "monitor-next" => {
-                            let _ = win_windows::move_foreground_window_to_monitor(1, own_pid);
-                        }
-                        _ => {
-                            let _ = win_windows::snap_foreground_window(m, own_pid);
-                        }
-                    });
-                }
-            })
-            .is_ok()
-        {
-            added.push(combo.to_string());
+        if !enabled {
+            return win_desktop::SystemActionResult {
+                ok: true,
+                message: Some("已关闭全局窗口分屏快捷键".into()),
+            };
         }
-    }
-    let count = added.len();
-    if let Ok(mut prev) = shared.registered_win_snap_shortcuts.lock() {
-        *prev = added;
-    }
-    win_desktop::SystemActionResult {
-        ok: count > 0,
-        message: Some(format!("已启用全局窗口分屏与跨屏热键（成功注册 {count}/6）")),
-    }
+        let specs: [(&str, &'static str); 6] = [
+            ("CmdOrCtrl+Alt+ArrowLeft", "snap-left"),
+            ("CmdOrCtrl+Alt+ArrowRight", "snap-right"),
+            ("CmdOrCtrl+Alt+ArrowUp", "snap-center"),
+            ("CmdOrCtrl+Alt+ArrowDown", "minimize"),
+            ("CmdOrCtrl+Alt+Shift+ArrowLeft", "monitor-prev"),
+            ("CmdOrCtrl+Alt+Shift+ArrowRight", "monitor-next"),
+        ];
+        let own_pid = std::process::id();
+        let mut added = Vec::new();
+        for (combo, mode) in specs {
+            let m = mode;
+            if app
+                .global_shortcut()
+                .on_shortcut(combo, move |_app_handle, _sc, ev| {
+                    if ev.state == ShortcutState::Pressed {
+                        tauri::async_runtime::spawn_blocking(move || match m {
+                            "monitor-prev" => {
+                                let _ = win_windows::move_foreground_window_to_monitor(-1, own_pid);
+                            }
+                            "monitor-next" => {
+                                let _ = win_windows::move_foreground_window_to_monitor(1, own_pid);
+                            }
+                            _ => {
+                                let _ = win_windows::snap_foreground_window(m, own_pid);
+                            }
+                        });
+                    }
+                })
+                .is_ok()
+            {
+                added.push(combo.to_string());
+            }
+        }
+        let count = added.len();
+        if let Ok(mut prev) = shared_arc.registered_win_snap_shortcuts.lock() {
+            *prev = added;
+        }
+        win_desktop::SystemActionResult {
+            ok: count > 0,
+            message: Some(format!("已启用全局窗口分屏与跨屏热键（成功注册 {count}/6）")),
+        }
+    })
+    .await
+    .unwrap_or(win_desktop::SystemActionResult {
+        ok: false,
+        message: Some("设置全局窗口分屏快捷键失败".into()),
+    }))
 }
 
 #[tauri::command]
@@ -1373,7 +1415,7 @@ async fn cmd_set_desktop_widgets_window(
 }
 
 #[tauri::command]
-fn cmd_set_widgets_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) {
+async fn cmd_set_widgets_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) -> Result<(), String> {
     let clean: Vec<Rect> = rects
         .into_iter()
         .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
@@ -1382,6 +1424,7 @@ fn cmd_set_widgets_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>
     if let Ok(mut g) = shared.state.lock() {
         g.widgets_hit_rects_phys = clean;
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1403,7 +1446,7 @@ async fn cmd_set_glass_notifications_window(
 }
 
 #[tauri::command]
-fn cmd_set_notifications_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) {
+async fn cmd_set_notifications_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) -> Result<(), String> {
     let clean: Vec<Rect> = rects
         .into_iter()
         .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
@@ -1412,6 +1455,7 @@ fn cmd_set_notifications_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec
     if let Ok(mut g) = shared.state.lock() {
         g.notifications_hit_rects_phys = clean;
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1453,7 +1497,7 @@ async fn cmd_clear_system_notifications() -> bool {
 }
 
 #[tauri::command]
-fn cmd_emit_test_glass_notification(
+async fn cmd_emit_test_glass_notification(
     app: AppHandle,
     app_name: Option<String>,
     title: Option<String>,
@@ -1471,17 +1515,17 @@ fn cmd_emit_test_glass_notification(
 }
 
 #[tauri::command]
-fn cmd_toggle_notifications_drawer(app: AppHandle) -> bool {
+async fn cmd_toggle_notifications_drawer(app: AppHandle) -> bool {
     app.emit("dock:toggle-notifications-drawer", true).is_ok()
 }
 
 #[tauri::command]
-fn cmd_toggle_start_menu(app: AppHandle) -> bool {
+async fn cmd_toggle_start_menu(app: AppHandle) -> bool {
     app.emit("dock:toggle-start-menu", true).is_ok()
 }
 
 #[tauri::command]
-fn cmd_get_current_username() -> String {
+async fn cmd_get_current_username() -> String {
     let raw = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "User".to_string());
@@ -1512,12 +1556,12 @@ async fn cmd_set_top_bar_all_displays(
 }
 
 #[tauri::command]
-fn cmd_set_snap_zones(
+async fn cmd_set_snap_zones(
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
     layout: Option<String>,
     ratio: Option<u8>,
-) -> win_desktop::SystemActionResult {
+) -> Result<win_desktop::SystemActionResult, String> {
     let norm = match layout.as_deref().unwrap_or("code-browse") {
         "thirds" => "thirds",
         "ultrawide-3" => "ultrawide-3",
@@ -1532,14 +1576,14 @@ fn cmd_set_snap_zones(
         g.snap_zones_layout = norm.to_string();
         g.snap_zones_ratio = clamped_ratio;
     }
-    win_desktop::SystemActionResult {
+    Ok(win_desktop::SystemActionResult {
         ok: true,
         message: Some(if enabled {
             "已开启 Shift 拖拽玻璃分屏热区（按住 Shift 拖动任意窗口即可吸附）".into()
         } else {
             "已关闭 Shift 拖拽分屏热区".into()
         }),
-    }
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1553,7 +1597,7 @@ struct ShortcutStatusItem {
 }
 
 #[tauri::command]
-fn cmd_get_shortcut_status(shared: State<'_, Arc<SharedApp>>) -> Vec<ShortcutStatusItem> {
+async fn cmd_get_shortcut_status(shared: State<'_, Arc<SharedApp>>) -> Result<Vec<ShortcutStatusItem>, String> {
     let (launcher_cfg, boss_cfg, slot_mode) = shared
         .state
         .lock()
@@ -1566,7 +1610,7 @@ fn cmd_get_shortcut_status(shared: State<'_, Arc<SharedApp>>) -> Vec<ShortcutSta
     let reg_slots = shared.registered_slot_shortcuts.lock().map(|g| g.len()).unwrap_or(0);
     let fmt_acc = |raw: &str| raw.replace("CommandOrControl", "Ctrl").replace("CmdOrCtrl", "Ctrl");
 
-    vec![
+    Ok(vec![
         ShortcutStatusItem {
             id: "launcher".into(),
             label: "全部应用启动台".into(),
@@ -1659,7 +1703,7 @@ fn cmd_get_shortcut_status(shared: State<'_, Arc<SharedApp>>) -> Vec<ShortcutSta
                 format!("部分槽位冲突（成功 {reg_slots}/9）")
             },
         },
-    ]
+    ])
 }
 
 #[tauri::command]
@@ -2061,22 +2105,33 @@ async fn cmd_run_health_check(
 }
 
 #[tauri::command]
-fn cmd_set_clipboard_history(shared: State<'_, Arc<SharedApp>>, enabled: bool) -> BasicResult {
+async fn cmd_set_clipboard_history(shared: State<'_, Arc<SharedApp>>, enabled: bool) -> Result<BasicResult, String> {
     if let Ok(mut g) = shared.state.lock() {
         g.clipboard_history_enabled = enabled;
     }
-    win_clipboard::set_enabled(enabled);
-    BasicResult {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        win_clipboard::set_enabled(enabled);
+    })
+    .await;
+    Ok(BasicResult {
         ok: true,
         message: None,
         count: None,
         canceled: None,
-    }
+    })
 }
 
 #[tauri::command]
-fn cmd_list_clipboard_history(query: Option<String>) -> win_clipboard::ClipboardHistoryResult {
-    win_clipboard::list_history(query.as_deref().unwrap_or(""))
+async fn cmd_list_clipboard_history(query: Option<String>) -> win_clipboard::ClipboardHistoryResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        win_clipboard::list_history(query.as_deref().unwrap_or(""))
+    })
+    .await
+    .unwrap_or(win_clipboard::ClipboardHistoryResult {
+        enabled: false,
+        supported: cfg!(windows),
+        items: Vec::new(),
+    })
 }
 
 #[tauri::command]
@@ -2104,8 +2159,8 @@ async fn cmd_copy_clipboard_text(text: String) -> BasicResult {
 }
 
 #[tauri::command]
-fn cmd_clear_clipboard_history() -> BasicResult {
-    win_clipboard::clear_history();
+async fn cmd_clear_clipboard_history() -> BasicResult {
+    let _ = tauri::async_runtime::spawn_blocking(win_clipboard::clear_history).await;
     BasicResult {
         ok: true,
         message: None,
@@ -2115,8 +2170,15 @@ fn cmd_clear_clipboard_history() -> BasicResult {
 }
 
 #[tauri::command]
-fn cmd_get_keep_awake() -> win_desktop::KeepAwakeState {
-    win_desktop::get_keep_awake()
+async fn cmd_get_keep_awake() -> win_desktop::KeepAwakeState {
+    tauri::async_runtime::spawn_blocking(win_desktop::get_keep_awake)
+        .await
+        .unwrap_or(win_desktop::KeepAwakeState {
+            supported: false,
+            active: false,
+            minutes: 0,
+            remaining_sec: 0,
+        })
 }
 
 #[tauri::command]
@@ -2298,14 +2360,24 @@ async fn cmd_set_top_bar(
 }
 
 #[tauri::command]
-fn cmd_set_top_bar_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: i32) {
-    set_top_bar_height(&app, &shared.state, height);
+async fn cmd_set_top_bar_height(app: AppHandle, shared: State<'_, Arc<SharedApp>>, height: i32) -> Result<(), String> {
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        set_top_bar_height(&app, &state_c, height);
+    })
+    .await;
+    Ok(())
 }
 
 #[tauri::command]
-fn cmd_open_launcher(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
-    show_dock_window(&app, &shared, false);
-    let _ = app.emit("shortcut:open-launcher", ());
+async fn cmd_open_launcher(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Result<(), String> {
+    let shared_arc = shared.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        show_dock_window(&app, &shared_arc, false);
+        let _ = app.emit("shortcut:open-launcher", ());
+    })
+    .await;
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -2677,10 +2749,11 @@ async fn cmd_export_diagnostics(
 }
 
 #[tauri::command]
-fn cmd_report_runtime_error(shared: State<'_, Arc<SharedApp>>, source: String, message: String) {
+async fn cmd_report_runtime_error(shared: State<'_, Arc<SharedApp>>, source: String, message: String) -> Result<(), String> {
     if let Ok(mut g) = shared.state.lock() {
         g.record_error(&source, &redact_text(&message));
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2723,7 +2796,7 @@ async fn cmd_set_height(
         let h = height.round() as i32;
         let label = window.label().to_string();
         if label != "main" {
-            let win_vis_before = window.is_visible().unwrap_or(true);
+            let win_vis_before = win_monitor::is_window_visible_fast(&window);
             let (should_reveal, should_focus) = {
                 let mut g = shared_arc.state.lock().unwrap();
                 let expanded_now = h >= 300;
@@ -2776,7 +2849,7 @@ async fn cmd_set_height(
         if let Some(win) = app.get_webview_window("main") {
             let _ = set_click_through(&win, false);
             apply_dock_bounds(&win, &shared_arc.state, &app);
-            let win_vis_now = win.is_visible().unwrap_or(true);
+            let win_vis_now = win_monitor::is_window_visible_fast(&win);
             let (should_reveal, should_focus) = {
                 let g = shared_arc.state.lock().unwrap();
                 let reveal = !g.dock_immersive.should_hide() && !win_vis_now;
@@ -2861,11 +2934,11 @@ async fn cmd_set_popover_open(
 }
 
 #[tauri::command]
-fn cmd_set_hit_rects(
+async fn cmd_set_hit_rects(
     window: WebviewWindow,
     shared: State<'_, Arc<SharedApp>>,
     rects: Vec<Rect>,
-) {
+) -> Result<(), String> {
     let clean: Vec<Rect> = rects
         .into_iter()
         .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
@@ -2885,6 +2958,7 @@ fn cmd_set_hit_rects(
             g.hit_rects_version = g.hit_rects_version.wrapping_add(1);
         }
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -3038,6 +3112,7 @@ async fn cmd_show_window_preview(
             .ok()
         });
         if let Some(w) = built {
+            win_monitor::register_window_hwnd(&w);
             let still_open = shared_build
                 .state
                 .lock()
@@ -3063,12 +3138,17 @@ async fn cmd_show_window_preview(
 }
 
 #[tauri::command]
-fn cmd_hide_window_preview(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
-    hide_preview_window(&app, &shared.state);
+async fn cmd_hide_window_preview(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Result<(), String> {
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        hide_preview_window(&app, &state_c);
+    })
+    .await;
+    Ok(())
 }
 
 #[tauri::command]
-fn cmd_preview_hover(app: AppHandle, hovered: bool) {
+async fn cmd_preview_hover(app: AppHandle, hovered: bool) {
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.emit("preview:hover-state", hovered);
     }
@@ -3080,12 +3160,12 @@ fn cmd_preview_hover(app: AppHandle, hovered: bool) {
 }
 
 #[tauri::command]
-fn cmd_get_window_preview_state(shared: State<'_, Arc<SharedApp>>) -> Option<serde_json::Value> {
-    shared
+async fn cmd_get_window_preview_state(shared: State<'_, Arc<SharedApp>>) -> Result<Option<serde_json::Value>, String> {
+    Ok(shared
         .state
         .lock()
         .ok()
-        .and_then(|g| g.last_preview_payload.clone())
+        .and_then(|g| g.last_preview_payload.clone()))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3158,7 +3238,7 @@ async fn cmd_set_layout(
             diff
         };
         if changed {
-            sync_tray_checks(&shared_arc);
+            sync_tray_checks(&app, &shared_arc);
             apply_all_dock_bounds(&app, &shared_arc.state);
         }
         let (applied_span, applied_thickness, max_allowed_span, scale_factor) = if is_dock_surface {
@@ -3213,7 +3293,7 @@ async fn cmd_set_layout(
 }
 
 #[tauri::command]
-fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
+async fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut reveal = false;
     {
         let mut g = shared.state.lock().unwrap();
@@ -3232,10 +3312,11 @@ fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, en
     if reveal {
         set_all_docks_visible(&app, &shared.state, true);
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
+async fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut reveal = false;
     {
         let mut g = shared.state.lock().unwrap();
@@ -3250,18 +3331,19 @@ fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabl
             reveal = !g.auto_hide && !g.dock_immersive.should_hide();
         }
     }
-    sync_tray_checks(&shared);
+    sync_tray_checks(&app, &shared);
     if reveal {
         set_all_docks_visible(&app, &shared.state, true);
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn cmd_set_dodge_exclude_apps(
+async fn cmd_set_dodge_exclude_apps(
     shared: State<'_, Arc<SharedApp>>,
     app: AppHandle,
     apps: Vec<String>,
-) {
+) -> Result<(), String> {
     let clean: Vec<String> = apps
         .into_iter()
         .map(|s| s.trim().to_ascii_lowercase())
@@ -3287,10 +3369,11 @@ fn cmd_set_dodge_exclude_apps(
     if reveal {
         set_all_docks_visible(&app, &shared.state, true);
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) {
+async fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) -> Result<(), String> {
     let reveal = {
         let mut g = shared.state.lock().unwrap();
         g.auto_hide = enabled;
@@ -3300,15 +3383,23 @@ fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled:
         }
         (g.settings_open || !g.is_effective_auto_hide()) && !g.dock_immersive.should_hide()
     };
-    sync_tray_checks(&shared);
+    sync_tray_checks(&app, &shared);
     if reveal {
         set_all_docks_visible(&app, &shared.state, true);
     }
+    Ok(())
 }
 
 #[tauri::command]
-fn cmd_get_displays(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> DisplaySnapshot {
-    get_displays_snapshot(&app, &shared.state)
+async fn cmd_get_displays(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Result<DisplaySnapshot, String> {
+    let state_c = shared.state.clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || get_displays_snapshot(&app, &state_c))
+        .await
+        .unwrap_or(DisplaySnapshot {
+            mode: "primary".into(),
+            active_id: None,
+            displays: Vec::new(),
+        }))
 }
 
 #[tauri::command]
@@ -3322,17 +3413,19 @@ async fn cmd_set_display_mode(
         g.display_mode = normalize_display_mode(&mode);
         g.auto_hide_policy.reset();
     }
-    sync_tray_checks(&shared);
-    if let Some(win) = app.get_webview_window("main") {
-        apply_dock_bounds(&win, &shared.state, &app);
-    }
+    sync_tray_checks(&app, &shared);
     let app_c = app.clone();
     let state_c = shared.state.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(win) = app_c.get_webview_window("main") {
+            apply_dock_bounds(&win, &state_c, &app_c);
+        }
         sync_mirror_dock_windows(&app_c, &state_c);
+        get_displays_snapshot(&app_c, &state_c)
     })
-    .await;
-    Ok(get_displays_snapshot(&app, &shared.state))
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -3547,10 +3640,13 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
             message: Some("快捷键格式无效，请包含至少一个修饰键（Ctrl/Alt/Shift）".into()),
         };
     };
-    if let Ok(mut prev) = shared.registered_launcher_shortcut.lock() {
-        if let Some(old_combo) = prev.take() {
-            let _ = app.global_shortcut().unregister(old_combo.as_str());
-        }
+    let old_combo = shared
+        .registered_launcher_shortcut
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+    if let Some(old_combo) = old_combo {
+        let _ = app.global_shortcut().unregister(old_combo.as_str());
     }
     if norm.is_empty() {
         shared.state.lock().unwrap().launcher_shortcut = String::new();
@@ -3599,10 +3695,13 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
 }
 
 fn clear_boss_shortcut(app: &AppHandle, shared: &SharedApp) {
-    if let Ok(mut prev) = shared.registered_boss_shortcut.lock() {
-        if let Some(old_combo) = prev.take() {
-            let _ = app.global_shortcut().unregister(old_combo.as_str());
-        }
+    let old_combo = shared
+        .registered_boss_shortcut
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+    if let Some(old_combo) = old_combo {
+        let _ = app.global_shortcut().unregister(old_combo.as_str());
     }
 }
 
@@ -3687,12 +3786,21 @@ fn register_boss_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -
 }
 
 #[tauri::command]
-fn cmd_set_boss_key(
+async fn cmd_set_boss_key(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     accelerator: String,
-) -> ShortcutResult {
-    register_boss_shortcut(&app, &shared, &accelerator)
+) -> Result<ShortcutResult, String> {
+    let shared_arc = shared.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || register_boss_shortcut(&app, &shared_arc, &accelerator))
+        .await
+        .unwrap_or(ShortcutResult {
+            ok: false,
+            accelerator: String::new(),
+            registered: false,
+            disabled: None,
+            message: Some("设置老板键失败".into()),
+        }))
 }
 
 #[derive(Debug, Serialize)]
@@ -3706,10 +3814,13 @@ struct SlotShortcutResult {
 }
 
 fn clear_slot_shortcuts(app: &AppHandle, shared: &SharedApp) {
-    if let Ok(mut list) = shared.registered_slot_shortcuts.lock() {
-        for combo in list.drain(..) {
-            let _ = app.global_shortcut().unregister(combo.as_str());
-        }
+    let old_combos: Vec<String> = shared
+        .registered_slot_shortcuts
+        .lock()
+        .map(|mut list| list.drain(..).collect())
+        .unwrap_or_default();
+    for combo in old_combos {
+        let _ = app.global_shortcut().unregister(combo.as_str());
     }
     if let Ok(mut hook) = shared.win_slot_hook.lock() {
         hook.stop();
@@ -3802,21 +3913,38 @@ fn apply_slot_shortcut_mode(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str)
 }
 
 #[tauri::command]
-fn cmd_set_slot_shortcut_mode(
+async fn cmd_set_slot_shortcut_mode(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     mode: String,
-) -> SlotShortcutResult {
-    apply_slot_shortcut_mode(&app, &shared, &mode)
+) -> Result<SlotShortcutResult, String> {
+    let shared_arc = shared.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || apply_slot_shortcut_mode(&app, &shared_arc, &mode))
+        .await
+        .unwrap_or(SlotShortcutResult {
+            ok: false,
+            mode: "off".into(),
+            registered_count: 0,
+            message: Some("设置槽位快捷键失败".into()),
+        }))
 }
 
 #[tauri::command]
-fn cmd_set_launcher_shortcut(
+async fn cmd_set_launcher_shortcut(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     accelerator: String,
-) -> ShortcutResult {
-    register_launcher_shortcut(&app, &shared, &accelerator)
+) -> Result<ShortcutResult, String> {
+    let shared_arc = shared.inner().clone();
+    Ok(tauri::async_runtime::spawn_blocking(move || register_launcher_shortcut(&app, &shared_arc, &accelerator))
+        .await
+        .unwrap_or(ShortcutResult {
+            ok: false,
+            accelerator: String::new(),
+            registered: false,
+            disabled: None,
+            message: Some("设置启动台快捷键失败".into()),
+        }))
 }
 
 #[tauri::command]
@@ -3868,7 +3996,7 @@ async fn cmd_install_update(
 }
 
 #[tauri::command]
-fn cmd_cancel_update() {
+async fn cmd_cancel_update() {
     cancel_update();
 }
 
@@ -3950,7 +4078,7 @@ struct PendingImportsResult {
 }
 
 #[tauri::command]
-fn cmd_pending_desktop_imports(shared: State<'_, Arc<SharedApp>>) -> PendingImportsResult {
+async fn cmd_pending_desktop_imports(shared: State<'_, Arc<SharedApp>>) -> Result<PendingImportsResult, String> {
     let items = shared
         .pending_imports
         .lock()
@@ -3961,38 +4089,41 @@ fn cmd_pending_desktop_imports(shared: State<'_, Arc<SharedApp>>) -> PendingImpo
         .lock()
         .map(|mut e| std::mem::take(&mut *e))
         .unwrap_or_default();
-    PendingImportsResult { items, error }
+    Ok(PendingImportsResult { items, error })
 }
 
 #[tauri::command]
-fn cmd_acknowledge_desktop_import(
+async fn cmd_acknowledge_desktop_import(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     id: String,
     trash_source: Option<bool>,
-) -> BasicResult {
+) -> Result<BasicResult, String> {
     let removed = shared.pending_imports.lock().ok().and_then(|mut q| {
         let idx = q.iter().position(|it| it.id == id)?;
         q.remove(idx)
     });
     let Some(entry) = removed else {
-        return BasicResult { ok: true, message: None, count: None, canceled: None };
+        return Ok(BasicResult { ok: true, message: None, count: None, canceled: None });
     };
     if trash_source != Some(true) {
-        return BasicResult { ok: true, message: None, count: None, canceled: None };
+        return Ok(BasicResult { ok: true, message: None, count: None, canceled: None });
     }
     let dir = app_data_dir(&app).to_string_lossy().to_string();
-    let trash = trash_files(&[entry.source], &dir);
-    BasicResult {
+    let src = entry.source;
+    let trash = tauri::async_runtime::spawn_blocking(move || trash_files(&[src], &dir))
+        .await
+        .ok();
+    Ok(BasicResult {
         ok: true,
-        message: if trash.ok {
+        message: if trash.as_ref().map(|t| t.ok).unwrap_or(false) {
             None
         } else {
             Some("已加入程序坞，但原桌面快捷方式未能移入回收站".into())
         },
         count: None,
         canceled: None,
-    }
+    })
 }
 
 #[tauri::command]
@@ -4042,14 +4173,19 @@ async fn cmd_set_taskbar_mode(
             g.taskbar_mode = norm.to_string();
             g.hide_taskbar = norm != "off";
         }
-        sync_tray_checks(&shared);
-        apply_all_dock_bounds(&app, &shared.state);
+        sync_tray_checks(&app, &shared);
         let app_clone = app.clone();
         let state_clone = shared.state.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            apply_all_dock_bounds(&app_clone, &state_clone);
+        })
+        .await;
+        let app_clone2 = app.clone();
+        let state_clone2 = shared.state.clone();
         std::thread::spawn(move || {
             // Secondary alignment pass in case Explorer finishes animating rcWork slightly later.
             std::thread::sleep(std::time::Duration::from_millis(240));
-            apply_all_dock_bounds(&app_clone, &state_clone);
+            apply_all_dock_bounds(&app_clone2, &state_clone2);
         });
     }
     Ok(res)
@@ -4134,13 +4270,19 @@ fn graceful_quit_app(app: &AppHandle, shared: &Arc<SharedApp>) {
 }
 
 #[tauri::command]
-fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) {
-    graceful_quit_app(&app, &shared);
+async fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Result<(), String> {
+    let shared_arc = shared.inner().clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        graceful_quit_app(&app, &shared_arc);
+    })
+    .await;
+    Ok(())
 }
 
 pub fn run() {
     let startup_args: Vec<String> = std::env::args().collect();
     win_shell::wait_for_relaunch_parent_exit(&startup_args);
+    win_shell::wait_for_explorer_shell_ready();
     let win_events_signal = Arc::new(win_events::WindowEventSignal::new());
     let shared = Arc::new(SharedApp {
         state: Arc::new(Mutex::new(RuntimeState::new())),
@@ -4168,7 +4310,11 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
             if argv.iter().any(|a| a == "--quit") {
-                graceful_quit_app(app, &shared_single);
+                let app_q = app.clone();
+                let shared_q = shared_single.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    graceful_quit_app(&app_q, &shared_q);
+                });
                 return;
             }
             if let Some(pos) = argv.iter().position(|a| a == "--import") {
@@ -4204,7 +4350,7 @@ pub fn run() {
                         g.auto_hide_policy.reset();
                         g.auto_hide
                     };
-                    sync_tray_checks(&shared_menu);
+                    sync_tray_checks(app, &shared_menu);
                     if !next {
                         if let Some(w) = app.get_webview_window("main") {
                             set_dock_visible(&w, true);
@@ -4223,7 +4369,7 @@ pub fn run() {
                         let rev = !g.dodge_window && !g.auto_hide && !g.dock_immersive.should_hide();
                         (g.dodge_window, rev)
                     };
-                    sync_tray_checks(&shared_menu);
+                    sync_tray_checks(app, &shared_menu);
                     if reveal {
                         if let Some(w) = app.get_webview_window("main") {
                             set_dock_visible(&w, true);
@@ -4260,7 +4406,7 @@ pub fn run() {
                                 .map(|g| g.taskbar_mode.clone())
                                 .unwrap_or_else(|_| "off".into())
                         };
-                        sync_tray_checks(&shared_clone);
+                        sync_tray_checks(&app_clone, &shared_clone);
                         let _ = app_clone.emit("tray:hide-taskbar", applied_mode != "off");
                         let _ = app_clone.emit("tray:taskbar-mode", applied_mode);
                     });
@@ -4284,8 +4430,12 @@ pub fn run() {
                         }
                         g.auto_hide_policy.reset();
                     }
-                    sync_tray_checks(&shared_menu);
-                    apply_all_dock_bounds(app, &shared_menu.state);
+                    sync_tray_checks(app, &shared_menu);
+                    let app_c = app.clone();
+                    let state_c = shared_menu.state.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        apply_all_dock_bounds(&app_c, &state_c);
+                    });
                     let _ = app.emit("tray:dock-position", label);
                 }
                 "tray:display-primary" | "tray:display-cursor" | "tray:display-all" => {
@@ -4299,13 +4449,13 @@ pub fn run() {
                         g.display_mode = mode.to_string();
                         g.auto_hide_policy.reset();
                     }
-                    sync_tray_checks(&shared_menu);
-                    if let Some(w) = app.get_webview_window("main") {
-                        apply_dock_bounds(&w, &shared_menu.state, app);
-                    }
+                    sync_tray_checks(app, &shared_menu);
                     let app_c = app.clone();
                     let state_c = shared_menu.state.clone();
                     tauri::async_runtime::spawn_blocking(move || {
+                        if let Some(w) = app_c.get_webview_window("main") {
+                            apply_dock_bounds(&w, &state_c, &app_c);
+                        }
                         sync_mirror_dock_windows(&app_c, &state_c);
                     });
                     let _ = app.emit("tray:display-mode", mode);
@@ -4365,7 +4515,11 @@ pub fn run() {
                     });
                 }
                 "tray:quit" => {
-                    graceful_quit_app(app, &shared_menu);
+                    let app_q = app.clone();
+                    let shared_q = shared_menu.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        graceful_quit_app(&app_q, &shared_q);
+                    });
                 }
                 _ => {}
             }
@@ -4492,6 +4646,7 @@ pub fn run() {
                         let _ = win_for_dismiss.emit("dock:dismiss-floating", ());
                     }
                 });
+                win_monitor::register_window_hwnd(&win);
                 schedule_zoom_reset(&win);
                 apply_dock_bounds(&win, &shared_setup.state, &handle);
                 set_dock_visible(&win, true);

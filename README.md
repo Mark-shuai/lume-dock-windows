@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.33.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.33.1`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.33.0-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.33.0-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.33.1-x64.exe`（`~5.1 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.33.1-x64.zip`（`~3.8 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.33.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.33.1）</strong></summary>
+
+- **`v0.33.1`（彻底根治 Windows 开机自启偶发「`Lume Dock (未响应)`」深层 ABBA 死锁与登录壳层抢跑）**：① **消灭 `tray_controls` 与快捷键锁 ABBA 死锁**：`TrayControls` 派生 `Clone`，`apply_tray_language` 与 `sync_tray_checks` 克隆句柄后立刻离锁再以非阻塞 `app.run_on_main_thread(...)` 更新托盘菜单（避免工作线程持锁调 `set_checked()` 阻塞等主线程、同时主线程等同一把锁互锁）；同步修复所有快捷键先离锁再 `unregister`；② **全仓 0 同步 `#[tauri::command]` 架构**：将剩余全部 39 个同步命令统一迁入 `async fn`（涉 Win32/热键/窗口布局的统一入 `spawn_blocking`），杜绝任何指令在 WebView2 `WebMessageReceived` 回调内阻塞或重入死锁；③ **后台监控零主线程阻塞**：在 `win_monitor.rs` 引入 `HWND_CACHE` 与直连内核的 `is_window_visible_fast()`（`IsWindowVisible` 零主线程往返），并将 `apply_window_z_order` 与 `hide_sync_non_blocking` 全部改为非阻塞主线程派发；④ **开机登录壳层就绪保护**：新增 `wait_for_explorer_shell_ready()`（日常启动 `<1ms` 零延迟；开机冷启时等待 `Shell_TrayWnd` 创建且响应 `WM_NULL` 最多 8 秒再建窗）、计划任务 XML 增加 `<Delay>PT3S</Delay>` 登录缓冲、已匹配任务跳过重复 `schtasks /Create` 并将前端自启同步延后 3.5 秒。
 
 - **`v0.33.0`（新增 4 项可选系统界面玻璃与透明质感开关：玻璃通知、玻璃开始菜单、透明顶部状态栏、透明 Windows 任务栏，默认全部关闭、零入侵且实时沿用 Dock 皮肤）**：① **通知玻璃质感（`glassNotifications`，默认关闭）**：基于 Windows 官方 WinRT `UserNotificationListener`（`async fn` + `spawn_blocking` + MTA COM + 有界超时 `wait_winrt_info` 零死锁）打造独立右上角玻璃通知浮窗（`notifications.html`），完整沿用当前 Dock 的深/浅色、经典/亚克力/液态玻璃、全部 6 种纹理、圆角/模糊/透明度/强调色，自动避开顶部状态栏与顶/右侧程序坞，支持悬停暂停、通知中心抽屉、清空/单条清除、测试预览、隐私权限引导、全屏游戏/演示模式自动静默与非卡片区像素级穿透；② **开始菜单玻璃质感（`glassStartMenu`，默认关闭）**：零 DLL 注入的自绘玻璃开始菜单，实时同步 Dock 皮肤与四向停靠定位，开启后在程序坞左侧新增 `⊞` 入口并接管顶部状态栏 `⊞` 左键（右键仍呼出原生系统菜单），内置实时搜索、6 列固定应用网格、2 列最近使用、常用文件夹胶囊、当前用户名与带二次点击确认保护的锁屏/睡眠/重启/关机电源栏；③ **双透明状态栏开关（默认均关闭）**：在「设置 → 外观与皮肤 → 系统界面玻璃与透明质感」新增 **透明顶部状态栏**（`topBarTransparent`，兼容经典通栏与悬浮分段）与 **透明 Windows 任务栏**（与「原生任务栏外观：全透明」双向联动）。
 

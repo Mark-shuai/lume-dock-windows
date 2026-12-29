@@ -239,3 +239,36 @@ test('v0.33.0 system glass & transparent bar switches default OFF and WinRT noti
   assert.match(notifRs, /fn wait_winrt_info\b/);
   assert.match(notifRs, /COINIT_MULTITHREADED/);
 });
+
+test('v0.33.1 zero-sync-command policy eliminates Windows logon ABBA deadlocks & Explorer shell race', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const monitorRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_monitor.rs'), 'utf8');
+  const shellRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_shell.rs'), 'utf8');
+
+  // 1. ZERO synchronous #[tauri::command] functions anywhere in lib.rs
+  const syncCmds = [...libRs.matchAll(/#\[tauri::command\]\s*\n\s*(?:pub\s+)?fn\s+(\w+)/g)].map(m => m[1]);
+  assert.deepEqual(syncCmds, [], `All Tauri commands must be async fn to prevent WebView2 WebMessageReceived deadlocks, found: ${syncCmds.join(', ')}`);
+
+  // 2. tray_controls lock must NEVER be held while calling set_text() / set_checked()
+  const applyLangBody = libRs.slice(libRs.indexOf('fn apply_tray_language'), libRs.indexOf('struct SharedApp'));
+  const syncChecksBody = libRs.slice(libRs.indexOf('fn sync_tray_checks'), libRs.indexOf('fn app_data_dir'));
+  assert.match(applyLangBody, /run_on_main_thread/);
+  assert.match(syncChecksBody, /run_on_main_thread/);
+  assert.equal(/if let Ok\(slot\) = shared\.tray_controls\.lock\(\)/.test(applyLangBody), false);
+  assert.equal(/if let Ok\(slot\) = shared\.tray_controls\.lock\(\)/.test(syncChecksBody), false);
+
+  // 3. win_monitor must use cached HWND / IsWindowVisible and non-blocking main-thread dispatch
+  assert.match(monitorRs, /fn is_window_visible_fast\b/);
+  assert.match(monitorRs, /fn hide_sync_non_blocking\b/);
+  assert.match(monitorRs, /static HWND_CACHE\b/);
+  const zOrderBody = monitorRs.slice(monitorRs.indexOf('pub fn apply_window_z_order'), monitorRs.indexOf('pub fn set_window_bounds_phys'));
+  assert.match(zOrderBody, /run_on_main_thread/, 'apply_window_z_order must dispatch asynchronously to main thread');
+
+  // 4. Cold-boot logon protection: Explorer shell readiness + PT3S logon trigger delay
+  assert.match(libRs, /win_shell::wait_for_explorer_shell_ready\(\)/);
+  assert.match(shellRs, /fn wait_for_explorer_shell_ready\b/);
+  assert.match(shellRs, /<Delay>PT3S<\/Delay>/);
+  assert.match(shellRs, /fn autostart_task_matches\b/);
+});

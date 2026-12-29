@@ -262,11 +262,66 @@ pub fn should_suppress_edge_peek(guard: EdgePeekGuard, dock_currently_visible: b
 #[cfg(windows)]
 mod platform {
     use super::*;
+    use std::collections::HashMap;
+    use std::sync::{OnceLock, RwLock};
     use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, POINT, RECT};
     use std::sync::atomic::{AtomicU32, Ordering};
     static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+    static HWND_CACHE: OnceLock<RwLock<HashMap<String, isize>>> = OnceLock::new();
+
     pub fn remember_main_thread() {
         MAIN_THREAD_ID.store(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }, Ordering::SeqCst);
+    }
+
+    pub fn register_window_hwnd(win: &WebviewWindow) {
+        if let Ok(raw) = win.hwnd() {
+            let map = HWND_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+            if let Ok(mut g) = map.write() {
+                g.insert(win.label().to_string(), raw.0 as isize);
+            }
+        }
+    }
+
+    pub fn unregister_window_hwnd(label: &str) {
+        if let Some(map) = HWND_CACHE.get() {
+            if let Ok(mut g) = map.write() {
+                g.remove(label);
+            }
+        }
+    }
+
+    /// Returns the window's Win32 `HWND` from the lock-free-friendly cache without dispatching
+    /// across threads into tao's main UI event loop. Falls back to `win.hwnd()` once if uncached.
+    pub fn cached_hwnd(win: &WebviewWindow) -> Option<HWND> {
+        let label = win.label();
+        let map = HWND_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+        if let Ok(g) = map.read() {
+            if let Some(&raw) = g.get(label) {
+                let h = HWND(raw as *mut std::ffi::c_void);
+                if !h.0.is_null() && unsafe { IsWindow(h).as_bool() } {
+                    return Some(h);
+                }
+            }
+        }
+        let raw = win.hwnd().ok()?;
+        let h = HWND(raw.0 as *mut std::ffi::c_void);
+        if !h.0.is_null() {
+            if let Ok(mut g) = map.write() {
+                g.insert(label.to_string(), raw.0 as isize);
+            }
+            Some(h)
+        } else {
+            None
+        }
+    }
+
+    /// Direct Win32 kernel visibility check (`IsWindowVisible`) that NEVER sends a blocking
+    /// synchronous request to the main UI thread (eliminates background-monitor UI stalls).
+    pub fn is_window_visible_fast(win: &WebviewWindow) -> bool {
+        if let Some(hwnd) = cached_hwnd(win) {
+            return unsafe { IsWindowVisible(hwnd).as_bool() };
+        }
+        false
     }
     use windows::Win32::Graphics::Dwm::{
         DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -289,9 +344,9 @@ mod platform {
         EnumWindows, GetClassNameW, GetClipCursor, GetCursorInfo, GetCursorPos,
         GetForegroundWindow, GetLayeredWindowAttributes, GetSystemMetrics, GetWindowLongW,
         GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-        IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, CURSORINFO, CURSOR_SHOWING,
-        GWL_EXSTYLE, GWL_STYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, LWA_COLORKEY,
-        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, WS_EX_APPWINDOW, WS_EX_LAYERED,
+        IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, IsZoomed, CURSORINFO,
+        CURSOR_SHOWING, GWL_EXSTYLE, GWL_STYLE, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+        LWA_COLORKEY, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, WS_EX_APPWINDOW, WS_EX_LAYERED,
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
@@ -793,10 +848,9 @@ mod platform {
             SetWindowLongW, SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
             SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_TRANSPARENT,
         };
-        let Ok(raw_hwnd) = win.hwnd() else {
+        let Some(hwnd) = cached_hwnd(win) else {
             return false;
         };
-        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
         let mask = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as i32;
         unsafe {
             let cur = GetWindowLongW(hwnd, GWL_EXSTYLE);
@@ -834,7 +888,12 @@ mod platform {
 
     fn effective_z_order_for(win: &WebviewWindow) -> crate::state::DockZOrder {
         let lbl = win.label();
-        if lbl == "topbar" || lbl.starts_with("topbar-") || lbl == "snapzones" || lbl == "preview" {
+        if lbl == "topbar"
+            || lbl.starts_with("topbar-")
+            || lbl == "snapzones"
+            || lbl == "preview"
+            || lbl == "notifications"
+        {
             return crate::state::DockZOrder::Topmost;
         }
         if lbl == "widgets" {
@@ -847,32 +906,44 @@ mod platform {
         }
     }
 
+    /// Applies Dock Z-order safely on the main UI thread without blocking worker threads or
+    /// sending cross-thread synchronous `SetWindowPos` messages.
     pub fn apply_window_z_order(win: &WebviewWindow) {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE,
-        };
-        let mode = effective_z_order_for(win);
-        let _ = win.set_always_on_top(mode == crate::state::DockZOrder::Topmost);
-        let Ok(raw_hwnd) = win.hwnd() else {
-            return;
-        };
-        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        unsafe {
-            match mode {
-                crate::state::DockZOrder::Topmost => {
-                    let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
-                }
-                crate::state::DockZOrder::Normal => {
-                    let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-                }
-                crate::state::DockZOrder::Desktop => {
-                    let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-                    let _ = SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+        fn apply(win_clone: WebviewWindow, mode: crate::state::DockZOrder) {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE,
+            };
+            let _ = win_clone.set_always_on_top(mode == crate::state::DockZOrder::Topmost);
+            let Some(hwnd) = cached_hwnd(&win_clone) else {
+                return;
+            };
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            unsafe {
+                match mode {
+                    crate::state::DockZOrder::Topmost => {
+                        let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+                    }
+                    crate::state::DockZOrder::Normal => {
+                        let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                    }
+                    crate::state::DockZOrder::Desktop => {
+                        let _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                        let _ = SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+                    }
                 }
             }
         }
+        let mode = effective_z_order_for(win);
+        let current = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        if MAIN_THREAD_ID.load(Ordering::SeqCst) == current {
+            apply(win.clone(), mode);
+            return;
+        }
+        let win_clone = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            apply(win_clone, mode);
+        });
     }
 
     /// Moves and resizes the Dock atomically in physical screen pixels via `SetWindowPos`,
@@ -1000,13 +1071,12 @@ mod platform {
     /// safety heartbeat), skips redundant `SetWindowPos` if the window is already visible,
     /// non-iconic, and `WS_EX_TOPMOST` to avoid triggering DWM/Chromium redraw jitter.
     pub fn reassert_topmost_no_activate(win: &WebviewWindow, force: bool) {
-        if !win.is_visible().unwrap_or(false) {
+        if !is_window_visible_fast(win) {
             return;
         }
-        let Ok(raw_hwnd) = win.hwnd() else {
+        let Some(hwnd) = cached_hwnd(win) else {
             return;
         };
-        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
         let mode = effective_z_order_for(win);
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
@@ -1085,6 +1155,16 @@ mod platform {
                 }
             }
             let _ = win_clone.emit("dock:visibility", true);
+        });
+    }
+
+    /// Hides the Dock asynchronously on the main UI thread so background monitors and worker
+    /// threads never block waiting on tao's `WindowMessage::SetVisible(false)`.
+    pub fn hide_sync_non_blocking(win: &WebviewWindow) {
+        let win_clone = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            let _ = win_clone.hide();
+            let _ = win_clone.emit("dock:visibility", false);
         });
     }
 }
@@ -1455,6 +1535,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
         stale
     };
     for label in stale_labels {
+        unregister_window_hwnd(&label);
         if let Some(w) = app.get_webview_window(&label) {
             let _ = w.destroy();
         }
@@ -1493,6 +1574,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
             .zoom_hotkeys_enabled(false)
             .visible(false);
         if let Ok(win) = builder.build() {
+            register_window_hwnd(&win);
             schedule_zoom_reset(&win);
             let win_for_dismiss = win.clone();
             win.on_window_event(move |event| {
@@ -1561,11 +1643,14 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             .app_data_dir()
             .unwrap_or_else(|_| std::env::temp_dir().join("lume-dock"));
         if !enabled {
+            unregister_window_hwnd("topbar");
             if let Some(tb) = app.get_webview_window("topbar") {
                 let _ = tb.destroy();
             }
             for i in 1..=8 {
-                if let Some(sec) = app.get_webview_window(&format!("topbar-{i}")) {
+                let slbl = format!("topbar-{i}");
+                unregister_window_hwnd(&slbl);
+                if let Some(sec) = app.get_webview_window(&slbl) {
                     let _ = sec.destroy();
                 }
             }
@@ -1622,6 +1707,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             .resizable(false)
             .visible(false);
             if let Ok(win) = builder.build() {
+                register_window_hwnd(&win);
                 let win_for_dismiss = win.clone();
                 win.on_window_event(move |event| {
                     if let tauri::WindowEvent::Focused(false) = event {
@@ -1630,6 +1716,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 });
                 let still_enabled = state.lock().map(|g| g.top_bar_enabled).unwrap_or(false);
                 if !still_enabled {
+                    unregister_window_hwnd("topbar");
                     let _ = win.destroy();
                     if let Ok(mut g) = state.lock() {
                         g.top_bar_bounds_phys = None;
@@ -1690,6 +1777,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 .resizable(false)
                 .visible(false);
                 if let Ok(swin) = b.build() {
+                    register_window_hwnd(&swin);
                     apply_rect_to_window(&swin, s_dip, s_phys, true);
                     if !should_hide_fs {
                         set_dock_visible(&swin, true);
@@ -1698,7 +1786,9 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             }
         }
         for stale in (secondary_displays.len() + 1)..=8 {
-            if let Some(sec) = app.get_webview_window(&format!("topbar-{stale}")) {
+            let slbl = format!("topbar-{stale}");
+            unregister_window_hwnd(&slbl);
+            if let Some(sec) = app.get_webview_window(&slbl) {
                 let _ = sec.destroy();
             }
         }
@@ -1730,6 +1820,7 @@ pub fn sync_desktop_widgets_window(app: &AppHandle, state: &Arc<Mutex<RuntimeSta
     while WIDGETS_PENDING.swap(false, Ordering::SeqCst) {
         let enabled = state.lock().map(|g| g.desktop_widgets_enabled).unwrap_or(false);
         if !enabled {
+            unregister_window_hwnd("widgets");
             if let Some(ww) = app.get_webview_window("widgets") {
                 let _ = ww.destroy();
             }
@@ -1779,8 +1870,10 @@ pub fn sync_desktop_widgets_window(app: &AppHandle, state: &Arc<Mutex<RuntimeSta
         .resizable(false)
         .visible(false);
         if let Ok(wwin) = builder.build() {
+            register_window_hwnd(&wwin);
             let still_on = state.lock().map(|g| g.desktop_widgets_enabled).unwrap_or(false);
             if !still_on {
+                unregister_window_hwnd("widgets");
                 let _ = wwin.destroy();
                 continue;
             }
@@ -1828,6 +1921,7 @@ pub fn sync_notifications_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState
             )
         };
         if !enabled {
+            unregister_window_hwnd("notifications");
             if let Some(nwin) = app.get_webview_window("notifications") {
                 let _ = nwin.destroy();
             }
@@ -1871,11 +1965,13 @@ pub fn sync_notifications_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState
         .resizable(false)
         .visible(false);
         if let Ok(nwin) = builder.build() {
+            register_window_hwnd(&nwin);
             let still_on = state
                 .lock()
                 .map(|g| g.glass_notifications_enabled)
                 .unwrap_or(false);
             if !still_on {
+                unregister_window_hwnd("notifications");
                 let _ = nwin.destroy();
                 continue;
             }
@@ -2072,6 +2168,31 @@ pub fn remember_main_thread() {
     platform::remember_main_thread();
 }
 
+pub fn register_window_hwnd(win: &WebviewWindow) {
+    #[cfg(windows)]
+    platform::register_window_hwnd(win);
+    #[cfg(not(windows))]
+    let _ = win;
+}
+
+pub fn unregister_window_hwnd(label: &str) {
+    #[cfg(windows)]
+    platform::unregister_window_hwnd(label);
+    #[cfg(not(windows))]
+    let _ = label;
+}
+
+pub fn is_window_visible_fast(win: &WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        platform::is_window_visible_fast(win)
+    }
+    #[cfg(not(windows))]
+    {
+        win.is_visible().unwrap_or(true)
+    }
+}
+
 /// Resets WebView2 zoom to 1.0 asynchronously on the main event loop so
 /// `ICoreWebView2Controller::SetZoomFactor` is never invoked re-entrantly inside a
 /// `WebMessageReceived` IPC handler or during `setup()`, preventing Windows COM deadlocks.
@@ -2094,7 +2215,7 @@ pub fn set_click_through(win: &WebviewWindow, ignore: bool) -> bool {
 }
 
 pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
-    let currently = win.is_visible().unwrap_or(true);
+    let currently = is_window_visible_fast(win);
     if visible == currently {
         return;
     }
@@ -2111,7 +2232,15 @@ pub fn set_dock_visible(win: &WebviewWindow, visible: bool) {
             let _ = win.show();
         }
     } else {
-        let _ = win.hide();
+        #[cfg(windows)]
+        {
+            platform::hide_sync_non_blocking(win);
+            return;
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = win.hide();
+        }
     }
     let _ = win.emit("dock:visibility", visible);
 }
@@ -2387,10 +2516,10 @@ pub fn spawn_background_monitor(
                         let mut need_hide = false;
                         let mut tb_need_show = false;
                         let mut tb_need_hide = false;
-                        let main_vis_now = win.is_visible().unwrap_or(true);
+                        let main_vis_now = is_window_visible_fast(&win);
                         let tb_vis_now = app
                             .get_webview_window("topbar")
-                            .and_then(|tb| tb.is_visible().ok())
+                            .map(|tb| is_window_visible_fast(&tb))
                             .unwrap_or(false);
                         {
                             let mut g = state.lock().unwrap();
@@ -2533,7 +2662,7 @@ pub fn spawn_background_monitor(
                 last_hit_version = hit_version;
                 last_modal_open = click_modal_open;
 
-                let visible = win.is_visible().unwrap_or(true);
+                let visible = is_window_visible_fast(&win);
                 let (strict_fs_active, immersive_active, immersive_hidden, effective_auto) = {
                     let g = state.lock().unwrap();
                     (
@@ -2585,7 +2714,7 @@ pub fn spawn_background_monitor(
                                     || g.is_settings_preview_active(now_ms()))
                                     && !g.dock_immersive.should_hide()
                             };
-                            if should_show_now && !win.is_visible().unwrap_or(true) {
+                            if should_show_now && !is_window_visible_fast(&win) {
                                 set_dock_visible(&win, true);
                             }
                         }
@@ -2602,7 +2731,7 @@ pub fn spawn_background_monitor(
                     // macOS-style fullscreen Dock: stay tucked off the docked screen edge for
                     // normal maximized desktop apps, but suppress accidental edge-peeks during
                     // fullscreen/D3D games, hidden/clipped 3D game cursors, or held mouse drags.
-                    let cur_vis = win.is_visible().unwrap_or(true);
+                    let cur_vis = is_window_visible_fast(&win);
                     let peek_guard = EdgePeekGuard {
                         strict_fullscreen: strict_fs_active,
                         ..game_guard
@@ -2676,7 +2805,7 @@ pub fn spawn_background_monitor(
                         }
                     }
                 } else if !modal_open && effective_auto {
-                    let cur_vis = win.is_visible().unwrap_or(true);
+                    let cur_vis = is_window_visible_fast(&win);
                     let auto_guard = EdgePeekGuard {
                         strict_fullscreen: false,
                         ..game_guard
@@ -2737,7 +2866,7 @@ pub fn spawn_background_monitor(
                 }
 
                 // Pixel-accurate click-through for transparent Dock magnification headroom & margins
-                if win.is_visible().unwrap_or(false) && (inputs_changed || last_ignore_cursor.is_none()) {
+                if is_window_visible_fast(&win) && (inputs_changed || last_ignore_cursor.is_none()) {
                     let desired_ignore = if click_modal_open {
                         false
                     } else if let Some((px, py)) = cursor_phys {
@@ -2843,7 +2972,7 @@ pub fn spawn_background_monitor(
                             );
                             let mut m_need_show = false;
                             let mut m_need_hide = false;
-                            let m_vis_now = mwin.is_visible().unwrap_or(true);
+                            let m_vis_now = is_window_visible_fast(&mwin);
                             if let Ok(mut g) = state.lock() {
                                 let app_settings_open = g.settings_open;
                                 if let Some(m) = g.mirrors.get_mut(&mlabel) {
@@ -2922,7 +3051,7 @@ pub fn spawn_background_monitor(
                             }
                         };
                         if !m_modal && m_fs_active {
-                            let cur_vis = mwin.is_visible().unwrap_or(true);
+                            let cur_vis = is_window_visible_fast(&mwin);
                             let m_peek_guard = EdgePeekGuard {
                                 strict_fullscreen: m_strict_fs,
                                 ..game_guard
@@ -2977,11 +3106,11 @@ pub fn spawn_background_monitor(
                                         }
                                     }
                                 }
-                            } else if m_fs_hidden && mwin.is_visible().unwrap_or(true) {
+                            } else if m_fs_hidden && is_window_visible_fast(&mwin) {
                                 set_dock_visible(&mwin, false);
                             }
                         } else if !m_modal && m_eff_auto {
-                            let cur_vis = mwin.is_visible().unwrap_or(true);
+                            let cur_vis = is_window_visible_fast(&mwin);
                             let m_auto_guard = EdgePeekGuard {
                                 strict_fullscreen: false,
                                 ..game_guard
@@ -3023,7 +3152,7 @@ pub fn spawn_background_monitor(
                                 }
                             }
                         }
-                        if mwin.is_visible().unwrap_or(false) {
+                        if is_window_visible_fast(&mwin) {
                             let m_click_modal = m_expanded || ctx_open || m_popover;
                             let desired_ignore = if m_click_modal {
                                 false
@@ -3054,7 +3183,7 @@ pub fn spawn_background_monitor(
 
                 // v0.30.0: Desktop Widgets dedicated window pixel-accurate click-through
                 if let Some(wwin) = app.get_webview_window("widgets") {
-                    if wwin.is_visible().unwrap_or(false) {
+                    if is_window_visible_fast(&wwin) {
                         let desired_w_ignore = if let Some((px, py)) = cursor_phys {
                             let g = state.lock().unwrap();
                             if let Some(wb) = g.widgets_bounds_phys {
@@ -3082,12 +3211,12 @@ pub fn spawn_background_monitor(
                 // Glass Notifications dedicated window pixel-accurate click-through
                 if let Some(nwin) = app.get_webview_window("notifications") {
                     if strict_fs_active {
-                        if nwin.is_visible().unwrap_or(false) {
+                        if is_window_visible_fast(&nwin) {
                             set_dock_visible(&nwin, false);
                         }
                         last_notif_ignore = None;
                     } else {
-                        if !nwin.is_visible().unwrap_or(false) {
+                        if !is_window_visible_fast(&nwin) {
                             set_dock_visible(&nwin, true);
                         }
                         let desired_n_ignore = if let Some((px, py)) = cursor_phys {
@@ -3178,6 +3307,7 @@ pub fn spawn_background_monitor(
                                             .ok()
                                         };
                                         if let Some(w) = sz_win {
+                                            register_window_hwnd(&w);
                                             let _ = set_click_through(&w, true);
                                             apply_rect_to_window(&w, work_dip, work_phys, true);
                                             set_dock_visible(&w, true);
