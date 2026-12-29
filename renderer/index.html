@@ -946,6 +946,61 @@
                   <input class="switch" id="transparentTaskbarToggle" type="checkbox" />
                 </label>
               </div>
+              <div class="material-section wh-styler-section" aria-labelledby="windhawkGlassTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="windhawkGlassTitle">Windows 11 原生开始菜单与通知中心（Windhawk 玻璃配置）</p>
+                    <p class="section-description" id="windhawkGlassDesc">实时按当前 Dock 皮肤生成 Windhawk Styler 配置，零注入美化 Win11 原生开始菜单与通知/日历中心（默认关闭）</p>
+                  </div>
+                </div>
+                <div class="wh-status-bar" id="windhawkStatusRow">
+                  <span class="wh-status-pill" id="windhawkStatusBadge">正在检测本机 Windhawk 状态…</span>
+                  <div class="wh-link-group">
+                    <button class="text-button" id="windhawkRefreshBtn" type="button">重新检测</button>
+                    <button class="text-button" id="windhawkDownloadBtn" type="button">获取 Windhawk</button>
+                    <button class="text-button" id="windhawkStartModBtn" type="button">开始菜单 Mod</button>
+                    <button class="text-button" id="windhawkNotifModBtn" type="button">通知中心 Mod</button>
+                  </div>
+                </div>
+                <label class="setting-row">
+                  <span><strong>同步原生开始菜单玻璃（Windhawk）</strong><small>默认关闭；开启后沿用当前 Dock 皮肤同步到 Start Menu Styler（支持 Win11 24H2/25H2 新版，首次自动备份）</small></span>
+                  <input class="switch" id="windhawkStartMenuSyncToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>同步原生通知与日历中心玻璃（Windhawk）</strong><small>默认关闭；开启后同步美化 Win11 原生通知中心、农历日历、专注计时栏与控制中心</small></span>
+                  <input class="switch" id="windhawkNotifCenterSyncToggle" type="checkbox" />
+                </label>
+                <label class="setting-row theme-setting">
+                  <span><strong>原生玻璃配置风格</strong><small>默认实时跟随当前 Dock 磨砂、透明度、圆角与强调色，也可切换预设玻璃质感</small></span>
+                  <select id="windhawkGlassPresetSelect" aria-label="原生玻璃配置风格">
+                    <option value="follow-dock">自动沿用当前 Dock 皮肤（推荐）</option>
+                    <option value="liquid-glass">液态玻璃高光（Liquid Glass）</option>
+                    <option value="translucent">极简透明磨砂（Translucent）</option>
+                    <option value="frosted-acrylic">厚重亚克力磨砂（Acrylic）</option>
+                  </select>
+                </label>
+                <div class="wh-preview-card">
+                  <div class="wh-toolbar-row">
+                    <div class="wh-seg-tabs" id="windhawkTargetTabs" role="tablist" aria-label="Windhawk 目标模块">
+                      <button class="wh-seg-btn is-active" type="button" role="tab" aria-selected="true" data-wh-target="start" id="windhawkTabStart">原生开始菜单</button>
+                      <button class="wh-seg-btn" type="button" role="tab" aria-selected="false" data-wh-target="notif" id="windhawkTabNotif">原生通知与日历中心</button>
+                    </div>
+                    <div class="wh-seg-tabs" id="windhawkFormatTabs" role="tablist" aria-label="Windhawk 配置格式">
+                      <button class="wh-seg-btn is-active" type="button" role="tab" aria-selected="true" data-wh-format="yaml" id="windhawkFmtYaml">YAML 文本模式</button>
+                      <button class="wh-seg-btn" type="button" role="tab" aria-selected="false" data-wh-format="json" id="windhawkFmtJson">JSON 高级模式</button>
+                    </div>
+                  </div>
+                  <div class="wh-meta-strip" id="windhawkPaletteMeta"></div>
+                  <pre class="wh-code-preview" id="windhawkConfigPreview" tabindex="0" aria-label="Windhawk 配置预览"></pre>
+                  <div class="wh-action-bar">
+                    <button class="text-button is-primary" id="windhawkCopyBtn" type="button">一键复制配置</button>
+                    <button class="text-button" id="windhawkApplyBtn" type="button">一键写入 Windhawk</button>
+                    <button class="text-button" id="windhawkExportBtn" type="button">导出配置文件</button>
+                    <button class="text-button" id="windhawkRestoreBtn" type="button" hidden>恢复原配置</button>
+                  </div>
+                  <p class="wh-guide-note" id="windhawkGuideNote">手动导入：在 Windhawk 打开对应 Styler Mod → 设置（Settings）→ 文本模式（Textual mode）→ 粘贴配置并保存即可实时生效。</p>
+                </div>
+              </div>
               <details class="adv-fold" id="skinAdvancedFold">
                 <summary>
                   <span>高级皮肤定制（自定义背景图 · 描边 · 内边距 · 分隔线）</span>
@@ -2289,6 +2344,7 @@
     <script src="./welcome-studio.js"></script>
     <script src="./workspace-scenes.js"></script>
     <script src="./launcher.js"></script>
+    <script src="./windhawk-styler.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>
   </body>

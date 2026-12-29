@@ -272,3 +272,83 @@ test('v0.33.1 zero-sync-command policy eliminates Windows logon ABBA deadlocks &
   assert.match(shellRs, /<Delay>PT3S<\/Delay>/);
   assert.match(shellRs, /fn autostart_task_matches\b/);
 });
+
+test('v0.33.2 built-in Windhawk Styler glass generator & zero-injection Rust integration', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const wh = require('../renderer/windhawk-styler.js');
+
+  // 1. Dark Liquid Glass preset adapts Dock settings to Win11 Start Menu & Notification/Calendar configs
+  const darkLiquid = wh.buildWindhawkBundle({
+    theme: 'dark',
+    glassStyle: 'liquid',
+    glassTexture: 'aurora',
+    glassOpacity: 35,
+    glassBlur: 28,
+    glassRadius: 24,
+    glassHighlight: 80,
+    dockBorderWidth: 1,
+    dockBorderColor: 'auto',
+    accentColor: '#38BDF8',
+  }, { isDark: true, preset: 'follow-dock' });
+
+  assert.equal(darkLiquid.startMenu.modId, 'windows-11-start-menu-styler');
+  assert.equal(darkLiquid.notificationCenter.modId, 'windows-11-notification-center-styler');
+  assert.equal(darkLiquid.profile.isDark, true);
+  assert.equal(darkLiquid.profile.specular, true);
+  assert.match(darkLiquid.profile.tintHex, /^#[0-9A-F]{8}$/);
+  assert.match(darkLiquid.startMenu.yaml, /^theme: ""\n/m);
+  assert.match(darkLiquid.startMenu.yaml, /Border#AcrylicBorder/);
+  assert.match(darkLiquid.startMenu.yaml, /Border#AcrylicOverlay/);
+  assert.match(darkLiquid.startMenu.yaml, /StartMenu\.CategoryControl > Grid > Border/);
+  assert.match(darkLiquid.startMenu.yaml, /LinearGradientBrush/);
+  assert.match(darkLiquid.notificationCenter.yaml, /Grid#NotificationCenterGrid/);
+  assert.match(darkLiquid.notificationCenter.yaml, /Grid#CalendarCenterGrid/);
+  assert.match(darkLiquid.notificationCenter.yaml, /ScrollViewer#CalendarControlScrollViewer/);
+  assert.match(darkLiquid.notificationCenter.yaml, /ActionCenter\.FocusSessionControl#FocusSessionControl > Grid#FocusGrid/);
+  assert.match(darkLiquid.notificationCenter.yaml, /Grid#ControlCenterRegion/);
+
+  // 2. Light Acrylic preset keeps higher tint opacity for dark text legibility
+  const lightAcrylic = wh.buildWindhawkBundle({
+    theme: 'light',
+    glassStyle: 'acrylic',
+    glassOpacity: 40,
+    glassBlur: 32,
+    glassRadius: 18,
+    dockBorderWidth: 1,
+    dockBorderColor: 'accent',
+    accentColor: '#0A84FF',
+  }, { isDark: false, preset: 'frosted-acrylic' });
+  assert.equal(lightAcrylic.profile.isDark, false);
+  assert.ok(lightAcrylic.profile.opacityPercent >= 60, 'Light frosted acrylic must preserve dark text legibility');
+  assert.ok(lightAcrylic.profile.blur >= 30);
+
+  // 3. Flat JSON matches Windhawk Advanced settings schema & Rust allowlist key grammar
+  const parsedStart = JSON.parse(darkLiquid.startMenu.json);
+  const parsedNotif = JSON.parse(darkLiquid.notificationCenter.json);
+  assert.equal(parsedStart.theme, '');
+  assert.equal(parsedStart['controlStyles[0].target'], 'Border#AcrylicBorder');
+  assert.equal(parsedNotif['controlStyles[0].target'], 'Grid#NotificationCenterGrid');
+  const keyGrammar = /^(?:theme|disableNewStartMenuLayout|styleConstants\[\d+\]|themeResourceVariables\[\d+\]|controlStyles\[\d+\]\.(?:target|styles\[\d+\]))$/;
+  for (const entry of [...darkLiquid.startMenu.entries, ...darkLiquid.notificationCenter.entries]) {
+    assert.match(entry.key, keyGrammar, `Flat entry key must pass Rust allowlist: ${entry.key}`);
+  }
+
+  // 4. Rust integration is strictly async, allowlisted, zero DLL injection, and switches default OFF
+  const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const whRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_windhawk.rs'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
+  for (const cmd of [
+    'cmd_detect_windhawk_status',
+    'cmd_apply_windhawk_mod_settings',
+    'cmd_restore_windhawk_mod_settings',
+    'cmd_export_windhawk_config',
+  ]) {
+    assert.match(libRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must be async`);
+  }
+  assert.equal(/CreateRemoteThread|VirtualAllocEx|SetWindowsHookEx/.test(whRs), false, 'win_windhawk.rs must remain 100% zero DLL injection');
+  assert.match(whRs, /SettingsChangeTime/);
+  assert.match(whRs, /save_backup_if_absent/);
+  assert.match(appJs, /windhawkStartMenuSync:\s*false/);
+  assert.match(appJs, /windhawkNotifCenterSync:\s*false/);
+});

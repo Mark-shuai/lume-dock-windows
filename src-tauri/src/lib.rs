@@ -19,6 +19,7 @@ mod win_sysmon;
 mod win_taskbar;
 mod win_tray_proxy;
 mod win_updater;
+mod win_windhawk;
 mod win_windows;
 
 use context_menu::{build_context_menu, popup_menu, ContextMenuDescriptor, ContextMenuResult};
@@ -1494,6 +1495,136 @@ async fn cmd_clear_system_notifications() -> bool {
     tauri::async_runtime::spawn_blocking(win_notifications::clear_notifications)
         .await
         .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn cmd_detect_windhawk_status(app: AppHandle) -> win_windhawk::WindhawkStatus {
+    let dir = app_data_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || win_windhawk::detect_status(&dir))
+        .await
+        .unwrap_or(win_windhawk::WindhawkStatus {
+            supported: false,
+            installed: false,
+            install_kind: "unsupported".into(),
+            windhawk_path: None,
+            start_menu_mod_installed: false,
+            notif_center_mod_installed: false,
+            start_menu_has_backup: false,
+            notif_center_has_backup: false,
+            is_elevated: false,
+            can_write_directly: false,
+        })
+}
+
+#[tauri::command]
+async fn cmd_apply_windhawk_mod_settings(
+    app: AppHandle,
+    mod_id: String,
+    entries: Vec<win_windhawk::WindhawkSettingEntry>,
+) -> win_windhawk::WindhawkActionResult {
+    let dir = app_data_dir(&app);
+    let mod_id_fallback = mod_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        win_windhawk::apply_mod_settings(&dir, &mod_id, entries)
+    })
+    .await
+    .unwrap_or(win_windhawk::WindhawkActionResult {
+        ok: false,
+        mod_id: mod_id_fallback,
+        needs_elevation: false,
+        has_backup: false,
+        message: "写入 Windhawk 配置失败".into(),
+    })
+}
+
+#[tauri::command]
+async fn cmd_restore_windhawk_mod_settings(
+    app: AppHandle,
+    mod_id: String,
+) -> win_windhawk::WindhawkActionResult {
+    let dir = app_data_dir(&app);
+    let mod_id_fallback = mod_id.clone();
+    tauri::async_runtime::spawn_blocking(move || win_windhawk::restore_mod_settings(&dir, &mod_id))
+        .await
+        .unwrap_or(win_windhawk::WindhawkActionResult {
+            ok: false,
+            mod_id: mod_id_fallback,
+            needs_elevation: false,
+            has_backup: false,
+            message: "恢复 Windhawk 备份失败".into(),
+        })
+}
+
+#[tauri::command]
+async fn cmd_export_windhawk_config(
+    app: AppHandle,
+    filename: String,
+    content: String,
+) -> win_windhawk::WindhawkExportResult {
+    let clean_name: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(64)
+        .collect();
+    let default_name = if clean_name.trim_matches('.').is_empty() {
+        "lume-windhawk-styler.yaml".to_string()
+    } else {
+        clean_name
+    };
+    let is_json = default_name.to_ascii_lowercase().ends_with(".json");
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app
+            .dialog()
+            .file()
+            .set_title("导出 Windhawk Styler 玻璃配置文件")
+            .set_file_name(&default_name);
+        let dialog = if is_json {
+            dialog.add_filter("Windhawk JSON Config", &["json", "txt"])
+        } else {
+            dialog.add_filter("Windhawk YAML Config", &["yaml", "yml", "txt"])
+        };
+        dialog.blocking_save_file()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(file) = picked else {
+        return win_windhawk::WindhawkExportResult {
+            ok: false,
+            path: None,
+            canceled: true,
+            message: None,
+        };
+    };
+    let out_path = PathBuf::from(file.to_string());
+    tauri::async_runtime::spawn_blocking(move || match std::fs::write(&out_path, content.as_bytes())
+    {
+        Ok(_) => win_windhawk::WindhawkExportResult {
+            ok: true,
+            path: Some(out_path.to_string_lossy().to_string()),
+            canceled: false,
+            message: None,
+        },
+        Err(e) => win_windhawk::WindhawkExportResult {
+            ok: false,
+            path: None,
+            canceled: false,
+            message: Some(format!("写入配置文件失败：{e}")),
+        },
+    })
+    .await
+    .unwrap_or(win_windhawk::WindhawkExportResult {
+        ok: false,
+        path: None,
+        canceled: false,
+        message: Some("导出配置文件失败".into()),
+    })
 }
 
 #[tauri::command]
@@ -4726,6 +4857,10 @@ pub fn run() {
             cmd_list_system_notifications,
             cmd_dismiss_system_notification,
             cmd_clear_system_notifications,
+            cmd_detect_windhawk_status,
+            cmd_apply_windhawk_mod_settings,
+            cmd_restore_windhawk_mod_settings,
+            cmd_export_windhawk_config,
             cmd_emit_test_glass_notification,
             cmd_toggle_notifications_drawer,
             cmd_toggle_start_menu,

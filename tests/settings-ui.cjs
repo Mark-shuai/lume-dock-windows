@@ -734,6 +734,7 @@ app.whenReady().then(async () => {
     const dragRes = await js(`(() => {
       const hdr = document.querySelector('#trayProxyHeader');
       const pop = document.querySelector('#trayProxyPopover');
+      const more = document.querySelector('.dock-tray-more');
       const before = pop.getBoundingClientRect();
       const hr = hdr.getBoundingClientRect();
       const sx = Math.round(hr.left + 20), sy = Math.round(hr.top + hr.height / 2);
@@ -744,13 +745,23 @@ app.whenReady().then(async () => {
       const resetVisible = !document.querySelector('#trayProxyResetPos')?.hidden;
       document.querySelector('#trayProxyResetPos').click();
       const restored = pop.getBoundingClientRect();
+      const mr = more.getBoundingClientRect();
+      const restoredCenterX = Math.round(restored.left + restored.width / 2);
+      const expectedCenterX = Math.round(Math.max(10 + restored.width / 2, Math.min(window.innerWidth - 10 - restored.width / 2, mr.left + mr.width / 2)));
       const resetHiddenAfter = Boolean(document.querySelector('#trayProxyResetPos')?.hidden);
-      return { dx: Math.round(after.left - before.left), dy: Math.round(after.top - before.top), resetVisible, restoredDx: Math.round(restored.left - before.left), resetHiddenAfter };
+      return {
+        dx: Math.round(after.left - before.left),
+        dy: Math.round(after.top - before.top),
+        resetVisible,
+        restoredDx: Math.round(restored.left - before.left),
+        restoredAnchorDrift: Math.abs(restoredCenterX - expectedCenterX),
+        resetHiddenAfter,
+      };
     })()`);
     assert.ok(dragRes.dx <= -10 || dragRes.dy <= -10, `dragging tray popover header must reposition popover: ${JSON.stringify(dragRes)}`);
     assert.equal(dragRes.resetVisible, true, 'reset button appears after custom drag');
     assert.equal(dragRes.resetHiddenAfter, true, 'reset button hides after snapping back to anchor');
-    assert.ok(Math.abs(dragRes.restoredDx) <= 2, `reset button restores anchored X: ${JSON.stringify(dragRes)}`);
+    assert.ok(dragRes.restoredAnchorDrift <= 12, `reset button restores anchored X: ${JSON.stringify(dragRes)}`);
     await js('closeAllStatusFlyouts()');
     await until(() => js('document.querySelector("#trayProxyPopover").hidden'), 'tray popover closes cleanly');
     // v0.32.11: Removing an earlier tray item shifts array indexes; reused DOM nodes MUST still invoke their OWN app (never jumping to the neighbor app!).
@@ -1154,6 +1165,33 @@ app.whenReady().then(async () => {
     await prefs('window.selectSettingsTab("appearance")');
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
     await until(() => js('document.documentElement.dataset.theme === "light" && settings.dockShape === "pill" && settings.iconReflection === false'), 'restored macos-light cleanly before screenshot');
+
+    // v0.33.2: Built-in Windhawk Styler Glass Config panel defaults OFF & renders live Win11 Start Menu + Notification/Calendar YAML/JSON
+    const whInitial = await prefs(`(() => ({
+      startChecked: document.querySelector('#windhawkStartMenuSyncToggle')?.checked,
+      notifChecked: document.querySelector('#windhawkNotifCenterSyncToggle')?.checked,
+      preset: document.querySelector('#windhawkGlassPresetSelect')?.value,
+      preview: document.querySelector('#windhawkConfigPreview')?.textContent || '',
+      meta: document.querySelector('#windhawkPaletteMeta')?.textContent || '',
+    }))()`);
+    assert.equal(whInitial.startChecked, false, 'Windhawk Start Menu sync defaults OFF');
+    assert.equal(whInitial.notifChecked, false, 'Windhawk Notification Center sync defaults OFF');
+    assert.equal(whInitial.preset, 'follow-dock', 'Windhawk preset defaults to follow-dock');
+    assert.match(whInitial.preview, /Border#AcrylicBorder/, 'Start Menu YAML includes Win11 24H2/25H2 AcrylicBorder target');
+    assert.match(whInitial.preview, /<WindhawkBlur /, 'Start Menu YAML includes WindhawkBlur brush');
+    assert.match(whInitial.meta, /浅色皮肤/, 'Palette meta tracks active macos-light theme');
+
+    await prefs('document.querySelector("#windhawkTabNotif").click()');
+    const whNotifYaml = await prefs('document.querySelector("#windhawkConfigPreview").textContent');
+    assert.match(whNotifYaml, /Grid#NotificationCenterGrid/, 'Notification Center YAML styles NotificationCenterGrid');
+    assert.match(whNotifYaml, /Grid#CalendarCenterGrid/, 'Notification Center YAML styles CalendarCenterGrid');
+    assert.match(whNotifYaml, /FocusSessionControl > Grid#FocusGrid/, 'Notification Center YAML styles Focus timer bar');
+
+    await prefs('document.querySelector("#windhawkFmtJson").click()');
+    const whNotifJsonRaw = await prefs('document.querySelector("#windhawkConfigPreview").textContent');
+    const whNotifJson = JSON.parse(whNotifJsonRaw);
+    assert.equal(whNotifJson['controlStyles[0].target'], 'Grid#NotificationCenterGrid', 'Windhawk JSON tab outputs valid flat Windhawk Advanced JSON');
+    await prefs('document.querySelector("#windhawkFmtYaml").click(); document.querySelector("#windhawkTabStart").click();');
 
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);

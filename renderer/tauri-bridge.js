@@ -163,6 +163,16 @@
     listSystemNotifications: () => invoke('cmd_list_system_notifications'),
     dismissSystemNotification: (id) => invoke('cmd_dismiss_system_notification', { id: Number(id) || 0 }),
     clearSystemNotifications: () => invoke('cmd_clear_system_notifications'),
+    detectWindhawkStatus: () => invoke('cmd_detect_windhawk_status'),
+    applyWindhawkModSettings: (modId, entries) => invoke('cmd_apply_windhawk_mod_settings', {
+      modId: String(modId || ''),
+      entries: Array.isArray(entries) ? entries : [],
+    }),
+    restoreWindhawkModSettings: (modId) => invoke('cmd_restore_windhawk_mod_settings', { modId: String(modId || '') }),
+    exportWindhawkConfig: (filename, content) => invoke('cmd_export_windhawk_config', {
+      filename: String(filename || 'lume-windhawk-styler.yaml'),
+      content: String(content || ''),
+    }),
     emitTestGlassNotification: (payload = {}) => invoke('cmd_emit_test_glass_notification', {
       appName: payload?.appName ? String(payload.appName) : null,
       title: payload?.title ? String(payload.title) : null,
