@@ -23,8 +23,14 @@
     document.documentElement.dataset.theme = isLight ? 'light' : 'dark';
     document.documentElement.dataset.glassStyle = ['classic', 'acrylic', 'liquid'].includes(settings.glassStyle) ? settings.glassStyle : 'classic';
     document.documentElement.dataset.topbarStyle = settings.topBarStyle === 'floating' ? 'floating' : 'classic';
+    document.documentElement.dataset.topbarTransparent = settings.topBarTransparent === true ? 'on' : 'off';
     document.documentElement.dataset.presentationMode = settings.presentationMode === true ? 'on' : 'off';
     if (settings.accentColor) document.documentElement.style.setProperty('--accent', settings.accentColor);
+    const notifBtn = document.getElementById('tbNotifBtn');
+    if (notifBtn) {
+      notifBtn.hidden = settings.glassNotifications !== true;
+      notifBtn.title = getLocale() === 'en-US' ? 'Glass Notifications' : '打开玻璃通知中心';
+    }
     const presentBtn = document.getElementById('tbPresentBtn');
     if (presentBtn) {
       presentBtn.setAttribute('aria-pressed', String(settings.presentationMode === true));
@@ -101,6 +107,7 @@
   document.getElementById('tbNextDesktopBtn')?.addEventListener('click', () => void window.dockAPI?.switchVirtualDesktop?.(1));
   document.getElementById('tbClockBtn')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:dateandtime'));
   document.getElementById('tbSysMonBtn')?.addEventListener('click', () => void window.dockAPI?.openTaskManager?.());
+  document.getElementById('tbNotifBtn')?.addEventListener('click', () => void window.dockAPI?.toggleNotificationsDrawer?.());
   document.getElementById('tbSettingsBtn')?.addEventListener('click', () => void window.dockAPI?.openSettings?.());
   document.getElementById('tbMediaPrev')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('previous'));
   document.getElementById('tbMediaPlay')?.addEventListener('click', () => void window.dockAPI?.controlMedia?.('play-pause'));

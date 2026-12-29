@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.13`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.33.0`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.13-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.13-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.33.0-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.33.0-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.13）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.33.0）</strong></summary>
+
+- **`v0.33.0`（新增 4 项可选系统界面玻璃与透明质感开关：玻璃通知、玻璃开始菜单、透明顶部状态栏、透明 Windows 任务栏，默认全部关闭、零入侵且实时沿用 Dock 皮肤）**：① **通知玻璃质感（`glassNotifications`，默认关闭）**：基于 Windows 官方 WinRT `UserNotificationListener`（`async fn` + `spawn_blocking` + MTA COM + 有界超时 `wait_winrt_info` 零死锁）打造独立右上角玻璃通知浮窗（`notifications.html`），完整沿用当前 Dock 的深/浅色、经典/亚克力/液态玻璃、全部 6 种纹理、圆角/模糊/透明度/强调色，自动避开顶部状态栏与顶/右侧程序坞，支持悬停暂停、通知中心抽屉、清空/单条清除、测试预览、隐私权限引导、全屏游戏/演示模式自动静默与非卡片区像素级穿透；② **开始菜单玻璃质感（`glassStartMenu`，默认关闭）**：零 DLL 注入的自绘玻璃开始菜单，实时同步 Dock 皮肤与四向停靠定位，开启后在程序坞左侧新增 `⊞` 入口并接管顶部状态栏 `⊞` 左键（右键仍呼出原生系统菜单），内置实时搜索、6 列固定应用网格、2 列最近使用、常用文件夹胶囊、当前用户名与带二次点击确认保护的锁屏/睡眠/重启/关机电源栏；③ **双透明状态栏开关（默认均关闭）**：在「设置 → 外观与皮肤 → 系统界面玻璃与透明质感」新增 **透明顶部状态栏**（`topBarTransparent`，兼容经典通栏与悬浮分段）与 **透明 Windows 任务栏**（与「原生任务栏外观：全透明」双向联动）。
 
 - **`v0.32.13`（「全部应用」启动台新增标准 / 紧凑 / 多列列表三档视图密度切换，单屏空间利用率最高提升近 3 倍）**：① **启动台顶部一键三档视图切换（自动持久化并同步设置页）**：在「全部应用」右上角新增 `标准 | 紧凑 | 列表` 玻璃分段切换器（同步支持「设置 → 模块与启动台 → 启动台视图密度」与中英文双语）；② **紧凑网格模式（Compact）**：收紧顶部搜索与工具栏留白，卡片最小宽 `76px`、行高 `80px`、图标 `32px`、悬浮角标缩小为 `18×18px` 并采用内描边焦点框防裁切，同尺寸面板单屏容量由约 19 项跃升至 55 项（近 3 倍），全屏启动台下也自动按比例加密行列；③ **多列列表模式（List）**：`36px` 横向紧凑行（`22px` 图标 + 单行省略名称），悬停/聚焦时右侧 `⋯ / ✕ / ☆` 居中排布并自动避让长名称，全屏模式下自动转为满屏多列虚拟滚动列表，快速浏览 300+ 应用零翻页摩擦。
 

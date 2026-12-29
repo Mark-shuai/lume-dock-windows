@@ -45,6 +45,9 @@
           <button class="topbar-chip" id="tbSoundBtn" type="button" title="点击调节系统音量（滚轮微调、中键静音）">🔊 音频</button>
           <span class="topbar-chip topbar-battery" id="tbBatteryChip" hidden></span>
           <button class="topbar-chip topbar-tray-btn" id="tbTrayProxyBtn" type="button" title="系统托盘聚合图标（左键激活 / 右键呼出原菜单）">⌃ 托盘</button>
+          <button class="topbar-chip topbar-notif-btn" id="tbNotifBtn" type="button" hidden title="打开玻璃质感通知中心">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2a3.8 3.8 0 0 0-3.8 3.8v2.2L3 10.6h10l-1.2-2.4V6A3.8 3.8 0 0 0 8 2.2Z"/><path d="M6.5 12.2a1.7 1.7 0 0 0 3 0"/></svg>
+          </button>
           <button class="topbar-chip topbar-present-btn" id="tbPresentBtn" type="button" aria-pressed="false" title="纯净录屏 / 演示护盾模式（一键隐藏未读角标、私密待办、桌面歌词与剪贴板）">🛡</button>
           <button class="topbar-chip" id="tbThemeToggleBtn" type="button" title="一键同步切换 Windows 与程序坞深浅色模式">☾</button>
           <button class="topbar-chip" id="tbSettingsBtn" type="button" title="打开 Lume Dock 设置">⚙</button>
@@ -490,6 +493,59 @@
         </footer>
       </section>
 
+      <section class="status-flyout glass-start-menu" id="glassStartMenuPopover" aria-label="玻璃开始菜单" hidden>
+        <div class="gsm-search-bar">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>
+          <input id="startMenuSearchInput" type="search" placeholder="搜索应用、设置或工具…" autocomplete="off" spellcheck="false" />
+          <kbd>Enter</kbd>
+        </div>
+        <div class="gsm-section">
+          <div class="gsm-section-head">
+            <span id="gsmPinnedTitle">已固定</span>
+            <button class="gsm-link-btn" id="startMenuAllAppsBtn" type="button">全部应用 ›</button>
+          </div>
+          <div class="gsm-pinned-grid" id="startMenuPinnedGrid" role="list"></div>
+          <p class="gsm-empty" id="startMenuEmpty" hidden>没有匹配的应用，按 Enter 在全部应用中搜索</p>
+        </div>
+        <div class="gsm-section" id="startMenuRecentSection" hidden>
+          <div class="gsm-section-head">
+            <span id="gsmRecentTitle">最近使用</span>
+          </div>
+          <div class="gsm-recent-grid" id="startMenuRecentList" role="list"></div>
+        </div>
+        <div class="gsm-quick-strip" id="startMenuQuickStrip" aria-label="快捷入口">
+          <button class="gsm-quick-pill" type="button" data-gsm-target="shell:Personal">文档</button>
+          <button class="gsm-quick-pill" type="button" data-gsm-target="shell:Downloads">下载</button>
+          <button class="gsm-quick-pill" type="button" data-gsm-target="shell:Desktop">桌面</button>
+          <button class="gsm-quick-pill" type="button" data-gsm-target="ms-settings:">系统设置</button>
+          <button class="gsm-quick-pill" type="button" data-gsm-target="taskmgr.exe">任务管理器</button>
+          <button class="gsm-quick-pill" type="button" data-gsm-target="wt.exe">终端</button>
+        </div>
+        <footer class="gsm-footer">
+          <div class="gsm-user">
+            <span class="gsm-user-avatar" id="startMenuUserAvatar" aria-hidden="true">U</span>
+            <span class="gsm-user-name" id="startMenuUsername">User</span>
+          </div>
+          <div class="gsm-power-bar" role="group" aria-label="电源与快捷操作">
+            <button class="gsm-power-btn" id="startMenuNotifBtn" type="button" hidden title="打开玻璃通知中心" aria-label="打开玻璃通知中心">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2a3.8 3.8 0 0 0-3.8 3.8v2.2L3 10.6h10l-1.2-2.4V6A3.8 3.8 0 0 0 8 2.2Z"/><path d="M6.5 12.2a1.7 1.7 0 0 0 3 0"/></svg>
+            </button>
+            <button class="gsm-power-btn" type="button" data-gsm-power="lock" title="锁屏" aria-label="锁屏">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.8"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/></svg>
+            </button>
+            <button class="gsm-power-btn" type="button" data-gsm-power="sleep" title="睡眠" aria-label="睡眠">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 9.8A5.2 5.2 0 0 1 6.2 3.4a5.4 5.4 0 1 0 6.4 6.4Z"/></svg>
+            </button>
+            <button class="gsm-power-btn is-danger" type="button" data-gsm-power="restart" title="重启电脑（需点击两次确认）" aria-label="重启电脑">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.4-3.5"/><path d="M13 3.2v2.6h-2.6"/></svg>
+            </button>
+            <button class="gsm-power-btn is-danger" type="button" data-gsm-power="shutdown" title="关闭电脑（需点击两次确认）" aria-label="关闭电脑">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v5"/><path d="M4.8 4.2a5 5 0 1 0 6.4 0"/></svg>
+            </button>
+          </div>
+        </footer>
+      </section>
+
       <section class="window-popover" id="windowPopover" aria-labelledby="windowPopoverTitle" hidden>
         <header class="window-popover-header">
           <div class="window-popover-heading">
@@ -857,6 +913,38 @@
                   <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
                   <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
                 </div>
+              </div>
+              <div class="material-section" aria-labelledby="systemGlassTitle">
+                <div class="section-heading">
+                  <div>
+                    <p class="section-title" id="systemGlassTitle">系统界面玻璃与透明质感</p>
+                    <p class="section-description">沿用当前程序坞的深浅色、毛玻璃与液态皮肤，全部零注入且默认关闭</p>
+                  </div>
+                </div>
+                <label class="setting-row">
+                  <span><strong>玻璃质感通知弹窗与通知中心</strong><small>默认关闭；通过 Windows 官方接口读取通知并以当前 Dock 玻璃皮肤轻柔弹出</small></span>
+                  <input class="switch" id="glassNotificationsToggle" type="checkbox" />
+                </label>
+                <div class="sys-glass-actions" id="glassNotifActionsRow" hidden>
+                  <button class="text-button" id="testGlassNotifBtn" type="button">发送测试通知</button>
+                  <button class="text-button" id="openGlassNotifBtn" type="button">打开通知中心</button>
+                  <button class="text-button" id="grantGlassNotifBtn" type="button">请求系统通知权限</button>
+                </div>
+                <label class="setting-row">
+                  <span><strong>玻璃质感开始菜单</strong><small>默认关闭；开启后在程序坞起始位与顶栏 ⊞ 提供 Dock 同款玻璃开始菜单（含搜索、固定应用与电源）</small></span>
+                  <input class="switch" id="glassStartMenuToggle" type="checkbox" />
+                </label>
+                <div class="sys-glass-actions" id="glassStartActionsRow" hidden>
+                  <button class="text-button" id="previewGlassStartBtn" type="button">打开开始菜单预览</button>
+                </div>
+                <label class="setting-row">
+                  <span><strong>透明顶部状态栏</strong><small>默认关闭；开启后让 Lume 顶部状态栏背景全透明，图标与文字浮空在壁纸上</small></span>
+                  <input class="switch" id="topBarTransparentToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>透明 Windows 原生任务栏</strong><small>默认关闭；零注入将系统原生任务栏转为极简全透明（退出自动恢复，与位置页任务栏材质联动）</small></span>
+                  <input class="switch" id="transparentTaskbarToggle" type="checkbox" />
+                </label>
               </div>
               <details class="adv-fold" id="skinAdvancedFold">
                 <summary>

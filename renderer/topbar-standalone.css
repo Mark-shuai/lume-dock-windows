@@ -67,6 +67,33 @@ html, body {
   border-color: rgb(0 0 0 / .11);
   box-shadow: 0 3px 10px rgb(0 0 0 / .10), inset 0 1px 0 rgb(255 255 255 / .92);
 }
+
+/* Transparent Status Bar mode (off by default) */
+:root[data-topbar-transparent="on"] .top-status-bar {
+  background: transparent !important;
+  border-bottom-color: transparent !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  text-shadow: 0 1px 3px rgb(0 0 0 / .58);
+}
+:root[data-topbar-transparent="on"][data-theme="light"] .top-status-bar {
+  text-shadow: 0 1px 2px rgb(255 255 255 / .72);
+}
+:root[data-topbar-transparent="on"][data-topbar-style="floating"] .topbar-group {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+.topbar-notif-btn svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 @media (max-width: 1180px) {
   .top-status-bar {
     display: flex;

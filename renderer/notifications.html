@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lume Glass Notifications</title>
+  <link rel="stylesheet" href="./notifications-standalone.css" />
+</head>
+<body class="notifications-standalone">
+  <main class="notif-stage" id="notifStage">
+    <section class="notif-drawer" id="notifDrawer" aria-label="玻璃质感通知中心" hidden>
+      <header class="notif-drawer-head">
+        <div class="notif-drawer-title">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2a3.8 3.8 0 0 0-3.8 3.8v2.2L3 10.6h10l-1.2-2.4V6A3.8 3.8 0 0 0 8 2.2Z"/><path d="M6.5 12.2a1.7 1.7 0 0 0 3 0"/></svg>
+          <span id="notifDrawerHeading">通知中心</span>
+          <span class="notif-count-badge" id="notifCountBadge" hidden>0</span>
+        </div>
+        <div class="notif-drawer-actions">
+          <button class="notif-chip-btn" id="notifTestBtn" type="button" title="发送一条测试玻璃通知">测试</button>
+          <button class="notif-chip-btn" id="notifClearAllBtn" type="button" hidden>清空</button>
+          <button class="notif-icon-btn" id="notifDrawerCloseBtn" type="button" aria-label="关闭通知中心">×</button>
+        </div>
+      </header>
+      <div class="notif-perm-card" id="notifPermCard" hidden>
+        <p id="notifPermText">需要授权读取 Windows 系统通知后才能接管实时弹窗。</p>
+        <div class="notif-perm-actions">
+          <button class="notif-primary-btn" id="notifGrantBtn" type="button">请求授权</button>
+          <button class="notif-chip-btn" id="notifPrivacyBtn" type="button">系统隐私设置</button>
+        </div>
+      </div>
+      <div class="notif-list" id="notifHistoryList" role="list"></div>
+      <div class="notif-empty" id="notifEmpty" hidden>
+        <p id="notifEmptyTitle">暂无系统通知</p>
+        <small id="notifEmptyCopy">新消息到达时会以当前 Dock 玻璃皮肤轻柔弹出</small>
+      </div>
+    </section>
+    <div class="notif-toast-stack" id="notifToastStack" aria-live="polite"></div>
+  </main>
+  <script src="./tauri-bridge.js"></script>
+  <script src="./notifications-page.js"></script>
+</body>
+</html>

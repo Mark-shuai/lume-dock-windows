@@ -11,6 +11,7 @@ mod win_hotkeys;
 mod win_icons;
 mod win_migration;
 mod win_monitor;
+mod win_notifications;
 mod win_power;
 mod win_recent;
 mod win_shell;
@@ -47,7 +48,7 @@ use win_monitor::{
     hide_preview_window, schedule_zoom_reset, set_all_docks_visible, set_boss_hidden,
     set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
     spawn_background_monitor, sync_desktop_widgets_window, sync_mirror_dock_windows,
-    sync_top_bar_window,
+    sync_notifications_window, sync_top_bar_window,
 };
 use win_shell::{
     adjust_system_volume, configure_login_item, control_media, desktop_integration_enabled,
@@ -1380,6 +1381,115 @@ fn cmd_set_widgets_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>
         .collect();
     if let Ok(mut g) = shared.state.lock() {
         g.widgets_hit_rects_phys = clean;
+    }
+}
+
+#[tauri::command]
+async fn cmd_set_glass_notifications_window(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if let Ok(mut g) = shared.state.lock() {
+        g.glass_notifications_enabled = enabled;
+    }
+    let app_c = app.clone();
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        sync_notifications_window(&app_c, &state_c);
+    })
+    .await;
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn cmd_set_notifications_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) {
+    let clean: Vec<Rect> = rects
+        .into_iter()
+        .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
+        .take(24)
+        .collect();
+    if let Ok(mut g) = shared.state.lock() {
+        g.notifications_hit_rects_phys = clean;
+    }
+}
+
+#[tauri::command]
+async fn cmd_request_notification_access() -> win_notifications::NotificationAccessResult {
+    tauri::async_runtime::spawn_blocking(win_notifications::request_access)
+        .await
+        .unwrap_or(win_notifications::NotificationAccessResult {
+            supported: false,
+            status: "unsupported".into(),
+            ok: false,
+            message: Some("读取通知权限失败".into()),
+        })
+}
+
+#[tauri::command]
+async fn cmd_list_system_notifications() -> win_notifications::NotificationListResult {
+    tauri::async_runtime::spawn_blocking(win_notifications::list_notifications)
+        .await
+        .unwrap_or(win_notifications::NotificationListResult {
+            supported: false,
+            access: "unsupported".into(),
+            items: Vec::new(),
+            message: None,
+        })
+}
+
+#[tauri::command]
+async fn cmd_dismiss_system_notification(id: u32) -> bool {
+    tauri::async_runtime::spawn_blocking(move || win_notifications::dismiss_notification(id))
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn cmd_clear_system_notifications() -> bool {
+    tauri::async_runtime::spawn_blocking(win_notifications::clear_notifications)
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn cmd_emit_test_glass_notification(
+    app: AppHandle,
+    app_name: Option<String>,
+    title: Option<String>,
+    body: Option<String>,
+) -> bool {
+    let payload = serde_json::json!({
+        "id": win_monitor::now_ms() as u32,
+        "appName": win_notifications::sanitize_notification_text(app_name.as_deref().unwrap_or("Lume Dock"), 40),
+        "title": win_notifications::sanitize_notification_text(title.as_deref().unwrap_or("玻璃质感通知预览"), 72),
+        "body": win_notifications::sanitize_notification_text(body.as_deref().unwrap_or("已沿用当前程序坞的深浅色、毛玻璃与液态光影皮肤。"), 180),
+        "createdMs": win_monitor::now_ms(),
+        "isTest": true,
+    });
+    app.emit("dock:test-notification", payload).is_ok()
+}
+
+#[tauri::command]
+fn cmd_toggle_notifications_drawer(app: AppHandle) -> bool {
+    app.emit("dock:toggle-notifications-drawer", true).is_ok()
+}
+
+#[tauri::command]
+fn cmd_toggle_start_menu(app: AppHandle) -> bool {
+    app.emit("dock:toggle-start-menu", true).is_ok()
+}
+
+#[tauri::command]
+fn cmd_get_current_username() -> String {
+    let raw = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "User".to_string());
+    let clean = win_notifications::sanitize_notification_text(&raw, 40);
+    if clean.is_empty() {
+        "User".to_string()
+    } else {
+        clean
     }
 }
 
@@ -4455,6 +4565,16 @@ pub fn run() {
             cmd_set_window_snap_hotkeys,
             cmd_set_desktop_widgets_window,
             cmd_set_widgets_hit_rects,
+            cmd_set_glass_notifications_window,
+            cmd_set_notifications_hit_rects,
+            cmd_request_notification_access,
+            cmd_list_system_notifications,
+            cmd_dismiss_system_notification,
+            cmd_clear_system_notifications,
+            cmd_emit_test_glass_notification,
+            cmd_toggle_notifications_drawer,
+            cmd_toggle_start_menu,
+            cmd_get_current_username,
             cmd_set_top_bar_all_displays,
             cmd_set_snap_zones,
             cmd_get_shortcut_status,

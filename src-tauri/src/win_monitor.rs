@@ -1794,6 +1794,101 @@ pub fn sync_desktop_widgets_window(app: &AppHandle, state: &Arc<Mutex<RuntimeSta
     }
 }
 
+/// Synchronizes the dedicated transparent topmost Glass Notifications overlay window (`notifications`).
+/// Zero footprint when disabled; pixel-accurate per-card click-through when enabled.
+pub fn sync_notifications_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static NOTIF_SYNCING: AtomicBool = AtomicBool::new(false);
+    static NOTIF_PENDING: AtomicBool = AtomicBool::new(false);
+
+    NOTIF_PENDING.store(true, Ordering::SeqCst);
+    if NOTIF_SYNCING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            NOTIF_SYNCING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard;
+
+    while NOTIF_PENDING.swap(false, Ordering::SeqCst) {
+        let (enabled, dock_pos, top_bar_enabled, should_hide_fs) = {
+            let g = state.lock().unwrap();
+            (
+                g.glass_notifications_enabled,
+                g.layout.position,
+                g.top_bar_enabled,
+                g.fullscreen_policy.should_hide() && !g.is_settings_preview_active(now_ms()),
+            )
+        };
+        if !enabled {
+            if let Some(nwin) = app.get_webview_window("notifications") {
+                let _ = nwin.destroy();
+            }
+            if let Ok(mut g) = state.lock() {
+                g.notifications_bounds_phys = None;
+                g.notifications_hit_rects_phys.clear();
+            }
+            continue;
+        }
+        let displays = enumerate_all_displays(app);
+        let Some(disp) = displays.iter().find(|d| d.primary).or_else(|| displays.first()) else {
+            continue;
+        };
+        let (dip_rect, phys_rect) =
+            crate::state::compute_notifications_rects(disp, dock_pos, top_bar_enabled);
+        if let Some(existing) = app.get_webview_window("notifications") {
+            let changed = {
+                let mut g = state.lock().unwrap();
+                let diff = g.notifications_bounds_phys != Some(phys_rect);
+                g.notifications_bounds_phys = Some(phys_rect);
+                diff
+            };
+            if changed {
+                apply_rect_to_window(&existing, dip_rect, phys_rect, false);
+            }
+            set_dock_visible(&existing, !should_hide_fs);
+            continue;
+        }
+        let builder = tauri::WebviewWindowBuilder::new(
+            app,
+            "notifications",
+            tauri::WebviewUrl::App("notifications.html".into()),
+        )
+        .title("Lume Glass Notifications")
+        .inner_size(dip_rect.width as f64, dip_rect.height as f64)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .resizable(false)
+        .visible(false);
+        if let Ok(nwin) = builder.build() {
+            let still_on = state
+                .lock()
+                .map(|g| g.glass_notifications_enabled)
+                .unwrap_or(false);
+            if !still_on {
+                let _ = nwin.destroy();
+                continue;
+            }
+            if let Ok(mut g) = state.lock() {
+                g.notifications_bounds_phys = Some(phys_rect);
+            }
+            let _ = set_click_through(&nwin, true);
+            apply_rect_to_window(&nwin, dip_rect, phys_rect, false);
+            set_dock_visible(&nwin, !should_hide_fs);
+        }
+    }
+}
+
 fn display_phys_work_rect(disp: &DisplayInfo) -> crate::win_taskbar::WorkAreaRect {
     let sf = disp.scale_factor.max(0.5);
     let bp = disp.bounds_phys.unwrap_or(Rect {
@@ -1866,6 +1961,18 @@ pub fn apply_all_dock_bounds(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) 
         let state_tb = state.clone();
         tauri::async_runtime::spawn_blocking(move || {
             sync_top_bar_window(&app_tb, &state_tb);
+        });
+    }
+    let needs_notif_sync = state
+        .lock()
+        .map(|g| g.glass_notifications_enabled)
+        .unwrap_or(false)
+        || app.get_webview_window("notifications").is_some();
+    if needs_notif_sync {
+        let app_nt = app.clone();
+        let state_nt = state.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            sync_notifications_window(&app_nt, &state_nt);
         });
     }
 }
@@ -2057,6 +2164,8 @@ pub fn spawn_background_monitor(
         let media_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
         #[cfg(windows)]
         let mut last_widgets_ignore: Option<bool> = None;
+        #[cfg(windows)]
+        let mut last_notif_ignore: Option<bool> = None;
         #[cfg(windows)]
         let mut snap_drag_hwnd: Option<usize> = None;
         #[cfg(windows)]
@@ -2968,6 +3077,41 @@ pub fn spawn_background_monitor(
                     }
                 } else {
                     last_widgets_ignore = None;
+                }
+
+                // Glass Notifications dedicated window pixel-accurate click-through
+                if let Some(nwin) = app.get_webview_window("notifications") {
+                    if strict_fs_active {
+                        if nwin.is_visible().unwrap_or(false) {
+                            set_dock_visible(&nwin, false);
+                        }
+                        last_notif_ignore = None;
+                    } else {
+                        if !nwin.is_visible().unwrap_or(false) {
+                            set_dock_visible(&nwin, true);
+                        }
+                        let desired_n_ignore = if let Some((px, py)) = cursor_phys {
+                            let g = state.lock().unwrap();
+                            if let Some(nb) = g.notifications_bounds_phys {
+                                let lx = px - nb.x;
+                                let ly = py - nb.y;
+                                !g.notifications_hit_rects_phys.iter().any(|r| {
+                                    lx >= r.x && lx < r.x + r.width && ly >= r.y && ly < r.y + r.height
+                                })
+                            } else {
+                                true
+                            }
+                        } else {
+                            true
+                        };
+                        if last_notif_ignore != Some(desired_n_ignore)
+                            && set_click_through(&nwin, desired_n_ignore)
+                        {
+                            last_notif_ignore = Some(desired_n_ignore);
+                        }
+                    }
+                } else {
+                    last_notif_ignore = None;
                 }
 
                 // v0.30.0 / v0.31.0: Shift-Drag Glass Snap Zones (6 layouts + custom ratio + ultra-light snapzones.html)

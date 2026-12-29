@@ -210,3 +210,32 @@ test('v0.32.12 startup Win32/WinRT commands stay async off UI thread and never u
   const zoomMatches = monitorRs.match(/\.set_zoom\(/g) || [];
   assert.equal(zoomMatches.length, 1, 'win_monitor.rs should only call .set_zoom() inside schedule_zoom_reset()');
 });
+
+test('v0.33.0 system glass & transparent bar switches default OFF and WinRT notification commands stay async/bounded', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const appJs = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
+  const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const notifRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_notifications.rs'), 'utf8');
+
+  // All 4 system glass / transparent bar toggles MUST default to OFF
+  assert.match(appJs, /\bglassNotifications:\s*false\b/);
+  assert.match(appJs, /\bglassStartMenu:\s*false\b/);
+  assert.match(appJs, /\btopBarTransparent:\s*false\b/);
+  assert.match(appJs, /\btaskbarAppearance:\s*'default'/);
+
+  // WinRT notification commands stay async off UI thread with bounded wait_winrt_info (never .get())
+  for (const cmd of [
+    'cmd_set_glass_notifications_window',
+    'cmd_request_notification_access',
+    'cmd_list_system_notifications',
+    'cmd_dismiss_system_notification',
+    'cmd_clear_system_notifications',
+  ]) {
+    assert.match(libRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must stay async off the UI thread`);
+  }
+  const nonCommentNotif = notifRs.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
+  assert.equal(/\.\s*get\(\s*\)/.test(nonCommentNotif), false, 'win_notifications.rs must never call unbounded WinRT .get()');
+  assert.match(notifRs, /fn wait_winrt_info\b/);
+  assert.match(notifRs, /COINIT_MULTITHREADED/);
+});

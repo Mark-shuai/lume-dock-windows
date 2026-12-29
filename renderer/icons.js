@@ -114,6 +114,27 @@
     return svgDataUrl(svg);
   }
 
+  function startMenuDataUrl(dark = true, accent = '#0A84FF') {
+    const c1 = accent && /^#[a-f\d]{6}$/i.test(accent) ? accent : '#0A84FF';
+    const c2 = dark ? '#1d4ed8' : '#38bdf8';
+    const tile = '#ffffff';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <defs>
+        <linearGradient id="smg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${c1}"/>
+          <stop offset="100%" stop-color="${c2}"/>
+        </linearGradient>
+      </defs>
+      <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#smg)"/>
+      <rect x="9" y="9" width="110" height="110" rx="27" fill="none" stroke="#ffffff55" stroke-width="2"/>
+      <rect x="33" y="33" width="27" height="27" rx="6" fill="${tile}" opacity="0.96"/>
+      <rect x="68" y="33" width="27" height="27" rx="6" fill="${tile}" opacity="0.86"/>
+      <rect x="33" y="68" width="27" height="27" rx="6" fill="${tile}" opacity="0.86"/>
+      <rect x="68" y="68" width="27" height="27" rx="6" fill="${tile}" opacity="0.74"/>
+    </svg>`;
+    return svgDataUrl(svg);
+  }
+
   const SYSTEM_ACTION_CATALOG = [
     { id: 'lock', name: '一键锁屏', nameEn: 'Lock Screen', target: 'lume-action:lock' },
     { id: 'screenshot', name: '屏幕截图', nameEn: 'Screenshot', target: 'lume-action:screenshot' },
@@ -614,7 +635,7 @@
   }
 
   window.dockIcons = {
-    preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl, dropShelfDataUrl,
+    preferred, fallback, dynamicKindFor, dynamicCalendarDataUrl, dynamicClockDataUrl, dynamicMediaDiscDataUrl, dropShelfDataUrl, startMenuDataUrl,
     actionIconDataUrl, webBadgeDataUrl, removableDriveIconDataUrl, SYSTEM_ACTION_CATALOG,
     GROUP_COVER_CATALOG, groupCoverDataUrl,
     widgetCpuDataUrl, widgetRamDataUrl, widgetNetDataUrl, widgetWeatherDataUrl,

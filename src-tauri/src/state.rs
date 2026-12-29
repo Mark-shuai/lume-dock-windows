@@ -555,6 +555,52 @@ pub fn compute_dock_visual_rect(bounds: Rect, layout: &DockLayout) -> Rect {
 
 /// Computes the physical screen rectangle for the standalone hover window preview overlay
 /// anchored directly adjacent to the hovered Dock icon and clamped inside the monitor work area.
+/// Computes the top-right Glass Notifications overlay bounds (DIP & physical pixels),
+/// automatically clearing any active Top Status Bar or Top/Right-docked Dock.
+pub fn compute_notifications_rects(
+    disp: &DisplayInfo,
+    dock_pos: DockPosition,
+    top_bar_enabled: bool,
+) -> (Rect, Rect) {
+    let sf = disp.scale_factor.max(0.5);
+    let wa = disp.work_area;
+    let w = 384.min((wa.width - 16).max(240));
+    let right_margin = if dock_pos == DockPosition::Right { 96 } else { 6 };
+    let top_margin = if dock_pos == DockPosition::Top {
+        98
+    } else if top_bar_enabled {
+        40
+    } else {
+        12
+    };
+    let max_h = (wa.height - top_margin - 16).max(220);
+    let h = 560.min(max_h);
+    let dip_rect = Rect {
+        x: (wa.x + wa.width - w - right_margin).max(wa.x + 8),
+        y: wa.y + top_margin,
+        width: w,
+        height: h,
+    };
+    let phys_rect = if let Some(wp) = disp.work_phys {
+        let rel_x = ((dip_rect.x - wa.x) as f64 * sf).round() as i32;
+        let rel_y = ((dip_rect.y - wa.y) as f64 * sf).round() as i32;
+        Rect {
+            x: wp.x + rel_x,
+            y: wp.y + rel_y,
+            width: (dip_rect.width as f64 * sf).round() as i32,
+            height: (dip_rect.height as f64 * sf).round() as i32,
+        }
+    } else {
+        Rect {
+            x: (dip_rect.x as f64 * sf).round() as i32,
+            y: (dip_rect.y as f64 * sf).round() as i32,
+            width: (dip_rect.width as f64 * sf).round() as i32,
+            height: (dip_rect.height as f64 * sf).round() as i32,
+        }
+    };
+    (dip_rect, phys_rect)
+}
+
 pub fn compute_preview_window_rect(
     work_area: Rect,
     anchor: Rect,
@@ -966,6 +1012,9 @@ pub struct RuntimeState {
     pub desktop_widgets_enabled: bool,
     pub widgets_bounds_phys: Option<Rect>,
     pub widgets_hit_rects_phys: Vec<Rect>,
+    pub glass_notifications_enabled: bool,
+    pub notifications_bounds_phys: Option<Rect>,
+    pub notifications_hit_rects_phys: Vec<Rect>,
     pub snap_zones_enabled: bool,
     pub snap_zones_layout: String,
     pub snap_zones_ratio: u8,
@@ -1506,6 +1555,35 @@ mod tests {
         assert_eq!(dip3.height, 460);
         assert_eq!(phys3.y, 0);
         assert_eq!(phys3.height, 575);
+    }
+
+    #[test]
+    fn notifications_rects_avoid_topbar_and_top_or_right_dock() {
+        let disp = DisplayInfo {
+            id: "1".into(),
+            key: "id:1".into(),
+            label: "Primary".into(),
+            primary: true,
+            scale_factor: 1.5,
+            bounds: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+            work_area: Rect { x: 0, y: 0, width: 1920, height: 1032 },
+            bounds_phys: Some(Rect { x: 0, y: 0, width: 2880, height: 1620 }),
+            work_phys: Some(Rect { x: 0, y: 0, width: 2880, height: 1548 }),
+        };
+        let (bottom_dip, bottom_phys) = compute_notifications_rects(&disp, DockPosition::Bottom, false);
+        assert_eq!(bottom_dip.y, 12);
+        assert_eq!(bottom_dip.width, 384);
+        assert_eq!(bottom_dip.x, 1920 - 384 - 6);
+        assert_eq!(bottom_phys.width, 576);
+
+        let (tb_dip, _) = compute_notifications_rects(&disp, DockPosition::Bottom, true);
+        assert_eq!(tb_dip.y, 40, "clears 32px top status bar cleanly");
+
+        let (top_dip, _) = compute_notifications_rects(&disp, DockPosition::Top, false);
+        assert_eq!(top_dip.y, 98, "clears top-docked Dock");
+
+        let (right_dip, _) = compute_notifications_rects(&disp, DockPosition::Right, false);
+        assert!(right_dip.x < bottom_dip.x - 70, "clears right-docked Dock");
     }
 
     #[test]
