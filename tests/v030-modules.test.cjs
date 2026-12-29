@@ -352,3 +352,22 @@ test('v0.33.2 built-in Windhawk Styler glass generator & zero-injection Rust int
   assert.match(appJs, /windhawkStartMenuSync:\s*false/);
   assert.match(appJs, /windhawkNotifCenterSync:\s*false/);
 });
+
+test('v0.33.3 built-in GitHub update acceleration enforces mirror failover, jsDelivr fallback, and SHA-256 security', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const updaterRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_updater.rs'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(__dirname, '../renderer/tauri-bridge.js'), 'utf8');
+
+  assert.match(updaterRs, /BUILTIN_MIRRORS/);
+  assert.match(updaterRs, /cdn\.jsdelivr\.net/);
+  assert.match(updaterRs, /fn normalize_custom_mirror_prefix\b/);
+  assert.match(updaterRs, /fn is_disallowed_mirror_host\b/);
+  assert.match(updaterRs, /fn build_api_routes\b/);
+  assert.match(updaterRs, /fn build_asset_routes\b/);
+  assert.match(updaterRs, /fn check_via_jsdelivr_fallback\b/);
+  assert.match(updaterRs, /actual_sha\.eq_ignore_ascii_case\(&expected_sha\)/);
+  assert.match(appJs, /updateMirrorMode:\s*'auto'/);
+  assert.match(bridgeJs, /mirrorMode/);
+});

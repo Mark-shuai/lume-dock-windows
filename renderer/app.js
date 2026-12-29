@@ -66,6 +66,7 @@ const defaultSettings = {
   clipboardHistory: false, clipboardShortcut: '', winSnapHotkeys: false, snapZonesEnabled: false, snapZonesLayout: 'code-browse', snapZonesRatio: 65, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', customActions: '', autoProfileSwitch: false,
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
   launcherMode: 'panel', launcherDensity: 'standard', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
+  updateMirrorMode: 'auto', updateCustomMirror: '',
 };
 
 function boundedString(value, max = 4096) {
@@ -308,6 +309,11 @@ function normalizeSettings(value) {
   result.windhawkGlassPreset = ['follow-dock', 'liquid-glass', 'translucent', 'frosted-acrylic'].includes(source.windhawkGlassPreset)
     ? source.windhawkGlassPreset
     : 'follow-dock';
+  result.updateMirrorMode = ['auto', 'mirror', 'direct', 'custom'].includes(source.updateMirrorMode)
+    ? source.updateMirrorMode
+    : 'auto';
+  const rawMirror = boundedString(source.updateCustomMirror || '', 240);
+  result.updateCustomMirror = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[^\s?#]*)?$/i.test(rawMirror) ? rawMirror : '';
   result.dynamicIsland = source.dynamicIsland !== false;
   result.audioReactiveIsland = source.audioReactiveIsland !== false;
   result.audioReactiveDock = source.audioReactiveDock === true;
@@ -1888,6 +1894,7 @@ function syncPreferenceControls() {
     if (el) el.checked = settings[key];
   }
   setVal('#windhawkGlassPresetSelect', settings.windhawkGlassPreset || 'follow-dock');
+  if (typeof syncUpdateMirrorControls === 'function') syncUpdateMirrorControls();
   if (typeof refreshWindhawkPreview === 'function') refreshWindhawkPreview();
   const glassNotifActionsRow = document.querySelector('#glassNotifActionsRow');
   if (glassNotifActionsRow) glassNotifActionsRow.hidden = settings.glassNotifications !== true;
@@ -4829,9 +4836,70 @@ function setUpdateProgressUI({ percent = 0, message = '' } = {}) {
   if (updateProgressText && message) updateProgressText.textContent = message;
 }
 
+function syncUpdateMirrorControls() {
+  const mode = ['auto', 'mirror', 'direct', 'custom'].includes(settings.updateMirrorMode) ? settings.updateMirrorMode : 'auto';
+  const custom = settings.updateCustomMirror || '';
+  const sSel = document.querySelector('#settingsUpdateMirrorSelect');
+  const sRow = document.querySelector('#settingsUpdateCustomMirrorRow');
+  const sInp = document.querySelector('#settingsUpdateCustomMirrorInput');
+  const dSel = document.querySelector('#updateMirrorSelect');
+  const dInp = document.querySelector('#updateCustomMirrorInput');
+  if (sSel) sSel.value = mode;
+  if (sRow) sRow.hidden = mode !== 'custom';
+  if (sInp && document.activeElement !== sInp) sInp.value = custom;
+  if (dSel) dSel.value = mode;
+  if (dInp) {
+    dInp.hidden = mode !== 'custom';
+    if (document.activeElement !== dInp) dInp.value = custom;
+  }
+}
+
+function updateMirrorPreference(nextMode, nextCustom) {
+  if (typeof nextMode === 'string') {
+    settings.updateMirrorMode = ['auto', 'mirror', 'direct', 'custom'].includes(nextMode) ? nextMode : 'auto';
+  }
+  if (typeof nextCustom === 'string') {
+    const trimmed = nextCustom.trim();
+    settings.updateCustomMirror = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[^\s?#]*)?$/i.test(trimmed) ? trimmed : '';
+  }
+  syncUpdateMirrorControls();
+  persistPreferences();
+}
+
+document.querySelector('#settingsUpdateMirrorSelect')?.addEventListener('change', (event) => {
+  updateMirrorPreference(event.currentTarget.value);
+});
+document.querySelector('#settingsUpdateCustomMirrorInput')?.addEventListener('change', (event) => {
+  const raw = event.currentTarget.value.trim();
+  if (raw && !/^https:\/\/[a-z0-9.-]+/i.test(raw)) {
+    showToast('加速前缀需以 https:// 开头（例如 https://gh-proxy.com/）');
+    return;
+  }
+  updateMirrorPreference(undefined, raw);
+});
+document.querySelector('#updateMirrorSelect')?.addEventListener('change', (event) => {
+  updateMirrorPreference(event.currentTarget.value);
+});
+document.querySelector('#updateCustomMirrorInput')?.addEventListener('change', (event) => {
+  const raw = event.currentTarget.value.trim();
+  if (raw && !/^https:\/\/[a-z0-9.-]+/i.test(raw)) {
+    showToast('加速前缀需以 https:// 开头（例如 https://gh-proxy.com/）');
+    return;
+  }
+  updateMirrorPreference(undefined, raw);
+});
+syncUpdateMirrorControls();
+
 function openUpdateDialog(info) {
   if (!updateDialog || !info) return;
   if (updateVersionBadge) updateVersionBadge.textContent = `v${info.currentVersion} → v${info.latestVersion}`;
+  const sourceBadge = document.querySelector('#updateSourceBadge');
+  if (sourceBadge) {
+    const srcText = typeof info.sourceLabel === 'string' ? info.sourceLabel.trim() : '';
+    sourceBadge.textContent = srcText ? (activeLocale() === 'en-US' ? `Route: ${srcText}` : `通道：${srcText}`) : '';
+    sourceBadge.hidden = !srcText;
+  }
+  syncUpdateMirrorControls();
   if (updateMetaInfo) {
     const sizeLabel = formatUpdateBytes(info.assetSize) || '—';
     updateMetaInfo.textContent = info.installKind === 'portable'
@@ -4864,6 +4932,10 @@ function openUpdateDialog(info) {
 
 async function startInAppUpdate() {
   if (updateInstalling || !pendingUpdateInfo || !window.dockAPI?.installUpdate) return;
+  const dialogCustomInp = document.querySelector('#updateCustomMirrorInput');
+  if (dialogCustomInp && settings.updateMirrorMode === 'custom') {
+    updateMirrorPreference('custom', dialogCustomInp.value);
+  }
   updateInstalling = true;
   if (updateError) updateError.textContent = '';
   if (updateInstallButton) {
@@ -4872,7 +4944,7 @@ async function startInAppUpdate() {
   }
   if (updateCancelButton) updateCancelButton.textContent = tr('update.cancelDownload');
   if (closeUpdateDialogButton) closeUpdateDialogButton.disabled = true;
-  setUpdateProgressUI({ percent: 0, message: '正在获取 SHA-256 校验文件…' });
+  setUpdateProgressUI({ percent: 0, message: '正在连接更新通道并获取 SHA-256 校验文件…' });
   try {
     const res = await window.dockAPI.installUpdate({
       version: pendingUpdateInfo.latestVersion,
@@ -4881,6 +4953,9 @@ async function startInAppUpdate() {
       assetUrl: pendingUpdateInfo.assetUrl,
       assetSize: pendingUpdateInfo.assetSize,
       checksumsUrl: pendingUpdateInfo.checksumsUrl,
+      mirrorMode: settings.updateMirrorMode || 'auto',
+      customMirror: settings.updateCustomMirror || null,
+      preferMirror: Boolean(pendingUpdateInfo.usedMirror),
     });
     if (res?.ok && res?.restarting) {
       setUpdateProgressUI({ percent: 100, message: res.message || '校验通过，正在自动安装并重启…' });
@@ -4892,10 +4967,10 @@ async function startInAppUpdate() {
       if (updateProgressWrap) updateProgressWrap.hidden = true;
       showToast('已取消更新');
     } else {
-      if (updateError) updateError.textContent = res?.message || '自动更新失败，可重试或点击左下角浏览器手动下载';
+      if (updateError) updateError.textContent = res?.message || '自动更新失败，可切换更新通道重试或点击左下角浏览器手动下载';
     }
   } catch {
-    if (updateError) updateError.textContent = '自动更新发生异常，可重试或点击左下角浏览器手动下载';
+    if (updateError) updateError.textContent = '自动更新发生异常，可切换更新通道重试或点击左下角浏览器手动下载';
   } finally {
     if (!updateCancelButton?.disabled) {
       updateInstalling = false;
@@ -4950,9 +5025,12 @@ async function checkForUpdates() {
   try {
     let timeoutId = null;
     const result = await Promise.race([
-      window.dockAPI.checkForUpdates(),
+      window.dockAPI.checkForUpdates({
+        mirrorMode: settings.updateMirrorMode || 'auto',
+        customMirror: settings.updateCustomMirror || '',
+      }),
       new Promise(resolve => {
-        timeoutId = setTimeout(() => resolve({ ok: false, message: '检查更新超时，请检查网络或代理后重试' }), 18000);
+        timeoutId = setTimeout(() => resolve({ ok: false, message: '检查更新超时，建议在「设置 → 位置与行为」切为「国内镜像优先」后重试' }), 28000);
       }),
     ]).finally(() => { if (timeoutId !== null) clearTimeout(timeoutId); });
     const hasNew = Boolean(result?.hasUpdate || result?.updateAvailable);
@@ -4982,7 +5060,8 @@ async function checkForUpdates() {
           }
         }, 4000);
       }
-      showToast(`当前已是最新版本（v${result.currentVersion}）`);
+      const via = result.sourceLabel ? ` · ${result.sourceLabel}` : '';
+      showToast(`当前已是最新版本（v${result.currentVersion}${via}）`);
     }
   } catch {
     showToast('检查更新失败，请检查网络连接');

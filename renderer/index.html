@@ -1437,6 +1437,19 @@
                   </span>
                   <button class="text-button privilege-action-btn" id="relaunchElevatedBtn" type="button">以管理员身份重启</button>
                 </div>
+                <label class="setting-row theme-setting">
+                  <span><strong>软件更新 GitHub 加速通道</strong><small>默认智能加速（直连超时自动切换多节点国内镜像与 jsDelivr，所有安装包均严格强制 SHA-256 校验）</small></span>
+                  <select id="settingsUpdateMirrorSelect" aria-label="软件更新 GitHub 加速通道">
+                    <option value="auto">智能加速（推荐，默认）</option>
+                    <option value="mirror">国内镜像优先（无梯子推荐）</option>
+                    <option value="direct">仅直连 GitHub</option>
+                    <option value="custom">自定义加速前缀</option>
+                  </select>
+                </label>
+                <div class="setting-row theme-setting update-custom-mirror-row" id="settingsUpdateCustomMirrorRow" hidden>
+                  <span><strong>自定义加速前缀</strong><small>填写 HTTPS GitHub 反代前缀（如 https://gh-proxy.com/），留空将自动回退内置加速节点</small></span>
+                  <input id="settingsUpdateCustomMirrorInput" class="update-mirror-input" type="url" placeholder="https://gh-proxy.com/" spellcheck="false" autocomplete="off" />
+                </div>
               </div>
               <div class="material-section" aria-labelledby="shortcutsTitle">
                 <div class="section-heading">
@@ -2173,9 +2186,20 @@
         </div>
         <div class="update-version-row">
           <span class="update-badge" id="updateVersionBadge">v0.0.0 → v0.0.0</span>
+          <span class="update-source-pill" id="updateSourceBadge" hidden></span>
           <span class="update-meta" id="updateMetaInfo"></span>
         </div>
         <pre class="update-notes" id="updateNotes" hidden></pre>
+        <div class="update-mirror-row">
+          <label class="update-mirror-label" for="updateMirrorSelect" id="updateMirrorLabel">下载通道</label>
+          <select id="updateMirrorSelect" aria-label="更新下载加速通道">
+            <option value="auto">智能加速（默认）</option>
+            <option value="mirror">国内镜像优先</option>
+            <option value="direct">仅直连 GitHub</option>
+            <option value="custom">自定义加速前缀</option>
+          </select>
+          <input id="updateCustomMirrorInput" class="update-mirror-input" type="url" placeholder="https://gh-proxy.com/" spellcheck="false" autocomplete="off" hidden />
+        </div>
         <div class="update-progress" id="updateProgressWrap" hidden>
           <div class="update-progress-head">
             <span id="updateProgressText">准备下载更新…</span>

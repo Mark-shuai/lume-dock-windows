@@ -9,6 +9,26 @@ const RELEASE_DOWNLOAD_PREFIX: &str =
     "https://github.com/Mark-shuai/lume-dock-windows/releases/download/";
 const RELEASE_TAG_PREFIX: &str =
     "https://github.com/Mark-shuai/lume-dock-windows/releases/tag/";
+const RAW_PACKAGE_JSON_URL: &str =
+    "https://raw.githubusercontent.com/Mark-shuai/lume-dock-windows/main/package.json";
+const JSDELIVR_PACKAGE_URLS: &[(&str, &str)] = &[
+    (
+        "jsDelivr CDN",
+        "https://cdn.jsdelivr.net/gh/Mark-shuai/lume-dock-windows@main/package.json",
+    ),
+    (
+        "Fastly jsDelivr CDN",
+        "https://fastly.jsdelivr.net/gh/Mark-shuai/lume-dock-windows@main/package.json",
+    ),
+];
+/// Verified public GitHub acceleration proxies: (display_label, https_prefix, supports_api).
+/// Every downloaded binary is still strictly verified against SHA256SUMS.txt + PE header.
+const BUILTIN_MIRRORS: &[(&str, &str, bool)] = &[
+    ("国内加速 (gh-proxy.com)", "https://gh-proxy.com/", true),
+    ("国内加速 (gh-proxy.org)", "https://gh-proxy.org/", true),
+    ("国内加速 (hk.gh-proxy.com)", "https://hk.gh-proxy.com/", false),
+    ("国内加速 (ghproxy.net)", "https://ghproxy.net/", false),
+];
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_EXTRACTED_EXE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -48,6 +68,10 @@ pub struct UpdateCheckResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checksums_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used_mirror: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
 
@@ -60,6 +84,21 @@ pub struct InstallUpdateRequest {
     pub asset_url: String,
     pub asset_size: Option<u64>,
     pub checksums_url: String,
+    #[serde(default)]
+    pub mirror_mode: Option<String>,
+    #[serde(default)]
+    pub custom_mirror: Option<String>,
+    #[serde(default)]
+    pub prefer_mirror: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchRoute {
+    pub label: String,
+    pub url: String,
+    pub is_mirror: bool,
+    pub connect_timeout_ms: i32,
+    pub recv_timeout_ms: i32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -398,6 +437,199 @@ pub fn parse_https_url(raw: &str) -> Option<(String, u16, String)> {
     Some((host.to_string(), port, path.to_string()))
 }
 
+pub fn normalize_mirror_mode(mode: Option<&str>) -> &'static str {
+    match mode.unwrap_or("auto").trim().to_ascii_lowercase().as_str() {
+        "mirror" => "mirror",
+        "direct" => "direct",
+        "custom" => "custom",
+        _ => "auto",
+    }
+}
+
+fn is_disallowed_mirror_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || !lower.contains('.')
+        || lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+        || lower.contains('[')
+        || lower.contains(']')
+        || !lower
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return true;
+    }
+    if let Ok(ip) = lower.parse::<std::net::Ipv4Addr>() {
+        let [a, b, _, _] = ip.octets();
+        let private = a == 0
+            || a == 10
+            || a == 127
+            || (a == 169 && b == 254)
+            || (a == 172 && (16..=31).contains(&b))
+            || (a == 192 && b == 168)
+            || (a == 100 && (64..=127).contains(&b));
+        if private {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates and normalizes a user-provided HTTPS GitHub mirror prefix (e.g. `https://gh-proxy.com/`).
+/// Blocks non-HTTPS, credentials, query/fragment injection, and loopback/private LAN hosts.
+pub fn normalize_custom_mirror_prefix(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 256
+        || !trimmed.starts_with("https://")
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '?' | '#' | '@'))
+    {
+        return None;
+    }
+    let (host, _port, _path) = parse_https_url(trimmed)?;
+    if is_disallowed_mirror_host(&host) {
+        return None;
+    }
+    let mut normalized = trimmed.trim_end_matches('/').to_string();
+    normalized.push('/');
+    Some(normalized)
+}
+
+pub fn apply_mirror_prefix(prefix: &str, canonical_url: &str) -> String {
+    format!("{}{}", prefix, canonical_url)
+}
+
+pub fn build_api_routes(mirror_mode: Option<&str>, custom_mirror: Option<&str>) -> Vec<FetchRoute> {
+    let api_url = format!("https://api.github.com/repos/{REPO_OWNER_AND_NAME}/releases/latest");
+    let mode = normalize_mirror_mode(mirror_mode);
+    let custom = normalize_custom_mirror_prefix(custom_mirror);
+    let direct = FetchRoute {
+        label: "GitHub 直连".into(),
+        url: api_url.clone(),
+        is_mirror: false,
+        connect_timeout_ms: if mode == "direct" { 7_000 } else { 3_500 },
+        recv_timeout_ms: if mode == "direct" { 10_000 } else { 5_500 },
+    };
+    if mode == "direct" {
+        return vec![direct];
+    }
+
+    let mut mirror_routes = Vec::new();
+    if mode == "custom" {
+        if let Some(prefix) = custom {
+            let host = parse_https_url(&prefix)
+                .map(|(h, _, _)| h)
+                .unwrap_or_else(|| "自定义镜像".into());
+            mirror_routes.push(FetchRoute {
+                label: format!("自定义加速 ({host})"),
+                url: apply_mirror_prefix(&prefix, &api_url),
+                is_mirror: true,
+                connect_timeout_ms: 4_500,
+                recv_timeout_ms: 7_000,
+            });
+        }
+    }
+    for (label, prefix, supports_api) in BUILTIN_MIRRORS {
+        if *supports_api {
+            mirror_routes.push(FetchRoute {
+                label: (*label).into(),
+                url: apply_mirror_prefix(prefix, &api_url),
+                is_mirror: true,
+                connect_timeout_ms: 4_500,
+                recv_timeout_ms: 7_000,
+            });
+        }
+    }
+
+    if mode == "mirror" || mode == "custom" {
+        mirror_routes.push(direct);
+        mirror_routes
+    } else {
+        let mut routes = Vec::with_capacity(1 + mirror_routes.len());
+        routes.push(direct);
+        routes.extend(mirror_routes);
+        routes
+    }
+}
+
+pub fn build_asset_routes(
+    canonical_url: &str,
+    mirror_mode: Option<&str>,
+    custom_mirror: Option<&str>,
+    prefer_mirror: bool,
+) -> Vec<FetchRoute> {
+    if !is_trusted_release_asset_url(canonical_url) {
+        return Vec::new();
+    }
+    let mode = normalize_mirror_mode(mirror_mode);
+    let custom = normalize_custom_mirror_prefix(custom_mirror);
+    let direct = FetchRoute {
+        label: "GitHub 直连".into(),
+        url: canonical_url.to_string(),
+        is_mirror: false,
+        connect_timeout_ms: if mode == "direct" { 10_000 } else { 4_500 },
+        recv_timeout_ms: if mode == "direct" { 25_000 } else { 14_000 },
+    };
+    if mode == "direct" {
+        return vec![direct];
+    }
+
+    let mut mirror_routes = Vec::new();
+    if mode == "custom" {
+        if let Some(prefix) = custom {
+            let host = parse_https_url(&prefix)
+                .map(|(h, _, _)| h)
+                .unwrap_or_else(|| "自定义镜像".into());
+            mirror_routes.push(FetchRoute {
+                label: format!("自定义加速 ({host})"),
+                url: apply_mirror_prefix(&prefix, canonical_url),
+                is_mirror: true,
+                connect_timeout_ms: 6_000,
+                recv_timeout_ms: 18_000,
+            });
+        }
+    }
+    for (label, prefix, _) in BUILTIN_MIRRORS {
+        mirror_routes.push(FetchRoute {
+            label: (*label).into(),
+            url: apply_mirror_prefix(prefix, canonical_url),
+            is_mirror: true,
+            connect_timeout_ms: 6_000,
+            recv_timeout_ms: 18_000,
+        });
+    }
+
+    if mode == "mirror" || mode == "custom" || prefer_mirror {
+        mirror_routes.push(direct);
+        mirror_routes
+    } else {
+        let mut routes = Vec::with_capacity(1 + mirror_routes.len());
+        routes.push(direct);
+        routes.extend(mirror_routes);
+        routes
+    }
+}
+
+pub fn build_deterministic_asset_info(version: &str, install_kind: &str) -> SelectedAsset {
+    let ver = version.trim().trim_start_matches('v');
+    let name = if install_kind == "portable" {
+        format!("Lume-Dock-Tauri-Portable-{ver}-x64.zip")
+    } else {
+        format!("Lume-Dock-Tauri-Setup-{ver}-x64.exe")
+    };
+    SelectedAsset {
+        url: format!("{RELEASE_DOWNLOAD_PREFIX}v{ver}/{name}"),
+        checksums_url: format!("{RELEASE_DOWNLOAD_PREFIX}v{ver}/SHA256SUMS.txt"),
+        name,
+        size: 0,
+    }
+}
+
 pub fn parse_sha256_sums(contents: &str, filename: &str) -> Option<String> {
     let wanted = filename.trim();
     if wanted.is_empty() {
@@ -524,58 +756,194 @@ pub fn cancel_update() {
     UPDATE_CANCELLED.store(true, Ordering::SeqCst);
 }
 
-pub fn check_latest_release(current_version: &str) -> UpdateCheckResult {
+fn make_failed_check(current_version: &str, install_kind: String, message: String) -> UpdateCheckResult {
+    UpdateCheckResult {
+        ok: false,
+        up_to_date: false,
+        has_update: false,
+        update_available: false,
+        current_version: current_version.into(),
+        latest_version: None,
+        release_url: None,
+        release_notes: None,
+        install_kind,
+        can_auto_update: false,
+        asset_name: None,
+        asset_url: None,
+        asset_size: None,
+        checksums_url: None,
+        source_label: None,
+        used_mirror: None,
+        message: Some(message),
+    }
+}
+
+fn check_via_jsdelivr_fallback(
+    current_version: &str,
+    install_kind: &str,
+    mirror_mode: Option<&str>,
+    custom_mirror: Option<&str>,
+) -> Option<UpdateCheckResult> {
+    let mut pkg_candidates: Vec<(String, String)> = JSDELIVR_PACKAGE_URLS
+        .iter()
+        .map(|(label, url)| ((*label).to_string(), (*url).to_string()))
+        .collect();
+    if let Some(prefix) = normalize_custom_mirror_prefix(custom_mirror) {
+        pkg_candidates.insert(
+            0,
+            ("自定义加速".into(), apply_mirror_prefix(&prefix, RAW_PACKAGE_JSON_URL)),
+        );
+    }
+    for (label, prefix, _) in BUILTIN_MIRRORS.iter().take(2) {
+        pkg_candidates.push((
+            (*label).to_string(),
+            apply_mirror_prefix(prefix, RAW_PACKAGE_JSON_URL),
+        ));
+    }
+
+    let mut discovered: Option<(String, String)> = None;
+    for (label, url) in pkg_candidates {
+        if let Ok(raw) = platform::http_get_text_with_timeout(
+            &url,
+            current_version,
+            None,
+            64 * 1024,
+            4_500,
+            6_500,
+        ) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(ver) = val.get("version").and_then(|v| v.as_str()) {
+                    if crate::state::parse_semver(ver).is_some() {
+                        discovered = Some((label, ver.trim().trim_start_matches('v').to_string()));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let (source_label, latest_ver) = discovered?;
+    let cur = crate::state::parse_semver(current_version).unwrap_or((0, 0, 0));
+    let latest = crate::state::parse_semver(&latest_ver)?;
+    let has_update = latest > cur;
+    let release_url = format!("{RELEASE_TAG_PREFIX}v{latest_ver}");
+
+    if !has_update {
+        return Some(UpdateCheckResult {
+            ok: true,
+            up_to_date: true,
+            has_update: false,
+            update_available: false,
+            current_version: current_version.into(),
+            latest_version: Some(latest_ver),
+            release_url: Some(release_url),
+            release_notes: None,
+            install_kind: install_kind.to_string(),
+            can_auto_update: false,
+            asset_name: None,
+            asset_url: None,
+            asset_size: None,
+            checksums_url: None,
+            source_label: Some(source_label),
+            used_mirror: Some(true),
+            message: None,
+        });
+    }
+
+    // Confirm the release assets & SHA256SUMS.txt are already live before prompting update.
+    let asset = build_deterministic_asset_info(&latest_ver, install_kind);
+    let csum_routes = build_asset_routes(&asset.checksums_url, mirror_mode, custom_mirror, true);
+    let mut verified_live = false;
+    let mut verified_source = source_label;
+    for route in csum_routes {
+        if let Ok(csum_text) = platform::http_get_text_with_timeout(
+            &route.url,
+            current_version,
+            None,
+            64 * 1024,
+            route.connect_timeout_ms,
+            route.recv_timeout_ms,
+        ) {
+            if parse_sha256_sums(&csum_text, &asset.name).is_some() {
+                verified_live = true;
+                verified_source = format!("jsDelivr CDN + {}", route.label);
+                break;
+            }
+        }
+    }
+    if !verified_live {
+        return None;
+    }
+
+    let can_auto = cfg!(windows);
+    Some(UpdateCheckResult {
+        ok: true,
+        up_to_date: false,
+        has_update: true,
+        update_available: true,
+        current_version: current_version.into(),
+        latest_version: Some(latest_ver),
+        release_url: Some(release_url),
+        release_notes: Some("已通过国内加速通道发现正式版并校验 SHA256SUMS.txt 就绪。".into()),
+        install_kind: install_kind.to_string(),
+        can_auto_update: can_auto,
+        asset_name: if can_auto { Some(asset.name) } else { None },
+        asset_url: if can_auto { Some(asset.url) } else { None },
+        asset_size: None,
+        checksums_url: if can_auto { Some(asset.checksums_url) } else { None },
+        source_label: Some(verified_source),
+        used_mirror: Some(true),
+        message: None,
+    })
+}
+
+pub fn check_latest_release(
+    current_version: &str,
+    mirror_mode: Option<&str>,
+    custom_mirror: Option<&str>,
+) -> UpdateCheckResult {
     let install_kind = detect_install_kind().to_string();
-    let api_url = format!("https://api.github.com/repos/{REPO_OWNER_AND_NAME}/releases/latest");
-    let raw = match platform::http_get_text(
-        &api_url,
-        current_version,
-        Some("Accept: application/vnd.github+json\r\n"),
-        512 * 1024,
-    ) {
-        Ok(s) => s,
-        Err(err) => {
-            return UpdateCheckResult {
-                ok: false,
-                up_to_date: false,
-                has_update: false,
-                update_available: false,
-                current_version: current_version.into(),
-                latest_version: None,
-                release_url: None,
-                release_notes: None,
-                install_kind,
-                can_auto_update: false,
-                asset_name: None,
-                asset_url: None,
-                asset_size: None,
-                checksums_url: None,
-                message: Some(err),
-            };
+    let mode = normalize_mirror_mode(mirror_mode);
+    let routes = build_api_routes(Some(mode), custom_mirror);
+
+    let mut api_hit: Option<(FetchRoute, serde_json::Value)> = None;
+    let mut last_err = String::from("无法连接 GitHub，请切换国内镜像加速后重试");
+
+    for route in routes {
+        match platform::http_get_text_with_timeout(
+            &route.url,
+            current_version,
+            Some("Accept: application/vnd.github+json\r\n"),
+            512 * 1024,
+            route.connect_timeout_ms,
+            route.recv_timeout_ms,
+        ) {
+            Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
+                Ok(v) if v.get("tag_name").and_then(|t| t.as_str()).is_some() => {
+                    api_hit = Some((route, v));
+                    break;
+                }
+                _ => {
+                    last_err = format!("{} 返回的更新信息格式无效", route.label);
+                }
+            },
+            Err(err) => {
+                last_err = format!("{}：{}", route.label, err);
+            }
         }
-    };
-    let body: serde_json::Value = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(_) => {
-            return UpdateCheckResult {
-                ok: false,
-                up_to_date: false,
-                has_update: false,
-                update_available: false,
-                current_version: current_version.into(),
-                latest_version: None,
-                release_url: None,
-                release_notes: None,
-                install_kind,
-                can_auto_update: false,
-                asset_name: None,
-                asset_url: None,
-                asset_size: None,
-                checksums_url: None,
-                message: Some("更新信息解析失败".into()),
-            };
+    }
+
+    let Some((hit_route, body)) = api_hit else {
+        if mode != "direct" {
+            if let Some(res) =
+                check_via_jsdelivr_fallback(current_version, &install_kind, Some(mode), custom_mirror)
+            {
+                return res;
+            }
         }
+        return make_failed_check(current_version, install_kind, last_err);
     };
+
     let tag = body
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -616,6 +984,8 @@ pub fn check_latest_release(current_version: &str) -> UpdateCheckResult {
         asset_url: selected.as_ref().map(|s| s.url.clone()),
         asset_size: selected.as_ref().map(|s| s.size),
         checksums_url: selected.as_ref().map(|s| s.checksums_url.clone()),
+        source_label: Some(hit_route.label),
+        used_mirror: Some(hit_route.is_mirror),
         message: None,
     }
 }
@@ -697,26 +1067,61 @@ where
         };
     }
 
+    let mirror_mode = req.mirror_mode.as_deref();
+    let custom_mirror = req.custom_mirror.as_deref();
+    let prefer_mirror = req.prefer_mirror.unwrap_or(false);
     let expected_total = req.asset_size.unwrap_or(0).min(MAX_DOWNLOAD_BYTES);
-    emit_progress(app, "checksums", 0, expected_total, "正在获取 SHA-256 校验文件…");
 
-    let csum_text = match platform::http_get_text(&req.checksums_url, current_version, None, 64 * 1024) {
-        Ok(s) => s,
-        Err(e) => {
+    let csum_routes = build_asset_routes(&req.checksums_url, mirror_mode, custom_mirror, prefer_mirror);
+    let mut expected_sha: Option<String> = None;
+    let mut last_csum_err = String::from("所有更新通道均无法获取校验文件");
+    let mut checksum_used_mirror = prefer_mirror;
+
+    for route in &csum_routes {
+        if UPDATE_CANCELLED.load(Ordering::SeqCst) {
             return InstallUpdateResult {
                 ok: false,
                 restarting: false,
-                canceled: None,
-                message: Some(format!("校验文件下载失败：{e}")),
+                canceled: Some(true),
+                message: Some("已取消更新".into()),
             };
         }
-    };
-    let Some(expected_sha) = parse_sha256_sums(&csum_text, asset_name) else {
+        emit_progress(
+            app,
+            "checksums",
+            0,
+            expected_total,
+            format!("正在通过 {} 获取 SHA-256 校验文件…", route.label),
+        );
+        match platform::http_get_text_with_timeout(
+            &route.url,
+            current_version,
+            None,
+            64 * 1024,
+            route.connect_timeout_ms,
+            route.recv_timeout_ms,
+        ) {
+            Ok(csum_text) => {
+                if let Some(hash) = parse_sha256_sums(&csum_text, asset_name) {
+                    expected_sha = Some(hash);
+                    checksum_used_mirror = route.is_mirror;
+                    break;
+                } else {
+                    last_csum_err = format!("{} 返回的校验文件缺少对应安装包哈希", route.label);
+                }
+            }
+            Err(e) => {
+                last_csum_err = format!("{}：{}", route.label, e);
+            }
+        }
+    }
+
+    let Some(expected_sha) = expected_sha else {
         return InstallUpdateResult {
             ok: false,
             restarting: false,
             canceled: None,
-            message: Some("SHA256SUMS.txt 中缺少对应更新包的校验码，已中止更新".into()),
+            message: Some(format!("校验文件下载失败：{last_csum_err}")),
         };
     };
 
@@ -743,56 +1148,109 @@ where
     let _ = std::fs::remove_file(&part_path);
     let _ = std::fs::remove_file(&final_path);
 
-    emit_progress(
-        app,
-        "downloading",
-        0,
-        expected_total,
-        format!("正在下载 v{} 更新包…", req.version.trim_start_matches('v')),
-    );
-
-    let actual_sha = match platform::http_download_file(
+    let asset_routes = build_asset_routes(
         &req.asset_url,
-        current_version,
-        &part_path,
-        expected_total,
-        MAX_DOWNLOAD_BYTES,
-        |dl, total| {
-            let dl_mb = dl as f64 / 1_048_576.0;
-            let tot_mb = total as f64 / 1_048_576.0;
-            let msg = if total > 0 {
-                format!("正在下载更新包（{dl_mb:.2} / {tot_mb:.2} MiB）…")
-            } else {
-                format!("正在下载更新包（{dl_mb:.2} MiB）…")
-            };
-            emit_progress(app, "downloading", dl, total, msg);
-        },
-    ) {
-        Ok(hash) => hash,
-        Err(err) => {
+        mirror_mode,
+        custom_mirror,
+        prefer_mirror || checksum_used_mirror,
+    );
+    let ver_clean = req.version.trim_start_matches('v');
+    let mut verified_download = false;
+    let mut last_dl_err = String::from("所有更新通道下载均失败");
+
+    for (idx, route) in asset_routes.iter().enumerate() {
+        if UPDATE_CANCELLED.load(Ordering::SeqCst) {
             let _ = std::fs::remove_file(&part_path);
-            let canceled = err == "CANCELED";
             return InstallUpdateResult {
                 ok: false,
                 restarting: false,
-                canceled: if canceled { Some(true) } else { None },
-                message: Some(if canceled {
-                    "已取消更新".into()
-                } else {
-                    format!("下载更新包失败：{err}")
-                }),
+                canceled: Some(true),
+                message: Some("已取消更新".into()),
             };
         }
-    };
+        let _ = std::fs::remove_file(&part_path);
+        emit_progress(
+            app,
+            "downloading",
+            0,
+            expected_total,
+            format!("正在通过 {} 下载 v{} 更新包…", route.label, ver_clean),
+        );
+        let route_label = route.label.clone();
+        match platform::http_download_file_with_timeout(
+            &route.url,
+            current_version,
+            &part_path,
+            expected_total,
+            MAX_DOWNLOAD_BYTES,
+            route.connect_timeout_ms,
+            route.recv_timeout_ms,
+            |dl, total| {
+                let dl_mb = dl as f64 / 1_048_576.0;
+                let tot_mb = total as f64 / 1_048_576.0;
+                let msg = if total > 0 {
+                    format!("通过 {route_label} 下载中（{dl_mb:.2} / {tot_mb:.2} MiB）…")
+                } else {
+                    format!("通过 {route_label} 下载中（{dl_mb:.2} MiB）…")
+                };
+                emit_progress(app, "downloading", dl, total, msg);
+            },
+        ) {
+            Ok(actual_sha) => {
+                emit_progress(
+                    app,
+                    "verifying",
+                    expected_total,
+                    expected_total,
+                    "正在校验 SHA-256 完整性…",
+                );
+                if actual_sha.eq_ignore_ascii_case(&expected_sha) {
+                    verified_download = true;
+                    break;
+                }
+                let _ = std::fs::remove_file(&part_path);
+                last_dl_err = format!("{} 下载的更新包 SHA-256 校验未通过", route.label);
+                if idx + 1 < asset_routes.len() {
+                    emit_progress(
+                        app,
+                        "downloading",
+                        0,
+                        expected_total,
+                        format!("{} 校验未通过，正在切换下一个加速节点…", route.label),
+                    );
+                }
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&part_path);
+                if err == "CANCELED" {
+                    return InstallUpdateResult {
+                        ok: false,
+                        restarting: false,
+                        canceled: Some(true),
+                        message: Some("已取消更新".into()),
+                    };
+                }
+                last_dl_err = format!("{}：{}", route.label, err);
+                if idx + 1 < asset_routes.len() {
+                    emit_progress(
+                        app,
+                        "downloading",
+                        0,
+                        expected_total,
+                        format!("{} 连接异常，正在自动切换下一个加速节点…", route.label),
+                    );
+                }
+            }
+        }
+    }
 
-    emit_progress(app, "verifying", expected_total, expected_total, "正在校验 SHA-256 完整性…");
-    if !actual_sha.eq_ignore_ascii_case(&expected_sha) {
+    if !verified_download {
         let _ = std::fs::remove_file(&part_path);
         return InstallUpdateResult {
             ok: false,
             restarting: false,
             canceled: None,
-            message: Some("更新包 SHA-256 校验未通过，已自动删除并中止安装".into()),
+            message: Some(format!("下载或校验更新包失败：{last_dl_err}")),
         };
     }
 
@@ -928,22 +1386,30 @@ mod platform {
         }
     }
 
-    pub fn http_get_text(
+    pub fn http_get_text_with_timeout(
         url: &str,
         current_version: &str,
         extra_headers: Option<&str>,
         max_bytes: usize,
+        connect_timeout_ms: i32,
+        recv_timeout_ms: i32,
     ) -> Result<String, String> {
         let (host, port, path) = parse_https_url(url).ok_or_else(|| "下载地址格式无效".to_string())?;
         unsafe {
             let session = open_winhttp_session(current_version)?;
             // Metadata / checksum GET requests should fail fast on unreachable networks.
-            let _ = WinHttpSetTimeouts(session, 8_000, 8_000, 10_000, 12_000);
+            let _ = WinHttpSetTimeouts(
+                session,
+                connect_timeout_ms,
+                connect_timeout_ms,
+                recv_timeout_ms,
+                recv_timeout_ms,
+            );
             let host_w = HSTRING::from(host);
             let conn = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), port, 0);
             if conn.is_null() {
                 let _ = WinHttpCloseHandle(session);
-                return Err("无法连接 GitHub 服务器，请检查网络或代理".into());
+                return Err("无法连接服务器，请检查网络或切换加速通道".into());
             }
             let verb = HSTRING::from("GET");
             let path_w = HSTRING::from(path);
@@ -999,10 +1465,10 @@ mod platform {
             let _ = WinHttpCloseHandle(session);
 
             if !ok {
-                return Err("无法连接 GitHub，请检查网络后重试".into());
+                return Err("连接超时或被中断".into());
             }
             if status != 200 {
-                return Err(format!("GitHub 返回异常状态码（HTTP {status}）"));
+                return Err(format!("服务器返回 HTTP {status}"));
             }
             if bytes.is_empty() {
                 return Err("服务器返回空内容".into());
@@ -1011,12 +1477,14 @@ mod platform {
         }
     }
 
-    pub fn http_download_file<F>(
+    pub fn http_download_file_with_timeout<F>(
         url: &str,
         current_version: &str,
         dest: &Path,
         expected_total: u64,
         max_bytes: u64,
+        connect_timeout_ms: i32,
+        recv_timeout_ms: i32,
         mut on_progress: F,
     ) -> Result<String, String>
     where
@@ -1026,6 +1494,13 @@ mod platform {
         let mut file = std::fs::File::create(dest).map_err(|_| "无法创建本地临时文件".to_string())?;
         unsafe {
             let session = open_winhttp_session(current_version)?;
+            let _ = WinHttpSetTimeouts(
+                session,
+                connect_timeout_ms,
+                connect_timeout_ms,
+                recv_timeout_ms,
+                recv_timeout_ms,
+            );
             let host_w = HSTRING::from(host);
             let conn = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), port, 0);
             if conn.is_null() {
@@ -1175,21 +1650,25 @@ mod platform {
 mod platform {
     use super::*;
 
-    pub fn http_get_text(
+    pub fn http_get_text_with_timeout(
         _url: &str,
         _current_version: &str,
         _extra_headers: Option<&str>,
         _max_bytes: usize,
+        _connect_timeout_ms: i32,
+        _recv_timeout_ms: i32,
     ) -> Result<String, String> {
         Err("更新检查仅在 Windows 上启用".into())
     }
 
-    pub fn http_download_file<F>(
+    pub fn http_download_file_with_timeout<F>(
         _url: &str,
         _current_version: &str,
         _dest: &Path,
         _expected_total: u64,
         _max_bytes: u64,
+        _connect_timeout_ms: i32,
+        _recv_timeout_ms: i32,
         _on_progress: F,
     ) -> Result<String, String>
     where
@@ -1354,5 +1833,54 @@ mod tests {
 
         let traversal = build_single_entry_zip("../Lume Dock.exe", &fake_pe, true);
         assert!(extract_zip_exe(&traversal, "Lume Dock.exe").is_err());
+    }
+
+    #[test]
+    fn mirror_routing_and_custom_prefix_validation_enforce_security_and_failover() {
+        // Custom mirror validation rejects HTTP, loopback/private SSRF, query/auth injection
+        assert_eq!(
+            normalize_custom_mirror_prefix(Some("https://gh-proxy.com")),
+            Some("https://gh-proxy.com/".to_string())
+        );
+        assert_eq!(
+            normalize_custom_mirror_prefix(Some("https://my-worker.example.com/gh/")),
+            Some("https://my-worker.example.com/gh/".to_string())
+        );
+        assert_eq!(normalize_custom_mirror_prefix(Some("http://gh-proxy.com/")), None);
+        assert_eq!(normalize_custom_mirror_prefix(Some("https://localhost/")), None);
+        assert_eq!(normalize_custom_mirror_prefix(Some("https://127.0.0.1/")), None);
+        assert_eq!(normalize_custom_mirror_prefix(Some("https://192.168.1.1/")), None);
+        assert_eq!(normalize_custom_mirror_prefix(Some("https://10.0.0.5/")), None);
+        assert_eq!(normalize_custom_mirror_prefix(Some("https://user@evil.com/")), None);
+        assert_eq!(normalize_custom_mirror_prefix(Some("https://evil.com/?x=1")), None);
+
+        // API routes respect direct / auto / mirror / custom ordering
+        let direct_api = build_api_routes(Some("direct"), None);
+        assert_eq!(direct_api.len(), 1);
+        assert!(!direct_api[0].is_mirror);
+
+        let auto_api = build_api_routes(Some("auto"), None);
+        assert!(!auto_api[0].is_mirror);
+        assert!(auto_api.len() >= 3 && auto_api[1].is_mirror);
+
+        let mirror_api = build_api_routes(Some("mirror"), None);
+        assert!(mirror_api[0].is_mirror);
+        assert!(!mirror_api.last().unwrap().is_mirror);
+
+        let custom_api = build_api_routes(Some("custom"), Some("https://my-gh.example.com"));
+        assert!(custom_api[0].url.starts_with("https://my-gh.example.com/https://api.github.com/"));
+
+        // Asset routes strictly reject untrusted URLs and honor prefer_mirror failover
+        assert!(build_asset_routes("https://evil.example.com/a.exe", Some("mirror"), None, true).is_empty());
+        let canonical = "https://github.com/Mark-shuai/lume-dock-windows/releases/download/v0.33.2/Lume-Dock-Tauri-Setup-0.33.2-x64.exe";
+        let mirror_assets = build_asset_routes(canonical, Some("auto"), None, true);
+        assert!(mirror_assets[0].is_mirror);
+        assert!(mirror_assets[0].url.starts_with("https://gh-proxy.com/https://github.com/"));
+        assert_eq!(mirror_assets.last().unwrap().url, canonical);
+
+        let det_setup = build_deterministic_asset_info("v0.33.2", "installer");
+        assert_eq!(det_setup.name, "Lume-Dock-Tauri-Setup-0.33.2-x64.exe");
+        assert!(is_trusted_release_asset_url(&det_setup.url));
+        assert!(is_trusted_release_asset_url(&det_setup.checksums_url));
     }
 }

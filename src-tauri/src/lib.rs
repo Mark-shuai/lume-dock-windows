@@ -4079,26 +4079,37 @@ async fn cmd_set_launcher_shortcut(
 }
 
 #[tauri::command]
-async fn cmd_check_for_updates() -> UpdateCheckResult {
-    tauri::async_runtime::spawn_blocking(|| check_latest_release(env!("CARGO_PKG_VERSION")))
-        .await
-        .unwrap_or_else(|_| UpdateCheckResult {
-            ok: false,
-            up_to_date: false,
-            has_update: false,
-            update_available: false,
-            current_version: env!("CARGO_PKG_VERSION").into(),
-            latest_version: None,
-            release_url: None,
-            release_notes: None,
-            install_kind: win_updater::detect_install_kind().into(),
-            can_auto_update: false,
-            asset_name: None,
-            asset_url: None,
-            asset_size: None,
-            checksums_url: None,
-            message: Some("更新检查任务异常中断".into()),
-        })
+async fn cmd_check_for_updates(
+    mirror_mode: Option<String>,
+    custom_mirror: Option<String>,
+) -> UpdateCheckResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        check_latest_release(
+            env!("CARGO_PKG_VERSION"),
+            mirror_mode.as_deref(),
+            custom_mirror.as_deref(),
+        )
+    })
+    .await
+    .unwrap_or_else(|_| UpdateCheckResult {
+        ok: false,
+        up_to_date: false,
+        has_update: false,
+        update_available: false,
+        current_version: env!("CARGO_PKG_VERSION").into(),
+        latest_version: None,
+        release_url: None,
+        release_notes: None,
+        install_kind: win_updater::detect_install_kind().into(),
+        can_auto_update: false,
+        asset_name: None,
+        asset_url: None,
+        asset_size: None,
+        checksums_url: None,
+        source_label: None,
+        used_mirror: None,
+        message: Some("更新检查任务异常中断".into()),
+    })
 }
 
 #[tauri::command]

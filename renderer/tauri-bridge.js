@@ -129,7 +129,10 @@
     relaunchElevated: (openSettings = true) => invoke('cmd_relaunch_elevated', { openSettings: openSettings !== false }),
     setLauncherShortcut: (accelerator) => invoke('cmd_set_launcher_shortcut', { accelerator: String(accelerator || '') }),
     setSlotShortcutMode: (mode) => invoke('cmd_set_slot_shortcut_mode', { mode: String(mode || 'off') }),
-    checkForUpdates: () => invoke('cmd_check_for_updates'),
+    checkForUpdates: (opts = {}) => invoke('cmd_check_for_updates', {
+      mirrorMode: typeof opts?.mirrorMode === 'string' ? opts.mirrorMode : 'auto',
+      customMirror: typeof opts?.customMirror === 'string' && opts.customMirror.trim() ? opts.customMirror.trim() : null,
+    }),
     installUpdate: (info) => invoke('cmd_install_update', { info }),
     cancelUpdate: () => invoke('cmd_cancel_update').catch(() => {}),
     onUpdateProgress: (cb) => subscribe('update:progress', (payload) => cb(payload)),

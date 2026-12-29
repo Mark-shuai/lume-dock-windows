@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.33.2`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.33.3`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.33.2-x64.exe`（`~5.1 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.33.2-x64.zip`（`~3.8 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.33.3-x64.exe`（`~5.2 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.33.3-x64.zip`（`~3.9 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.33.2）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.33.3）</strong></summary>
+
+- **`v0.33.3`（内置多节点 GitHub 国内加速更新通道，无梯子也能顺畅检查更新并高速一键升级，全程强制 SHA-256 校验）**：① **多节点自动加速与智能容错（`win_updater.rs`）**：内置 `gh-proxy.com`、`gh-proxy.org`、`hk.gh-proxy.com`、`ghproxy.net` 四条实测加速节点，同时覆盖「检查最新版本」与「下载安装/便携包」全链路；默认启用「智能加速（直连超时 3.5s 自动切换国内镜像）」，若遇公共节点 API 限流（HTTP 403）则自动切入 `cdn.jsdelivr.net` / `fastly.jsdelivr.net` 无速率限制版本发现并二次核验目标版本 `SHA256SUMS.txt` 已正式发布；② **不降级的安全边界**：原始下载地址仍强制限定官方仓库 Release 链接，下载任一镜像超时、断流或 SHA-256 不匹配会自动删除临时文件并切换下一节点重试，安装前必须通过 FIPS 180-4 SHA-256 与便携版 PE 头校验；支持填写自定义 HTTPS 反代前缀并严格拦截 `http://` 与内网/回环 SSRF 地址；③ **双入口更新通道选择**：在「设置 → 位置与行为 → 软件更新 GitHub 加速通道」与更新弹窗内提供 `智能加速（默认） / 国内镜像优先 / 仅直连 GitHub / 自定义加速前缀` 4 档实时双向联动选择，并在更新弹窗与进度条展示当前命中的加速节点。
 
 - **`v0.33.2`（内置 Windows 11 原生开始菜单与通知/日历中心 Windhawk Styler 玻璃配置引擎，零注入、实时同步 Dock 皮肤且默认关闭）**：① **实时 Dock 皮肤 → Windhawk 玻璃配置生成器（`windhawk-styler.js`）**：位于「设置 → 外观与皮肤」，将当前程序坞的深/浅色、经典/亚克力/液态玻璃、纹理、模糊度、透明度、圆角、高光描边与强调色实时翻译为 Windhawk 官方 **YAML 文本模式（Textual mode）** 与 **JSON 高级模式**配置，提供「自动沿用当前 Dock 皮肤 / 液态玻璃高光 / 极简透明磨砂 / 厚重亚克力磨砂」4 档风格；② **全量覆盖 Win11 24H2/25H2 新版原生界面**：完整适配 `windows-11-start-menu-styler`（新版单页与经典开始菜单 `Border#AcrylicBorder` / `AcrylicOverlay` / 搜索栏 / 分类卡片 / 悬停高光 / 阴影清理）与 `windows-11-notification-center-styler`（原生通知中心 `Grid#NotificationCenterGrid`、农历日历 `Grid#CalendarCenterGrid`、专注计时栏 `FocusGrid`、控制中心与右键菜单）；③ **零注入本机检测、安全备份直写与一键还原（`win_windhawk.rs`）**：全部 4 项命令均为 `async fn` + `spawn_blocking` 且严格白名单校验 Mod 与键名，自动检测本机 Windhawk 及两大 Mod 安装状态，首次写入前自动备份原注册表配置并在写入后刷新 `SettingsChangeTime` 触发热重载，关闭开关或点击「恢复原配置」即可还原；普通权限下自动复制 YAML 引导粘贴，并附直达 Windhawk 与 Mod 页面入口及本地配置文件导出；④ **CI 稳定性加固**：修复 `tests/settings-ui.cjs` 在 1024px 环境下托盘弹窗重置锚点对齐的偶发抖动。
 

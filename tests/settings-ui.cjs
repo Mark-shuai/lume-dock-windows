@@ -1193,6 +1193,29 @@ app.whenReady().then(async () => {
     assert.equal(whNotifJson['controlStyles[0].target'], 'Grid#NotificationCenterGrid', 'Windhawk JSON tab outputs valid flat Windhawk Advanced JSON');
     await prefs('document.querySelector("#windhawkFmtYaml").click(); document.querySelector("#windhawkTabStart").click();');
 
+    // v0.33.3: GitHub update acceleration channel defaults to auto and syncs between Settings & Update Dialog
+    await prefs('window.selectSettingsTab("position")');
+    const mirrorDefault = await prefs(`(() => ({
+      settingsVal: document.querySelector('#settingsUpdateMirrorSelect')?.value,
+      dialogVal: document.querySelector('#updateMirrorSelect')?.value,
+      customHidden: document.querySelector('#settingsUpdateCustomMirrorRow')?.hidden,
+    }))()`);
+    assert.equal(mirrorDefault.settingsVal, 'auto', 'updateMirrorMode defaults to auto');
+    assert.equal(mirrorDefault.dialogVal, 'auto', 'updateDialog mirror select syncs with auto');
+    assert.equal(mirrorDefault.customHidden, true, 'custom mirror input stays hidden until custom is chosen');
+    await prefs(`(() => {
+      const sel = document.querySelector('#settingsUpdateMirrorSelect');
+      sel.value = 'custom';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    assert.equal(await prefs('document.querySelector("#settingsUpdateCustomMirrorRow").hidden === false && document.querySelector("#updateMirrorSelect").value === "custom"'), true, 'selecting custom reveals prefix input and syncs dialog');
+    await prefs(`(() => {
+      const sel = document.querySelector('#settingsUpdateMirrorSelect');
+      sel.value = 'auto';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await prefs('window.selectSettingsTab("appearance")');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
