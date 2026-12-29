@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.12`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.32.13`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.12-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.12-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.32.13-x64.exe`（`~5.0 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.32.13-x64.zip`（`~3.7 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.32.12）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.32.13）</strong></summary>
+
+- **`v0.32.13`（「全部应用」启动台新增标准 / 紧凑 / 多列列表三档视图密度切换，单屏空间利用率最高提升近 3 倍）**：① **启动台顶部一键三档视图切换（自动持久化并同步设置页）**：在「全部应用」右上角新增 `标准 | 紧凑 | 列表` 玻璃分段切换器（同步支持「设置 → 模块与启动台 → 启动台视图密度」与中英文双语）；② **紧凑网格模式（Compact）**：收紧顶部搜索与工具栏留白，卡片最小宽 `76px`、行高 `80px`、图标 `32px`、悬浮角标缩小为 `18×18px` 并采用内描边焦点框防裁切，同尺寸面板单屏容量由约 19 项跃升至 55 项（近 3 倍），全屏启动台下也自动按比例加密行列；③ **多列列表模式（List）**：`36px` 横向紧凑行（`22px` 图标 + 单行省略名称），悬停/聚焦时右侧 `⋯ / ✕ / ☆` 居中排布并自动避让长名称，全屏模式下自动转为满屏多列虚拟滚动列表，快速浏览 300+ 应用零翻页摩擦。
 
 - **`v0.32.12`（彻底根治开机自启 / 冷启动「`Lume Dock (未响应)`」白框幽灵窗口与主 UI 线程死锁）**：① **消除开机登录瞬间 STA 主 UI 线程 WinRT 死锁**：将每次启动立刻触发的 `cmd_set_media_enabled` 与 `cmd_control_media` 改为 `async fn` + `spawn_blocking` 后台执行，并在 `win_shell.rs` 用带硬超时（1.0–1.2s）与主动 `Cancel()` 的 `wait_winrt_info()` 彻底替换全部 7 处无超时 `WaitForSingleObject(INFINITE)` 的 WinRT `.get()` 调用，同时在独立线程启用 `COINIT_MULTITHREADED`（MTA）与单飞守卫 `MEDIA_IN_FLIGHT`，杜绝开机系统媒体代理未就绪时把主消息泵永久卡死；② **消除 WebView2 `WebMessageReceived` 回调内重入 `set_zoom(1.0)` / `SetWindowPos` COM 卡死风险**：新增异步事件循环派发的 `schedule_zoom_reset()` 替代所有直接 `.set_zoom(1.0)` 调用，并将 `cmd_set_layout`、`cmd_set_height`（同时将 `is_visible()` 移出互斥锁外杜绝 ABBA 互锁）、`cmd_set_popover_open`、`cmd_set_window_backdrop` 全部改为 `async fn`；③ **全面清扫主线程阻塞命令**：将 `cmd_taskbar_status`（`SHAppBarMessage` 同步发消息到任务栏）、`cmd_get_default_targets`、`cmd_integration_status`、`cmd_set_desktop_integration`、`cmd_set_login_item`、`cmd_adjust_volume`（CoreAudio COM）、`cmd_run_health_check`、`cmd_get_diagnostics`、`cmd_detect_legacy_config`、`cmd_migrate_legacy_config`、`cmd_open_recycle_bin`、`cmd_trash_files`、`cmd_copy_clipboard_image`、`cmd_sample_cursor_pixel`、`cmd_set_keep_awake` 全部迁入 `async fn` + `spawn_blocking`，确保主 UI 线程在冷启动与日常使用中零阻塞。
 

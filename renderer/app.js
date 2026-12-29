@@ -65,7 +65,7 @@ const defaultSettings = {
   showWeather: false, weatherCity: '', weatherUnit: 'c',
   clipboardHistory: false, clipboardShortcut: '', winSnapHotkeys: false, snapZonesEnabled: false, snapZonesLayout: 'code-browse', snapZonesRatio: 65, customSearchEngines: '', quickBookmarks: '', quickSnippets: '', customActions: '', autoProfileSwitch: false,
   launcherWidth: 68, launcherHeight: 740, launcherOpacity: 94, launcherBlur: 36,
-  launcherMode: 'panel', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
+  launcherMode: 'panel', launcherDensity: 'standard', launcherGridMode: 'auto', launcherGridCols: 8, launcherGridRows: 5, launcherIconScale: 48,
 };
 
 function boundedString(value, max = 4096) {
@@ -418,6 +418,7 @@ function normalizeSettings(value) {
   result.dockZOrder = ['topmost', 'normal', 'desktop'].includes(source.dockZOrder) ? source.dockZOrder : 'topmost';
   result.windowPreview = ['off', 'dwell', 'fast'].includes(source.windowPreview) ? source.windowPreview : 'off';
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
+  result.launcherDensity = ['standard', 'compact', 'list'].includes(source.launcherDensity) ? source.launcherDensity : 'standard';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
   for (const [key, min, max] of [['glassRadius', 0, 44], ['glassOpacity', 0, 85], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['dockBorderWidth', 0, 4], ['dockPaddingX', 6, 40], ['dockPaddingY', 4, 24], ['dockBgImageOpacity', 10, 100], ['iconSize', 24, 128], ['iconGap', 0, 28], ['iconCornerRadius', 0, 50], ['iconShadow', 0, 100], ['iconSaturation', 0, 200], ['iconBrightness', 60, 150], ['reflectionOpacity', 10, 80], ['reflectionHeight', 20, 85], ['reflectionGap', 0, 14], ['labelFontSize', 10, 18], ['labelBgOpacity', 0, 100], ['indicatorSize', 3, 8], ['dockWidth', 30, 100], ['magnifyScale', 110, 250], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 80], ['dockOffsetX', -400, 400], ['dockOffsetY', -400, 400], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['floatingLyricsSize', 13, 28], ['floatingLyricsOpacity', 35, 100], ['desktopWidgetScale', 80, 135], ['desktopWidgetOpacity', 35, 100], ['snapZonesRatio', 40, 80], ['subDockIconSize', 36, 72], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
     const number = Number(source[key]);
@@ -1773,6 +1774,13 @@ async function loadDisplays() {
 function updateLauncherGridSummary() {
   const summaryEl = document.querySelector('#launcherGridSummary');
   if (!summaryEl || !window.launcherGrid?.computeAspectGrid) return;
+  const isEn = (window.lumeI18n?.getLocale?.() || window.lumeI18n?.getCurrentLang?.()) === 'en-US';
+  if (settings.launcherDensity === 'list') {
+    summaryEl.textContent = isEn
+      ? 'Multi-column scrollable list (auto-fills display width)'
+      : '多列列表视图（自适应满屏滚动，无需翻页）';
+    return;
+  }
   const sw = window.screen?.width || 1920;
   const sh = window.screen?.height || 1080;
   const preview = window.launcherGrid.computeAspectGrid({
@@ -1784,8 +1792,8 @@ function updateLauncherGridSummary() {
     cols: settings.launcherGridCols,
     rows: settings.launcherGridRows,
     iconScale: settings.launcherIconScale,
+    density: settings.launcherDensity,
   });
-  const isEn = window.lumeI18n?.getCurrentLang?.() === 'en-US';
   summaryEl.textContent = isEn
     ? `Screen ${preview.aspectLabel} · ${preview.cols}×${preview.rows} grid (${preview.pageSize}/page) · Icon ${preview.scalePct}%`
     : `当前屏幕 ${preview.aspectLabel} · ${settings.launcherGridMode === 'auto' ? '自动' : '自定义'} ${preview.cols}×${preview.rows} 网格（每页 ${preview.pageSize} 个）`;
@@ -1846,12 +1854,14 @@ function syncPreferenceControls() {
   syncCustomAudioUi('Click', settings.clickSound, settings.customClickSoundData);
   syncCustomAudioUi('Hover', settings.hoverSound, settings.customHoverSoundData);
   const launcherModeSelect = document.querySelector('#launcherModeSelect');
+  const launcherDensitySelect = document.querySelector('#launcherDensitySelect');
   const launcherGridModeSelect = document.querySelector('#launcherGridModeSelect');
   const customGridRows = document.querySelector('#launcherCustomGridRows');
   const panelSizeRows = document.querySelector('#launcherPanelSizeRows');
   if (launcherModeSelect) launcherModeSelect.value = settings.launcherMode || 'panel';
+  if (launcherDensitySelect) launcherDensitySelect.value = settings.launcherDensity || 'standard';
   if (launcherGridModeSelect) launcherGridModeSelect.value = settings.launcherGridMode || 'auto';
-  if (customGridRows) customGridRows.hidden = settings.launcherGridMode !== 'custom';
+  if (customGridRows) customGridRows.hidden = settings.launcherGridMode !== 'custom' || settings.launcherDensity === 'list';
   if (panelSizeRows) panelSizeRows.classList.toggle('is-dimmed', settings.launcherMode === 'fullscreen');
   updateLauncherGridSummary();
   const magInput = document.querySelector('#magnifyScale');
@@ -9317,6 +9327,7 @@ const launcher = window.createLauncher({
   getLauncherHeight: () => settings.launcherHeight,
   getLauncherConfig: () => ({
     mode: settings.launcherMode,
+    density: settings.launcherDensity,
     gridMode: settings.launcherGridMode,
     gridCols: settings.launcherGridCols,
     gridRows: settings.launcherGridRows,
@@ -9423,6 +9434,12 @@ const launcher = window.createLauncher({
     syncPreferenceControls();
     persistPreferences();
     void launcher.syncSize?.();
+  },
+  onSetDensity: (nextDensity) => {
+    settings.launcherDensity = ['standard', 'compact', 'list'].includes(nextDensity) ? nextDensity : 'standard';
+    syncPreferenceControls();
+    persistPreferences();
+    launcher.render({ preserveScroll: false });
   },
   refreshLibrary: () => scanDesktop({ automatic: true }),
   editIcon: item => void iconEditor.open(item),
@@ -11272,6 +11289,13 @@ document.querySelector('#launcherModeSelect')?.addEventListener('change', event 
   if (!isSettingsWindow && launcher.isOpen()) void launcher.syncSize?.();
   persistPreferences();
 });
+document.querySelector('#launcherDensitySelect')?.addEventListener('change', event => {
+  const val = event.currentTarget.value;
+  settings.launcherDensity = ['standard', 'compact', 'list'].includes(val) ? val : 'standard';
+  syncPreferenceControls();
+  if (!isSettingsWindow && launcher.isOpen()) launcher.render({ preserveScroll: false });
+  persistPreferences();
+});
 document.querySelector('#launcherGridModeSelect')?.addEventListener('change', event => {
   settings.launcherGridMode = event.currentTarget.value === 'custom' ? 'custom' : 'auto';
   syncPreferenceControls();
@@ -11284,6 +11308,7 @@ document.querySelector('#resetLauncherStyle')?.addEventListener('click', () => {
   settings.launcherOpacity = defaultSettings.launcherOpacity;
   settings.launcherBlur = defaultSettings.launcherBlur;
   settings.launcherMode = defaultSettings.launcherMode;
+  settings.launcherDensity = defaultSettings.launcherDensity;
   settings.launcherGridMode = defaultSettings.launcherGridMode;
   settings.launcherGridCols = defaultSettings.launcherGridCols;
   settings.launcherGridRows = defaultSettings.launcherGridRows;
@@ -12054,12 +12079,13 @@ function syncSharedState(hint = null) {
   }
   if (launcher.isOpen()) {
     const modeChanged = previous.launcherMode !== settings.launcherMode;
-    const gridChanged = previous.launcherGridMode !== settings.launcherGridMode
+    const gridChanged = previous.launcherDensity !== settings.launcherDensity
+      || previous.launcherGridMode !== settings.launcherGridMode
       || previous.launcherGridCols !== settings.launcherGridCols
       || previous.launcherGridRows !== settings.launcherGridRows
       || previous.launcherIconScale !== settings.launcherIconScale;
     if (previous.launcherHeight !== settings.launcherHeight || modeChanged) void launcher.syncSize?.();
-    if (itemsChanged || libraryChanged || recentChanged || iconsChanged || hiddenChanged || modeChanged || gridChanged) launcher.render({ preserveScroll: true });
+    if (itemsChanged || libraryChanged || recentChanged || iconsChanged || hiddenChanged || modeChanged || gridChanged) launcher.render({ preserveScroll: previous.launcherDensity === settings.launcherDensity });
   }
   if (iconsChanged) iconEditor.refresh();
   const hiddenTrayChanged = JSON.stringify(previous.hiddenTrayApps || []) !== JSON.stringify(settings.hiddenTrayApps || []);

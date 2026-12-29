@@ -56,3 +56,17 @@ test('computeAspectGrid supports 20%–80% monotonic icon scaling and custom col
   assert.equal(custom.rows, 3);
   assert.equal(custom.pageSize, 18);
 });
+
+test('computeAspectGrid compact density packs more icons per page with safe icon/label clearance', () => {
+  const std16x9 = computeAspectGrid({ gridWidth: 1720, gridHeight: 860, screenWidth: 1920, screenHeight: 1080, iconScale: 48, density: 'standard' });
+  const cmp16x9 = computeAspectGrid({ gridWidth: 1720, gridHeight: 860, screenWidth: 1920, screenHeight: 1080, iconScale: 48, density: 'compact' });
+  assert.equal(cmp16x9.density, 'compact');
+  assert.ok(cmp16x9.rows > std16x9.rows, `compact rows (${cmp16x9.rows}) should exceed standard (${std16x9.rows})`);
+  assert.ok(cmp16x9.cols >= std16x9.cols, `compact cols (${cmp16x9.cols}) should be >= standard (${std16x9.cols})`);
+  assert.ok(cmp16x9.pageSize > std16x9.pageSize * 1.5, `compact pageSize (${cmp16x9.pageSize}) should pack far more items than standard (${std16x9.pageSize})`);
+  assert.ok(cmp16x9.iconPx >= 20 && cmp16x9.iconPx <= cmp16x9.cellHeight - 22, 'compact icon stays visible with safe label room');
+
+  const stdPort = computeAspectGrid({ gridWidth: 960, gridHeight: 1620, screenWidth: 1080, screenHeight: 1920, iconScale: 48, density: 'standard' });
+  const cmpPort = computeAspectGrid({ gridWidth: 960, gridHeight: 1620, screenWidth: 1080, screenHeight: 1920, iconScale: 48, density: 'compact' });
+  assert.ok(cmpPort.pageSize > stdPort.pageSize, 'compact density also increases capacity on portrait screens');
+});

@@ -298,10 +298,80 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#toggleLauncherMode").click()');
     await pause();
     assert.equal(await js('document.querySelector("#launcherPanel").classList.contains("is-fullscreen")'), false);
+
+    // Launcher view density switcher: standard -> compact -> list -> fullscreen compact/list -> standard
+    const stdMetrics = await js(`(() => {
+      const g = document.querySelector('#appGrid');
+      const s = getComputedStyle(g);
+      return {
+        density: document.querySelector('#launcherPanel').dataset.density,
+        cols: s.gridTemplateColumns.split(' ').length,
+        rowH: parseFloat(s.gridAutoRows),
+        gap: parseFloat(s.rowGap)
+      };
+    })()`);
+    assert.equal(stdMetrics.density, 'standard');
+
+    await js('document.querySelector("#launcherDensityGroup [data-density=compact]").click()');
+    await pause(120);
+    const cmpMetrics = await js(`(() => {
+      const g = document.querySelector('#appGrid');
+      const s = getComputedStyle(g);
+      const art = document.querySelector('.app-art');
+      return {
+        density: document.querySelector('#launcherPanel').dataset.density,
+        setting: settings.launcherDensity,
+        selectVal: document.querySelector('#launcherDensitySelect').value,
+        cols: s.gridTemplateColumns.split(' ').length,
+        rowH: parseFloat(s.gridAutoRows),
+        iconW: art ? art.getBoundingClientRect().width : 0,
+      };
+    })()`);
+    assert.equal(cmpMetrics.density, 'compact');
+    assert.equal(cmpMetrics.setting, 'compact');
+    assert.equal(cmpMetrics.selectVal, 'compact');
+    assert.ok(cmpMetrics.cols > stdMetrics.cols, `compact cols (${cmpMetrics.cols}) should exceed standard (${stdMetrics.cols})`);
+    assert.ok(cmpMetrics.rowH < stdMetrics.rowH, `compact rowH (${cmpMetrics.rowH}) should be tighter than standard (${stdMetrics.rowH})`);
+    assert.ok(cmpMetrics.iconW >= 30 && cmpMetrics.iconW <= 38, `compact icon size (${cmpMetrics.iconW}px) should stay crisp`);
+
+    await js('document.querySelector("#launcherDensityGroup [data-density=list]").click()');
+    await pause(120);
+    const listMetrics = await js(`(() => {
+      const g = document.querySelector('#appGrid');
+      const s = getComputedStyle(g);
+      const openBtn = document.querySelector('.app-open');
+      return {
+        density: document.querySelector('#launcherPanel').dataset.density,
+        setting: settings.launcherDensity,
+        cols: s.gridTemplateColumns.split(' ').length,
+        rowH: parseFloat(s.gridAutoRows),
+        dir: openBtn ? getComputedStyle(openBtn).flexDirection : '',
+      };
+    })()`);
+    assert.equal(listMetrics.density, 'list');
+    assert.equal(listMetrics.setting, 'list');
+    assert.ok(listMetrics.rowH <= 40, `list rowH (${listMetrics.rowH}) should be compact horizontal rows`);
+    assert.equal(listMetrics.dir, 'row', 'list view renders horizontal icon + name rows');
+
+    // Fullscreen + list uses scrollable full-screen list (no pagination bar), fullscreen + compact increases grid capacity
+    await js('document.querySelector("#toggleLauncherMode").click()');
+    await pause();
+    assert.equal(await js('document.querySelector("#launcherPanel").classList.contains("is-fullscreen")'), true);
+    assert.equal(await js('document.querySelector("#launcherPager").hidden'), true, 'fullscreen list mode uses scrollable multi-column list without pagination');
+    await js('settings.launcherGridMode = "auto"; document.querySelector("#launcherDensityGroup [data-density=compact]").click()');
+    await pause(140);
+    const fsCompactPage = await js('launcher.getGridMetrics()?.pageSize || 0');
+    await js('document.querySelector("#launcherDensityGroup [data-density=standard]").click()');
+    await pause(140);
+    const fsStandardPage = await js('launcher.getGridMetrics()?.pageSize || 0');
+    assert.ok(fsCompactPage > fsStandardPage, `fullscreen compact (${fsCompactPage}/page) must fit more apps than standard (${fsStandardPage}/page)`);
+    await js('document.querySelector("#toggleLauncherMode").click()');
+    await pause();
+
     await js('document.querySelector("#closeLauncher").click()');
     await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'close button hides launcher');
     assert.deepEqual(errors, []);
-    console.log('Launcher UI passed: button, grid, Chinese/English/pinyin search, usage boost, quick calc & commands, v0.32.0 macOS zoom-back close/elevated/reveal/audio/json/regex/scene, persistence, 720px layout, and fullscreen Launchpad');
+    console.log('Launcher UI passed: button, grid, density modes (standard/compact/list), Chinese/English/pinyin search, usage boost, quick calc & commands, v0.32.0 macOS zoom-back close/elevated/reveal/audio/json/regex/scene, persistence, 720px layout, and fullscreen Launchpad');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });

@@ -67,6 +67,7 @@
     cols: customCols = 8,
     rows: customRows = 5,
     iconScale = 48,
+    density = 'standard',
   } = {}) {
     const safeGridW = Math.max(240, Number(gridWidth) || 1280);
     const safeGridH = Math.max(200, Number(gridHeight) || 720);
@@ -76,6 +77,8 @@
     const screenRatio = clamp(refW / refH, 0.4, 4.0);
     const aspectLabel = describeAspectRatio(refW, refH);
     const mode = gridMode === 'custom' ? 'custom' : 'auto';
+    const normDensity = density === 'compact' || density === 'list' ? density : 'standard';
+    const isCompact = normDensity === 'compact';
     const scalePct = Math.round(clamp(Number(iconScale) || 48, 20, 80));
 
     let cols;
@@ -86,20 +89,21 @@
     } else if (screenRatio >= 1) {
       // Landscape / ultrawide: choose comfortable rows for viewport height, then derive
       // columns directly from the display's aspect ratio so cols:rows mirrors screen ratio
-      // (e.g. 16:9 -> 9x5 or 7x4, 16:10 -> 8x5, 21:9 -> 12x5, 32:9 -> 16x5) and cells stay square.
-      rows = safeGridH >= 1120 ? 6 : safeGridH >= 740 ? 5 : safeGridH >= 480 ? 4 : 3;
-      cols = Math.round(clamp(Math.round(rows * screenRatio), 4, 16));
+      // (e.g. 16:9 -> 9x5 or compact 12x7, 16:10 -> 8x5, 21:9 -> 12x5, 32:9 -> 16x5).
+      const baseRows = safeGridH >= 1120 ? 6 : safeGridH >= 740 ? 5 : safeGridH >= 480 ? 4 : 3;
+      rows = isCompact ? Math.min(9, baseRows + (safeGridH >= 480 ? 2 : 1)) : baseRows;
+      cols = Math.round(clamp(Math.round(rows * screenRatio), isCompact ? 5 : 4, 16));
       // Guard against cramped columns on small or split windows while preserving aspect feel.
-      const maxFitCols = Math.max(3, Math.floor(safeGridW / 86));
+      const maxFitCols = Math.max(3, Math.floor(safeGridW / (isCompact ? 68 : 86)));
       if (cols > maxFitCols) {
         cols = maxFitCols;
         rows = Math.round(clamp(Math.round(cols / screenRatio), 3, 9));
       }
     } else {
       // Portrait monitor: derive columns from width and expand rows along portrait ratio.
-      cols = Math.round(clamp(Math.round(safeGridW / 165), 3, 6));
-      rows = Math.round(clamp(Math.round(cols / screenRatio), 4, 9));
-      const maxFitRows = Math.max(3, Math.floor(safeGridH / 92));
+      cols = Math.round(clamp(Math.round(safeGridW / (isCompact ? 128 : 165)), 3, isCompact ? 7 : 6));
+      rows = Math.round(clamp(Math.round(cols / screenRatio), 4, isCompact ? 11 : 9));
+      const maxFitRows = Math.max(3, Math.floor(safeGridH / (isCompact ? 72 : 92)));
       if (rows > maxFitRows) {
         rows = maxFitRows;
         cols = Math.round(clamp(Math.round(rows * screenRatio), 3, 8));
@@ -109,14 +113,20 @@
     const cellWidth = safeGridW / cols;
     const cellHeight = safeGridH / rows;
     const cellMin = Math.min(cellWidth, cellHeight);
-    const labelLines = scalePct >= 72 || cellHeight < 96 ? 1 : 2;
-    const labelReserve = labelLines === 1 ? 26 : 42;
-    const maxSafeIcon = Math.max(22, Math.floor(Math.min(cellWidth - 12, cellHeight - labelReserve)));
-    const iconPx = Math.round(clamp(cellMin * (scalePct / 100), 20, maxSafeIcon));
-    const fontPx = Math.round(clamp(11 + (cellMin - 96) * 0.024, 11, 14));
+    const labelLines = scalePct >= 72 || cellHeight < (isCompact ? 80 : 96) ? 1 : 2;
+    const labelReserve = isCompact
+      ? (labelLines === 1 ? 22 : 34)
+      : (labelLines === 1 ? 26 : 42);
+    const maxSafeIcon = Math.max(20, Math.floor(Math.min(cellWidth - (isCompact ? 8 : 12), cellHeight - labelReserve)));
+    const effectiveScale = isCompact ? scalePct * 0.88 : scalePct;
+    const iconPx = Math.round(clamp(cellMin * (effectiveScale / 100), 20, maxSafeIcon));
+    const fontPx = isCompact
+      ? Math.round(clamp(10.5 + (cellMin - 84) * 0.02, 11, 13))
+      : Math.round(clamp(11 + (cellMin - 96) * 0.024, 11, 14));
 
     return {
       mode,
+      density: normDensity,
       cols,
       rows,
       pageSize: cols * rows,

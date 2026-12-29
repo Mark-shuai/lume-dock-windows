@@ -1,12 +1,12 @@
 window.createLauncher = function createLauncher({ getPinned, getLibrary = () => [], getRecent = () => [], recordRecent = () => {}, keyForTarget, addPinned, removePinned, escape,
   notify, beforeOpen, openAdd, openSettings, restoreDock, editIcon, refreshLibrary = () => {}, getLauncherHeight = () => 740,
-  getLauncherConfig = () => ({ mode: 'panel', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
+  getLauncherConfig = () => ({ mode: 'panel', density: 'standard', gridMode: 'auto', gridCols: 8, gridRows: 5, iconScale: 48 }),
   getCustomSearchEngines = () => '', getQuickBookmarks = () => '', getQuickSnippets = () => '',
   getOpenWindows = () => [], refreshOpenWindowsForLauncher = null, focusWindowHwnd = null,
   getUsageStats = () => [], getWindowSnapshots = () => [], getWorkspaceScenes = () => [], getCustomActions = () => '',
   isClipboardHistoryEnabled = () => false,
   onQuickAction = null,
-  onToggleMode = null, onFullscreenChange = null, onLauncherVisibility = null, onCloseComplete = null,
+  onToggleMode = null, onSetDensity = null, onFullscreenChange = null, onLauncherVisibility = null, onCloseComplete = null,
   openDesktopImport = null, getHiddenKeys = null, hideEntry = null, restoreEntry = null }) {
   const panel = document.querySelector('#launcherPanel');
   const search = document.querySelector('#appSearch');
@@ -204,6 +204,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     const raw = getLauncherConfig?.() || {};
     return {
       mode: raw.mode === 'fullscreen' ? 'fullscreen' : 'panel',
+      density: raw.density === 'compact' || raw.density === 'list' ? raw.density : 'standard',
       gridMode: raw.gridMode === 'custom' ? 'custom' : 'auto',
       gridCols: Number(raw.gridCols) || 8,
       gridRows: Number(raw.gridRows) || 5,
@@ -215,22 +216,34 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     return readConfig().mode === 'fullscreen';
   }
 
+  function isEnglishLocale() {
+    return (window.lumeI18n?.getLocale?.() || window.lumeI18n?.getCurrentLang?.()) === 'en-US';
+  }
+
   function syncModeHeaderButton() {
     if (!modeToggleBtn) return;
     const fs = isFullscreenMode();
-    const isEn = window.lumeI18n?.getCurrentLang?.() === 'en-US';
+    const isEn = isEnglishLocale();
     modeToggleBtn.textContent = fs
       ? (isEn ? '⤡ Panel Mode' : '⤡ 悬浮面板')
       : (isEn ? '⤢ Launchpad' : '⤢ 全屏启动台');
     modeToggleBtn.setAttribute('aria-pressed', String(fs));
   }
 
+  function syncDensityControls(density = readConfig().density) {
+    panel.dataset.density = density;
+    panel.querySelectorAll('[data-density]').forEach(btn => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.density === density));
+    });
+  }
+
   function applyAspectGridMetrics() {
     const cfg = readConfig();
     const fs = cfg.mode === 'fullscreen';
     panel.classList.toggle('is-fullscreen', fs);
+    syncDensityControls(cfg.density);
     syncModeHeaderButton();
-    if (!fs || !window.launcherGrid?.computeAspectGrid) {
+    if (!fs || cfg.density === 'list' || !window.launcherGrid?.computeAspectGrid) {
       activeAspectGrid = null;
       grid.style.removeProperty('--lg-cols');
       grid.style.removeProperty('--lg-rows');
@@ -238,7 +251,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       grid.style.removeProperty('--lg-font-size');
       grid.style.removeProperty('--lg-label-lines');
       if (pager) pager.hidden = true;
-      if (bottomMeta) bottomMeta.textContent = window.lumeI18n?.getCurrentLang?.() === 'en-US' ? 'Esc to close' : 'Esc 返回';
+      if (bottomMeta) bottomMeta.textContent = isEnglishLocale() ? 'Esc to close' : 'Esc 返回';
       return null;
     }
     const rect = grid.getBoundingClientRect();
@@ -255,6 +268,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       cols: cfg.gridCols,
       rows: cfg.gridRows,
       iconScale: cfg.iconScale,
+      density: cfg.density,
     });
     activeAspectGrid = metrics;
     grid.style.setProperty('--lg-cols', String(metrics.cols));
@@ -274,7 +288,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       }
       return;
     }
-    const isEn = window.lumeI18n?.getCurrentLang?.() === 'en-US';
+    const isEn = isEnglishLocale();
     if (bottomMeta) {
       bottomMeta.textContent = isEn
         ? `${activeAspectGrid.aspectLabel} · ${activeAspectGrid.cols}×${activeAspectGrid.rows} · ${activeAspectGrid.scalePct}% · Esc`
@@ -330,6 +344,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     let start = 0;
     let end = filtered.length;
     let range = '';
+    const density = readConfig().density;
     if (metrics) {
       columns = metrics.cols;
       rows = metrics.rows;
@@ -337,7 +352,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       currentPage = Math.max(0, Math.min(currentPage, totalPages - 1));
       start = currentPage * metrics.pageSize;
       end = Math.min(filtered.length, start + metrics.pageSize);
-      range = `fs:${currentPage}:${start}:${end}:${metrics.cols}x${metrics.rows}:${metrics.iconPx}`;
+      range = `fs:${density}:${currentPage}:${start}:${end}:${metrics.cols}x${metrics.rows}:${metrics.iconPx}`;
     } else {
       const layout = gridLayout();
       columns = layout.columns;
@@ -348,7 +363,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       lastRow = virtual ? Math.min(rows, firstRow + Math.ceil(grid.clientHeight / pitch) + 5) : rows;
       start = firstRow * columns;
       end = Math.min(filtered.length, lastRow * columns);
-      range = `${start}:${end}:${columns}`;
+      range = `${density}:${start}:${end}:${columns}`;
     }
     if (!force && visibleRange === range) return;
     visibleRange = range;
@@ -1349,6 +1364,18 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   });
   modeToggleBtn?.addEventListener('click', () => {
     onToggleMode?.();
+  });
+  panel.querySelectorAll('[data-density]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const next = button.dataset.density;
+      if (!['standard', 'compact', 'list'].includes(next)) return;
+      if (onSetDensity) {
+        onSetDensity(next);
+      } else {
+        syncDensityControls(next);
+        render();
+      }
+    });
   });
   window.addEventListener('resize', () => { if (!panel.hidden) renderGrid(true); });
   document.addEventListener('keydown', (event) => {
