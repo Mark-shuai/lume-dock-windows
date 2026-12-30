@@ -2354,6 +2354,10 @@ pub fn spawn_background_monitor(
         #[cfg(windows)]
         let last_wallpaper_sig = Arc::new(Mutex::new(String::new()));
         #[cfg(windows)]
+        let last_wallpaper_accent = Arc::new(Mutex::new(String::new()));
+        #[cfg(windows)]
+        let last_live_wp_refresh = Arc::new(Mutex::new(past));
+        #[cfg(windows)]
         let wallpaper_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
         #[cfg(windows)]
         let mut drop_notch_detector = TopNotchDragDetector::default();
@@ -2558,25 +2562,52 @@ pub fn spawn_background_monitor(
                             let app_wp = app.clone();
                             let flag_wp = wallpaper_in_flight.clone();
                             let sig_wp = last_wallpaper_sig.clone();
+                            let accent_wp = last_wallpaper_accent.clone();
+                            let live_ts_wp = last_live_wp_refresh.clone();
                             let prov_wp = providers.clone();
                             let force_decode = epoch_changed;
                             tauri::async_runtime::spawn_blocking(move || {
                                 let cur_sig = crate::win_desktop::current_wallpaper_signature()
                                     .unwrap_or_default();
-                                let changed = {
+                                let sig_changed = {
                                     let g = sig_wp.lock_ok();
-                                    force_decode || (!cur_sig.is_empty() && *g != cur_sig)
+                                    !cur_sig.is_empty() && *g != cur_sig
                                 };
-                                if changed {
+                                // For live wallpapers (Wallpaper Engine / Lively / WorkerW), allow
+                                // a gentle 24s periodic re-sample even if the HWND stays the same.
+                                let live_due = cur_sig.starts_with("live:")
+                                    && live_ts_wp.lock_ok().elapsed() >= Duration::from_secs(24);
+                                if force_decode || sig_changed || live_due {
                                     let res = crate::win_desktop::extract_wallpaper_accent();
+                                    if cur_sig.starts_with("live:") {
+                                        *live_ts_wp.lock_ok() = Instant::now();
+                                    }
                                     if res.ok {
                                         if let Some(ref s) = res.signature {
                                             *sig_wp.lock_ok() = s.clone();
                                         }
-                                        prov_wp.record_sample(
-                                            crate::providers::ProviderKind::WallpaperAccent,
-                                        );
-                                        let _ = app_wp.emit("dock:wallpaper-accent-changed", &res);
+                                        let should_emit = if let Some(ref next_hex) = res.accent {
+                                            let mut prev = accent_wp.lock_ok();
+                                            let diff = prev.is_empty()
+                                                || crate::win_desktop::accent_colors_significantly_different(
+                                                    &prev, next_hex,
+                                                );
+                                            if force_decode || sig_changed || diff {
+                                                *prev = next_hex.clone();
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        } else {
+                                            false
+                                        };
+                                        if should_emit {
+                                            prov_wp.record_sample(
+                                                crate::providers::ProviderKind::WallpaperAccent,
+                                            );
+                                            let _ =
+                                                app_wp.emit("dock:wallpaper-accent-changed", &res);
+                                        }
                                     }
                                 }
                                 flag_wp.store(false, std::sync::atomic::Ordering::Release);

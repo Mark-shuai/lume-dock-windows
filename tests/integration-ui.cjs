@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
   try {
     await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
     await js('window.dockReady');
-    await js('document.querySelector("#settingsButton").click()');
+    await js('openSettings()');
     await until('!document.querySelector("#desktopIntegrationToggle").disabled');
     assert.equal(await js('document.querySelector("#desktopIntegrationToggle").checked'), false);
     failToggle = true;
@@ -76,7 +76,7 @@ app.whenReady().then(async () => {
     win.reload(); await reloaded; await js('window.dockReady');
     assert.equal(await js('items.length'), count+2);
     assert.equal(await js('document.querySelector("#desktopIntegrationToggle").checked'), true);
-    await js('document.querySelector("#settingsButton").click()');
+    await js('openSettings()');
     await new Promise(resolve => setTimeout(resolve,250));
     fs.writeFileSync(path.join(__dirname,'../docs/context-menu-settings.png'), (await win.capturePage()).toPNG());
     await js('document.querySelector("#desktopIntegrationToggle").click()');

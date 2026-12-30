@@ -126,7 +126,7 @@ window.createDockMotion = function createDockMotion(row) {
       center: vertical ? (cell.offsetTop + cell.offsetHeight / 2) : (cell.offsetLeft + cell.offsetWidth / 2),
       span: vertical ? cell.offsetHeight : cell.offsetWidth,
       cross: vertical ? cell.offsetWidth : cell.offsetHeight,
-      separator: cell.classList.contains('dock-separator'),
+      separator: cell.classList.contains('dock-separator') || cell.classList.contains('dock-tray-stack'),
     }));
     metricsDirty = false;
   }

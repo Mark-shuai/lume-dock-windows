@@ -54,15 +54,41 @@
   }
 
   /**
-   * Derives a calm RGB triplet string (`"r, g, b"`) from `#RRGGBB` for subtle adaptive glass tinting.
+   * Derives a calm, low-saturation RGB triplet string (`"r, g, b"`) from `#RRGGBB`
+   * matching Rust `derive_wallpaper_surface_tint`, so cross-window preference sync
+   * tints glass surfaces gently without neon oversaturation.
    */
   function deriveGlassTintRgb(hex) {
     const m = /^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || '').trim());
     if (!m) return '';
-    const r = parseInt(m[1], 16);
-    const g = parseInt(m[2], 16);
-    const b = parseInt(m[3], 16);
-    return `${r}, ${g}, ${b}`;
+    const r = parseInt(m[1], 16) / 255;
+    const g = parseInt(m[2], 16) / 255;
+    const b = parseInt(m[3], 16) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    const l = (max + min) / 2;
+    let h = 0;
+    let s = 0;
+    if (d > 1e-6) {
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+      else if (max === g) h = ((b - r) / d + 2) * 60;
+      else h = ((r - g) / d + 4) * 60;
+    }
+    const calmS = Math.min(0.52, Math.max(0.24, s * 0.58));
+    const calmL = 0.50;
+    const c = (1 - Math.abs(2 * calmL - 1)) * calmS;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const mv = calmL - c / 2;
+    let rr = 0; let gg = 0; let bb = 0;
+    if (h < 60) { rr = c; gg = x; }
+    else if (h < 120) { rr = x; gg = c; }
+    else if (h < 180) { gg = c; bb = x; }
+    else if (h < 240) { gg = x; bb = c; }
+    else if (h < 300) { rr = x; bb = c; }
+    else { rr = c; bb = x; }
+    return `${Math.round((rr + mv) * 255)}, ${Math.round((gg + mv) * 255)}, ${Math.round((bb + mv) * 255)}`;
   }
 
   /**

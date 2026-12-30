@@ -53,6 +53,7 @@
       el.dataset?.runningExe || '',
       el.dataset?.trayId || '',
       el.dataset?.trayKey || '',
+      el.dataset?.traySig || '',
       el.dataset?.driveRoot || '',
       el.dataset?.widgetKind || '',
       btn?.getAttribute?.('aria-label') || '',

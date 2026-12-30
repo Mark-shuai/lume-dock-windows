@@ -1836,27 +1836,29 @@ body.settings-window .try-mode-banner {
     inset 0 0 32px color-mix(in srgb, var(--accent, #0A84FF) 28%, transparent);
 }
 
-:root[data-theme="dark"][data-wallpaper-tint="1"] .dock-island-pill,
-:root[data-theme="dark"][data-wallpaper-tint="1"]:not([data-dock-shape="islands"]) #dock {
+:root[data-theme="dark"][data-wallpaper-tint="1"]:not([data-dock-bg="none"]) .dock-island-pill,
+:root[data-theme="dark"][data-wallpaper-tint="1"]:not([data-dock-shape="islands"]):not([data-dock-bg="none"]) .dock::before {
   background:
-    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.26), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.10)),
-    linear-gradient(180deg, rgb(32 36 46 / calc(var(--dock-opacity, .35) + .28)), rgb(18 22 30 / calc(var(--dock-opacity, .35) + .36)));
-  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.52);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 12px 28px rgba(0, 0, 0, 0.32),
-    0 0 18px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.20);
-}
-:root[data-theme="light"][data-wallpaper-tint="1"] .dock-island-pill,
-:root[data-theme="light"][data-wallpaper-tint="1"]:not([data-dock-shape="islands"]) #dock {
-  background:
-    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.20), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.08)),
-    linear-gradient(180deg, rgb(252 253 255 / calc(var(--dock-opacity, .35) + .46)), rgb(232 238 248 / calc(var(--dock-opacity, .35) + .50)));
+    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.24), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.10)),
+    linear-gradient(180deg, rgb(30 35 45 / calc(var(--dock-opacity, .35) + .14)), rgb(18 22 30 / calc(var(--dock-opacity, .35) + .20)));
   border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.44);
   box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 0 0 1px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.34),
+    0 10px 26px rgba(0, 0, 0, var(--dock-shadow-opacity, .24)),
+    0 0 16px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.18);
+}
+:root[data-theme="light"][data-wallpaper-tint="1"]:not([data-dock-bg="none"]) .dock-island-pill,
+:root[data-theme="light"][data-wallpaper-tint="1"]:not([data-dock-shape="islands"]):not([data-dock-bg="none"]) .dock::before {
+  background:
+    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.18), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.07)),
+    linear-gradient(180deg, rgb(250 252 255 / calc(var(--dock-opacity, .35) + .30)), rgb(232 238 248 / calc(var(--dock-opacity, .35) + .36)));
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.38);
+  box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.28),
     0 10px 24px rgba(15, 23, 42, 0.16),
-    0 0 14px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.16);
+    0 0 14px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.14);
 }
 
 .wallpaper-live-toggle-row {
@@ -1919,4 +1921,521 @@ body.settings-window .try-mode-banner {
 :root[data-theme="light"] .provider-chip.is-active {
   background: color-mix(in srgb, var(--accent, #0A84FF) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent, #0A84FF) 36%, transparent);
+}
+
+/* ============================================================================
+   v0.35.1 — Unified Surface Design System (Dock <-> Modules/Flyouts <-> Settings)
+   Synchronizes corner radii, glass style (classic / acrylic / liquid), skin
+   textures (aurora / sunset / ocean / cyber / paper / custom), and live
+   wallpaper tint across every surface with calm high-contrast readability.
+   ============================================================================ */
+
+/* 1. Shared proportional corner radii across floating modules, Settings cards & dialogs */
+.tray-proxy-popover:not([data-tray-layout="horizontal"]),
+.status-flyout,
+.window-popover,
+.folder-stack,
+.group-popover,
+.glass-start-menu,
+.glass-notif-drawer,
+.alttab-panel,
+.add-dialog,
+.lyrics-dialog,
+.icon-dialog,
+.sponsor-dialog,
+.theme-gallery-dialog,
+.health-dialog,
+.update-dialog {
+  border-radius: var(--lume-panel-radius, 16px);
+}
+.settings-panel .material-section,
+.settings-panel .adv-fold,
+.settings-panel[data-nav-layout="vertical"] .settings-tabs,
+.settings-panel .mini-preview-stage {
+  border-radius: var(--lume-card-radius, 13px);
+}
+
+/* 2. Unified Glass Style (Liquid & Acrylic) extended to Settings Studio, Sidebar, Cards & Dialogs */
+:root[data-glass-style="liquid"] .settings-panel,
+:root[data-glass-style="liquid"] .settings-window .settings-panel {
+  background:
+    radial-gradient(64% 48% at 14% 0%, rgb(255 255 255 / .07), transparent 68%),
+    linear-gradient(165deg, rgb(32 37 48 / .93), rgb(20 24 33 / .96));
+  box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / .24);
+}
+:root[data-glass-style="liquid"][data-theme="light"] .settings-panel,
+:root[data-glass-style="liquid"][data-theme="light"] .settings-window .settings-panel {
+  background:
+    radial-gradient(64% 48% at 14% 0%, rgb(255 255 255 / .88), transparent 68%),
+    linear-gradient(165deg, rgb(246 250 255 / .95), rgb(232 240 250 / .96));
+  box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / .95);
+}
+:root[data-glass-style="liquid"] .settings-panel .material-section,
+:root[data-glass-style="liquid"] .settings-panel .adv-fold,
+:root[data-glass-style="liquid"] .settings-panel .settings-tabs {
+  border-color: rgb(255 255 255 / .17);
+  background: linear-gradient(165deg, rgb(255 255 255 / .055), rgb(255 255 255 / .02));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .18);
+}
+:root[data-glass-style="liquid"][data-theme="light"] .settings-panel .material-section,
+:root[data-glass-style="liquid"][data-theme="light"] .settings-panel .adv-fold,
+:root[data-glass-style="liquid"][data-theme="light"] .settings-panel .settings-tabs {
+  border-color: rgb(255 255 255 / .86);
+  background: linear-gradient(165deg, rgb(255 255 255 / .74), rgb(242 247 254 / .58));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .95), 0 4px 16px rgb(15 23 42 / .04);
+}
+:root[data-glass-style="liquid"] .tray-proxy-popover,
+:root[data-glass-style="liquid"] .status-flyout {
+  border-color: rgb(255 255 255 / .34);
+  background: linear-gradient(165deg, rgb(42 50 64 / .88), rgb(22 26 36 / .93));
+  box-shadow: 0 20px 46px rgb(0 0 0 / .42), inset 0 1.5px 0 rgb(255 255 255 / .42);
+}
+:root[data-glass-style="liquid"][data-theme="light"] .tray-proxy-popover,
+:root[data-glass-style="liquid"][data-theme="light"] .status-flyout {
+  border-color: rgb(255 255 255 / .86);
+  background: linear-gradient(165deg, rgb(252 254 255 / .90), rgb(232 240 250 / .92));
+  box-shadow: 0 16px 38px rgb(15 23 42 / .15), inset 0 1.5px 0 rgb(255 255 255 / .96);
+}
+
+:root[data-glass-style="acrylic"] .settings-panel,
+:root[data-glass-style="acrylic"] .settings-window .settings-panel {
+  background: linear-gradient(180deg, rgb(30 34 42 / .94), rgb(22 25 32 / .96));
+}
+:root[data-glass-style="acrylic"][data-theme="light"] .settings-panel,
+:root[data-glass-style="acrylic"][data-theme="light"] .settings-window .settings-panel {
+  background: linear-gradient(180deg, rgb(246 248 252 / .96), rgb(237 241 248 / .97));
+}
+:root[data-glass-style="acrylic"] .settings-panel .material-section,
+:root[data-glass-style="acrylic"] .settings-panel .adv-fold,
+:root[data-glass-style="acrylic"] .settings-panel .settings-tabs {
+  border-color: rgb(255 255 255 / .12);
+  background: rgb(255 255 255 / .035);
+}
+:root[data-glass-style="acrylic"][data-theme="light"] .settings-panel .material-section,
+:root[data-glass-style="acrylic"][data-theme="light"] .settings-panel .adv-fold,
+:root[data-glass-style="acrylic"][data-theme="light"] .settings-panel .settings-tabs {
+  border-color: rgb(15 23 42 / .09);
+  background: rgb(255 255 255 / .68);
+}
+
+/* 3. Unified Skin Textures across Dock Islands, Dock Clock, All Floating Modules & Settings Studio */
+/* 3a. Segmented Dock Islands inherit Dock textures */
+:root[data-glass-texture="aurora"] .dock-island-pill {
+  background: linear-gradient(125deg, rgb(56 189 248 / var(--dock-opacity, .35)), rgb(168 85 247 / var(--dock-opacity, .35)) 52%, rgb(52 211 153 / var(--dock-opacity, .35)));
+}
+:root[data-glass-texture="sunset"] .dock-island-pill {
+  background: linear-gradient(130deg, rgb(251 146 60 / var(--dock-opacity, .35)), rgb(244 63 94 / var(--dock-opacity, .35)) 55%, rgb(168 85 247 / var(--dock-opacity, .35)));
+}
+:root[data-glass-texture="ocean"] .dock-island-pill {
+  background: linear-gradient(140deg, rgb(14 116 144 / var(--dock-opacity, .42)), rgb(30 58 138 / var(--dock-opacity, .46)) 56%, rgb(15 23 42 / var(--dock-opacity, .5)));
+}
+:root[data-glass-texture="cyber"] .dock-island-pill {
+  background: linear-gradient(120deg, rgb(192 38 211 / var(--dock-opacity, .38)), rgb(15 23 42 / calc(var(--dock-opacity, .38) + .16)) 50%, rgb(6 182 212 / var(--dock-opacity, .38)));
+  box-shadow: inset 0 1px 0 rgb(103 232 249 / .52), inset 0 -1px 0 rgb(244 114 182 / .42), 0 8px 24px rgb(6 182 212 / .20);
+}
+:root[data-glass-texture="paper"] .dock-island-pill {
+  background: linear-gradient(180deg, rgb(250 245 236 / var(--dock-opacity, .62)), rgb(238 228 214 / var(--dock-opacity, .66)));
+  border-color: rgb(140 118 92 / .24);
+}
+:root[data-glass-texture="custom"] .dock-island-pill {
+  background: linear-gradient(var(--dock-grad-angle, 135deg), color-mix(in srgb, var(--dock-grad-start, #38BDF8) calc(var(--dock-opacity, .35) * 100%), transparent), color-mix(in srgb, var(--dock-grad-end, #A855F7) calc(var(--dock-opacity, .35) * 100%), transparent));
+}
+
+/* 3b. Aurora Texture — Modules & Settings */
+:root[data-glass-texture="aurora"] .tray-proxy-popover,
+:root[data-glass-texture="aurora"] .status-flyout,
+:root[data-glass-texture="aurora"] .window-popover,
+:root[data-glass-texture="aurora"] .folder-stack,
+:root[data-glass-texture="aurora"] .group-popover,
+:root[data-glass-texture="aurora"] .launcher-panel,
+:root[data-glass-texture="aurora"] .glass-start-menu,
+:root[data-glass-texture="aurora"] .glass-notif-drawer,
+:root[data-glass-texture="aurora"] .alttab-panel {
+  background:
+    linear-gradient(130deg, rgb(56 189 248 / .18), rgb(168 85 247 / .16) 52%, rgb(52 211 153 / .14)),
+    linear-gradient(180deg, rgb(26 30 42 / .92), rgb(17 20 30 / .96));
+  border-color: rgb(148 210 255 / .30);
+}
+:root[data-glass-texture="aurora"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background:
+    linear-gradient(130deg, rgb(56 189 248 / .24), rgb(168 85 247 / .22) 55%, rgb(52 211 153 / .18)),
+    rgb(20 24 36 / var(--clock-opacity, .42));
+  border-color: rgb(148 210 255 / .34);
+}
+:root[data-glass-texture="aurora"] .settings-panel,
+:root[data-glass-texture="aurora"] .settings-window .settings-panel {
+  background:
+    radial-gradient(58% 44% at 12% 0%, rgb(56 189 248 / .14), transparent 70%),
+    radial-gradient(54% 44% at 88% 4%, rgb(168 85 247 / .13), transparent 72%),
+    radial-gradient(46% 36% at 52% 100%, rgb(52 211 153 / .08), transparent 72%),
+    linear-gradient(180deg, rgb(25 28 39 / .96), rgb(18 21 31 / .98));
+}
+:root[data-glass-texture="aurora"] .settings-panel .material-section,
+:root[data-glass-texture="aurora"] .settings-panel .adv-fold,
+:root[data-glass-texture="aurora"] .settings-panel .settings-tabs {
+  border-color: rgb(148 210 255 / .16);
+  background: linear-gradient(135deg, rgb(56 189 248 / .045), rgb(168 85 247 / .04));
+}
+:root[data-glass-texture="aurora"] .mini-preview-stage {
+  background:
+    radial-gradient(circle at 20% 25%, rgb(56 189 248 / .30), transparent 56%),
+    radial-gradient(circle at 82% 22%, rgb(168 85 247 / .26), transparent 54%),
+    radial-gradient(circle at 55% 95%, rgb(52 211 153 / .18), transparent 58%),
+    linear-gradient(150deg, #162034 0%, #121728 58%, #152432 100%);
+  border-color: rgb(148 210 255 / .24);
+}
+:root[data-glass-texture="aurora"] .toast {
+  background: linear-gradient(130deg, rgb(56 189 248 / .20), rgb(168 85 247 / .18)), rgb(22 26 38 / .94);
+  border-color: rgb(148 210 255 / .34);
+  color: #f4f7fc;
+}
+
+/* 3c. Sunset Texture — Modules & Settings */
+:root[data-glass-texture="sunset"] .tray-proxy-popover,
+:root[data-glass-texture="sunset"] .status-flyout,
+:root[data-glass-texture="sunset"] .window-popover,
+:root[data-glass-texture="sunset"] .folder-stack,
+:root[data-glass-texture="sunset"] .group-popover,
+:root[data-glass-texture="sunset"] .launcher-panel,
+:root[data-glass-texture="sunset"] .glass-start-menu,
+:root[data-glass-texture="sunset"] .glass-notif-drawer,
+:root[data-glass-texture="sunset"] .alttab-panel {
+  background:
+    linear-gradient(130deg, rgb(251 146 60 / .18), rgb(244 63 94 / .16) 54%, rgb(168 85 247 / .14)),
+    linear-gradient(180deg, rgb(32 25 34 / .92), rgb(22 18 26 / .96));
+  border-color: rgb(251 168 130 / .30);
+}
+:root[data-glass-texture="sunset"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background:
+    linear-gradient(130deg, rgb(251 146 60 / .24), rgb(244 63 94 / .22) 55%, rgb(168 85 247 / .18)),
+    rgb(26 20 30 / var(--clock-opacity, .42));
+  border-color: rgb(251 168 130 / .34);
+}
+:root[data-glass-texture="sunset"] .settings-panel,
+:root[data-glass-texture="sunset"] .settings-window .settings-panel {
+  background:
+    radial-gradient(56% 42% at 14% 0%, rgb(251 146 60 / .14), transparent 70%),
+    radial-gradient(54% 44% at 88% 6%, rgb(244 63 94 / .12), transparent 72%),
+    radial-gradient(46% 36% at 50% 100%, rgb(168 85 247 / .09), transparent 72%),
+    linear-gradient(180deg, rgb(30 24 33 / .96), rgb(21 17 25 / .98));
+}
+:root[data-glass-texture="sunset"] .settings-panel .material-section,
+:root[data-glass-texture="sunset"] .settings-panel .adv-fold,
+:root[data-glass-texture="sunset"] .settings-panel .settings-tabs {
+  border-color: rgb(251 168 130 / .16);
+  background: linear-gradient(135deg, rgb(251 146 60 / .045), rgb(244 63 94 / .04));
+}
+:root[data-glass-texture="sunset"] .mini-preview-stage {
+  background:
+    radial-gradient(circle at 20% 24%, rgb(251 146 60 / .28), transparent 56%),
+    radial-gradient(circle at 82% 22%, rgb(244 63 94 / .24), transparent 54%),
+    linear-gradient(150deg, #271b26 0%, #1c1420 58%, #261a2a 100%);
+  border-color: rgb(251 168 130 / .24);
+}
+:root[data-glass-texture="sunset"] .toast {
+  background: linear-gradient(130deg, rgb(251 146 60 / .20), rgb(244 63 94 / .18)), rgb(28 21 30 / .94);
+  border-color: rgb(251 168 130 / .34);
+  color: #fdf6f4;
+}
+
+/* 3d. Deep Ocean Texture — Modules & Settings */
+:root[data-glass-texture="ocean"] .tray-proxy-popover,
+:root[data-glass-texture="ocean"] .status-flyout,
+:root[data-glass-texture="ocean"] .window-popover,
+:root[data-glass-texture="ocean"] .folder-stack,
+:root[data-glass-texture="ocean"] .group-popover,
+:root[data-glass-texture="ocean"] .launcher-panel,
+:root[data-glass-texture="ocean"] .glass-start-menu,
+:root[data-glass-texture="ocean"] .glass-notif-drawer,
+:root[data-glass-texture="ocean"] .alttab-panel {
+  background:
+    linear-gradient(145deg, rgb(14 116 144 / .24), rgb(30 58 138 / .22) 56%, rgb(15 23 42 / .20)),
+    linear-gradient(180deg, rgb(16 28 46 / .93), rgb(11 19 34 / .97));
+  border-color: rgb(56 189 248 / .30);
+}
+:root[data-glass-texture="ocean"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background:
+    linear-gradient(140deg, rgb(14 116 144 / .30), rgb(30 58 138 / .28) 58%, rgb(15 23 42 / .34)),
+    rgb(14 24 40 / var(--clock-opacity, .42));
+  border-color: rgb(56 189 248 / .34);
+}
+:root[data-glass-texture="ocean"] .settings-panel,
+:root[data-glass-texture="ocean"] .settings-window .settings-panel {
+  background:
+    radial-gradient(60% 44% at 15% 0%, rgb(14 165 233 / .15), transparent 72%),
+    radial-gradient(52% 44% at 86% 12%, rgb(37 99 235 / .14), transparent 72%),
+    linear-gradient(180deg, rgb(15 24 40 / .97), rgb(11 17 30 / .99));
+}
+:root[data-glass-texture="ocean"] .settings-panel .material-section,
+:root[data-glass-texture="ocean"] .settings-panel .adv-fold,
+:root[data-glass-texture="ocean"] .settings-panel .settings-tabs {
+  border-color: rgb(56 189 248 / .16);
+  background: linear-gradient(145deg, rgb(14 165 233 / .05), rgb(30 58 138 / .05));
+}
+:root[data-glass-texture="ocean"] .mini-preview-stage {
+  background:
+    radial-gradient(circle at 20% 24%, rgb(14 165 233 / .28), transparent 56%),
+    radial-gradient(circle at 82% 24%, rgb(37 99 235 / .22), transparent 56%),
+    linear-gradient(150deg, #0d2238 0%, #0a182b 58%, #0f2540 100%);
+  border-color: rgb(56 189 248 / .24);
+}
+:root[data-glass-texture="ocean"] .toast {
+  background: linear-gradient(140deg, rgb(14 116 144 / .28), rgb(30 58 138 / .26)), rgb(13 22 38 / .94);
+  border-color: rgb(56 189 248 / .34);
+  color: #f0f9ff;
+}
+
+/* 3e. Cyber Neon Texture — Modules & Settings */
+:root[data-glass-texture="cyber"] .tray-proxy-popover,
+:root[data-glass-texture="cyber"] .status-flyout,
+:root[data-glass-texture="cyber"] .window-popover,
+:root[data-glass-texture="cyber"] .folder-stack,
+:root[data-glass-texture="cyber"] .group-popover,
+:root[data-glass-texture="cyber"] .launcher-panel,
+:root[data-glass-texture="cyber"] .glass-start-menu,
+:root[data-glass-texture="cyber"] .glass-notif-drawer,
+:root[data-glass-texture="cyber"] .alttab-panel {
+  background:
+    linear-gradient(125deg, rgb(192 38 211 / .18), rgb(15 23 42 / .34) 50%, rgb(6 182 212 / .18)),
+    linear-gradient(180deg, rgb(18 20 34 / .94), rgb(12 14 25 / .97));
+  border-color: rgb(103 232 249 / .34);
+  box-shadow: 0 18px 42px rgb(0 0 0 / .48), inset 0 1px 0 rgb(103 232 249 / .44), inset 0 -1px 0 rgb(244 114 182 / .30);
+}
+:root[data-glass-texture="cyber"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background:
+    linear-gradient(125deg, rgb(192 38 211 / .26), rgb(15 23 42 / .44) 52%, rgb(6 182 212 / .26)),
+    rgb(15 18 32 / var(--clock-opacity, .42));
+  border-color: rgb(103 232 249 / .40);
+}
+:root[data-glass-texture="cyber"] .settings-panel,
+:root[data-glass-texture="cyber"] .settings-window .settings-panel {
+  background:
+    radial-gradient(54% 42% at 10% 0%, rgb(192 38 211 / .14), transparent 70%),
+    radial-gradient(54% 42% at 90% 4%, rgb(6 182 212 / .14), transparent 70%),
+    linear-gradient(180deg, rgb(17 19 32 / .97), rgb(12 14 24 / .99));
+}
+:root[data-glass-texture="cyber"] .settings-panel .material-section,
+:root[data-glass-texture="cyber"] .settings-panel .adv-fold,
+:root[data-glass-texture="cyber"] .settings-panel .settings-tabs {
+  border-color: rgb(103 232 249 / .17);
+  background: linear-gradient(135deg, rgb(192 38 211 / .045), rgb(6 182 212 / .045));
+}
+:root[data-glass-texture="cyber"] .mini-preview-stage {
+  background:
+    radial-gradient(circle at 18% 24%, rgb(192 38 211 / .26), transparent 56%),
+    radial-gradient(circle at 84% 24%, rgb(6 182 212 / .26), transparent 56%),
+    linear-gradient(150deg, #141628 0%, #0d1020 58%, #141a2e 100%);
+  border-color: rgb(103 232 249 / .28);
+}
+:root[data-glass-texture="cyber"] .toast {
+  background: linear-gradient(125deg, rgb(192 38 211 / .20), rgb(6 182 212 / .20)), rgb(15 17 30 / .95);
+  border-color: rgb(103 232 249 / .36);
+  color: #f4f8ff;
+}
+
+/* 3f. Warm Paper Texture — Modules & Settings (warm ivory stationery harmony) */
+:root[data-glass-texture="paper"] .tray-proxy-popover,
+:root[data-glass-texture="paper"] .status-flyout,
+:root[data-glass-texture="paper"] .window-popover,
+:root[data-glass-texture="paper"] .folder-stack,
+:root[data-glass-texture="paper"] .group-popover,
+:root[data-glass-texture="paper"] .launcher-panel,
+:root[data-glass-texture="paper"] .glass-start-menu,
+:root[data-glass-texture="paper"] .glass-notif-drawer,
+:root[data-glass-texture="paper"] .alttab-panel {
+  background: linear-gradient(180deg, rgb(251 247 239 / .97), rgb(241 232 218 / .97));
+  border-color: rgb(146 122 94 / .24);
+  color: #241e17;
+  box-shadow: 0 16px 36px rgb(68 48 24 / .14), inset 0 1px 0 rgb(255 253 248 / .94);
+}
+:root[data-glass-texture="paper"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background: linear-gradient(180deg, rgb(251 247 239 / .86), rgb(239 229 214 / .88));
+  border-color: rgb(146 122 94 / .26);
+  color: #241e17;
+  box-shadow: inset 0 1px 0 rgb(255 253 248 / .92), 0 4px 12px rgb(68 48 24 / .12);
+}
+:root[data-glass-texture="paper"] .dock-clock-time { text-shadow: none; }
+:root[data-glass-texture="paper"] .settings-panel,
+:root[data-glass-texture="paper"] .settings-window .settings-panel {
+  --ink: #241e17;
+  --muted: #615547;
+  --quiet: #7a6d5d;
+  --line: rgb(120 100 78 / .16);
+  --surface-strong: #fffcf6;
+  background: linear-gradient(180deg, #faf5eb, #f3eadb);
+  color: #241e17;
+}
+:root[data-glass-texture="paper"] .settings-panel .material-section,
+:root[data-glass-texture="paper"] .settings-panel .adv-fold,
+:root[data-glass-texture="paper"] .settings-panel .settings-tabs {
+  border-color: rgb(120 100 78 / .16);
+  background: rgb(255 251 243 / .72);
+}
+:root[data-glass-texture="paper"] .settings-tab[aria-selected="true"] {
+  background: #fffdf8;
+  border-color: color-mix(in srgb, var(--primary) 34%, rgb(120 100 78 / .22));
+  color: #241e17;
+}
+:root[data-glass-texture="paper"] .mini-preview-stage {
+  background:
+    radial-gradient(64% 72% at 22% 20%, rgb(217 119 6 / .12), transparent 64%),
+    radial-gradient(58% 68% at 82% 22%, rgb(180 148 106 / .16), transparent 62%),
+    linear-gradient(155deg, #f2e9da 0%, #ebe0ce 54%, #f4ecdf 100%);
+  border-color: rgb(146 122 94 / .24);
+}
+:root[data-glass-texture="paper"] .mini-preview-badge {
+  background: rgb(255 252 245 / .86);
+  color: #2c2319;
+}
+:root[data-glass-texture="paper"] .mini-preview-hint {
+  color: rgb(72 58 42 / .76);
+}
+:root[data-glass-texture="paper"] .range-row input[type="range"] {
+  background: rgb(110 88 62 / .20);
+}
+:root[data-glass-texture="paper"] .switch {
+  background: rgb(110 88 62 / .22);
+}
+:root[data-glass-texture="paper"] .switch::before {
+  background: #fffdf8;
+  box-shadow: 0 1px 2px rgb(68 48 24 / .24);
+}
+:root[data-glass-texture="paper"] .toast {
+  background: linear-gradient(180deg, rgb(252 248 240 / .97), rgb(243 234 220 / .97));
+  border-color: rgb(146 122 94 / .28);
+  color: #241e17;
+  box-shadow: 0 10px 26px rgb(68 48 24 / .14);
+}
+
+/* 3g. Custom Gradient Texture — Modules & Settings */
+:root[data-glass-texture="custom"] .tray-proxy-popover,
+:root[data-glass-texture="custom"] .status-flyout,
+:root[data-glass-texture="custom"] .window-popover,
+:root[data-glass-texture="custom"] .folder-stack,
+:root[data-glass-texture="custom"] .group-popover,
+:root[data-glass-texture="custom"] .launcher-panel,
+:root[data-glass-texture="custom"] .glass-start-menu,
+:root[data-glass-texture="custom"] .glass-notif-drawer,
+:root[data-glass-texture="custom"] .alttab-panel {
+  background:
+    linear-gradient(var(--dock-grad-angle, 135deg), color-mix(in srgb, var(--dock-grad-start, #38BDF8) 18%, transparent), color-mix(in srgb, var(--dock-grad-end, #A855F7) 18%, transparent)),
+    linear-gradient(180deg, rgb(28 31 42 / .93), rgb(18 21 30 / .96));
+  border-color: color-mix(in srgb, var(--dock-grad-start, #38BDF8) 34%, rgb(255 255 255 / .18));
+}
+:root[data-glass-texture="custom"][data-theme="light"] .tray-proxy-popover,
+:root[data-glass-texture="custom"][data-theme="light"] .status-flyout,
+:root[data-glass-texture="custom"][data-theme="light"] .window-popover,
+:root[data-glass-texture="custom"][data-theme="light"] .folder-stack,
+:root[data-glass-texture="custom"][data-theme="light"] .group-popover,
+:root[data-glass-texture="custom"][data-theme="light"] .launcher-panel,
+:root[data-glass-texture="custom"][data-theme="light"] .glass-start-menu,
+:root[data-glass-texture="custom"][data-theme="light"] .glass-notif-drawer,
+:root[data-glass-texture="custom"][data-theme="light"] .alttab-panel {
+  background:
+    linear-gradient(var(--dock-grad-angle, 135deg), color-mix(in srgb, var(--dock-grad-start, #38BDF8) 14%, transparent), color-mix(in srgb, var(--dock-grad-end, #A855F7) 14%, transparent)),
+    linear-gradient(180deg, rgb(251 252 255 / .95), rgb(238 242 250 / .96));
+}
+:root[data-glass-texture="custom"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background:
+    linear-gradient(var(--dock-grad-angle, 135deg), color-mix(in srgb, var(--dock-grad-start, #38BDF8) 26%, transparent), color-mix(in srgb, var(--dock-grad-end, #A855F7) 26%, transparent)),
+    rgb(20 24 34 / var(--clock-opacity, .42));
+}
+:root[data-glass-texture="custom"] .settings-panel,
+:root[data-glass-texture="custom"] .settings-window .settings-panel {
+  background:
+    radial-gradient(58% 44% at 14% 0%, color-mix(in srgb, var(--dock-grad-start, #38BDF8) 14%, transparent), transparent 72%),
+    radial-gradient(54% 44% at 88% 6%, color-mix(in srgb, var(--dock-grad-end, #A855F7) 13%, transparent), transparent 72%),
+    linear-gradient(180deg, rgb(26 28 36 / .96), rgb(19 21 28 / .98));
+}
+:root[data-glass-texture="custom"][data-theme="light"] .settings-panel,
+:root[data-glass-texture="custom"][data-theme="light"] .settings-window .settings-panel {
+  background:
+    radial-gradient(58% 44% at 14% 0%, color-mix(in srgb, var(--dock-grad-start, #38BDF8) 12%, transparent), transparent 72%),
+    radial-gradient(54% 44% at 88% 6%, color-mix(in srgb, var(--dock-grad-end, #A855F7) 11%, transparent), transparent 72%),
+    linear-gradient(180deg, rgb(249 250 253 / .97), rgb(240 243 249 / .98));
+}
+
+/* 4. Unified Live Wallpaper Glass Tint extended to Modules, Clock & Settings Studio */
+:root[data-theme="dark"][data-wallpaper-tint="1"] .tray-proxy-popover,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .status-flyout,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .window-popover,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .folder-stack,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .group-popover,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .launcher-panel,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .glass-start-menu,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .glass-notif-drawer,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .alttab-panel {
+  background:
+    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.19), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.08)),
+    linear-gradient(180deg, rgb(28 32 42 / .93), rgb(18 21 29 / .96));
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.36);
+}
+:root[data-theme="light"][data-wallpaper-tint="1"] .tray-proxy-popover,
+:root[data-theme="light"][data-wallpaper-tint="1"] .status-flyout,
+:root[data-theme="light"][data-wallpaper-tint="1"] .window-popover,
+:root[data-theme="light"][data-wallpaper-tint="1"] .folder-stack,
+:root[data-theme="light"][data-wallpaper-tint="1"] .group-popover,
+:root[data-theme="light"][data-wallpaper-tint="1"] .launcher-panel,
+:root[data-theme="light"][data-wallpaper-tint="1"] .glass-start-menu,
+:root[data-theme="light"][data-wallpaper-tint="1"] .glass-notif-drawer,
+:root[data-theme="light"][data-wallpaper-tint="1"] .alttab-panel {
+  background:
+    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.14), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.05)),
+    linear-gradient(180deg, rgb(250 252 255 / .96), rgb(236 241 249 / .97));
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.30);
+}
+:root[data-theme="dark"][data-wallpaper-tint="1"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background:
+    linear-gradient(160deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.24), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.10)),
+    rgb(18 22 30 / var(--clock-opacity, .42));
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.38);
+}
+:root[data-theme="light"][data-wallpaper-tint="1"]:not([data-clock-transparent="on"]) .dock-clock-btn {
+  background:
+    linear-gradient(160deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.18), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.07)),
+    rgb(246 249 254 / var(--clock-opacity, .48));
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.32);
+}
+:root[data-theme="dark"][data-wallpaper-tint="1"] .settings-panel,
+:root[data-theme="dark"][data-wallpaper-tint="1"] .settings-window .settings-panel {
+  background:
+    radial-gradient(68% 48% at 20% 0%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.16), transparent 72%),
+    radial-gradient(50% 42% at 86% 100%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.09), transparent 74%),
+    linear-gradient(180deg, rgb(25 28 36 / .96), rgb(18 20 27 / .98));
+}
+:root[data-theme="light"][data-wallpaper-tint="1"] .settings-panel,
+:root[data-theme="light"][data-wallpaper-tint="1"] .settings-window .settings-panel {
+  background:
+    radial-gradient(68% 48% at 20% 0%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.13), transparent 72%),
+    radial-gradient(50% 42% at 86% 100%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.07), transparent 74%),
+    linear-gradient(180deg, rgb(249 251 254 / .97), rgb(240 244 250 / .98));
+}
+:root[data-wallpaper-tint="1"] .settings-panel .material-section,
+:root[data-wallpaper-tint="1"] .settings-panel .adv-fold,
+:root[data-wallpaper-tint="1"] .settings-panel .settings-tabs {
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.22);
+}
+:root[data-theme="dark"][data-wallpaper-tint="1"] .mini-preview-stage {
+  background:
+    radial-gradient(64% 74% at 22% 20%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.30), transparent 64%),
+    radial-gradient(58% 70% at 84% 24%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.16), transparent 64%),
+    linear-gradient(155deg, #161d1c 0%, #101616 58%, #151e1c 100%);
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.30);
+}
+:root[data-theme="light"][data-wallpaper-tint="1"] .mini-preview-stage {
+  background:
+    radial-gradient(64% 74% at 22% 20%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.20), transparent 64%),
+    radial-gradient(58% 70% at 84% 24%, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.10), transparent 64%),
+    linear-gradient(155deg, #eef3f1 0%, #e7efec 54%, #f2f6f4 100%);
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.26);
+}
+:root[data-theme="dark"][data-wallpaper-tint="1"] .toast {
+  background: linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.22), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.10)), rgb(20 24 28 / .94);
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.38);
+  color: #f4f8f5;
+}
+:root[data-theme="light"][data-wallpaper-tint="1"] .toast {
+  background: linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.14), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.06)), rgb(250 252 255 / .96);
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.30);
+  color: #182026;
 }

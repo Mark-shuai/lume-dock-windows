@@ -651,9 +651,9 @@ app.whenReady().then(async () => {
     await until(() => js('document.querySelectorAll(".dock-tray-item").length === 2 && Boolean(document.querySelector(".dock-tray-item.is-hidden-resident"))'), 'background tray apps render inline trailing the Dock');
     const trayOrderOk = await js(`(() => {
       const nodes = [...document.querySelectorAll("#dockRow > .dock-item")];
-      const settingsIdx = nodes.findIndex(n => n.classList.contains("dock-footer"));
+      const lastPinnedIdx = nodes.map((n, i) => (n.dataset.id ? i : -1)).filter(i => i >= 0).pop() ?? -1;
       const trayIdx = nodes.findIndex(n => n.classList.contains("dock-tray-item"));
-      return settingsIdx >= 0 && trayIdx > settingsIdx;
+      return lastPinnedIdx >= 0 && trayIdx > lastPinnedIdx;
     })()`);
     assert.equal(trayOrderOk, true, 'background tray strip trails behind the Dock footer');
     await js('document.querySelector(".dock-tray-item.is-hidden-resident .dock-icon").click()');
@@ -702,7 +702,9 @@ app.whenReady().then(async () => {
       return { text: btn?.textContent, sw: btn?.scrollWidth || 0, cw: btn?.clientWidth || 0, w: Math.round(r?.width || 0) };
     })()`);
     assert.ok(trayMoreLayout.cw > 0 && trayMoreLayout.sw <= trayMoreLayout.cw + 1, `tray +10 button must not overflow/clip: ${JSON.stringify(trayMoreLayout)}`);
-    // v0.32.10: Clicking "+10" opens compact anchored 4-col popover showing ONLY the 10 overflow items (zero duplicates), supports drag-to-reposition + reset.
+    // v0.35.1: Clicking "+10" opens sleek floating glass popover showing ONLY the 10 overflow items (zero duplicates),
+    // supports switching between Horizontal / Vertical (with per-app Dock visibility switches & 2-row inline stacks) / Compact 4-col Grid,
+    // plus drag-to-reposition + reset.
     await js('document.querySelector(".dock-tray-more .dock-icon").click()');
     await until(() => js('!document.querySelector("#trayProxyPopover").hidden && document.querySelectorAll("#trayProxyList .tray-proxy-item").length === 10'), 'tray +10 popover opens with strictly the 10 overflow items (no inline duplicates)');
     const trayPopMetrics = await js(`(() => {
@@ -712,6 +714,7 @@ app.whenReady().then(async () => {
       const mr = more.getBoundingClientRect();
       const names = [...document.querySelectorAll('#trayProxyList .tray-proxy-name')].map(el => el.textContent);
       return {
+        layout: pop.dataset.trayLayout,
         title: document.querySelector('#trayProxyTitle')?.textContent,
         count: document.querySelector('#trayProxyCount')?.textContent,
         first: names[0],
@@ -724,12 +727,34 @@ app.whenReady().then(async () => {
         resetHidden: document.querySelector('#trayProxyResetPos')?.hidden,
       };
     })()`);
+    assert.equal(trayPopMetrics.layout, 'horizontal');
     assert.equal(trayPopMetrics.title, '更多托盘');
     assert.equal(trayPopMetrics.count, '10');
     assert.equal(trayPopMetrics.hasDupInline, false, `overflow popover must never duplicate inline Dock tray items: ${JSON.stringify(trayPopMetrics)}`);
-    assert.ok(trayPopMetrics.popW <= 276 && trayPopMetrics.popH <= 320, `tray popover must stay compact: ${JSON.stringify(trayPopMetrics)}`);
+    assert.ok(trayPopMetrics.popW <= 468 && trayPopMetrics.popH <= 118, `horizontal tray glass bar must stay sleek and single-row: ${JSON.stringify(trayPopMetrics)}`);
     assert.ok(Math.abs(trayPopMetrics.popCenterX - trayPopMetrics.expectedCenterX) <= 12, `tray popover must anchor cleanly to clamped +10 center: ${JSON.stringify(trayPopMetrics)}`);
     assert.equal(trayPopMetrics.resetHidden, true);
+    // Switch to Vertical layout: verifies vertical list with per-app Dock toggles + 2-row inline `.dock-tray-stack` on Dock
+    await js('document.querySelector("#trayLayoutVertical").click()');
+    await until(() => js('document.querySelector("#trayProxyPopover").dataset.trayLayout === "vertical" && document.querySelectorAll(".dock-tray-stack").length === 4 && document.querySelectorAll(".dock-tray-slot").length === 8'), 'vertical layout stacks 8 inline tray apps into 4 compact 2-row columns');
+    const verticalMetrics = await js(`(() => {
+      const pop = document.querySelector('#trayProxyPopover');
+      const pr = pop.getBoundingClientRect();
+      const firstToggle = document.querySelector('#trayProxyList .tray-dock-toggle');
+      const tr = firstToggle?.getBoundingClientRect();
+      return { popW: Math.round(pr.width), popH: Math.round(pr.height), toggleVisible: Boolean(tr && tr.width >= 24 && tr.height >= 14), hintVisible: !document.querySelector('#trayProxyHint')?.hidden };
+    })()`);
+    assert.ok(verticalMetrics.popW <= 292 && verticalMetrics.popH <= 376, `vertical tray popover must stay compact: ${JSON.stringify(verticalMetrics)}`);
+    assert.equal(verticalMetrics.toggleVisible, true, 'vertical tray popover exposes live per-app Dock visibility toggles');
+    assert.equal(verticalMetrics.hintVisible, true, 'vertical tray popover displays toggle helper hint');
+    // Switch to Compact 4-col Grid layout & verify tight grid bounds
+    await js('document.querySelector("#trayLayoutGrid").click()');
+    await until(() => js('document.querySelector("#trayProxyPopover").dataset.trayLayout === "grid" && document.querySelectorAll(".dock-tray-stack").length === 0'), 'grid layout restores horizontal single-row inline icons and 4-col grid popover');
+    const gridMetrics = await js(`(() => {
+      const pr = document.querySelector('#trayProxyPopover').getBoundingClientRect();
+      return { popW: Math.round(pr.width), popH: Math.round(pr.height) };
+    })()`);
+    assert.ok(gridMetrics.popW <= 304 && gridMetrics.popH <= 332, `grid tray popover must stay compact: ${JSON.stringify(gridMetrics)}`);
     // Drag header by (-36, -24) and verify position updates & reset button appears, then reset snaps back.
     const dragRes = await js(`(() => {
       const hdr = document.querySelector('#trayProxyHeader');
@@ -764,6 +789,19 @@ app.whenReady().then(async () => {
     assert.ok(dragRes.restoredAnchorDrift <= 12, `reset button restores anchored X: ${JSON.stringify(dragRes)}`);
     await js('closeAllStatusFlyouts()');
     await until(() => js('document.querySelector("#trayProxyPopover").hidden'), 'tray popover closes cleanly');
+    // Verify per-app "Show on Dock" toggle switch in Collapsed drawer mode (pin/unpin individual tray app onto Dock beside ⌃)
+    await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "collapsed"; s.dispatchEvent(new Event("change")); })()');
+    await until(() => js('settings.dockTrayMode === "collapsed" && document.querySelectorAll(".dock-tray-folder").length === 1 && document.querySelectorAll("[data-tray-id]").length === 0'), 'collapsed mode initially shows only ⌃ drawer trigger');
+    await js('document.querySelector(".dock-tray-folder .dock-icon").click()');
+    await until(() => js('!document.querySelector("#trayProxyPopover").hidden && document.querySelectorAll("#trayProxyList .tray-proxy-item").length === 18'), 'collapsed drawer opens with all 18 tray apps');
+    await js('document.querySelector("#trayLayoutVertical").click()');
+    await js('document.querySelector("#trayProxyList .tray-dock-toggle").click()');
+    await until(() => js('document.querySelectorAll("[data-tray-id]").length === 1 && settings.pinnedTrayApps.length === 1'), 'flipping per-app tray switch ON shows that specific app directly on the Dock bar beside ⌃');
+    await js('document.querySelector("#trayProxyList .tray-dock-toggle").click()');
+    await until(() => js('document.querySelectorAll("[data-tray-id]").length === 0 && settings.pinnedTrayApps.length === 0'), 'flipping per-app tray switch OFF tucks it cleanly back into the drawer');
+    await js('setDockTrayLayout("horizontal", { silent: true }); closeAllStatusFlyouts();');
+    await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "expanded"; s.dispatchEvent(new Event("change")); })()');
+    await until(() => js('settings.dockTrayMode === "expanded" && settings.dockTrayLayout === "horizontal"'), 'restores expanded horizontal tray defaults for subsequent tests');
     // v0.32.11: Removing an earlier tray item shifts array indexes; reused DOM nodes MUST still invoke their OWN app (never jumping to the neighbor app!).
     ipcMain.removeHandler('dock:list-tray-icons');
     ipcMain.handle('dock:list-tray-icons', () => ({
@@ -818,9 +856,9 @@ app.whenReady().then(async () => {
     assert.equal(await prefs('!document.querySelector("#dockClockConfig").hidden && document.querySelector("#dockClockGapRow").hidden'), true, 'clock config reveals when enabled and keeps float gap row hidden while inline');
     const clockOrderOk = await js(`(() => {
       const nodes = [...document.querySelectorAll("#dockRow > .dock-item")];
-      const settingsIdx = nodes.findIndex(n => n.classList.contains("dock-footer"));
+      const lastPinnedIdx = nodes.map((n, i) => (n.dataset.id ? i : -1)).filter(i => i >= 0).pop() ?? -1;
       const clockIdx = nodes.findIndex(n => n.classList.contains("dock-clock-item"));
-      return settingsIdx >= 0 && clockIdx === nodes.length - 1 && clockIdx > settingsIdx;
+      return lastPinnedIdx >= 0 && clockIdx === nodes.length - 1 && clockIdx > lastPinnedIdx;
     })()`);
     assert.equal(clockOrderOk, true, 'dock clock tile defaults to far right end of the Dock');
     await prefs('(() => { const set = (id, v) => { const el = document.querySelector("#" + id); el.value = String(v); el.dispatchEvent(new Event("input", { bubbles: true })); }; set("dockClockRadius", 0); set("dockClockWidth", 124); set("dockClockHeight", 72); set("dockClockFontSize", 28); set("dockClockOpacity", 0); set("dockClockOffsetY", -8); })()');
@@ -849,8 +887,28 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector("#showDockClockToggle").click()');
     await until(() => js('settings.showDockClock === false && document.querySelector("#dockClockBtn") === null && document.querySelector("#dockFloatClock").hidden === true'), 'disabling dock clock tile removes it cleanly');
 
-    // v0.26.0: 6-tab Settings Studio, cross-tab instant search, 3D shelf/border/padding/separator, 24-128px icon sizes, permanent labels, colorize, indicator styles, new motion/attention/sound & alignment/offset/z-order.
+    // v0.26.0 & v0.35.1: 6-tab Settings Studio with switchable Vertical Left Sidebar / Horizontal Top Bar navigation (and intact SVG tab icons), cross-tab search, 3D shelf, etc.
     assert.equal(await prefs('document.querySelectorAll("#settingsTabBar .settings-tab").length'), 6, '6 settings tabs rendered');
+    assert.equal(await prefs('document.querySelectorAll("#settingsTabBar .settings-tab svg").length'), 6, 'all 6 settings tabs retain crisp SVG icons after i18n apply');
+    const navVerticalCheck = await prefs(`(() => {
+      const panel = document.querySelector('#settingsPanel');
+      const bar = document.querySelector('#settingsTabBar').getBoundingClientRect();
+      const body = document.querySelector('#settingsTabBody').getBoundingClientRect();
+      return { layout: panel.dataset.navLayout, verticalGeom: bar.height > bar.width && bar.right <= body.left + 2 };
+    })()`);
+    assert.equal(navVerticalCheck.layout, 'vertical', 'settings navigation defaults to vertical left sidebar');
+    assert.equal(navVerticalCheck.verticalGeom, true, 'vertical sidebar renders left of settings content');
+    await prefs('document.querySelector("#settingsNavHorizontalBtn").click()');
+    const navHorizontalCheck = await prefs(`(() => {
+      const panel = document.querySelector('#settingsPanel');
+      const bar = document.querySelector('#settingsTabBar').getBoundingClientRect();
+      const body = document.querySelector('#settingsTabBody').getBoundingClientRect();
+      return { layout: panel.dataset.navLayout, horizontalGeom: bar.width > bar.height && bar.bottom <= body.top + 4 };
+    })()`);
+    assert.equal(navHorizontalCheck.layout, 'horizontal', 'clicking horizontal button switches settings nav to top bar');
+    assert.equal(navHorizontalCheck.horizontalGeom, true, 'horizontal top bar sits cleanly above settings content');
+    await prefs('document.querySelector("#settingsNavVerticalBtn").click()');
+    assert.equal(await prefs('document.querySelector("#settingsPanel").dataset.navLayout'), 'vertical', 'clicking vertical button restores left sidebar');
     await prefs('document.querySelector(\'#settingsTabBar [data-tab="motion"]\').click()');
     assert.equal(await prefs('!document.querySelector(\'[data-tab-pane="motion"]\').hidden && document.querySelector(\'[data-tab-pane="appearance"]\').hidden'), true, 'clicking motion tab shows motion pane only');
     await prefs('(() => { const s = document.querySelector("#settingsSearchInput"); s.value = "3D"; s.dispatchEvent(new Event("input", { bubbles: true })); })()');

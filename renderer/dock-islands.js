@@ -53,6 +53,13 @@
         current.push(i);
         continue;
       }
+      if (item.isUtility && currentKind !== 'system' && currentKind !== 'tray' && current.length > 0) {
+        // When Settings icon is hidden, Drop Shelf / Recycle Bin still begin a clean system island
+        flush();
+        currentKind = 'system';
+        current.push(i);
+        continue;
+      }
       if (item.isWidget && currentKind === 'apps' && current.length > 0) {
         // Separate built-in live widgets from pinned apps into their own module island
         flush();
@@ -73,6 +80,7 @@
         isSeparator: Boolean(cls?.contains('dock-separator')),
         sepRole: el.dataset?.sepRole || '',
         isFooter: Boolean(cls?.contains('dock-footer')),
+        isUtility: Boolean(cls?.contains('drop-shelf-item') || cls?.contains('recycle-bin-item')),
         isClock: Boolean(cls?.contains('dock-clock-item')),
         isWidget: Boolean(cls?.contains('dock-widget-item')),
       };

@@ -35,6 +35,9 @@ pub struct ContextMenuDescriptor {
     pub profiles: Option<Vec<ContextProfileEntry>>,
     pub groups: Option<Vec<ContextGroupEntry>>,
     pub taskbar_hidden: Option<bool>,
+    pub settings_in_dock: Option<bool>,
+    pub tray_layout: Option<String>,
+    pub tray_shown_on_dock: Option<bool>,
     pub clock_style: Option<String>,
     pub clock_position: Option<String>,
     pub clock_font: Option<String>,
@@ -112,6 +115,8 @@ pub fn build_context_menu(
     match descriptor.kind.as_str() {
         "separator" => {
             add("ctx:remove-separator", tr("移除分隔线", "Remove Divider"))?;
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         "group" => {
             add("ctx:open-group", tr("打开分组", "Open Group"))?;
@@ -133,6 +138,8 @@ pub fn build_context_menu(
             sep()?;
             add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
             add("ctx:unpin", tr("移除分组", "Remove Group"))?;
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         "dock-widget" => {
             let wk = descriptor.widget_kind.as_deref().unwrap_or("cpu");
@@ -200,11 +207,15 @@ pub fn build_context_menu(
             add("ctx:empty-recycle-bin", tr("清空回收站…", "Empty Recycle Bin…"))?;
             sep()?;
             add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         "removable-drive" => {
             add("ctx:open-drive", tr("打开可移动磁盘", "Open Removable Drive"))?;
             sep()?;
             add("ctx:eject-drive", tr("⏏ 安全弹出磁盘", "Eject Drive Safely"))?;
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         "tray-app" => {
             add("ctx:wake-tray-app", tr("打开 / 唤起窗口", "Show Window"))?;
@@ -212,13 +223,40 @@ pub fn build_context_menu(
                 "ctx:native-tray-menu",
                 tr("呼出原软件托盘菜单", "Open App Native Tray Menu"),
             )?;
+            let shown_on_dock = descriptor.tray_shown_on_dock == Some(true);
+            add(
+                "ctx:toggle-tray-dock-pin",
+                if shown_on_dock {
+                    tr("从 Dock 栏收起（仅留托盘抽屉）", "Remove from Dock Bar (Keep in Tray)")
+                } else {
+                    tr("在 Dock 栏上显示", "Show on Dock Bar")
+                },
+            )?;
             if !target.is_empty() {
-                add("ctx:pin-tray-app", tr("固定到程序坞", "Pin to Dock"))?;
+                add("ctx:pin-tray-app", tr("固定为常用应用图标", "Pin as Dock App"))?;
             }
             if can_reveal(target) {
                 add("ctx:reveal-tray-app", tr("在资源管理器中显示", "Show in Explorer"))?;
             }
             sep()?;
+            let cur_layout = descriptor.tray_layout.as_deref().unwrap_or("horizontal");
+            let layout_sub = Submenu::new(app, tr("托盘按钮排列方式", "Tray Layout"), true)?;
+            let lmark = |k: &str| if cur_layout == k { "● " } else { "  " };
+            for (lk, lzh, len) in [
+                ("horizontal", "横向排列（单行胶囊）", "Horizontal Strip"),
+                ("vertical", "竖向排列（双行竖叠 / 列表）", "Vertical Stack / List"),
+                ("grid", "紧凑宫格（4 列网格）", "Compact Grid"),
+            ] {
+                let item = MenuItem::with_id(
+                    app,
+                    &format!("ctx:tray-layout:{lk}"),
+                    format!("{}{}", lmark(lk), tr(lzh, len)),
+                    true,
+                    None::<&str>,
+                )?;
+                layout_sub.append(&item)?;
+            }
+            menu.append(&layout_sub)?;
             add(
                 "ctx:hide-tray-app",
                 tr("从托盘区隐藏此应用", "Hide From Dock Tray"),
@@ -231,6 +269,8 @@ pub fn build_context_menu(
                 "ctx:open-tray-overflow",
                 tr("展开系统隐藏托盘 (Win+B)", "Open System Hidden Tray (Win+B)"),
             )?;
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         "dock-clock" => {
             let cur = descriptor.clock_style.as_deref().unwrap_or("time-date");
@@ -255,7 +295,7 @@ pub fn build_context_menu(
             let pmark = |key: &str| if cur_pos == key { "● " } else { "  " };
             for (key, zh, en) in [
                 ("right", "程序坞最右侧", "Far Right of Dock"),
-                ("before-tray", "设置图标旁（托盘前）", "Next to Settings (Before Tray)"),
+                ("before-tray", "应用与托盘之间（托盘前）", "Before Tray Area"),
                 ("left", "程序坞最左侧", "Far Left of Dock"),
                 ("float-right", "程序坞外右侧（独立悬浮方块）", "Floating Right Outside Dock"),
                 ("float-left", "程序坞外左侧（独立悬浮方块）", "Floating Left Outside Dock"),
@@ -301,27 +341,49 @@ pub fn build_context_menu(
         }
         "tray-folder" => {
             add("ctx:open-tray-drawer", tr("打开后台托盘面板", "Open Background Tray Drawer"))?;
+            let cur_layout = descriptor.tray_layout.as_deref().unwrap_or("horizontal");
+            let layout_sub = Submenu::new(app, tr("托盘按钮排列方式", "Tray Layout"), true)?;
+            let lmark = |k: &str| if cur_layout == k { "● " } else { "  " };
+            for (lk, lzh, len) in [
+                ("horizontal", "横向排列（单行胶囊）", "Horizontal Strip"),
+                ("vertical", "竖向排列（双行竖叠 / 列表）", "Vertical Stack / List"),
+                ("grid", "紧凑宫格（4 列网格）", "Compact Grid"),
+            ] {
+                let item = MenuItem::with_id(
+                    app,
+                    &format!("ctx:tray-layout:{lk}"),
+                    format!("{}{}", lmark(lk), tr(lzh, len)),
+                    true,
+                    None::<&str>,
+                )?;
+                layout_sub.append(&item)?;
+            }
+            menu.append(&layout_sub)?;
             add(
                 "ctx:toggle-tray-badge",
                 tr("显示 / 隐藏数量角标", "Show / Hide Count Badge"),
             )?;
             add(
                 "ctx:toggle-tray-mode",
-                tr("切换为在 Dock 平铺展开", "Switch to Expanded Tray Icons"),
+                tr("切换平铺展开 / 折叠收纳", "Toggle Expanded / Collapsed Tray"),
             )?;
             sep()?;
             add(
                 "ctx:open-tray-overflow",
                 tr("展开系统隐藏托盘 (Win+B)", "Open System Hidden Tray (Win+B)"),
             )?;
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         "apps" => {
             add("ctx:open-apps", tr("打开全部应用", "Open All Apps"))?;
             add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;
             sep()?;
             add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
-        "settings" => {
+        "settings" | "dock-bg" => {
             add("ctx:open-settings", tr("打开程序坞设置", "Open Dock Settings"))?;
             add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;
             add("ctx:open-task-view", tr("任务视图 / 虚拟桌面 (Win+Tab)", "Task View / Virtual Desktops (Win+Tab)"))?;
@@ -350,7 +412,23 @@ pub fn build_context_menu(
                 }
             }
             sep()?;
-            add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
+            if descriptor.kind == "settings" {
+                add(
+                    "ctx:toggle-settings-in-dock",
+                    tr("从程序坞隐藏设置图标", "Hide Settings Icon from Dock"),
+                )?;
+                add("ctx:edit-icon", tr("更换图标…", "Change Icon…"))?;
+            } else if descriptor.settings_in_dock == Some(true) {
+                add(
+                    "ctx:toggle-settings-in-dock",
+                    tr("从程序坞隐藏设置图标", "Hide Settings Icon from Dock"),
+                )?;
+            } else {
+                add(
+                    "ctx:toggle-settings-in-dock",
+                    tr("在程序坞显示设置图标", "Show Settings Icon on Dock"),
+                )?;
+            }
         }
         "running-app" => {
             if !windows.is_empty() {
@@ -410,6 +488,8 @@ pub fn build_context_menu(
                 };
                 add("ctx:close-all-windows", &label)?;
             }
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         "item" => {
             if !windows.is_empty() {
@@ -497,6 +577,8 @@ pub fn build_context_menu(
                 };
                 add("ctx:close-all-windows", &label)?;
             }
+            sep()?;
+            add("ctx:open-settings", tr("打开程序坞设置…", "Dock Settings…"))?;
         }
         _ => return Ok(None),
     }

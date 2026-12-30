@@ -32,8 +32,8 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
     await win.webContents.executeJavaScript('window.dockReady');
     const initial = await win.webContents.executeJavaScript(`(() => {
-      const footer = document.querySelector('.dock-footer').getBoundingClientRect();
-      return { count: document.querySelectorAll('.dock-item[data-id]').length, bottom: footer.bottom, height: innerHeight };
+      const lastItem = document.querySelector('#dockRow > .dock-item:last-child').getBoundingClientRect();
+      return { count: document.querySelectorAll('.dock-item[data-id]').length, bottom: lastItem.bottom, height: innerHeight };
     })()`);
     assert.equal(initial.count, 7);
     assert.equal(await win.webContents.executeJavaScript("libraryItems.length"), 2);
@@ -46,12 +46,12 @@ app.whenReady().then(async () => {
     const recycleBinDefault = await win.webContents.executeJavaScript(`(() => {
       const nodes = [...document.querySelectorAll('#dockRow > .dock-item')];
       const trashIdx = nodes.findIndex(n => n.dataset.systemId === 'recycle-bin');
-      const settingsIdx = nodes.findIndex(n => n.classList.contains('dock-footer'));
+      const lastPinnedIdx = nodes.map((n, i) => (n.dataset.id ? i : -1)).filter(i => i >= 0).pop() ?? -1;
       return {
         checked: document.querySelector('#recycleBinToggle').checked,
         visible: Boolean(document.querySelector('[data-system-id="recycle-bin"]')),
         label: document.querySelector('[data-system-id="recycle-bin"] .dock-label')?.textContent,
-        atTrailingEnd: trashIdx === nodes.length - 1 && trashIdx > settingsIdx,
+        atTrailingEnd: trashIdx === nodes.length - 1 && trashIdx > lastPinnedIdx,
       };
     })()`);
     assert.deepEqual(recycleBinDefault, { checked: true, visible: true, label: '回收站', atTrailingEnd: true });
@@ -113,7 +113,8 @@ app.whenReady().then(async () => {
     assert.equal(await win.webContents.executeJavaScript(`document.documentElement.dataset.theme`), 'dark');
     await new Promise((resolve) => setTimeout(resolve, 250));
     await safeCapture(win, path.join(__dirname, '../docs/dock-preview.png'), 'dock-preview');
-    await win.webContents.executeJavaScript(`document.querySelector('#settingsButton').click()`);
+    assert.equal(await win.webContents.executeJavaScript(`Boolean(document.querySelector('#settingsButton'))`), false, 'settings gear hidden from Dock by default');
+    await win.webContents.executeJavaScript(`openSettings()`);
     assert.ok(Math.abs(win.getBounds().height - 188) <= 2, `dock height ${win.getBounds().height}`);
     const settingsWin = BrowserWindow.getAllWindows().find(candidate => candidate !== win);
     assert.ok(settingsWin);
@@ -141,7 +142,7 @@ app.whenReady().then(async () => {
     await removalReloaded;
     await win.webContents.executeJavaScript('window.dockReady');
     assert.equal(await win.webContents.executeJavaScript('items.length'), 7);
-    await win.webContents.executeJavaScript('document.querySelector("#settingsButton").click()');
+    await win.webContents.executeJavaScript('openSettings()');
     await win.webContents.executeJavaScript('scanDesktop()');
     assert.equal(await win.webContents.executeJavaScript('items.length'), 7);
     await win.webContents.executeJavaScript(`document.querySelector('#addButton').click(); pickTarget('file')`);
@@ -172,7 +173,7 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript('scanDesktop()');
     assert.equal(await win.webContents.executeJavaScript('document.querySelector("#importButton").disabled'), false);
     assert.match(await win.webContents.executeJavaScript('document.querySelector("#toast").textContent'), /扫描失败/);
-    await win.webContents.executeJavaScript('document.querySelector("#settingsButton").click()');
+    await win.webContents.executeJavaScript('openSettings()');
     await new Promise((resolve) => setTimeout(resolve, 250));
     await safeCapture(settingsWin, path.join(__dirname, '../docs/settings-preview.png'), 'settings-preview');
     await win.webContents.executeJavaScript(`(() => {

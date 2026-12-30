@@ -212,11 +212,12 @@ app.whenReady().then(async () => {
     await js(`commitItems([{ id: 'work-app', name: 'WorkApp', target: 'C:\\\\Work\\\\App.exe', color: 'mint', glyph: 'W', pinned: true }]); renderDock();`);
     assert.equal(await js('document.querySelectorAll(".dock-item[data-id]").length'), 1);
 
-    // Switch back to default profile via Settings icon right-click menu
+    // Switch back to default profile via Dock background right-click menu
     let settingsMenuDesc = null;
     mockContextAction = (desc) => { settingsMenuDesc = desc; return 'switch-profile:default'; };
-    await js(`document.querySelector('#settingsButton').closest('.dock-item').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
-    await until(`profileState.activeId === 'default' && items.some(i => i.id === 'vscode')`, 'switched back to default profile via settings context menu');
+    await js(`document.querySelector('#dock').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await until(`profileState.activeId === 'default' && items.some(i => i.id === 'vscode')`, 'switched back to default profile via dock background context menu');
+    assert.equal(settingsMenuDesc?.kind, 'dock-bg');
     assert.equal(settingsMenuDesc?.profiles?.length, 2);
 
     // 8. Virtual App Groups: create group from right-click menu, move another app in, open popover, eject, and ungroup

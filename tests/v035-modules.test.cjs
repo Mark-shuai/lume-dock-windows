@@ -51,7 +51,11 @@ test('v0.35.0 computeProviderDemand keeps disabled providers idle and presentati
   assert.equal(quiet.otp, false);
   assert.equal(quiet.downloads, false);
 
-  assert.equal(v035.deriveGlassTintRgb('#0A84FF'), '10, 132, 255');
+  const blueTint = v035.deriveGlassTintRgb('#0A84FF').split(',').map((n) => Number(n.trim()));
+  assert.equal(blueTint.length, 3);
+  assert.ok(blueTint[2] > blueTint[0], 'calm blue glass tint must keep blue channel dominant');
+  const greenTint = v035.deriveGlassTintRgb('#4CAF50').split(',').map((n) => Number(n.trim()));
+  assert.ok(greenTint[1] > greenTint[0] && greenTint[1] > greenTint[2], 'calm green glass tint must keep green channel dominant');
   assert.equal(v035.deriveGlassTintRgb('bad-hex'), '');
 });
 
@@ -167,5 +171,76 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const match = content.match(bannedUiBrandRe);
     assert.equal(match, null, `User-facing file ${rel} must not contain third-party benchmark branding: ${match?.[0]}`);
+  }
+  // 9. Regression guard: wallpaper tint MUST target `.dock::before` & `.dock-island-pill`
+  //    (NEVER raw `#dock`, which paints a huge rectangular bounding box around the rounded pill)
+  //    and MUST respect `:not([data-dock-bg="none"])`.
+  const overlaysCss = fs.readFileSync(path.join(ROOT, 'renderer/overlays.css'), 'utf8');
+  assert.equal(
+    /data-wallpaper-tint="1"[^\n{]*#dock\b/.test(overlaysCss),
+    false,
+    'overlays.css must NEVER paint data-wallpaper-tint directly on outer #dock container',
+  );
+  assert.match(
+    overlaysCss,
+    /:root\[data-theme="dark"\]\[data-wallpaper-tint="1"\]:not\(\[data-dock-shape="islands"\]\):not\(\[data-dock-bg="none"\]\)\s+\.dock::before/,
+  );
+  assert.match(
+    overlaysCss,
+    /:root\[data-theme="light"\]\[data-wallpaper-tint="1"\]:not\(\[data-dock-shape="islands"\]\):not\(\[data-dock-bg="none"\]\)\s+\.dock::before/,
+  );
+  assert.match(desktopRs, /pub fn has_meaningful_frame_pixels\b/);
+  assert.match(desktopRs, /pub fn parse_wallpaper_engine_selected_file\b/);
+  assert.match(desktopRs, /pub fn decode_image_file_rgb_48\b/);
+
+  // 10. Settings UI declutter & Dock right-click Settings entry guards
+  assert.match(appJs, /showSettingsInDock:\s*false/);
+  const ctxRs = fs.readFileSync(path.join(srcDir, 'context_menu.rs'), 'utf8');
+  assert.match(ctxRs, /"settings"\s*\|\s*"dock-bg"/);
+  assert.match(ctxRs, /ctx:toggle-settings-in-dock/);
+  assert.equal(html.includes('id="transparentTaskbarToggle"'), false, 'duplicate transparentTaskbarToggle must stay removed');
+  assert.ok(html.includes('id="showSettingsInDockToggle"'), 'showSettingsInDockToggle must exist in Settings');
+  assert.ok(html.includes('id="windhawkFold"'), 'Windhawk config preview must stay folded inside adv-fold');
+  assert.ok(html.includes('id="themeLibraryFold"'), 'Theme share/saved/timemachine/day-night must stay folded');
+  assert.ok(html.includes('id="systemMaintenanceFold"'), 'System telemetry/maintenance must stay folded');
+  assert.ok(html.includes('id="launcherPowerFold"'), 'Launcher power textareas must stay folded');
+
+  // 11. System Tray orientation switcher (Horizontal / Vertical 2-row stack / Grid) & per-app Dock toggle switches
+  assert.match(appJs, /dockTrayLayout:\s*'horizontal'/);
+  assert.match(appJs, /pinnedTrayApps:\s*\[\]/);
+  assert.match(appJs, /function setDockTrayLayout\b/);
+  assert.match(appJs, /function setTrayEntryDockVisible\b/);
+  assert.match(appJs, /tray-dock-toggle/);
+  assert.match(ctxRs, /ctx:toggle-tray-dock-pin/);
+  assert.match(ctxRs, /ctx:tray-layout:\{lk\}/);
+  assert.match(ctxRs, /\("horizontal",\s*"横向排列/);
+  assert.match(ctxRs, /\("vertical",\s*"竖向排列/);
+  assert.match(ctxRs, /\("grid",\s*"紧凑宫格/);
+  assert.ok(html.includes('id="trayLayoutSwitch"'), 'tray orientation switcher must exist in tray popover');
+  assert.ok(html.includes('id="dockTrayLayoutSelect"'), 'tray orientation selector must exist in Settings');
+  assert.ok(html.includes('id="settingsTrayAppsFold"'), 'per-app tray Dock toggle list must exist in Settings');
+
+  // 12. Settings navigation layout switcher (Vertical left sidebar <-> Horizontal top bar) & tab SVG icon preservation
+  assert.match(appJs, /settingsNavLayout:\s*'vertical'/);
+  assert.match(appJs, /function applySettingsNavLayout\b/);
+  assert.ok(html.includes('id="settingsNavLayoutSwitch"'), 'settings nav layout switcher must exist in Settings header');
+  assert.ok(html.includes('id="settingsNavHorizontalBtn"'), 'horizontal nav layout button must exist');
+  assert.ok(html.includes('id="settingsNavVerticalBtn"'), 'vertical nav layout button must exist');
+  const i18nJs = fs.readFileSync(path.join(ROOT, 'renderer/i18n.js'), 'utf8');
+  assert.match(i18nJs, /#settingsTabBar \[data-tab="appearance"\] span/, 'i18n must target tab label span so SVG icons are never wiped');
+
+  // 13. Unified Surface Design System across Dock, Modules/Flyouts, and Settings Studio
+  assert.match(appJs, /--lume-panel-radius/);
+  assert.match(appJs, /--lume-card-radius/);
+  for (const token of [
+    ':root[data-glass-style="liquid"] .settings-panel',
+    ':root[data-glass-texture="aurora"] .settings-panel',
+    ':root[data-glass-texture="ocean"] .settings-panel',
+    ':root[data-glass-texture="paper"] .settings-panel',
+    ':root[data-glass-texture="aurora"] .dock-island-pill',
+    ':root[data-theme="dark"][data-wallpaper-tint="1"] .settings-panel',
+    ':root[data-theme="dark"][data-wallpaper-tint="1"] .tray-proxy-popover',
+  ]) {
+    assert.ok(overlaysCss.includes(token), `overlays.css must unify surface styling for ${token}`);
   }
 });

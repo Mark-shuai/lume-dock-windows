@@ -47,7 +47,11 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
   const pick = action => () => onSelect(action);
 
   if (kind === 'separator') {
-    return [{ label: L('移除分隔线', 'Remove Divider'), click: pick('remove-separator') }];
+    return [
+      { label: L('移除分隔线', 'Remove Divider'), click: pick('remove-separator') },
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
+    ];
   }
   if (kind === 'group') {
     const mode = descriptor?.groupExpandMode;
@@ -66,6 +70,8 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { type: 'separator' },
       { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
       { label: L('移除分组', 'Remove Group'), click: pick('unpin') },
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
     );
     return rows;
   }
@@ -129,6 +135,8 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { label: L('清空回收站…', 'Empty Recycle Bin…'), click: pick('empty-recycle-bin') },
       { type: 'separator' },
       { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
     ];
   }
   if (kind === 'removable-drive') {
@@ -136,6 +144,8 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { label: L('打开可移动磁盘', 'Open Removable Drive'), click: pick('open-drive') },
       { type: 'separator' },
       { label: L('⏏ 安全弹出磁盘', 'Eject Drive Safely'), click: pick('eject-drive') },
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
     ];
   }
   if (kind === 'dock-clock') {
@@ -155,7 +165,7 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
         label: L('切换显示位置', 'Clock Position'),
         submenu: [
           { label: `${pmark('right')}${L('程序坞最右侧', 'Far Right of Dock')}`, click: pick('clock-pos:right') },
-          { label: `${pmark('before-tray')}${L('设置图标旁（托盘前）', 'Next to Settings (Before Tray)')}`, click: pick('clock-pos:before-tray') },
+          { label: `${pmark('before-tray')}${L('应用与托盘之间（托盘前）', 'Before Tray Area')}`, click: pick('clock-pos:before-tray') },
           { label: `${pmark('left')}${L('程序坞最左侧', 'Far Left of Dock')}`, click: pick('clock-pos:left') },
           { label: `${pmark('float-right')}${L('程序坞外右侧（独立悬浮方块）', 'Floating Right Outside Dock')}`, click: pick('clock-pos:float-right') },
           { label: `${pmark('float-left')}${L('程序坞外左侧（独立悬浮方块）', 'Floating Left Outside Dock')}`, click: pick('clock-pos:float-left') },
@@ -179,14 +189,72 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
       { label: L('隐藏时间方块', 'Hide Dock Clock Tile'), click: pick('hide-dock-clock') },
     ];
   }
+  if (kind === 'tray-folder') {
+    const curLayout = descriptor?.trayLayout || 'horizontal';
+    const lmark = k => (curLayout === k ? '● ' : '  ');
+    return [
+      { label: L('打开后台托盘面板', 'Open Background Tray Drawer'), click: pick('open-tray-drawer') },
+      {
+        label: L('托盘按钮排列方式', 'Tray Layout'),
+        submenu: [
+          { label: `${lmark('horizontal')}${L('横向排列（单行胶囊）', 'Horizontal Strip')}`, click: pick('tray-layout:horizontal') },
+          { label: `${lmark('vertical')}${L('竖向排列（双行竖叠 / 列表）', 'Vertical Stack / List')}`, click: pick('tray-layout:vertical') },
+          { label: `${lmark('grid')}${L('紧凑宫格（4 列网格）', 'Compact Grid')}`, click: pick('tray-layout:grid') },
+        ],
+      },
+      { label: L('显示 / 隐藏数量角标', 'Show / Hide Count Badge'), click: pick('toggle-tray-badge') },
+      { label: L('切换平铺展开 / 折叠收纳', 'Toggle Expanded / Collapsed Tray'), click: pick('toggle-tray-mode') },
+      { type: 'separator' },
+      { label: L('展开系统隐藏托盘 (Win+B)', 'Open System Hidden Tray (Win+B)'), click: pick('open-tray-overflow') },
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
+    ];
+  }
+  if (kind === 'tray-app') {
+    const shownOnDock = descriptor?.trayShownOnDock === true;
+    const curLayout = descriptor?.trayLayout || 'horizontal';
+    const lmark = k => (curLayout === k ? '● ' : '  ');
+    const target = typeof descriptor?.target === 'string' ? descriptor.target.trim() : '';
+    const rows = [
+      { label: L('打开 / 唤起窗口', 'Show Window'), click: pick('wake-tray-app') },
+      { label: L('呼出原软件托盘菜单', 'Open App Native Tray Menu'), click: pick('native-tray-menu') },
+      {
+        label: shownOnDock
+          ? L('从 Dock 栏收起（仅留托盘抽屉）', 'Remove from Dock Bar (Keep in Tray)')
+          : L('在 Dock 栏上显示', 'Show on Dock Bar'),
+        click: pick('toggle-tray-dock-pin'),
+      },
+    ];
+    if (target) rows.push({ label: L('固定为常用应用图标', 'Pin as Dock App'), click: pick('pin-tray-app') });
+    if (canRevealTarget(target, { platform })) {
+      rows.push({ label: platform === 'win32' ? L('在资源管理器中显示', 'Show in Explorer') : L('打开文件所在位置', 'Reveal in Folder'), click: pick('reveal-tray-app') });
+    }
+    rows.push(
+      { type: 'separator' },
+      {
+        label: L('托盘按钮排列方式', 'Tray Layout'),
+        submenu: [
+          { label: `${lmark('horizontal')}${L('横向排列（单行胶囊）', 'Horizontal Strip')}`, click: pick('tray-layout:horizontal') },
+          { label: `${lmark('vertical')}${L('竖向排列（双行竖叠 / 列表）', 'Vertical Stack / List')}`, click: pick('tray-layout:vertical') },
+          { label: `${lmark('grid')}${L('紧凑宫格（4 列网格）', 'Compact Grid')}`, click: pick('tray-layout:grid') },
+        ],
+      },
+      { label: L('从托盘区隐藏此应用', 'Hide From Dock Tray'), click: pick('hide-tray-app') },
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
+    );
+    return rows;
+  }
   if (kind === 'apps') {
     return [
       { label: L('打开全部应用', 'Open All Apps'), click: pick('open-apps') },
       { type: 'separator' },
       { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
     ];
   }
-  if (kind === 'settings') {
+  if (kind === 'settings' || kind === 'dock-bg') {
     const items = [
       { label: L('打开程序坞设置', 'Open Dock Settings'), click: pick('open-settings') },
       {
@@ -208,10 +276,24 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
         items.push({ label: `${prefix}${L('场景：', 'Profile: ')}${p.name.slice(0, 24)}`, click: pick(`switch-profile:${p.id}`) });
       }
     }
-    items.push(
-      { type: 'separator' },
-      { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
-    );
+    if (kind === 'settings') {
+      items.push(
+        { type: 'separator' },
+        { label: L('从程序坞隐藏设置图标', 'Hide Settings Icon from Dock'), click: pick('toggle-settings-in-dock') },
+        { label: L('更换图标…', 'Change Icon…'), click: pick('edit-icon') },
+      );
+    } else {
+      const showing = descriptor?.settingsInDock === true;
+      items.push(
+        { type: 'separator' },
+        {
+          label: showing
+            ? L('从程序坞隐藏设置图标', 'Hide Settings Icon from Dock')
+            : L('在程序坞显示设置图标', 'Show Settings Icon on Dock'),
+          click: pick('toggle-settings-in-dock'),
+        },
+      );
+    }
     return items;
   }
   if (kind === 'running-app') {
@@ -250,6 +332,10 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
         },
       );
     }
+    items.push(
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
+    );
     return items;
   }
   if (kind === 'item') {
@@ -304,6 +390,10 @@ function buildDockContextMenuTemplate(descriptor, { platform = process.platform,
         },
       );
     }
+    items.push(
+      { type: 'separator' },
+      { label: L('打开程序坞设置…', 'Dock Settings…'), click: pick('open-settings') },
+    );
     return items;
   }
   return [];

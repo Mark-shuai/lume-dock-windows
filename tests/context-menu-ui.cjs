@@ -89,17 +89,25 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#closeIconDialog").click()');
     await pause(50);
 
-    // 6. Builtin apps and settings buttons open their respective views.
+    // 6. Settings button is hidden on Dock by default; right-clicking Dock background opens Settings & can toggle icon.
+    assert.equal(await js('Boolean(document.querySelector("#settingsButton"))'), false, 'settings button hidden on Dock by default');
     await rightClick('#appsButton', 'open-apps');
     assert.equal(await js('launcher.isOpen()'), true);
     await js('launcher.close()');
     await pause(50);
 
-    await rightClick('#settingsButton', 'open-settings');
+    await rightClick('#dock', 'open-settings');
     await pause(120);
     assert.equal(BrowserWindow.getAllWindows().length, 2);
     await js('window.dockAPI.closeSettings()');
     await pause(120);
+
+    await rightClick('#dock', 'toggle-settings-in-dock');
+    await pause(80);
+    assert.equal(await js('Boolean(document.querySelector("#settingsButton"))'), true, 'context menu toggle shows settings button on Dock');
+    await rightClick('#settingsButton', 'toggle-settings-in-dock');
+    await pause(80);
+    assert.equal(await js('Boolean(document.querySelector("#settingsButton"))'), false, 'context menu toggle hides settings button back off Dock');
 
     assert.deepEqual(errors, []);
     console.log('Context menu UI passed: open, reveal, edit-icon, unpin retention, separator removal, recycle bin actions and builtin buttons.');
