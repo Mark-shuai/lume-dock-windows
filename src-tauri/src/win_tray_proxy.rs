@@ -36,7 +36,7 @@ fn normalize_match_token(raw: &str) -> String {
 
 fn strip_tray_status_suffix(raw: &str) -> &str {
     let trimmed = raw.trim();
-    for sep in [" - ", " — ", " · ", " | ", "\n", " (", "（", ": ", "："] {
+    for sep in [" - ", " — ", " · ", " | ", "\n", " (", "（", "(", ": ", "：", "·", "—"] {
         if let Some((head, _)) = trimmed.split_once(sep) {
             if head.trim().chars().count() >= 2 {
                 return head.trim();
@@ -44,6 +44,91 @@ fn strip_tray_status_suffix(raw: &str) -> &str {
         }
     }
     trimmed
+}
+
+/// Canonical brand alias group shared by icon matching and UIA/resident deduplication.
+/// Ensures labels like "雷神网游加速器", "雷神", and "Leigod" map to the exact same group
+/// while strictly separating distinct products sharing a substring (e.g. "微信" vs "微信输入法").
+fn tray_alias_group(raw: &str) -> Option<(&'static str, &'static [&'static str])> {
+    let base_norm = normalize_match_token(strip_tray_status_suffix(raw));
+    let full_norm = normalize_match_token(raw);
+    if full_norm.is_empty() {
+        return None;
+    }
+
+    if full_norm.contains("微信输入法") || full_norm.contains("wetype") {
+        Some(("wetype", &["wetype", "微信输入法"]))
+    } else if full_norm.contains("微信") || full_norm.contains("wechat") || full_norm.contains("weixin") {
+        Some(("wechat", &["wechat", "weixin", "微信"]))
+    } else if full_norm.contains("雷神") || full_norm.contains("leigod") || full_norm.contains("leishen") {
+        Some(("leigod", &["leigod", "leishen", "leigodlauncher", "leigodacc", "雷神加速器", "雷神网游加速器", "雷神"]))
+    } else if full_norm.contains("火绒") || full_norm.contains("huorong") || full_norm.contains("usysdiag") {
+        Some(("huorong", &["huorong", "usysdiag", "sysdiag", "火绒安全软件", "火绒安全", "火绒"]))
+    } else if full_norm.contains("uu远程") || full_norm.contains("uuremote") {
+        Some(("uuremote", &["uuremote", "uu远程"]))
+    } else if full_norm.contains("uu加速器") || full_norm.contains("uubooster") || full_norm.contains("neteaseuu") {
+        Some(("uubooster", &["uubooster", "neteaseuu", "uu加速器"]))
+    } else if full_norm.contains("网易云") || full_norm.contains("cloudmusic") {
+        Some(("cloudmusic", &["cloudmusic", "网易云音乐", "网易云"]))
+    } else if full_norm.contains("qq音乐") || full_norm.contains("qqmusic") {
+        Some(("qqmusic", &["qqmusic", "qq音乐"]))
+    } else if full_norm == "qq" || base_norm == "qq" || full_norm.contains("腾讯qq") || full_norm.contains("qqnt") {
+        Some(("qq", &["qq", "qqnt", "腾讯qq"]))
+    } else if full_norm.contains("钉钉") || full_norm.contains("dingtalk") {
+        Some(("dingtalk", &["dingtalk", "钉钉"]))
+    } else if full_norm.contains("飞书") || full_norm.contains("feishu") || full_norm.contains("lark") {
+        Some(("feishu", &["feishu", "lark", "飞书"]))
+    } else if full_norm.contains("clash") {
+        Some(("clash", &["clashverge", "clashnyanpasu", "clashforwindows", "clash"]))
+    } else if full_norm.contains("steam") {
+        Some(("steam", &["steam"]))
+    } else if full_norm.contains("discord") {
+        Some(("discord", &["discord"]))
+    } else if full_norm.contains("v2ray") {
+        Some(("v2ray", &["v2rayn", "v2ray"]))
+    } else if full_norm.contains("小黑盒") || full_norm.contains("heybox") {
+        Some(("heybox", &["heybox", "小黑盒"]))
+    } else if full_norm.contains("snipaste") {
+        Some(("snipaste", &["snipaste"]))
+    } else if full_norm.contains("pixpin") {
+        Some(("pixpin", &["pixpin"]))
+    } else if full_norm.contains("potplayer") {
+        Some(("potplayer", &["potplayer"]))
+    } else if full_norm.contains("obs") {
+        Some(("obs", &["obs64", "obsstudio", "obs"]))
+    } else if full_norm.contains("nvidia") {
+        Some(("nvidia", &["nvidia", "nvcontainer"]))
+    } else if full_norm.contains("powertoys") {
+        Some(("powertoys", &["powertoys"]))
+    } else if full_norm.contains("onedrive") {
+        Some(("onedrive", &["onedrive"]))
+    } else if full_norm.contains("米哈游") || full_norm.contains("hoyoplay") || base_norm == "hyp" {
+        Some(("hoyoplay", &["hyp", "hoyoplay", "米哈游启动器", "mihoyo"]))
+    } else if full_norm.contains("wegame") {
+        Some(("wegame", &["wegame"]))
+    } else if full_norm.contains("迅雷") || full_norm.contains("xunlei") {
+        Some(("thunder", &["thunder", "xunlei", "迅雷"]))
+    } else if full_norm.contains("向日葵") || full_norm.contains("sunlogin") {
+        Some(("sunlogin", &["sunlogin", "sunloginclient", "向日葵"]))
+    } else if full_norm.contains("todesk") {
+        Some(("todesk", &["todesk"]))
+    } else if full_norm.contains("crossdesk") {
+        Some(("crossdesk", &["crossdesk"]))
+    } else if full_norm.contains("百度网盘") || full_norm.contains("baidunetdisk") {
+        Some(("baidunetdisk", &["baidunetdisk", "百度网盘"]))
+    } else if full_norm.contains("阿里云盘") || full_norm.contains("aliyundrive") || full_norm.contains("alidrive") {
+        Some(("aliyundrive", &["aliyundrive", "alidrive", "阿里云盘"]))
+    } else if full_norm.contains("夸克网盘") || full_norm.contains("quarkclouddrive") {
+        Some(("quark", &["quarkclouddrive", "quark", "夸克网盘"]))
+    } else if full_norm.contains("sunshine") {
+        Some(("sunshine", &["sunshine"]))
+    } else if full_norm.contains("lossless") {
+        Some(("lossless", &["losslessscaling", "lossless"]))
+    } else if full_norm.contains("everything") {
+        Some(("everything", &["everything"]))
+    } else {
+        None
+    }
 }
 
 /// Zero-injection matcher connecting a tray button's UIA label (e.g. `"微信"`, `"Clash Verge v2.0"`,
@@ -59,54 +144,8 @@ pub fn match_tray_name_to_target(
         return None;
     }
 
-    // Well-known Chinese/English tray label aliases -> exe/app keywords.
-    // Guard against input-method labels like "微信输入法" (WeType) matching WeChat desktop.
-    let aliases: &[&str] = if (full_norm.contains("微信") || full_norm.contains("wechat"))
-        && !full_norm.contains("输入法")
-        && !full_norm.contains("wetype")
-    {
-        &["wechat", "weixin", "微信"]
-    } else if full_norm.contains("网易云") || full_norm.contains("cloudmusic") {
-        &["cloudmusic", "网易云音乐", "网易云"]
-    } else if full_norm.contains("qq音乐") || full_norm.contains("qqmusic") {
-        &["qqmusic", "qq音乐"]
-    } else if full_norm == "qq" || base_norm == "qq" || full_norm.contains("腾讯qq") {
-        &["qq", "腾讯qq"]
-    } else if full_norm.contains("钉钉") || full_norm.contains("dingtalk") {
-        &["dingtalk", "钉钉"]
-    } else if full_norm.contains("飞书") || full_norm.contains("feishu") || full_norm.contains("lark") {
-        &["feishu", "lark", "飞书"]
-    } else if full_norm.contains("clash") {
-        &["clashverge", "clashnyanpasu", "clashforwindows", "clash"]
-    } else if full_norm.contains("steam") {
-        &["steam"]
-    } else if full_norm.contains("discord") {
-        &["discord"]
-    } else if full_norm.contains("v2ray") {
-        &["v2rayn", "v2ray"]
-    } else if full_norm.contains("小黑盒") || full_norm.contains("heybox") {
-        &["heybox", "小黑盒"]
-    } else if full_norm.contains("snipaste") {
-        &["snipaste"]
-    } else if full_norm.contains("pixpin") {
-        &["pixpin"]
-    } else if full_norm.contains("potplayer") {
-        &["potplayer"]
-    } else if full_norm.contains("obs") {
-        &["obs64", "obsstudio", "obs"]
-    } else if full_norm.contains("nvidia") {
-        &["nvidia", "nvcontainer"]
-    } else if full_norm.contains("powertoys") {
-        &["powertoys"]
-    } else if full_norm.contains("oneDrive") || full_norm.contains("onedrive") {
-        &["onedrive"]
-    } else if full_norm.contains("米哈游") || full_norm.contains("hoyoplay") || base_norm == "hyp" {
-        &["hyp", "hoyoplay", "米哈游启动器", "mihoyo"]
-    } else if full_norm.contains("wegame") {
-        &["wegame"]
-    } else {
-        &[]
-    };
+    let query_group = tray_alias_group(tray_name);
+    let aliases: &[&str] = query_group.map(|(_, list)| list).unwrap_or(&[]);
 
     let mut best: Option<(i32, &str)> = None;
     for (cand_name, cand_target) in candidates {
@@ -119,6 +158,17 @@ pub fn match_tray_name_to_target(
             .and_then(|s| s.to_str())
             .map(normalize_match_token)
             .unwrap_or_default();
+        let path_norm = normalize_match_token(cand_target);
+        let cand_group = tray_alias_group(cand_name)
+            .or_else(|| tray_alias_group(&stem))
+            .or_else(|| tray_alias_group(cand_target));
+
+        // Never cross-match two distinct known brands (e.g. "微信" must never hijack "微信输入法").
+        if let (Some((qg, _)), Some((cg, _))) = (query_group, cand_group) {
+            if qg != cg {
+                continue;
+            }
+        }
 
         let mut score = 0i32;
         let has_word_boundary_prefix = |haystack: &str, needle: &str| -> bool {
@@ -155,6 +205,14 @@ pub fn match_tray_name_to_target(
             let n = s.chars().count();
             if s.is_ascii() { n >= 5 } else { n >= 4 }
         };
+        let alias_contains_ok = |a: &str| {
+            let len = a.chars().count();
+            if a.is_ascii() { len >= 3 } else { len >= 2 }
+        };
+        let path_alias_ok = |a: &str| {
+            let len = a.chars().count();
+            if a.is_ascii() { len >= 5 } else { len >= 2 }
+        };
         if !cn.is_empty() && (cn == base_norm || cn == full_norm) {
             score = 100;
         } else if !stem.is_empty() && (stem == base_norm || stem == full_norm) {
@@ -163,12 +221,23 @@ pub fn match_tray_name_to_target(
             && aliases.iter().any(|a| cn == *a || stem == *a)
         {
             score = 92;
+        } else if query_group.is_some()
+            && cand_group.is_some()
+            && query_group.map(|g| g.0) == cand_group.map(|g| g.0)
+        {
+            score = 88;
         } else if !aliases.is_empty()
             && aliases
                 .iter()
-                .any(|a| a.chars().count() >= 3 && (cn.contains(a) || stem.contains(a)))
+                .any(|a| alias_contains_ok(a) && (cn.contains(a) || stem.contains(a)))
         {
             score = 80;
+        } else if !aliases.is_empty()
+            && aliases
+                .iter()
+                .any(|a| path_alias_ok(a) && path_norm.contains(a))
+        {
+            score = 76;
         } else if !cn.is_empty()
             && (has_word_boundary_prefix(base, cand_name)
                 || has_word_boundary_prefix(cand_name, base)
@@ -370,6 +439,7 @@ pub fn merge_tray_proxy_items(
         }
         let norm_name = normalize_match_token(&res.name);
         let norm_base_name = normalize_match_token(strip_tray_status_suffix(&res.name));
+        let res_group = tray_alias_group(&res.name).or_else(|| tray_alias_group(&res.exe));
         // If already captured via UIA, enrich an unclaimed UIA entry with target/hwnd/pid/running_hidden.
         let mut merged_into_existing = false;
         for item in &mut uia_items {
@@ -382,14 +452,26 @@ pub fn merge_tray_proxy_items(
                 .map(|t| !ek.is_empty() && crate::win_windows::exe_matches_target(t, &ek))
                 .unwrap_or(false);
             let item_norm = normalize_match_token(strip_tray_status_suffix(&item.name));
+            let item_group = tray_alias_group(&item.name)
+                .or_else(|| item.target.as_deref().and_then(tray_alias_group));
+            let alias_conflict = res_group.is_some()
+                && item_group.is_some()
+                && res_group.map(|g| g.0) != item_group.map(|g| g.0);
+            let same_alias = res_group.is_some()
+                && res_group.map(|g| g.0) == item_group.map(|g| g.0);
             let same_name = !norm_base_name.is_empty()
                 && !item_norm.is_empty()
                 && (item_norm == norm_base_name
                     || (norm_base_name.chars().count() >= 2 && item_norm.contains(&norm_base_name))
                     || (item_norm.chars().count() >= 2 && norm_base_name.contains(&item_norm)));
-            if same_target || same_name {
+            if !alias_conflict && (same_target || same_alias || same_name) {
                 if item.target.is_none() && !res.exe.is_empty() {
                     item.target = Some(res.exe.clone());
+                }
+                if item.name.trim().chars().count() <= 2
+                    && res.name.trim().chars().count() > item.name.trim().chars().count()
+                {
+                    item.name = res.name.clone();
                 }
                 if item.hwnd.is_none() {
                     item.hwnd = res.hwnd.clone();
@@ -768,6 +850,7 @@ mod platform {
             &running_procs,
         );
 
+        let installed_cands = cached_installed_app_candidates();
         if !uia_items.is_empty() {
             let mut candidates: Vec<(String, String)> = Vec::new();
             for r in &resident_apps {
@@ -783,9 +866,41 @@ mod platform {
             for proc_path in &running_procs {
                 if let Some(known) = crate::win_windows::known_tray_resident_app_name(proc_path) {
                     candidates.push((known.to_string(), proc_path.clone()));
+                } else if let Some(stem) = std::path::Path::new(proc_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                {
+                    let sl = stem.to_ascii_lowercase();
+                    if sl.len() >= 3
+                        && !matches!(
+                            sl.as_str(),
+                            "svchost"
+                                | "conhost"
+                                | "explorer"
+                                | "runtimebroker"
+                                | "dllhost"
+                                | "dwm"
+                                | "csrss"
+                                | "winlogon"
+                                | "services"
+                                | "lsass"
+                                | "searchhost"
+                                | "sihost"
+                                | "ctfmon"
+                                | "taskhostw"
+                                | "shellexperiencehost"
+                                | "startmenuexperiencehost"
+                                | "applicationframehost"
+                                | "textinputhost"
+                                | "widgetservice"
+                                | "msedgewebview2"
+                        )
+                    {
+                        candidates.push((stem.to_string(), proc_path.clone()));
+                    }
                 }
             }
-            candidates.extend(cached_installed_app_candidates());
+            candidates.extend(installed_cands.iter().cloned());
             for item in &mut uia_items {
                 if let Some(target) = super::match_tray_name_to_target(&item.name, &candidates) {
                     item.target = Some(target);
@@ -798,6 +913,20 @@ mod platform {
             if item.icon.is_none() {
                 if let Some(ref target) = item.target {
                     item.icon = crate::win_icons::get_icon_cached(target);
+                }
+            }
+            // Fallback to Start Menu / Desktop installed shortcut icon when the matched wrapper
+            // executable lacks an embedded icon resource or target wasn't found yet.
+            if item.icon.is_none() && !installed_cands.is_empty() {
+                if let Some(shortcut_target) =
+                    super::match_tray_name_to_target(&item.name, &installed_cands)
+                {
+                    if let Some(icon) = crate::win_icons::get_icon_cached(&shortcut_target) {
+                        item.icon = Some(icon);
+                        if item.target.is_none() {
+                            item.target = Some(shortcut_target);
+                        }
+                    }
                 }
             }
         }
@@ -1494,6 +1623,58 @@ mod tests {
         assert_eq!(match_tray_name_to_target("微信输入法", &cands), None);
         let ime_only = vec![("微信输入法".to_string(), "C:\\Program Files\\WeType\\WeType.exe".to_string())];
         assert_eq!(match_tray_name_to_target("微信", &ime_only), None);
+        // Leigod Accelerator ("雷神网游加速器" / "雷神" / "Leigod") must resolve and deduplicate cleanly.
+        let leigod_cands = vec![
+            ("雷神加速器".to_string(), "C:\\Program Files (x86)\\LeiGod_Acc\\leigod.exe".to_string()),
+            ("火绒安全软件弹窗拦截程序".to_string(), "C:\\Program Files\\Huorong\\Sysdiag\\bin\\HipsTray.exe".to_string()),
+        ];
+        assert_eq!(
+            match_tray_name_to_target("雷神网游加速器", &leigod_cands).as_deref(),
+            Some("C:\\Program Files (x86)\\LeiGod_Acc\\leigod.exe")
+        );
+        assert_eq!(
+            match_tray_name_to_target("雷神加速器(未加速)", &leigod_cands).as_deref(),
+            Some("C:\\Program Files (x86)\\LeiGod_Acc\\leigod.exe")
+        );
+        assert_eq!(
+            match_tray_name_to_target("Leigod", &leigod_cands).as_deref(),
+            Some("C:\\Program Files (x86)\\LeiGod_Acc\\leigod.exe")
+        );
+        assert_eq!(
+            match_tray_name_to_target("火绒安全", &leigod_cands).as_deref(),
+            Some("C:\\Program Files\\Huorong\\Sysdiag\\bin\\HipsTray.exe")
+        );
+    }
+
+    #[test]
+    fn tray_proxy_merges_leigod_uia_and_resident_without_duplicate_text_badge() {
+        let uia = vec![TrayProxyItem {
+            id: "tray-leigod".into(),
+            name: "雷神网游加速器".into(),
+            source: "taskbar".into(),
+            x: 1750,
+            y: 1060,
+            icon: None,
+            target: None,
+            hwnd: None,
+            pid: None,
+            running_hidden: false,
+        }];
+        let residents = vec![crate::win_windows::HiddenTrayApp {
+            name: "雷神加速器".into(),
+            exe: "C:\\Program Files (x86)\\LeiGod_Acc\\leigod.exe".into(),
+            exe_key: "c:\\program files (x86)\\leigod_acc\\leigod.exe".into(),
+            hwnd: Some("9001".into()),
+            pid: Some(9010),
+        }];
+        let merged = merge_tray_proxy_items(uia, residents);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merged[0].target.as_deref(),
+            Some("C:\\Program Files (x86)\\LeiGod_Acc\\leigod.exe")
+        );
+        assert!(merged[0].running_hidden);
+        assert_eq!(merged[0].pid, Some(9010));
     }
 
     #[test]

@@ -707,6 +707,7 @@
     ['desktopWidgetScale', 'Widget Scale '],
     ['desktopWidgetOpacity', 'Card Opacity '],
     ['snapZonesRatio', 'Primary Split Ratio '],
+    ['dockTrayIconSize', 'Tray Icon Size '],
   ];
 
   const EN_PLACEHOLDERS = [

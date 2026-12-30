@@ -1261,7 +1261,7 @@ pub fn known_tray_resident_app_name(exe_key: &str) -> Option<&'static str> {
         "epicgameslauncher.exe" => Some("Epic Games"),
         "battle.net.exe" => Some("暴雪战网"),
         "uu.exe" | "uubooster.exe" => Some("UU加速器"),
-        "leigod.exe" | "leishen.exe" => Some("雷神加速器"),
+        "leigod.exe" | "leishen.exe" | "leigod_launcher.exe" | "leigodlauncher.exe" | "leigod_tray.exe" => Some("雷神加速器"),
         "kook.exe" => Some("KOOK"),
         "yy.exe" => Some("YY语音"),
         "obs64.exe" => Some("OBS Studio"),
@@ -1289,6 +1289,8 @@ pub fn known_tray_resident_app_name(exe_key: &str) -> Option<&'static str> {
         _ => {
             if norm.contains("hoyoplay") || (norm.contains("mihoyo") && exe_basename(&norm) == "launcher.exe") {
                 Some("米哈游启动器")
+            } else if norm.contains("leigod") || norm.contains("leishen") {
+                Some("雷神加速器")
             } else {
                 None
             }

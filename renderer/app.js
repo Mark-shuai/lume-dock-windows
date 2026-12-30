@@ -42,7 +42,7 @@ const defaultSettings = {
   trashCollectedShortcuts: false,
   lyricsBar: false, lyricsTitle: '', lyricsArtist: '', lyricsText: '', lyricsAutoPlay: true, lyricsInterval: 4,
   mediaBar: false,
-  showRecycleBin: true, showSettingsInDock: false, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, showDockTray: true, dockTrayMode: 'expanded', dockTrayLayout: 'horizontal', showTrayCountBadge: false, hiddenTrayApps: [], pinnedTrayApps: [], windowFocusOnClick: true, hideOnFullscreen: true, dodgeExcludeApps: '',
+  showRecycleBin: true, showSettingsInDock: false, runningIndicators: true, notificationBadges: true, showRunningApps: true, showRemovableDrives: true, showDockTray: true, dockTrayMode: 'expanded', dockTrayLayout: 'horizontal', dockTrayIconSize: 36, showTrayCountBadge: false, hiddenTrayApps: [], pinnedTrayApps: [], windowFocusOnClick: true, hideOnFullscreen: true, dodgeExcludeApps: '',
   accentColor: '#0A84FF', iconSize: 64, iconGap: 4, dockWidth: 56, autoExpandDock: true, magnifyScale: 162, dockBottomGap: 8,
   glassStyle: 'classic', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24,
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
@@ -448,7 +448,7 @@ function normalizeSettings(value) {
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
   result.launcherDensity = ['standard', 'compact', 'list'].includes(source.launcherDensity) ? source.launcherDensity : 'standard';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
-  for (const [key, min, max] of [['glassRadius', 0, 44], ['glassOpacity', 0, 85], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['dockBorderWidth', 0, 4], ['dockPaddingX', 6, 40], ['dockPaddingY', 4, 24], ['dockBgImageOpacity', 10, 100], ['iconSize', 24, 128], ['iconGap', 0, 28], ['iconCornerRadius', 0, 50], ['iconShadow', 0, 100], ['iconSaturation', 0, 200], ['iconBrightness', 60, 150], ['reflectionOpacity', 10, 80], ['reflectionHeight', 20, 85], ['reflectionGap', 0, 14], ['labelFontSize', 10, 18], ['labelBgOpacity', 0, 100], ['indicatorSize', 3, 8], ['dockWidth', 30, 100], ['magnifyScale', 110, 250], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 80], ['dockOffsetX', -400, 400], ['dockOffsetY', -400, 400], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['floatingLyricsSize', 13, 28], ['floatingLyricsOpacity', 35, 100], ['desktopWidgetScale', 80, 135], ['desktopWidgetOpacity', 35, 100], ['snapZonesRatio', 40, 80], ['subDockIconSize', 36, 72], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
+  for (const [key, min, max] of [['glassRadius', 0, 44], ['glassOpacity', 0, 85], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['dockBorderWidth', 0, 4], ['dockPaddingX', 6, 40], ['dockPaddingY', 4, 24], ['dockBgImageOpacity', 10, 100], ['iconSize', 24, 128], ['dockTrayIconSize', 24, 56], ['iconGap', 0, 28], ['iconCornerRadius', 0, 50], ['iconShadow', 0, 100], ['iconSaturation', 0, 200], ['iconBrightness', 60, 150], ['reflectionOpacity', 10, 80], ['reflectionHeight', 20, 85], ['reflectionGap', 0, 14], ['labelFontSize', 10, 18], ['labelBgOpacity', 0, 100], ['indicatorSize', 3, 8], ['dockWidth', 30, 100], ['magnifyScale', 110, 250], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 80], ['dockOffsetX', -400, 400], ['dockOffsetY', -400, 400], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['floatingLyricsSize', 13, 28], ['floatingLyricsOpacity', 35, 100], ['desktopWidgetScale', 80, 135], ['desktopWidgetOpacity', 35, 100], ['snapZonesRatio', 40, 80], ['subDockIconSize', 36, 72], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
     const number = Number(source[key]);
     result[key] = Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : defaultSettings[key];
   }
@@ -1201,6 +1201,8 @@ function applyDockPreferences({ forceLayout = false, deferLayout = false } = {})
     ? Math.max(4, rowHeight - settings.iconSize - padY * 2 - 4)
     : (activeCollapsedH - 116 - (settings.iconSize - 64) - (padY - 12) * 2);
   root.setProperty('--icon-size', `${settings.iconSize}px`);
+  const trayIconSize = Math.max(24, Math.min(56, Number(settings.dockTrayIconSize) || 36));
+  root.setProperty('--tray-icon-size', `${trayIconSize}px`);
   root.setProperty('--icon-gap', `${settings.iconGap}px`);
   root.setProperty('--dock-pad-x', `${padX}px`);
   root.setProperty('--dock-pad-y', `${padY}px`);
@@ -1845,7 +1847,7 @@ function updateLauncherGridSummary() {
     : `当前屏幕 ${preview.aspectLabel} · ${settings.launcherGridMode === 'auto' ? '自动' : '自定义'} ${preview.cols}×${preview.rows} 网格（每页 ${preview.pageSize} 个）`;
 }
 function syncPreferenceControls() {
-  for (const [id, unit] of [['iconSize', 'px'], ['iconGap', 'px'], ['iconCornerRadius', '%'], ['iconShadow', '%'], ['iconSaturation', '%'], ['iconBrightness', '%'], ['reflectionOpacity', '%'], ['reflectionHeight', '%'], ['reflectionGap', 'px'], ['labelFontSize', 'px'], ['labelBgOpacity', '%'], ['indicatorSize', 'px'], ['dockBorderWidth', 'px'], ['dockPaddingX', 'px'], ['dockPaddingY', 'px'], ['dockBgImageOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['dockOffsetX', 'px'], ['dockOffsetY', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px'], ['floatingLyricsSize', 'px'], ['floatingLyricsOpacity', '%'], ['desktopWidgetScale', '%'], ['desktopWidgetOpacity', '%'], ['snapZonesRatio', '%'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
+  for (const [id, unit] of [['iconSize', 'px'], ['dockTrayIconSize', 'px'], ['iconGap', 'px'], ['iconCornerRadius', '%'], ['iconShadow', '%'], ['iconSaturation', '%'], ['iconBrightness', '%'], ['reflectionOpacity', '%'], ['reflectionHeight', '%'], ['reflectionGap', 'px'], ['labelFontSize', 'px'], ['labelBgOpacity', '%'], ['indicatorSize', 'px'], ['dockBorderWidth', 'px'], ['dockPaddingX', 'px'], ['dockPaddingY', 'px'], ['dockBgImageOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['dockOffsetX', 'px'], ['dockOffsetY', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px'], ['floatingLyricsSize', 'px'], ['floatingLyricsOpacity', '%'], ['desktopWidgetScale', '%'], ['desktopWidgetOpacity', '%'], ['snapZonesRatio', '%'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
     const input = document.querySelector(`#${id}`);
     const out = document.querySelector(`#${id}Value`);
     if (input) input.value = settings[id];
@@ -2006,6 +2008,8 @@ function syncPreferenceControls() {
   const dockTrayLayoutSelect = document.querySelector('#dockTrayLayoutSelect');
   if (dockTrayLayoutSelect) dockTrayLayoutSelect.value = settings.dockTrayLayout || 'horizontal';
   if (dockTrayLayoutRow) dockTrayLayoutRow.hidden = currentTrayMode === 'off';
+  const dockTrayIconSizeRow = document.querySelector('#dockTrayIconSizeRow');
+  if (dockTrayIconSizeRow) dockTrayIconSizeRow.hidden = currentTrayMode === 'off';
   const settingsTrayFold = document.querySelector('#settingsTrayAppsFold');
   if (settingsTrayFold) settingsTrayFold.hidden = currentTrayMode === 'off';
   applySettingsNavLayout();
@@ -2650,6 +2654,14 @@ function parseDodgeExcludeList(raw) {
 }
 
 const DOCK_TRAY_INLINE_LIMIT = 8;
+function getEffectiveTrayInlineLimit(cfg = settings) {
+  const layout = cfg?.dockTrayLayout || 'horizontal';
+  if (layout === 'vertical') return DOCK_TRAY_INLINE_LIMIT;
+  const sz = Number(cfg?.dockTrayIconSize) || 36;
+  if (sz >= 48) return 5;
+  if (sz >= 40) return 6;
+  return DOCK_TRAY_INLINE_LIMIT;
+}
 let settingsTrayCache = [];
 let settingsTrayRefreshPending = false;
 
@@ -2687,7 +2699,7 @@ function isTrayEntryShownOnDock(entry, visibleList = null) {
   const pid = Number(entry?.pid) || 0;
   let idx = list.findIndex(e => trayEntryHideKey(e) === key && (Number(e?.pid) || 0) === pid);
   if (idx < 0) idx = list.findIndex(e => trayEntryHideKey(e) === key);
-  return idx >= 0 ? idx < DOCK_TRAY_INLINE_LIMIT : true;
+  return idx >= 0 ? idx < getEffectiveTrayInlineLimit() : true;
 }
 
 function syncTrayProxyLayoutUi() {
@@ -5846,8 +5858,9 @@ function renderDock() {
   </article>`).join('');
   };
   let dockTraySection = '';
+  const trayInlineLimit = getEffectiveTrayInlineLimit();
   if (trayMode === 'collapsed') {
-    const pinnedInline = visibleTray.filter(e => isTrayEntryPinned(e)).slice(0, DOCK_TRAY_INLINE_LIMIT);
+    const pinnedInline = visibleTray.filter(e => isTrayEntryPinned(e)).slice(0, trayInlineLimit);
     const foldedCount = pinnedInline.length > 0 ? Math.max(0, visibleTray.length - pinnedInline.length) : visibleTray.length;
     const tip = visibleTray.length > 0
       ? `后台托盘抽屉（${visibleTray.length} 个应用 · 左键展开开关 / 右键切换排列）`
@@ -5861,7 +5874,7 @@ function renderDock() {
   } else if (trayMode === 'expanded') {
     const hiddenTrayCount = Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0;
     if (visibleTray.length || hiddenTrayCount > 0) {
-      const shownTray = visibleTray.slice(0, DOCK_TRAY_INLINE_LIMIT);
+      const shownTray = visibleTray.slice(0, trayInlineLimit);
       const overflowTrayCount = Math.max(0, visibleTray.length - shownTray.length);
       const trailingControl = overflowTrayCount > 0
         ? `<article class="dock-item dock-tray-item dock-tray-more" data-system-id="tray-more" data-tray-more="1">
@@ -12512,6 +12525,24 @@ document.querySelector('#dockTrayModeSelect')?.addEventListener('change', event 
 document.querySelector('#dockTrayLayoutSelect')?.addEventListener('change', event => {
   setDockTrayLayout(event.currentTarget.value, { silent: true });
 });
+document.querySelector('#dockTrayIconSize')?.addEventListener('input', event => {
+  const prevLimit = getEffectiveTrayInlineLimit(settings);
+  const size = Math.max(24, Math.min(56, Math.round(Number(event.currentTarget.value) || 36)));
+  settings.dockTrayIconSize = size;
+  const out = document.querySelector('#dockTrayIconSizeValue');
+  if (out) out.textContent = `${size}px`;
+  applyDockPreferences();
+  if (!isSettingsWindow) {
+    if (getEffectiveTrayInlineLimit(settings) !== prevLimit) {
+      renderDock();
+      if (!trayProxyPopover?.hidden) void refreshTrayProxyList();
+    } else {
+      dockMotion.refresh({ preservePointer: false });
+      scheduleSyncDockTightSpan();
+    }
+  }
+  persistPreferences();
+});
 document.querySelector('#settingsTrayAppsFold')?.addEventListener('toggle', event => {
   if (event.currentTarget.open) void refreshSettingsTrayApps();
 });
@@ -12981,10 +13012,11 @@ function syncSharedState(hint = null) {
   if (iconsChanged) iconEditor.refresh();
   const hiddenTrayChanged = JSON.stringify(previous.hiddenTrayApps || []) !== JSON.stringify(settings.hiddenTrayApps || []);
   const pinnedTrayChanged = JSON.stringify(previous.pinnedTrayApps || []) !== JSON.stringify(settings.pinnedTrayApps || []);
-  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || previous.dockTrayLayout !== settings.dockTrayLayout || previous.showTrayCountBadge !== settings.showTrayCountBadge || hiddenTrayChanged || pinnedTrayChanged || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
+  const trayInlineLimitChanged = getEffectiveTrayInlineLimit(previous) !== getEffectiveTrayInlineLimit(settings);
+  if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || previous.dockTrayLayout !== settings.dockTrayLayout || trayInlineLimitChanged || previous.showTrayCountBadge !== settings.showTrayCountBadge || hiddenTrayChanged || pinnedTrayChanged || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
     syncDynamicRunningSection();
     if (previous.showRemovableDrives !== settings.showRemovableDrives) void refreshRemovableDrives(true);
-    if (previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || previous.dockTrayLayout !== settings.dockTrayLayout || previous.showTrayCountBadge !== settings.showTrayCountBadge || hiddenTrayChanged || pinnedTrayChanged) {
+    if (previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || previous.dockTrayLayout !== settings.dockTrayLayout || trayInlineLimitChanged || previous.showTrayCountBadge !== settings.showTrayCountBadge || hiddenTrayChanged || pinnedTrayChanged) {
       syncTrayProxyLayoutUi();
       if (!settings.showDockTray) { dockTrayItems = []; dockTraySignature = ''; renderDock(); }
       else {
@@ -13012,6 +13044,7 @@ function syncSharedState(hint = null) {
     || previous.dockPaddingY !== settings.dockPaddingY
     || previous.iconGap !== settings.iconGap
     || previous.iconSize !== settings.iconSize
+    || previous.dockTrayIconSize !== settings.dockTrayIconSize
     || previous.dockWidth !== settings.dockWidth
     || previous.autoExpandDock !== settings.autoExpandDock
     || previous.hoverEffect !== settings.hoverEffect
@@ -13368,22 +13401,74 @@ async function openStatusFlyout(targetEl, topBarHeightPx) {
   return true;
 }
 
+const TRAY_ICON_ALIAS_GROUPS = [
+  ['wetype', ['微信输入法', 'wetype']],
+  ['wechat', ['微信', 'wechat', 'weixin']],
+  ['leigod', ['雷神', 'leigod', 'leishen']],
+  ['huorong', ['火绒', 'huorong', 'usysdiag', 'hipstray']],
+  ['uuremote', ['uu远程', 'uuremote']],
+  ['uubooster', ['uu加速器', 'uubooster', 'neteaseuu']],
+  ['cloudmusic', ['网易云', 'cloudmusic']],
+  ['qqmusic', ['qq音乐', 'qqmusic']],
+  ['heybox', ['小黑盒', 'heybox']],
+  ['thunder', ['迅雷', 'xunlei', 'thunder']],
+  ['sunlogin', ['向日葵', 'sunlogin']],
+  ['baidunetdisk', ['百度网盘', 'baidunetdisk']],
+  ['aliyundrive', ['阿里云盘', 'aliyundrive', 'alidrive']],
+  ['quark', ['夸克网盘', 'quarkclouddrive']],
+];
+
+function trayIconAliasGroupOf(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/[\s\-_.:：()（）[\]·—|]+/g, '');
+  if (!s) return '';
+  for (const [id, keywords] of TRAY_ICON_ALIAS_GROUPS) {
+    if (keywords.some(k => s.includes(k))) return id;
+  }
+  return '';
+}
+
+function exeStemOf(targetPath) {
+  const raw = String(targetPath || '').trim().replace(/^"+|"+$/g, '');
+  if (!raw) return '';
+  const tail = raw.split(/[\\/]/).pop() || '';
+  return tail.replace(/\.(exe|lnk|appref-ms)$/i, '').toLowerCase();
+}
+
 function resolveLocalTrayIcon(entry) {
   if (entry?.icon && typeof entry.icon === 'string' && entry.icon.startsWith('data:image/')) {
     return entry.icon;
   }
   const clean = String(entry?.name || '').trim().toLowerCase();
-  if (!clean) return '';
-  const base = clean.split(/\s[-—·|]\s|\s*\(|\s*（|[:：]/)[0].trim();
+  const entryTargetStem = exeStemOf(entry?.target);
+  const entryGroup = trayIconAliasGroupOf(clean) || trayIconAliasGroupOf(entry?.target);
+  if (!clean && !entryTargetStem) return '';
+  const base = clean.split(/\s[-—·|]\s|\s*\(|\s*（|\(|[:：·—]/)[0].trim();
+
+  const matchesCandidate = (candName, candTarget) => {
+    const an = String(candName || '').trim().toLowerCase();
+    const candStem = exeStemOf(candTarget);
+    const candGroup = trayIconAliasGroupOf(an) || trayIconAliasGroupOf(candTarget);
+    if (entryGroup && candGroup && entryGroup !== candGroup) return false;
+    if (entryTargetStem && candStem && entryTargetStem.length >= 3 && entryTargetStem === candStem) return true;
+    if (entryGroup && candGroup && entryGroup === candGroup) return true;
+    if (!an) return false;
+    return an === clean || an === base || (base.length >= 2 && (an.includes(base) || base.includes(an)));
+  };
+
+  // 1. Check sibling tray items that already have a live extracted HD icon (handles UIA/resident pairs).
+  const siblingPool = [...(Array.isArray(dockTrayItems) ? dockTrayItems : []), ...(Array.isArray(settingsTrayCache) ? settingsTrayCache : [])];
+  for (const sib of siblingPool) {
+    if (!sib || sib === entry || typeof sib.icon !== 'string' || !sib.icon.startsWith('data:image/')) continue;
+    if (matchesCandidate(sib.name, sib.target)) return sib.icon;
+  }
+
+  // 2. Fall back to pinned Dock apps & Start Menu / Desktop scanned app library (including custom icons).
   const pool = [...flattenPinnedApps(items), ...(Array.isArray(libraryItems) ? libraryItems : [])];
   for (const app of pool) {
-    const an = String(app?.name || '').trim().toLowerCase();
-    if (!an) continue;
-    if (an === clean || an === base || (base.length >= 2 && (an.includes(base) || base.includes(an)))) {
-      const custom = window.customIconStore?.get?.(app);
-      if (custom) return custom;
-      if (app.icon && typeof app.icon === 'string' && app.icon.startsWith('data:image/')) return app.icon;
-    }
+    if (!matchesCandidate(app?.name, app?.target)) continue;
+    const custom = window.customIconStore?.get?.(app);
+    if (custom) return custom;
+    if (app.icon && typeof app.icon === 'string' && app.icon.startsWith('data:image/')) return app.icon;
   }
   return '';
 }
@@ -13490,11 +13575,12 @@ async function refreshTrayProxyList() {
     const activeTray = computeVisibleDockTrayItems(rawList, { respectMode: false });
     const hiddenEntries = rawList.filter(entry => isTrayEntryHidden(entry));
     const currentMode = settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded');
+    const inlineLimit = getEffectiveTrayInlineLimit();
     const isOverflowOnly = trayProxyMode === 'overflow'
       && !isTopBarWindow
       && currentMode === 'expanded'
-      && activeTray.length > DOCK_TRAY_INLINE_LIMIT;
-    const baseVisible = isOverflowOnly ? activeTray.slice(DOCK_TRAY_INLINE_LIMIT) : activeTray;
+      && activeTray.length > inlineLimit;
+    const baseVisible = isOverflowOnly ? activeTray.slice(inlineLimit) : activeTray;
     const showHiddenNow = trayProxyShowHidden || (currentMode === 'expanded' && !isOverflowOnly && hiddenEntries.length > 0);
     const list = showHiddenNow ? [...baseVisible, ...hiddenEntries] : baseVisible;
     const isEn = activeLocale() === 'en-US';

@@ -739,12 +739,30 @@ app.whenReady().then(async () => {
     await until(() => js('document.querySelector("#trayProxyPopover").dataset.trayLayout === "vertical" && document.querySelectorAll(".dock-tray-stack").length === 4 && document.querySelectorAll(".dock-tray-slot").length === 8'), 'vertical layout stacks 8 inline tray apps into 4 compact 2-row columns');
     const verticalMetrics = await js(`(() => {
       const pop = document.querySelector('#trayProxyPopover');
+      const resetBtn = document.querySelector('#trayProxyResetPos');
+      const hiddenBtn = document.querySelector('#trayProxyShowHidden');
+      const prevReset = resetBtn.hidden;
+      const prevHidden = hiddenBtn.hidden;
+      resetBtn.hidden = false;
+      hiddenBtn.hidden = false;
       const pr = pop.getBoundingClientRect();
+      const countRect = document.querySelector('#trayProxyCount').getBoundingClientRect();
+      const actionsRect = document.querySelector('.tray-proxy-actions').getBoundingClientRect();
+      resetBtn.hidden = prevReset;
+      hiddenBtn.hidden = prevHidden;
       const firstToggle = document.querySelector('#trayProxyList .tray-dock-toggle');
       const tr = firstToggle?.getBoundingClientRect();
-      return { popW: Math.round(pr.width), popH: Math.round(pr.height), toggleVisible: Boolean(tr && tr.width >= 24 && tr.height >= 14), hintVisible: !document.querySelector('#trayProxyHint')?.hidden };
+      return {
+        popW: Math.round(pr.width),
+        popH: Math.round(pr.height),
+        headerGap: Math.round(actionsRect.left - countRect.right),
+        actionsInside: actionsRect.right <= pr.right + 1,
+        toggleVisible: Boolean(tr && tr.width >= 24 && tr.height >= 14),
+        hintVisible: !document.querySelector('#trayProxyHint')?.hidden,
+      };
     })()`);
-    assert.ok(verticalMetrics.popW <= 292 && verticalMetrics.popH <= 376, `vertical tray popover must stay compact: ${JSON.stringify(verticalMetrics)}`);
+    assert.ok(verticalMetrics.popW <= 320 && verticalMetrics.popH <= 376, `vertical tray popover must stay compact: ${JSON.stringify(verticalMetrics)}`);
+    assert.ok(verticalMetrics.headerGap >= 6 && verticalMetrics.actionsInside, `tray popover header badge and all 5 action buttons must never overlap: ${JSON.stringify(verticalMetrics)}`);
     assert.equal(verticalMetrics.toggleVisible, true, 'vertical tray popover exposes live per-app Dock visibility toggles');
     assert.equal(verticalMetrics.hintVisible, true, 'vertical tray popover displays toggle helper hint');
     // Switch to Compact 4-col Grid layout & verify tight grid bounds
@@ -754,7 +772,7 @@ app.whenReady().then(async () => {
       const pr = document.querySelector('#trayProxyPopover').getBoundingClientRect();
       return { popW: Math.round(pr.width), popH: Math.round(pr.height) };
     })()`);
-    assert.ok(gridMetrics.popW <= 304 && gridMetrics.popH <= 332, `grid tray popover must stay compact: ${JSON.stringify(gridMetrics)}`);
+    assert.ok(gridMetrics.popW <= 318 && gridMetrics.popH <= 332, `grid tray popover must stay compact: ${JSON.stringify(gridMetrics)}`);
     // Drag header by (-36, -24) and verify position updates & reset button appears, then reset snaps back.
     const dragRes = await js(`(() => {
       const hdr = document.querySelector('#trayProxyHeader');
@@ -802,6 +820,50 @@ app.whenReady().then(async () => {
     await js('setDockTrayLayout("horizontal", { silent: true }); closeAllStatusFlyouts();');
     await prefs('(() => { const s = document.querySelector("#dockTrayModeSelect"); s.value = "expanded"; s.dispatchEvent(new Event("change")); })()');
     await until(() => js('settings.dockTrayMode === "expanded" && settings.dockTrayLayout === "horizontal"'), 'restores expanded horizontal tray defaults for subsequent tests');
+    // v0.35.2: Adjustable Tray Icon Size slider (24px-56px, default 36px) scales both horizontal tray icons and vertical 2-row stacked slots live.
+    const traySizeBefore = await js(`(() => {
+      const icon = document.querySelector('.dock-tray-item .dock-icon');
+      return {
+        setting: settings.dockTrayIconSize,
+        cssVar: getComputedStyle(document.documentElement).getPropertyValue('--tray-icon-size').trim(),
+        w: icon ? Math.round(icon.getBoundingClientRect().width) : 0,
+      };
+    })()`);
+    assert.equal(traySizeBefore.setting, 36, 'dockTrayIconSize defaults to 36px');
+    assert.equal(traySizeBefore.cssVar, '36px', '--tray-icon-size defaults to 36px');
+    await prefs('(() => { const r = document.querySelector("#dockTrayIconSize"); r.value = "48"; r.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(() => js('settings.dockTrayIconSize === 48 && getComputedStyle(document.documentElement).getPropertyValue("--tray-icon-size").trim() === "48px"'), 'dockTrayIconSize slider syncs 48px live to Dock');
+    const traySizeHorizontal48 = await js(`(() => {
+      const icon = document.querySelector('.dock-tray-item .dock-icon');
+      return {
+        w: icon ? Math.round(icon.getBoundingClientRect().width) : 0,
+        inlineCount: document.querySelectorAll('.dock-tray-item[data-tray-id]').length,
+      };
+    })()`);
+    assert.ok(traySizeHorizontal48.w > traySizeBefore.w + 8, `enlarging tray icon size to 48px must grow horizontal tray button (${traySizeBefore.w}px -> ${traySizeHorizontal48.w}px)`);
+    assert.equal(traySizeHorizontal48.inlineCount, 5, 'enlarging horizontal tray icons to 48px must adapt inline count to 5 so +N and clock stay unclipped');
+    await js('setDockTrayLayout("vertical", { silent: true })');
+    await until(() => js('document.querySelectorAll(".dock-tray-slot").length >= 2'), 'switches to vertical 2-row tray stack');
+    const traySlot48 = await js(`Math.round(document.querySelector('.dock-tray-slot').getBoundingClientRect().width)`);
+    assert.ok(traySlot48 * 2 + 2 <= 48, `vertical 2-row stack slots (${traySlot48}px) must stay strictly flush within iconSize (48px)`);
+    await prefs('(() => { const r = document.querySelector("#dockTrayIconSize"); r.value = "24"; r.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(() => js('settings.dockTrayIconSize === 24'), 'shrinks dockTrayIconSize to 24px live');
+    const traySlot24 = await js(`Math.round(document.querySelector('.dock-tray-slot').getBoundingClientRect().width)`);
+    assert.ok(traySlot48 > traySlot24 + 3, `dockTrayIconSize must scale vertical 2-row stacked tray slots (${traySlot24}px -> ${traySlot48}px)`);
+    // Verify frontend Leigod brand alias fallback resolves a missing UIA icon from sibling/library icon.
+    const leigodFallbackOk = await js(`(() => {
+      const samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      const saved = libraryItems.slice();
+      libraryItems.push({ id: 'lib-leigod', name: '雷神加速器', target: 'C:\\\\Program Files (x86)\\\\LeiGod_Acc\\\\leigod.exe', icon: samplePng });
+      const resolved = resolveLocalTrayIcon({ name: '雷神网游加速器', target: '' });
+      libraryItems.length = 0;
+      libraryItems.push(...saved);
+      return resolved === samplePng;
+    })()`);
+    assert.equal(leigodFallbackOk, true, 'resolveLocalTrayIcon must resolve Leigod UIA label via brand alias fallback');
+    await prefs('(() => { const r = document.querySelector("#dockTrayIconSize"); r.value = "36"; r.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await js('setDockTrayLayout("horizontal", { silent: true })');
+    await until(() => js('settings.dockTrayIconSize === 36 && settings.dockTrayLayout === "horizontal"'), 'restores 36px horizontal tray default');
     // v0.32.11: Removing an earlier tray item shifts array indexes; reused DOM nodes MUST still invoke their OWN app (never jumping to the neighbor app!).
     ipcMain.removeHandler('dock:list-tray-icons');
     ipcMain.handle('dock:list-tray-icons', () => ({

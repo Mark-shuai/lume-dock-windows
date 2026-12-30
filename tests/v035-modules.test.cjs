@@ -243,4 +243,20 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   ]) {
     assert.ok(overlaysCss.includes(token), `overlays.css must unify surface styling for ${token}`);
   }
+
+  // 14. Regression guards: stacked tray slot tooltip isolation & tray popover header no-overlap width
+  const stylesCss = fs.readFileSync(path.join(ROOT, 'renderer/styles.css'), 'utf8');
+  assert.match(stylesCss, /\.dock-item:hover\s*>\s*\.dock-label/, 'global hover label rule must use direct child > so stacked tray slots never show both labels at once');
+  assert.match(stylesCss, /\.tray-proxy-popover\[data-tray-layout="vertical"\]\s*\{[^}]*width:\s*298px/, 'vertical tray popover must reserve enough width for all 5 header buttons + count badge');
+
+  // 15. Regression guards: configurable Tray Icon Size (24px-56px) & Leigod/Chinese tray brand alias matcher
+  assert.match(appJs, /dockTrayIconSize:\s*36/);
+  assert.match(appJs, /--tray-icon-size/);
+  assert.ok(html.includes('id="dockTrayIconSize"'), 'Settings must include #dockTrayIconSize range slider');
+  assert.match(stylesCss, /--tray-stack-slot:/, 'vertical 2-row tray slots must derive size from --tray-icon-size');
+  const trayRs = fs.readFileSync(path.join(srcDir, 'win_tray_proxy.rs'), 'utf8');
+  assert.match(trayRs, /fn tray_alias_group\b/, 'win_tray_proxy.rs must define shared tray_alias_group');
+  assert.match(trayRs, /"leigod"/, 'win_tray_proxy.rs must include Leigod Accelerator brand aliases');
+  const winWinRs = fs.readFileSync(path.join(srcDir, 'win_windows.rs'), 'utf8');
+  assert.match(winWinRs, /"leigod\.exe"/, 'win_windows.rs must recognize Leigod Accelerator resident processes');
 });
