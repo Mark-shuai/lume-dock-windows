@@ -562,6 +562,7 @@
     ['#wsSceneLayoutSelect option[value="ultrawide-3"]', '◫ Ultrawide 3-Col'],
     ['#wsSceneLayoutSelect option[value="quad"]', '⊞ 2×2 Quad'],
     ['#wsSceneLayoutSelect option[value="stack-2"]', '⬓ Top / Bottom'],
+    ['#syncTrayIconSizeBtn', 'Match Main Icons'],
     ['#wsSceneLayoutSelect option[value="focus-center"]', '▣ Focus Center'],
   ];
 
@@ -605,6 +606,7 @@
     ['showSettingsInDockToggle', 'Show Settings Icon on Dock', 'Hidden by default — right-click anywhere on the Dock to open Settings'],
     ['recycleBinToggle', 'Show Recycle Bin', 'Click to open, drag files to delete, right-click to empty'],
     ['hideDockBackgroundToggle', 'Hide Dock Background (Floating)', 'Remove the glass pill background and borders so icons float cleanly over wallpaper'],
+    ['iconHoverBgToggle', 'Icon Hover Rounded Backdrop', 'Off by default; show a subtle translucent rounded-square plate behind hovered icons'],
     ['iconReflectionToggle', 'App Icon Reflection', 'Render a soft live mirror reflection beneath horizontal Dock icons'],
     ['clickEffectSelect', 'Icon Click Animation', 'Choose click feedback animation when launching or switching apps'],
     ['iconShapeSelect', 'Uniform Icon Shape', 'Unify icon masks into macOS squircle or clean circle (off by default)'],
@@ -707,7 +709,7 @@
     ['desktopWidgetScale', 'Widget Scale '],
     ['desktopWidgetOpacity', 'Card Opacity '],
     ['snapZonesRatio', 'Primary Split Ratio '],
-    ['dockTrayIconSize', 'Tray Icon Size '],
+    ['dockTrayIconSize', 'Tray Task Icon Size '],
   ];
 
   const EN_PLACEHOLDERS = [

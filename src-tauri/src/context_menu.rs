@@ -36,6 +36,8 @@ pub struct ContextMenuDescriptor {
     pub groups: Option<Vec<ContextGroupEntry>>,
     pub taskbar_hidden: Option<bool>,
     pub settings_in_dock: Option<bool>,
+    pub tray_enabled: Option<bool>,
+    pub tray_hidden_count: Option<u32>,
     pub tray_layout: Option<String>,
     pub tray_shown_on_dock: Option<bool>,
     pub clock_style: Option<String>,
@@ -266,6 +268,10 @@ pub fn build_context_menu(
             }
             sep()?;
             add(
+                "ctx:open-tray-drawer",
+                tr("管理全部后台托盘…", "Manage All Background Tray Apps…"),
+            )?;
+            add(
                 "ctx:open-tray-overflow",
                 tr("展开系统隐藏托盘 (Win+B)", "Open System Hidden Tray (Win+B)"),
             )?;
@@ -385,6 +391,19 @@ pub fn build_context_menu(
         }
         "settings" | "dock-bg" => {
             add("ctx:open-settings", tr("打开程序坞设置", "Open Dock Settings"))?;
+            if descriptor.tray_enabled != Some(false) {
+                let hidden_n = descriptor.tray_hidden_count.unwrap_or(0);
+                let tray_label = if hidden_n > 0 {
+                    if is_en {
+                        format!("Manage Background Tray ({hidden_n} hidden)…")
+                    } else {
+                        format!("后台托盘管理（已收起 {hidden_n} 个）…")
+                    }
+                } else {
+                    tr("后台托盘管理…", "Manage Background Tray…").to_string()
+                };
+                add("ctx:open-tray-drawer", &tray_label)?;
+            }
             add("ctx:open-winx-menu", tr("Windows 系统快捷菜单 (Win+X)", "Windows Power Menu (Win+X)"))?;
             add("ctx:open-task-view", tr("任务视图 / 虚拟桌面 (Win+Tab)", "Task View / Virtual Desktops (Win+Tab)"))?;
             if descriptor.taskbar_hidden == Some(true) {

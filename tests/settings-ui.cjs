@@ -479,6 +479,11 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector("#deleteProfileButton").click()');
     await until(() => js(`profileState.activeId === "default" && items.length === ${defaultCountBefore}`), 'deleting QA profile restores default items');
 
+    assert.equal(await js('settings.iconHoverBg === false && document.documentElement.dataset.iconHoverBg === "off"'), true, 'iconHoverBg defaults OFF');
+    await prefs('document.querySelector("#iconHoverBgToggle").click()');
+    await until(() => js('settings.iconHoverBg === true && document.documentElement.dataset.iconHoverBg === "on"'), 'enabling iconHoverBg syncs live to Dock');
+    await prefs('document.querySelector("#iconHoverBgToggle").click()');
+    await until(() => js('settings.iconHoverBg === false && document.documentElement.dataset.iconHoverBg === "off"'), 'disabling iconHoverBg restores clean frameless hover');
     // v0.18.0: uniform icon shape, system action icon pin, boss key, custom search & in-memory clipboard history sync.
     await prefs('(() => { const s=document.querySelector("#iconShapeSelect"); s.value="squircle"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
     await until(() => js('settings.iconShape === "squircle" && document.documentElement.dataset.iconShape === "squircle"'), 'uniform icon shape syncs live to Dock');
@@ -842,14 +847,31 @@ app.whenReady().then(async () => {
     })()`);
     assert.ok(traySizeHorizontal48.w > traySizeBefore.w + 8, `enlarging tray icon size to 48px must grow horizontal tray button (${traySizeBefore.w}px -> ${traySizeHorizontal48.w}px)`);
     assert.equal(traySizeHorizontal48.inlineCount, 5, 'enlarging horizontal tray icons to 48px must adapt inline count to 5 so +N and clock stay unclipped');
+    // Switching to vertical layout while size is 48px (> 36px, equal to current 48px iconSize) engages 1:1 full-size parity with left-side app icons!
     await js('setDockTrayLayout("vertical", { silent: true })');
-    await until(() => js('document.querySelectorAll(".dock-tray-slot").length >= 2'), 'switches to vertical 2-row tray stack');
-    const traySlot48 = await js(`Math.round(document.querySelector('.dock-tray-slot').getBoundingClientRect().width)`);
-    assert.ok(traySlot48 * 2 + 2 <= 48, `vertical 2-row stack slots (${traySlot48}px) must stay strictly flush within iconSize (48px)`);
+    await until(() => js('settings.dockTrayLayout === "vertical" && document.documentElement.dataset.trayFullSize === "on" && document.querySelectorAll(".dock-tray-item[data-tray-id]").length === 5 && document.querySelectorAll(".dock-tray-slot").length === 0'), 'vertical layout at main iconSize (48px) enables 1:1 full-size single-row parity with main Dock icons');
+    const verticalLargeTask = await js(`(() => {
+      const icon = document.querySelector('.dock-tray-item[data-tray-id] .dock-icon');
+      const img = icon?.querySelector('img');
+      const mainImg = document.querySelector('.dock-item[data-id] .dock-icon img');
+      return {
+        btnW: icon ? Math.round(icon.getBoundingClientRect().width) : 0,
+        imgW: img ? Math.round(img.getBoundingClientRect().width) : 0,
+        mainW: mainImg ? Math.round(mainImg.getBoundingClientRect().width) : 0,
+      };
+    })()`);
+    assert.equal(verticalLargeTask.btnW, 48, `full-size tray task button must match main iconSize 48px, got ${JSON.stringify(verticalLargeTask)}`);
+    if (verticalLargeTask.imgW > 0 && verticalLargeTask.mainW > 0) {
+      assert.equal(verticalLargeTask.imgW, verticalLargeTask.mainW, `full-size tray artwork must match main app icon width 1:1 (${JSON.stringify(verticalLargeTask)})`);
+    }
+    // Lowering tray icon size back to 36px enters compact 2-row vertical stack, and lowering to 24px shrinks slots further
+    await prefs('(() => { const r = document.querySelector("#dockTrayIconSize"); r.value = "36"; r.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    await until(() => js('settings.dockTrayIconSize === 36 && document.documentElement.dataset.trayFullSize === "off" && document.querySelectorAll(".dock-tray-slot").length >= 2'), 'vertical layout at 36px restores compact 2-row tray stack');
+    const traySlot36 = await js(`Math.round(document.querySelector('.dock-tray-slot').getBoundingClientRect().width)`);
     await prefs('(() => { const r = document.querySelector("#dockTrayIconSize"); r.value = "24"; r.dispatchEvent(new Event("input", { bubbles: true })); })()');
     await until(() => js('settings.dockTrayIconSize === 24'), 'shrinks dockTrayIconSize to 24px live');
     const traySlot24 = await js(`Math.round(document.querySelector('.dock-tray-slot').getBoundingClientRect().width)`);
-    assert.ok(traySlot48 > traySlot24 + 3, `dockTrayIconSize must scale vertical 2-row stacked tray slots (${traySlot24}px -> ${traySlot48}px)`);
+    assert.ok(traySlot36 > traySlot24 + 2, `dockTrayIconSize must scale vertical 2-row stacked tray slots (${traySlot24}px -> ${traySlot36}px)`);
     // Verify frontend Leigod brand alias fallback resolves a missing UIA icon from sibling/library icon.
     const leigodFallbackOk = await js(`(() => {
       const samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -864,6 +886,25 @@ app.whenReady().then(async () => {
     await prefs('(() => { const r = document.querySelector("#dockTrayIconSize"); r.value = "36"; r.dispatchEvent(new Event("input", { bubbles: true })); })()');
     await js('setDockTrayLayout("horizontal", { silent: true })');
     await until(() => js('settings.dockTrayIconSize === 36 && settings.dockTrayLayout === "horizontal"'), 'restores 36px horizontal tray default');
+    // v0.35.3: In expanded mode with no overflow (<= inline limit) + hidden tray apps, NEVER render a lonely numberless chevron circle on Dock (manage via Dock right-click menu instead).
+    const noChevronExpanded = await js(`(async () => {
+      const prevHidden = settings.hiddenTrayApps.slice();
+      const prevItems = dockTrayItems.slice();
+      dockTrayItems = prevItems.slice(0, 6);
+      settings.hiddenTrayApps = [trayEntryHideKey(prevItems[5])];
+      renderDock();
+      const folderCount = document.querySelectorAll('.dock-tray-folder').length;
+      const moreCount = document.querySelectorAll('.dock-tray-more').length;
+      const anchorEl = document.querySelector('.dock-tray-more, .dock-tray-folder, .dock-tray-stack, .dock-tray-item[data-tray-id]');
+      await openTrayProxyPopover({ anchorEl, mode: 'all' });
+      const popOpen = !document.querySelector('#trayProxyPopover').hidden;
+      closeAllStatusFlyouts();
+      settings.hiddenTrayApps = prevHidden;
+      dockTrayItems = prevItems;
+      renderDock();
+      return { folderCount, moreCount, popOpen };
+    })()`);
+    assert.deepEqual(noChevronExpanded, { folderCount: 0, moreCount: 0, popOpen: true }, 'expanded mode without overflow hides lonely chevron circle while Dock context menu opens tray manager cleanly');
     // v0.32.11: Removing an earlier tray item shifts array indexes; reused DOM nodes MUST still invoke their OWN app (never jumping to the neighbor app!).
     ipcMain.removeHandler('dock:list-tray-icons');
     ipcMain.handle('dock:list-tray-icons', () => ({

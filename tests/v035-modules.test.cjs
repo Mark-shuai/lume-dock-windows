@@ -259,4 +259,13 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(trayRs, /"leigod"/, 'win_tray_proxy.rs must include Leigod Accelerator brand aliases');
   const winWinRs = fs.readFileSync(path.join(srcDir, 'win_windows.rs'), 'utf8');
   assert.match(winWinRs, /"leigod\.exe"/, 'win_windows.rs must recognize Leigod Accelerator resident processes');
+
+  // 16. Regression guards: no lonely numberless chevron in expanded tray mode; Dock context menu opens tray manager; full main-icon size parity
+  assert.equal(/hiddenTrayCount\s*>\s*0\s*\?\s*`<article class="dock-item dock-tray-item dock-tray-folder"/.test(appJs), false, 'expanded tray mode must not render a lonely chevron circle when overflow is 0');
+  assert.match(ctxRs, /"settings"\s*\|\s*"dock-bg"[\s\S]*?ctx:open-tray-drawer/, 'Dock right-click menu must expose background tray manager');
+  assert.match(stylesCss, /:root\[data-tray-full-size="on"\]\s+\.dock-tray-item\[data-tray-id\]/, 'full-size tray mode must match main --icon-size 1:1');
+  assert.ok(html.includes('id="syncTrayIconSizeBtn"'), 'Settings must provide 1-click Match Main Icons button for tray task icons');
+  assert.match(appJs, /iconHoverBg:\s*false/, 'iconHoverBg must default OFF');
+  assert.ok(html.includes('id="iconHoverBgToggle"'), 'Settings must include #iconHoverBgToggle switch');
+  assert.equal(/(?<!\[data-icon-hover-bg="on"\])\[data-glass-style="(?:liquid|acrylic)"\][^\n{]*\.dock-icon:hover/.test(stylesCss), false, 'liquid/acrylic icon hover rounded backdrop must be gated behind data-icon-hover-bg="on"');
 });

@@ -48,7 +48,7 @@ const defaultSettings = {
   glassTexture: 'none', dockGradStart: '#38BDF8', dockGradEnd: '#A855F7', dockGradAngle: 135,
   dockShape: 'pill', dockBorderWidth: 1, dockBorderColor: 'auto', dockPaddingX: 14, dockPaddingY: 12, separatorStyle: 'line',
   dockBgImage: '', dockBgImageFit: 'cover', dockBgImageOpacity: 85,
-  hideDockBackground: false, iconReflection: false, reflectionOpacity: 38, reflectionHeight: 56, reflectionGap: 1,
+  hideDockBackground: false, iconHoverBg: false, iconReflection: false, reflectionOpacity: 38, reflectionHeight: 56, reflectionGap: 1,
   clickEffect: 'bounce', clickSound: 'off', hoverSound: 'off', customClickSoundData: '', customHoverSoundData: '',
   attentionEffect: 'badge',
   iconShape: 'original', iconCornerRadius: 22, iconShadow: 24, iconColorize: 'none', iconSaturation: 100, iconBrightness: 100,
@@ -304,6 +304,7 @@ function normalizeSettings(value) {
   result.lyricsText = typeof source.lyricsText === 'string' ? source.lyricsText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 4000) : '';
   result.lyricsInterval = Math.max(1, Math.min(12, Number(source.lyricsInterval) || defaultSettings.lyricsInterval));
   result.hideDockBackground = source.hideDockBackground === true;
+  result.iconHoverBg = source.iconHoverBg === true;
   result.iconReflection = source.iconReflection === true;
   result.topBar = source.topBar === true;
   result.topBarStyle = source.topBarStyle === 'floating' ? 'floating' : 'classic';
@@ -448,7 +449,7 @@ function normalizeSettings(value) {
   result.launcherMode = source.launcherMode === 'fullscreen' ? 'fullscreen' : 'panel';
   result.launcherDensity = ['standard', 'compact', 'list'].includes(source.launcherDensity) ? source.launcherDensity : 'standard';
   result.launcherGridMode = source.launcherGridMode === 'custom' ? 'custom' : 'auto';
-  for (const [key, min, max] of [['glassRadius', 0, 44], ['glassOpacity', 0, 85], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['dockBorderWidth', 0, 4], ['dockPaddingX', 6, 40], ['dockPaddingY', 4, 24], ['dockBgImageOpacity', 10, 100], ['iconSize', 24, 128], ['dockTrayIconSize', 24, 56], ['iconGap', 0, 28], ['iconCornerRadius', 0, 50], ['iconShadow', 0, 100], ['iconSaturation', 0, 200], ['iconBrightness', 60, 150], ['reflectionOpacity', 10, 80], ['reflectionHeight', 20, 85], ['reflectionGap', 0, 14], ['labelFontSize', 10, 18], ['labelBgOpacity', 0, 100], ['indicatorSize', 3, 8], ['dockWidth', 30, 100], ['magnifyScale', 110, 250], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 80], ['dockOffsetX', -400, 400], ['dockOffsetY', -400, 400], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['floatingLyricsSize', 13, 28], ['floatingLyricsOpacity', 35, 100], ['desktopWidgetScale', 80, 135], ['desktopWidgetOpacity', 35, 100], ['snapZonesRatio', 40, 80], ['subDockIconSize', 36, 72], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
+  for (const [key, min, max] of [['glassRadius', 0, 44], ['glassOpacity', 0, 85], ['glassBlur', 0, 48], ['glassHighlight', 0, 100], ['glassShadow', 0, 60], ['dockBorderWidth', 0, 4], ['dockPaddingX', 6, 40], ['dockPaddingY', 4, 24], ['dockBgImageOpacity', 10, 100], ['iconSize', 24, 128], ['dockTrayIconSize', 24, 128], ['iconGap', 0, 28], ['iconCornerRadius', 0, 50], ['iconShadow', 0, 100], ['iconSaturation', 0, 200], ['iconBrightness', 60, 150], ['reflectionOpacity', 10, 80], ['reflectionHeight', 20, 85], ['reflectionGap', 0, 14], ['labelFontSize', 10, 18], ['labelBgOpacity', 0, 100], ['indicatorSize', 3, 8], ['dockWidth', 30, 100], ['magnifyScale', 110, 250], ['magnifyRange', 60, 160], ['hoverSpeed', 50, 180], ['hoverLift', 0, 22], ['dockBottomGap', 0, 80], ['dockOffsetX', -400, 400], ['dockOffsetY', -400, 400], ['dockClockRadius', 0, 36], ['dockClockWidth', 56, 180], ['dockClockHeight', 36, 84], ['dockClockFontSize', 12, 34], ['dockClockOpacity', 0, 95], ['dockClockGap', 4, 64], ['dockClockOffsetY', -20, 20], ['floatingLyricsSize', 13, 28], ['floatingLyricsOpacity', 35, 100], ['desktopWidgetScale', 80, 135], ['desktopWidgetOpacity', 35, 100], ['snapZonesRatio', 40, 80], ['subDockIconSize', 36, 72], ['launcherWidth', 45, 96], ['launcherHeight', 440, 900], ['launcherOpacity', 25, 98], ['launcherBlur', 0, 48], ['launcherGridCols', 4, 16], ['launcherGridRows', 3, 9], ['launcherIconScale', 20, 80]]) {
     const number = Number(source[key]);
     result[key] = Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : defaultSettings[key];
   }
@@ -1201,8 +1202,11 @@ function applyDockPreferences({ forceLayout = false, deferLayout = false } = {})
     ? Math.max(4, rowHeight - settings.iconSize - padY * 2 - 4)
     : (activeCollapsedH - 116 - (settings.iconSize - 64) - (padY - 12) * 2);
   root.setProperty('--icon-size', `${settings.iconSize}px`);
-  const trayIconSize = Math.max(24, Math.min(56, Number(settings.dockTrayIconSize) || 36));
+  const trayIconSize = Math.max(24, Math.min(128, Number(settings.dockTrayIconSize) || 36));
+  const effTrayIconSize = Math.min(trayIconSize, Number(settings.iconSize) || 64);
   root.setProperty('--tray-icon-size', `${trayIconSize}px`);
+  root.setProperty('--tray-tile-size', `${effTrayIconSize}px`);
+  document.documentElement.dataset.trayFullSize = (!isTrayTwoRowStackActive() && effTrayIconSize >= (Number(settings.iconSize) || 64) - 2) ? 'on' : 'off';
   root.setProperty('--icon-gap', `${settings.iconGap}px`);
   root.setProperty('--dock-pad-x', `${padX}px`);
   root.setProperty('--dock-pad-y', `${padY}px`);
@@ -1918,7 +1922,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['autoExpandDock', 'dodgeWindow', 'showSettingsInDock', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'autoWallpaperAccent', 'liveWindowPreview', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarTransparent', 'topBarAllDisplays', 'glassNotifications', 'glassStartMenu', 'glassAltTab', 'windhawkStartMenuSync', 'windhawkNotifCenterSync', 'dynamicIsland', 'screenshotFlyin', 'downloadFlyin', 'otpCapture', 'dropNotch', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
+  for (const key of ['autoExpandDock', 'dodgeWindow', 'showSettingsInDock', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'autoWallpaperAccent', 'liveWindowPreview', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconHoverBg', 'iconReflection', 'hoverSpring', 'topBar', 'topBarTransparent', 'topBarAllDisplays', 'glassNotifications', 'glassStartMenu', 'glassAltTab', 'windhawkStartMenuSync', 'windhawkNotifCenterSync', 'dynamicIsland', 'screenshotFlyin', 'downloadFlyin', 'otpCapture', 'dropNotch', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -2009,6 +2013,17 @@ function syncPreferenceControls() {
   if (dockTrayLayoutSelect) dockTrayLayoutSelect.value = settings.dockTrayLayout || 'horizontal';
   if (dockTrayLayoutRow) dockTrayLayoutRow.hidden = currentTrayMode === 'off';
   const dockTrayIconSizeRow = document.querySelector('#dockTrayIconSizeRow');
+  const dockTrayIconSizeInput = document.querySelector('#dockTrayIconSize');
+  const dockTrayIconSizeOut = document.querySelector('#dockTrayIconSizeValue');
+  const trayMaxPx = Math.max(56, Math.min(128, Number(settings.iconSize) || 64));
+  if (dockTrayIconSizeInput) {
+    dockTrayIconSizeInput.max = String(trayMaxPx);
+    dockTrayIconSizeInput.value = String(Math.min(trayMaxPx, Math.max(24, Number(settings.dockTrayIconSize) || 36)));
+  }
+  if (dockTrayIconSizeOut) {
+    const shownSz = Math.min(trayMaxPx, Math.max(24, Number(settings.dockTrayIconSize) || 36));
+    dockTrayIconSizeOut.textContent = shownSz >= (Number(settings.iconSize) || 64) ? `${shownSz}px（同主图标）` : `${shownSz}px`;
+  }
   if (dockTrayIconSizeRow) dockTrayIconSizeRow.hidden = currentTrayMode === 'off';
   const settingsTrayFold = document.querySelector('#settingsTrayAppsFold');
   if (settingsTrayFold) settingsTrayFold.hidden = currentTrayMode === 'off';
@@ -2654,9 +2669,14 @@ function parseDodgeExcludeList(raw) {
 }
 
 const DOCK_TRAY_INLINE_LIMIT = 8;
-function getEffectiveTrayInlineLimit(cfg = settings) {
+const DOCK_TRAY_STACK_MAX_ICON_SIZE = 36;
+function isTrayTwoRowStackActive(cfg = settings) {
   const layout = cfg?.dockTrayLayout || 'horizontal';
-  if (layout === 'vertical') return DOCK_TRAY_INLINE_LIMIT;
+  const sz = Number(cfg?.dockTrayIconSize) || 36;
+  return layout === 'vertical' && sz <= DOCK_TRAY_STACK_MAX_ICON_SIZE;
+}
+function getEffectiveTrayInlineLimit(cfg = settings) {
+  if (isTrayTwoRowStackActive(cfg)) return DOCK_TRAY_INLINE_LIMIT;
   const sz = Number(cfg?.dockTrayIconSize) || 36;
   if (sz >= 48) return 5;
   if (sz >= 40) return 6;
@@ -3080,6 +3100,7 @@ function applyGlassSettings() {
   const shell = document.querySelector('.dock-shell');
   document.documentElement.dataset.glassStyle = ['classic', 'acrylic', 'liquid'].includes(settings.glassStyle) ? settings.glassStyle : 'classic';
   document.documentElement.dataset.dockBg = settings.hideDockBackground ? 'none' : 'glass';
+  document.documentElement.dataset.iconHoverBg = settings.iconHoverBg === true ? 'on' : 'off';
   document.documentElement.dataset.iconReflection = settings.iconReflection ? 'on' : 'off';
   document.documentElement.dataset.clickEffect = settings.clickEffect || 'bounce';
   const highlight = settings.glassHighlight / 100;
@@ -3159,6 +3180,12 @@ document.querySelector('#glassStyleSelect')?.addEventListener('change', (event) 
 });
 document.querySelector('#hideDockBackgroundToggle')?.addEventListener('change', (event) => {
   settings.hideDockBackground = event.currentTarget.checked;
+  applyGlassSettings();
+  syncPreferenceControls();
+  persistPreferences();
+});
+document.querySelector('#iconHoverBgToggle')?.addEventListener('change', (event) => {
+  settings.iconHoverBg = event.currentTarget.checked;
   applyGlassSettings();
   syncPreferenceControls();
   persistPreferences();
@@ -5838,7 +5865,7 @@ function renderDock() {
       const sig = `${trayStableKey}:${entry.runningHidden ? 1 : 0}:${iconSrc ? iconSrc.slice(0, 32) : 'b'}`;
       return { entry, trayStableKey, tip, visual, sig };
     });
-    if (trayLayout === 'vertical') {
+    if (isTrayTwoRowStackActive()) {
       const cols = [];
       for (let i = 0; i < prepared.length; i += 2) {
         const pair = prepared.slice(i, i + 2);
@@ -5872,8 +5899,7 @@ function renderDock() {
     <span class="dock-label">托盘</span>
   </article>`;
   } else if (trayMode === 'expanded') {
-    const hiddenTrayCount = Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0;
-    if (visibleTray.length || hiddenTrayCount > 0) {
+    if (visibleTray.length) {
       const shownTray = visibleTray.slice(0, trayInlineLimit);
       const overflowTrayCount = Math.max(0, visibleTray.length - shownTray.length);
       const trailingControl = overflowTrayCount > 0
@@ -5881,12 +5907,7 @@ function renderDock() {
     <button class="dock-icon" type="button" aria-label="查看其余 ${overflowTrayCount} 个后台托盘应用">+${overflowTrayCount}</button>
     <span class="dock-label">更多托盘</span>
   </article>`
-        : (hiddenTrayCount > 0
-          ? `<article class="dock-item dock-tray-item dock-tray-folder" data-system-id="tray-folder" data-tray-folder="1">
-    <button class="dock-icon" type="button" aria-label="管理后台托盘显示开关（${hiddenTrayCount} 个已收起）"><span class="dock-tray-folder-chevron" aria-hidden="true">⌃</span></button>
-    <span class="dock-label">托盘</span>
-  </article>`
-          : '');
+        : '';
       dockTraySection = `<article class="dock-item dock-separator dock-tray-divider" data-sep-role="tray" role="separator" aria-label="后台托盘分隔线"><span></span></article>`
         + buildInlineTrayMarkup(shownTray)
         + trailingControl;
@@ -7217,6 +7238,9 @@ async function handleTrayContextAction(action, trayEntry, { fromFlyout = false }
     } else {
       showToast(res?.message || `无法直接退出 ${trayEntry.name}，请尝试右键呼出原软件托盘菜单`);
     }
+  } else if (action === 'open-tray-drawer') {
+    const anchorEl = document.querySelector('.dock-tray-more, .dock-tray-folder, .dock-tray-stack, .dock-tray-item[data-tray-id]');
+    void openTrayProxyPopover({ anchorEl, mode: 'all' });
   } else if (action === 'open-tray-overflow') {
     if (fromFlyout) closeAllStatusFlyouts();
     void window.dockAPI?.openNativeTrayOverflow?.();
@@ -7573,6 +7597,8 @@ dockContextHost.addEventListener('contextmenu', async event => {
       profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
       taskbarHidden: settings.taskbarMode !== 'off',
       settingsInDock: settings.showSettingsInDock === true,
+      trayEnabled: settings.showDockTray !== false,
+      trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
       x,
       y,
     };
@@ -7584,6 +7610,8 @@ dockContextHost.addEventListener('contextmenu', async event => {
         profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
         taskbarHidden: settings.taskbarMode !== 'off',
         settingsInDock: settings.showSettingsInDock === true,
+        trayEnabled: settings.showDockTray !== false,
+        trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
         x,
         y,
       };
@@ -7615,6 +7643,8 @@ dockContextHost.addEventListener('contextmenu', async event => {
       profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
       taskbarHidden: settings.taskbarMode !== 'off',
       settingsInDock: true,
+      trayEnabled: settings.showDockTray !== false,
+      trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
       x,
       y,
     };
@@ -7633,6 +7663,8 @@ dockContextHost.addEventListener('contextmenu', async event => {
       profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
       taskbarHidden: settings.taskbarMode !== 'off',
       settingsInDock: settings.showSettingsInDock === true,
+      trayEnabled: settings.showDockTray !== false,
+      trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
       x,
       y,
     };
@@ -7755,8 +7787,8 @@ dockContextHost.addEventListener('contextmenu', async event => {
     if (res?.ok) setTimeout(() => void refreshRemovableDrives(true), 250);
   }
   else if (action === 'open-tray-drawer') {
-    const anchorEl = document.querySelector('.dock-tray-more, .dock-tray-folder');
-    void openTrayProxyPopover({ anchorEl, mode: anchorEl?.dataset?.trayMore ? 'overflow' : 'all' });
+    const anchorEl = document.querySelector('.dock-tray-more, .dock-tray-folder, .dock-tray-stack, .dock-tray-item[data-tray-id]');
+    void openTrayProxyPopover({ anchorEl, mode: 'all' });
   }
   else if (action === 'toggle-tray-badge') {
     settings.showTrayCountBadge = !settings.showTrayCountBadge;
@@ -12527,13 +12559,15 @@ document.querySelector('#dockTrayLayoutSelect')?.addEventListener('change', even
 });
 document.querySelector('#dockTrayIconSize')?.addEventListener('input', event => {
   const prevLimit = getEffectiveTrayInlineLimit(settings);
-  const size = Math.max(24, Math.min(56, Math.round(Number(event.currentTarget.value) || 36)));
+  const prevTwoRow = isTrayTwoRowStackActive(settings);
+  const maxPx = Math.max(56, Math.min(128, Number(settings.iconSize) || 64));
+  const size = Math.max(24, Math.min(maxPx, Math.round(Number(event.currentTarget.value) || 36)));
   settings.dockTrayIconSize = size;
   const out = document.querySelector('#dockTrayIconSizeValue');
-  if (out) out.textContent = `${size}px`;
+  if (out) out.textContent = size >= (Number(settings.iconSize) || 64) ? `${size}px（同主图标）` : `${size}px`;
   applyDockPreferences();
   if (!isSettingsWindow) {
-    if (getEffectiveTrayInlineLimit(settings) !== prevLimit) {
+    if (getEffectiveTrayInlineLimit(settings) !== prevLimit || isTrayTwoRowStackActive(settings) !== prevTwoRow) {
       renderDock();
       if (!trayProxyPopover?.hidden) void refreshTrayProxyList();
     } else {
@@ -12542,6 +12576,20 @@ document.querySelector('#dockTrayIconSize')?.addEventListener('input', event => 
     }
   }
   persistPreferences();
+});
+document.querySelector('#syncTrayIconSizeBtn')?.addEventListener('click', () => {
+  const target = Math.max(24, Math.min(128, Math.round(Number(settings.iconSize) || 64)));
+  const input = document.querySelector('#dockTrayIconSize');
+  if (input) {
+    input.max = String(Math.max(56, target));
+    input.value = String(target);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  } else {
+    settings.dockTrayIconSize = target;
+    applyDockPreferences();
+    persistPreferences();
+  }
+  showToast(`已将单排托盘任务图标与主图标统一为 ${target}px`);
 });
 document.querySelector('#settingsTrayAppsFold')?.addEventListener('toggle', event => {
   if (event.currentTarget.open) void refreshSettingsTrayApps();
@@ -13012,7 +13060,8 @@ function syncSharedState(hint = null) {
   if (iconsChanged) iconEditor.refresh();
   const hiddenTrayChanged = JSON.stringify(previous.hiddenTrayApps || []) !== JSON.stringify(settings.hiddenTrayApps || []);
   const pinnedTrayChanged = JSON.stringify(previous.pinnedTrayApps || []) !== JSON.stringify(settings.pinnedTrayApps || []);
-  const trayInlineLimitChanged = getEffectiveTrayInlineLimit(previous) !== getEffectiveTrayInlineLimit(settings);
+  const trayInlineLimitChanged = getEffectiveTrayInlineLimit(previous) !== getEffectiveTrayInlineLimit(settings)
+    || isTrayTwoRowStackActive(previous) !== isTrayTwoRowStackActive(settings);
   if (itemsChanged || previous.runningIndicators !== settings.runningIndicators || previous.notificationBadges !== settings.notificationBadges || previous.showRunningApps !== settings.showRunningApps || previous.showRemovableDrives !== settings.showRemovableDrives || previous.showDockTray !== settings.showDockTray || previous.dockTrayMode !== settings.dockTrayMode || previous.dockTrayLayout !== settings.dockTrayLayout || trayInlineLimitChanged || previous.showTrayCountBadge !== settings.showTrayCountBadge || hiddenTrayChanged || pinnedTrayChanged || previous.windowFocusOnClick !== settings.windowFocusOnClick) {
     syncDynamicRunningSection();
     if (previous.showRemovableDrives !== settings.showRemovableDrives) void refreshRemovableDrives(true);
@@ -13510,7 +13559,7 @@ function computeTrayProxyBasePosition() {
   const dockRect = dockEl?.getBoundingClientRect?.() || { left: 0, top: vh - 76, right: vw, bottom: vh, width: vw, height: 76 };
   const liveAnchor = (trayProxyAnchorEl && document.contains(trayProxyAnchorEl))
     ? trayProxyAnchorEl
-    : (document.querySelector('.dock-tray-more') || document.querySelector('.dock-tray-folder') || document.querySelector('#trayProxyBtn') || dockEl);
+    : (document.querySelector('.dock-tray-more') || document.querySelector('.dock-tray-folder') || document.querySelector('.dock-tray-stack') || document.querySelector('.dock-tray-item[data-tray-id]') || document.querySelector('#trayProxyBtn') || dockEl);
   const anchorRect = liveAnchor?.getBoundingClientRect?.() || dockRect;
   const pos = settings.dockPosition || 'bottom';
   let baseLeft = anchorRect.left + anchorRect.width / 2 - popW / 2;
@@ -13718,7 +13767,7 @@ async function refreshTrayProxyList() {
 }
 
 async function openTrayProxyPopover({ anchorEl = null, mode = 'all' } = {}) {
-  trayProxyAnchorEl = anchorEl || document.querySelector('.dock-tray-more, .dock-tray-folder, #trayProxyBtn, #tbTrayProxyBtn');
+  trayProxyAnchorEl = anchorEl || document.querySelector('.dock-tray-more, .dock-tray-folder, .dock-tray-stack, .dock-tray-item[data-tray-id], #trayProxyBtn, #tbTrayProxyBtn');
   trayProxyMode = mode === 'overflow' ? 'overflow' : 'all';
   syncTrayProxyLayoutUi();
   if (!isTopBarWindow) {
