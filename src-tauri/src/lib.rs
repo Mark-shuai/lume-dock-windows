@@ -1,3 +1,6 @@
+mod cmd_glass_ui;
+mod cmd_productivity;
+mod cmd_system_tools;
 mod context_menu;
 mod folder_stack;
 mod state;
@@ -30,7 +33,7 @@ use folder_stack::{list_folder_stack, FolderStackOptions, FolderStackResult};
 use serde::{Deserialize, Serialize};
 use state::{
     compute_dock_max_resting_span, normalize_accelerator, normalize_display_mode, redact_text,
-    DisplaySnapshot, DockLayout, DockPosition, Rect, RuntimeState,
+    DisplaySnapshot, DockLayout, DockPosition, MutexExt, Rect, RuntimeState,
 };
 use std::collections::VecDeque;
 use std::fs;
@@ -51,8 +54,7 @@ use win_monitor::{
     apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, get_displays_snapshot,
     hide_preview_window, schedule_zoom_reset, set_all_docks_visible, set_boss_hidden,
     set_click_through, set_dock_visible, set_top_bar_height, show_dock_and_focus,
-    spawn_background_monitor, sync_desktop_widgets_window, sync_mirror_dock_windows,
-    sync_notifications_window, sync_top_bar_window,
+    spawn_background_monitor, sync_mirror_dock_windows, sync_top_bar_window,
 };
 use win_shell::{
     adjust_system_volume, configure_login_item, control_media, desktop_integration_enabled,
@@ -143,8 +145,8 @@ fn apply_tray_language(app: &AppHandle, shared: &SharedApp, lang: &str) {
     });
 }
 
-struct SharedApp {
-    state: Arc<Mutex<RuntimeState>>,
+pub(crate) struct SharedApp {
+    pub(crate) state: Arc<Mutex<RuntimeState>>,
     events: Arc<win_events::WindowEventSignal>,
     pending_ctx_tx: Mutex<Option<std::sync::mpsc::Sender<String>>>,
     pending_imports: Mutex<VecDeque<PendingDesktopImport>>,
@@ -157,15 +159,15 @@ struct SharedApp {
     registered_clipboard_shortcut: Mutex<Option<String>>,
     registered_win_snap_shortcuts: Mutex<Vec<String>>,
     win_slot_hook: Mutex<win_hotkeys::WinSlotHookManager>,
-    download_watcher: Mutex<win_downloads::DownloadWatcherManager>,
-    glass_alt_tab_hook: Mutex<win_switcher::GlassAltTabHookManager>,
+    pub(crate) download_watcher: Mutex<win_downloads::DownloadWatcherManager>,
+    pub(crate) glass_alt_tab_hook: Mutex<win_switcher::GlassAltTabHookManager>,
 }
 
 /// Syncs tray menu checkmarks asynchronously on the main UI thread with zero locks held so
 /// worker-thread `set_checked()` can never ABBA-deadlock against main-thread IPC.
 fn sync_tray_checks(app: &AppHandle, shared: &SharedApp) {
     let (auto_hide, dodge_window, hide_taskbar, position, display_mode) = {
-        let g = shared.state.lock().unwrap();
+        let g = shared.state.lock_ok();
         (
             g.auto_hide,
             g.dodge_window,
@@ -191,7 +193,7 @@ fn sync_tray_checks(app: &AppHandle, shared: &SharedApp) {
     });
 }
 
-fn app_data_dir(app: &AppHandle) -> PathBuf {
+pub(crate) fn app_data_dir(app: &AppHandle) -> PathBuf {
     app.path()
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("lume-dock"))
@@ -287,7 +289,7 @@ impl Drop for AtomicResetGuard<'_> {
 fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("settings") {
         {
-            let mut g = shared.state.lock().unwrap();
+            let mut g = shared.state.lock_ok();
             g.settings_open = true;
             g.settings_focused = true;
             g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(3000);
@@ -314,7 +316,7 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     // Re-check after acquiring the creation guard in case another thread finished first
     if let Some(existing) = app.get_webview_window("settings") {
         {
-            let mut g = shared.state.lock().unwrap();
+            let mut g = shared.state.lock_ok();
             g.settings_open = true;
             g.settings_focused = true;
             g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(3000);
@@ -331,7 +333,7 @@ fn open_settings_window_inner(app: &AppHandle, shared: &SharedApp) -> Result<(),
     }
 
     let (saved_bounds, backdrop, dark) = {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.settings_open = true;
         g.settings_focused = true;
         g.settings_preview_until_ms = win_monitor::now_ms().saturating_add(3000);
@@ -543,7 +545,7 @@ async fn cmd_set_window_backdrop(
 ) -> Result<bool, String> {
     let norm = win_backdrop::normalize_backdrop(&backdrop).to_string();
     {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.settings_backdrop = norm.clone();
         g.settings_dark = dark;
     }
@@ -589,7 +591,7 @@ async fn cmd_show_dock_context_menu(
     };
     let shared_arc = shared.inner().clone();
     {
-        let mut g = shared_arc.state.lock().unwrap();
+        let mut g = shared_arc.state.lock_ok();
         if g.context_menu_open {
             return Ok(ContextMenuResult { action: None });
         }
@@ -817,447 +819,6 @@ async fn cmd_open_native_tray_overflow() -> bool {
 }
 
 #[tauri::command]
-async fn cmd_get_system_volume() -> win_desktop::AudioVolumeState {
-    tauri::async_runtime::spawn_blocking(win_desktop::get_system_volume)
-        .await
-        .unwrap_or(win_desktop::AudioVolumeState {
-            supported: false,
-            percent: 50,
-            muted: false,
-        })
-}
-
-#[tauri::command]
-async fn cmd_set_system_volume(
-    percent: Option<u8>,
-    muted: Option<bool>,
-) -> win_desktop::AudioVolumeState {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::set_system_volume(percent, muted))
-        .await
-        .unwrap_or(win_desktop::AudioVolumeState {
-            supported: false,
-            percent: percent.unwrap_or(50).min(100),
-            muted: muted.unwrap_or(false),
-        })
-}
-
-#[tauri::command]
-async fn cmd_get_system_theme() -> win_desktop::SystemThemeState {
-    tauri::async_runtime::spawn_blocking(win_desktop::get_system_theme)
-        .await
-        .unwrap_or(win_desktop::SystemThemeState {
-            supported: false,
-            dark: true,
-        })
-}
-
-#[tauri::command]
-async fn cmd_set_system_theme(dark: bool) -> win_desktop::SystemThemeState {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::set_system_theme(dark))
-        .await
-        .unwrap_or(win_desktop::SystemThemeState {
-            supported: false,
-            dark,
-        })
-}
-
-#[tauri::command]
-async fn cmd_extract_wallpaper_accent() -> win_desktop::WallpaperAccentResult {
-    tauri::async_runtime::spawn_blocking(win_desktop::extract_wallpaper_accent)
-        .await
-        .unwrap_or(win_desktop::WallpaperAccentResult {
-            ok: false,
-            accent: None,
-            palette: Vec::new(),
-            message: Some("壁纸取色任务失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_run_system_action(
-    app: AppHandle,
-    action: String,
-) -> win_desktop::SystemActionResult {
-    let restoring_session = matches!(action.as_str(), "shutdown" | "restart" | "sign-out");
-    if restoring_session {
-        if let Some(shared) = app.try_state::<Arc<SharedApp>>() {
-            stop_taskbar_enforcement(&shared);
-        }
-    }
-    let data_dir = app_data_dir(&app);
-    tauri::async_runtime::spawn_blocking(move || {
-        if restoring_session {
-            win_taskbar::restore_if_taken_over(&data_dir);
-        }
-        win_desktop::run_system_action(&action)
-    })
-    .await
-    .unwrap_or(win_desktop::SystemActionResult {
-        ok: false,
-        message: Some("系统快捷指令执行异常".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_import_icon_pack(
-    app: AppHandle,
-    targets: Vec<win_desktop::IconPackTarget>,
-) -> win_desktop::IconPackImportResult {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("选择图标包文件夹（支持 PNG/ICO/JPG）")
-        .blocking_pick_folder();
-    let Some(folder) = picked else {
-        return win_desktop::IconPackImportResult {
-            ok: false,
-            matched: Vec::new(),
-            scanned: 0,
-            canceled: Some(true),
-            message: None,
-        };
-    };
-    let dir = PathBuf::from(folder.to_string());
-    tauri::async_runtime::spawn_blocking(move || win_desktop::scan_icon_pack_folder(&dir, &targets))
-        .await
-        .unwrap_or(win_desktop::IconPackImportResult {
-            ok: false,
-            matched: Vec::new(),
-            scanned: 0,
-            canceled: None,
-            message: Some("扫描图标包文件夹失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_import_icon_pack_zip(
-    app: AppHandle,
-    targets: Vec<win_desktop::IconPackTarget>,
-) -> win_desktop::IconPackImportResult {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("选择 ZIP 图标包文件")
-        .add_filter("ZIP 图标包", &["zip"])
-        .blocking_pick_file();
-    let Some(file) = picked else {
-        return win_desktop::IconPackImportResult {
-            ok: false,
-            matched: Vec::new(),
-            scanned: 0,
-            canceled: Some(true),
-            message: None,
-        };
-    };
-    let zip_path = PathBuf::from(file.to_string());
-    tauri::async_runtime::spawn_blocking(move || win_desktop::scan_icon_pack_zip(&zip_path, &targets))
-        .await
-        .unwrap_or(win_desktop::IconPackImportResult {
-            ok: false,
-            matched: Vec::new(),
-            scanned: 0,
-            canceled: None,
-            message: Some("解析 ZIP 图标包失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_pack_shelf_zip(paths: Vec<String>) -> win_desktop::PackZipResult {
-    let dest = std::env::var_os("USERPROFILE")
-        .map(|u| PathBuf::from(u).join("Desktop"))
-        .filter(|p| p.is_dir())
-        .unwrap_or_else(std::env::temp_dir);
-    tauri::async_runtime::spawn_blocking(move || win_desktop::pack_files_to_zip(&paths, &dest))
-        .await
-        .unwrap_or(win_desktop::PackZipResult {
-            ok: false,
-            zip_path: None,
-            count: 0,
-            skipped: 0,
-            message: Some("打包 ZIP 失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_list_processes() -> Vec<win_windows::ProcessItem> {
-    let own_pid = std::process::id();
-    let own_exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || win_windows::list_killable_processes(own_pid, &own_exe))
-        .await
-        .unwrap_or_default()
-}
-
-#[tauri::command]
-async fn cmd_kill_process(pid: u32) -> win_windows::WindowActionResult {
-    let own_pid = std::process::id();
-    tauri::async_runtime::spawn_blocking(move || win_windows::kill_process_by_pid(pid, own_pid))
-        .await
-        .unwrap_or(win_windows::WindowActionResult {
-            ok: false,
-            action: None,
-            closed: None,
-            total: None,
-            message: Some("结束进程失败".into()),
-        })
-}
-
-// === v0.29.0 Commands: WASAPI Audio Meter, Power Plan, Workspace Layouts/Snapshots, Clipboard 2.0, .lumepack ===
-
-#[tauri::command]
-async fn cmd_get_audio_meter() -> win_desktop::AudioMeterSnapshot {
-    tauri::async_runtime::spawn_blocking(win_desktop::get_audio_peak_meter)
-        .await
-        .unwrap_or(win_desktop::AudioMeterSnapshot {
-            supported: false,
-            peak: 0.0,
-            bars: [18, 22, 20, 16],
-        })
-}
-
-#[tauri::command]
-async fn cmd_get_power_plan() -> win_desktop::PowerPlanState {
-    tauri::async_runtime::spawn_blocking(win_desktop::get_power_plan)
-        .await
-        .unwrap_or(win_desktop::PowerPlanState {
-            supported: false,
-            active_id: "balanced".into(),
-            active_name: "平衡模式".into(),
-            message: None,
-        })
-}
-
-#[tauri::command]
-async fn cmd_set_power_plan(plan: String) -> win_desktop::PowerPlanState {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::set_power_plan(&plan))
-        .await
-        .unwrap_or(win_desktop::PowerPlanState {
-            supported: false,
-            active_id: "balanced".into(),
-            active_name: "平衡模式".into(),
-            message: Some("切换电源计划失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_apply_workspace_layout(layout_id: String) -> win_windows::WindowActionResult {
-    let own_pid = std::process::id();
-    let own_exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || {
-        win_windows::apply_workspace_layout(&layout_id, own_pid, &own_exe)
-    })
-    .await
-    .unwrap_or(win_windows::WindowActionResult {
-        ok: false,
-        action: None,
-        closed: None,
-        total: None,
-        message: Some("桌面布局排版失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_capture_window_snapshot() -> Vec<win_windows::WindowSnapshotItem> {
-    let own_pid = std::process::id();
-    let own_exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || win_windows::capture_window_snapshot(own_pid, &own_exe))
-        .await
-        .unwrap_or_default()
-}
-
-#[tauri::command]
-async fn cmd_restore_window_snapshot(
-    entries: Vec<win_windows::WindowSnapshotItem>,
-) -> win_windows::WindowActionResult {
-    let own_pid = std::process::id();
-    let own_exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || {
-        win_windows::restore_window_snapshot(&entries, own_pid, &own_exe)
-    })
-    .await
-    .unwrap_or(win_windows::WindowActionResult {
-        ok: false,
-        action: None,
-        closed: None,
-        total: None,
-        message: Some("恢复窗口快照失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_pin_clipboard_entry(id: u64, pinned: bool) -> bool {
-    tauri::async_runtime::spawn_blocking(move || win_clipboard::pin_entry(id, pinned))
-        .await
-        .unwrap_or(false)
-}
-
-#[tauri::command]
-async fn cmd_copy_clipboard_image(id: u64) -> win_desktop::SystemActionResult {
-    tauri::async_runtime::spawn_blocking(move || match win_clipboard::copy_image(id) {
-        Ok(()) => win_desktop::SystemActionResult {
-            ok: true,
-            message: Some("已复制图片到剪贴板".into()),
-        },
-        Err(msg) => win_desktop::SystemActionResult {
-            ok: false,
-            message: Some(msg),
-        },
-    })
-    .await
-    .unwrap_or(win_desktop::SystemActionResult {
-        ok: false,
-        message: Some("复制图片到剪贴板失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_save_clipboard_image(id: u64) -> win_clipboard::ClipboardImageSaveResult {
-    let dest = std::env::var_os("USERPROFILE")
-        .map(|u| PathBuf::from(u).join("Desktop"))
-        .filter(|p| p.is_dir())
-        .unwrap_or_else(std::env::temp_dir);
-    tauri::async_runtime::spawn_blocking(move || win_clipboard::save_image_to_dir(id, &dest))
-        .await
-        .unwrap_or(win_clipboard::ClipboardImageSaveResult {
-            ok: false,
-            path: None,
-            message: Some("保存截图失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_export_lume_pack(
-    app: AppHandle,
-    payload: win_desktop::LumePackExportPayload,
-) -> win_desktop::LumePackExportResult {
-    let safe_file = payload
-        .name
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c > '\u{7f}' { c } else { '-' })
-        .take(36)
-        .collect::<String>();
-    let default_name = format!("{}.lumepack", if safe_file.trim().is_empty() { "lume-theme" } else { safe_file.trim() });
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("导出整套 Lume Dock 桌搭皮肤包 (.lumepack)")
-            .set_file_name(&default_name)
-            .add_filter("Lume Theme Pack", &["lumepack", "zip"])
-            .blocking_save_file()
-    })
-    .await
-    .ok()
-    .flatten();
-    let Some(file) = picked else {
-        return win_desktop::LumePackExportResult {
-            ok: false,
-            path: None,
-            bytes: 0,
-            canceled: Some(true),
-            message: None,
-        };
-    };
-    let out_path = PathBuf::from(file.to_string());
-    tauri::async_runtime::spawn_blocking(move || match win_desktop::build_lume_pack_bytes(&payload) {
-        Ok(bytes) => match std::fs::write(&out_path, &bytes) {
-            Ok(_) => win_desktop::LumePackExportResult {
-                ok: true,
-                path: Some(out_path.to_string_lossy().to_string()),
-                bytes: bytes.len(),
-                canceled: None,
-                message: None,
-            },
-            Err(e) => win_desktop::LumePackExportResult {
-                ok: false,
-                path: None,
-                bytes: 0,
-                canceled: None,
-                message: Some(format!("写入 .lumepack 失败：{e}")),
-            },
-        },
-        Err(msg) => win_desktop::LumePackExportResult {
-            ok: false,
-            path: None,
-            bytes: 0,
-            canceled: None,
-            message: Some(msg),
-        },
-    })
-    .await
-    .unwrap_or(win_desktop::LumePackExportResult {
-        ok: false,
-        path: None,
-        bytes: 0,
-        canceled: None,
-        message: Some("导出主题包失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_import_lume_pack(app: AppHandle) -> win_desktop::LumePackImportResult {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("导入整套 Lume Dock 桌搭皮肤包 (.lumepack)")
-            .add_filter("Lume Theme Pack", &["lumepack", "zip"])
-            .blocking_pick_file()
-    })
-    .await
-    .ok()
-    .flatten();
-    let Some(file) = picked else {
-        return win_desktop::LumePackImportResult {
-            ok: false,
-            name: None,
-            author: None,
-            theme_settings: None,
-            backdrop_data_url: None,
-            click_sound_data_url: None,
-            hover_sound_data_url: None,
-            custom_icons: Vec::new(),
-            canceled: Some(true),
-            message: None,
-        };
-    };
-    let in_path = PathBuf::from(file.to_string());
-    tauri::async_runtime::spawn_blocking(move || match std::fs::read(&in_path) {
-        Ok(bytes) => win_desktop::parse_lume_pack_bytes(&bytes),
-        Err(_) => win_desktop::LumePackImportResult {
-            ok: false,
-            name: None,
-            author: None,
-            theme_settings: None,
-            backdrop_data_url: None,
-            click_sound_data_url: None,
-            hover_sound_data_url: None,
-            custom_icons: Vec::new(),
-            canceled: None,
-            message: Some("无法读取所选 .lumepack 文件".into()),
-        },
-    })
-    .await
-    .unwrap_or(win_desktop::LumePackImportResult {
-        ok: false,
-        name: None,
-        author: None,
-        theme_settings: None,
-        backdrop_data_url: None,
-        click_sound_data_url: None,
-        hover_sound_data_url: None,
-        custom_icons: Vec::new(),
-        canceled: None,
-        message: Some("解析 .lumepack 失败".into()),
-    })
-}
-
-#[tauri::command]
 async fn cmd_set_clipboard_shortcut(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
@@ -1402,325 +963,6 @@ async fn cmd_set_window_snap_hotkeys(
     }))
 }
 
-#[tauri::command]
-async fn cmd_set_desktop_widgets_window(
-    app: AppHandle,
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-) -> Result<bool, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.desktop_widgets_enabled = enabled;
-    }
-    let app_c = app.clone();
-    let state_c = shared.state.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        sync_desktop_widgets_window(&app_c, &state_c);
-    })
-    .await;
-    Ok(enabled)
-}
-
-#[tauri::command]
-async fn cmd_set_widgets_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) -> Result<(), String> {
-    let clean: Vec<Rect> = rects
-        .into_iter()
-        .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
-        .take(16)
-        .collect();
-    if let Ok(mut g) = shared.state.lock() {
-        g.widgets_hit_rects_phys = clean;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-async fn cmd_set_glass_notifications_window(
-    app: AppHandle,
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-) -> Result<bool, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.glass_notifications_enabled = enabled;
-    }
-    let app_c = app.clone();
-    let state_c = shared.state.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        sync_notifications_window(&app_c, &state_c);
-    })
-    .await;
-    Ok(enabled)
-}
-
-#[tauri::command]
-async fn cmd_set_notifications_hit_rects(shared: State<'_, Arc<SharedApp>>, rects: Vec<Rect>) -> Result<(), String> {
-    let clean: Vec<Rect> = rects
-        .into_iter()
-        .filter(|r| r.width > 0 && r.height > 0 && r.width <= 16384 && r.height <= 16384)
-        .take(24)
-        .collect();
-    if let Ok(mut g) = shared.state.lock() {
-        g.notifications_hit_rects_phys = clean;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-async fn cmd_request_notification_access() -> win_notifications::NotificationAccessResult {
-    tauri::async_runtime::spawn_blocking(win_notifications::request_access)
-        .await
-        .unwrap_or(win_notifications::NotificationAccessResult {
-            supported: false,
-            status: "unsupported".into(),
-            ok: false,
-            message: Some("读取通知权限失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_list_system_notifications() -> win_notifications::NotificationListResult {
-    tauri::async_runtime::spawn_blocking(win_notifications::list_notifications)
-        .await
-        .unwrap_or(win_notifications::NotificationListResult {
-            supported: false,
-            access: "unsupported".into(),
-            items: Vec::new(),
-            message: None,
-        })
-}
-
-#[tauri::command]
-async fn cmd_dismiss_system_notification(id: u32) -> bool {
-    tauri::async_runtime::spawn_blocking(move || win_notifications::dismiss_notification(id))
-        .await
-        .unwrap_or(false)
-}
-
-#[tauri::command]
-async fn cmd_clear_system_notifications() -> bool {
-    tauri::async_runtime::spawn_blocking(win_notifications::clear_notifications)
-        .await
-        .unwrap_or(false)
-}
-
-#[tauri::command]
-async fn cmd_detect_windhawk_status(app: AppHandle) -> win_windhawk::WindhawkStatus {
-    let dir = app_data_dir(&app);
-    tauri::async_runtime::spawn_blocking(move || win_windhawk::detect_status(&dir))
-        .await
-        .unwrap_or(win_windhawk::WindhawkStatus {
-            supported: false,
-            installed: false,
-            install_kind: "unsupported".into(),
-            windhawk_path: None,
-            start_menu_mod_installed: false,
-            notif_center_mod_installed: false,
-            start_menu_has_backup: false,
-            notif_center_has_backup: false,
-            is_elevated: false,
-            can_write_directly: false,
-        })
-}
-
-#[tauri::command]
-async fn cmd_apply_windhawk_mod_settings(
-    app: AppHandle,
-    mod_id: String,
-    entries: Vec<win_windhawk::WindhawkSettingEntry>,
-) -> win_windhawk::WindhawkActionResult {
-    let dir = app_data_dir(&app);
-    let mod_id_fallback = mod_id.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        win_windhawk::apply_mod_settings(&dir, &mod_id, entries)
-    })
-    .await
-    .unwrap_or(win_windhawk::WindhawkActionResult {
-        ok: false,
-        mod_id: mod_id_fallback,
-        needs_elevation: false,
-        has_backup: false,
-        message: "写入 Windhawk 配置失败".into(),
-    })
-}
-
-#[tauri::command]
-async fn cmd_restore_windhawk_mod_settings(
-    app: AppHandle,
-    mod_id: String,
-) -> win_windhawk::WindhawkActionResult {
-    let dir = app_data_dir(&app);
-    let mod_id_fallback = mod_id.clone();
-    tauri::async_runtime::spawn_blocking(move || win_windhawk::restore_mod_settings(&dir, &mod_id))
-        .await
-        .unwrap_or(win_windhawk::WindhawkActionResult {
-            ok: false,
-            mod_id: mod_id_fallback,
-            needs_elevation: false,
-            has_backup: false,
-            message: "恢复 Windhawk 备份失败".into(),
-        })
-}
-
-#[tauri::command]
-async fn cmd_export_windhawk_config(
-    app: AppHandle,
-    filename: String,
-    content: String,
-) -> win_windhawk::WindhawkExportResult {
-    let clean_name: String = filename
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(64)
-        .collect();
-    let default_name = if clean_name.trim_matches('.').is_empty() {
-        "lume-windhawk-styler.yaml".to_string()
-    } else {
-        clean_name
-    };
-    let is_json = default_name.to_ascii_lowercase().ends_with(".json");
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        let dialog = app
-            .dialog()
-            .file()
-            .set_title("导出 Windhawk Styler 玻璃配置文件")
-            .set_file_name(&default_name);
-        let dialog = if is_json {
-            dialog.add_filter("Windhawk JSON Config", &["json", "txt"])
-        } else {
-            dialog.add_filter("Windhawk YAML Config", &["yaml", "yml", "txt"])
-        };
-        dialog.blocking_save_file()
-    })
-    .await
-    .ok()
-    .flatten();
-    let Some(file) = picked else {
-        return win_windhawk::WindhawkExportResult {
-            ok: false,
-            path: None,
-            canceled: true,
-            message: None,
-        };
-    };
-    let out_path = PathBuf::from(file.to_string());
-    tauri::async_runtime::spawn_blocking(move || match std::fs::write(&out_path, content.as_bytes())
-    {
-        Ok(_) => win_windhawk::WindhawkExportResult {
-            ok: true,
-            path: Some(out_path.to_string_lossy().to_string()),
-            canceled: false,
-            message: None,
-        },
-        Err(e) => win_windhawk::WindhawkExportResult {
-            ok: false,
-            path: None,
-            canceled: false,
-            message: Some(format!("写入配置文件失败：{e}")),
-        },
-    })
-    .await
-    .unwrap_or(win_windhawk::WindhawkExportResult {
-        ok: false,
-        path: None,
-        canceled: false,
-        message: Some("导出配置文件失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_emit_test_glass_notification(
-    app: AppHandle,
-    app_name: Option<String>,
-    title: Option<String>,
-    body: Option<String>,
-) -> bool {
-    let payload = serde_json::json!({
-        "id": win_monitor::now_ms() as u32,
-        "appName": win_notifications::sanitize_notification_text(app_name.as_deref().unwrap_or("Lume Dock"), 40),
-        "title": win_notifications::sanitize_notification_text(title.as_deref().unwrap_or("玻璃质感通知预览"), 72),
-        "body": win_notifications::sanitize_notification_text(body.as_deref().unwrap_or("已沿用当前程序坞的深浅色、毛玻璃与液态光影皮肤。"), 180),
-        "createdMs": win_monitor::now_ms(),
-        "isTest": true,
-    });
-    app.emit("dock:test-notification", payload).is_ok()
-}
-
-#[tauri::command]
-async fn cmd_toggle_notifications_drawer(app: AppHandle) -> bool {
-    app.emit("dock:toggle-notifications-drawer", true).is_ok()
-}
-
-#[tauri::command]
-async fn cmd_toggle_start_menu(app: AppHandle) -> bool {
-    app.emit("dock:toggle-start-menu", true).is_ok()
-}
-
-#[tauri::command]
-async fn cmd_get_current_username() -> String {
-    let raw = std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| "User".to_string());
-    let clean = win_notifications::sanitize_notification_text(&raw, 40);
-    if clean.is_empty() {
-        "User".to_string()
-    } else {
-        clean
-    }
-}
-
-#[tauri::command]
-async fn cmd_set_top_bar_all_displays(
-    app: AppHandle,
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-) -> Result<bool, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.top_bar_all_displays = enabled;
-    }
-    let app_c = app.clone();
-    let state_c = shared.state.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        sync_top_bar_window(&app_c, &state_c);
-    })
-    .await;
-    Ok(enabled)
-}
-
-#[tauri::command]
-async fn cmd_set_snap_zones(
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-    layout: Option<String>,
-    ratio: Option<u8>,
-) -> Result<win_desktop::SystemActionResult, String> {
-    let norm = match layout.as_deref().unwrap_or("code-browse") {
-        "thirds" => "thirds",
-        "ultrawide-3" => "ultrawide-3",
-        "quad" => "quad",
-        "stack-2" => "stack-2",
-        "stack-3" => "stack-3",
-        _ => "code-browse",
-    };
-    let clamped_ratio = ratio.unwrap_or(65).clamp(40, 80);
-    if let Ok(mut g) = shared.state.lock() {
-        g.snap_zones_enabled = enabled;
-        g.snap_zones_layout = norm.to_string();
-        g.snap_zones_ratio = clamped_ratio;
-    }
-    Ok(win_desktop::SystemActionResult {
-        ok: true,
-        message: Some(if enabled {
-            "已开启 Shift 拖拽玻璃分屏热区（按住 Shift 拖动任意窗口即可吸附）".into()
-        } else {
-            "已关闭 Shift 拖拽分屏热区".into()
-        }),
-    })
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1843,800 +1085,13 @@ async fn cmd_get_shortcut_status(shared: State<'_, Arc<SharedApp>>) -> Result<Ve
 }
 
 #[tauri::command]
-async fn cmd_fetch_synced_lyrics(
-    title: String,
-    artist: Option<String>,
-    duration_sec: Option<u64>,
-    local_dir: Option<String>,
-    allow_online: Option<bool>,
-) -> win_desktop::SyncedLyricsResult {
-    let a = artist.unwrap_or_default();
-    let online = allow_online.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || {
-        win_desktop::fetch_synced_lyrics(&title, &a, duration_sec, local_dir.as_deref(), online)
-    })
-    .await
-    .unwrap_or(win_desktop::SyncedLyricsResult {
-        ok: false,
-        synced_lyrics: None,
-        plain_lyrics: None,
-        source: "none".into(),
-        message: Some("歌词查询中断".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_save_share_card_png(
-    app: AppHandle,
-    data_url: String,
-    suggested_name: Option<String>,
-) -> win_desktop::LumePackExportResult {
-    use base64::Engine;
-    let Some(b64) = data_url.strip_prefix("data:image/png;base64,") else {
-        return win_desktop::LumePackExportResult {
-            ok: false,
-            path: None,
-            bytes: 0,
-            canceled: None,
-            message: Some("无效的 PNG 海报数据".into()),
-        };
-    };
-    if b64.len() > 8 * 1024 * 1024 {
-        return win_desktop::LumePackExportResult {
-            ok: false,
-            path: None,
-            bytes: 0,
-            canceled: None,
-            message: Some("海报图片体积超限".into()),
-        };
-    }
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else {
-        return win_desktop::LumePackExportResult {
-            ok: false,
-            path: None,
-            bytes: 0,
-            canceled: None,
-            message: Some("PNG 数据解码失败".into()),
-        };
-    };
-    let clean_name = suggested_name
-        .unwrap_or_else(|| "lume-dock-setup".into())
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c > '\u{7f}' { c } else { '-' })
-        .take(40)
-        .collect::<String>();
-    let default_name = format!(
-        "{}.png",
-        if clean_name.trim().is_empty() { "lume-dock-setup" } else { clean_name.trim() }
-    );
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("保存 Lume Dock 桌搭分享海报卡片")
-            .set_file_name(&default_name)
-            .add_filter("PNG Image", &["png"])
-            .blocking_save_file()
-    })
-    .await
-    .ok()
-    .flatten();
-    let Some(file) = picked else {
-        return win_desktop::LumePackExportResult {
-            ok: false,
-            path: None,
-            bytes: 0,
-            canceled: Some(true),
-            message: None,
-        };
-    };
-    let out_path = PathBuf::from(file.to_string());
-    let len = bytes.len();
-    match tauri::async_runtime::spawn_blocking(move || std::fs::write(&out_path, &bytes).map(|_| out_path))
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-    {
-        Some(p) => win_desktop::LumePackExportResult {
-            ok: true,
-            path: Some(p.to_string_lossy().to_string()),
-            bytes: len,
-            canceled: None,
-            message: Some("已保存高清桌搭分享海报卡片".into()),
-        },
-        None => win_desktop::LumePackExportResult {
-            ok: false,
-            path: None,
-            bytes: 0,
-            canceled: None,
-            message: Some("保存海报文件失败".into()),
-        },
-    }
-}
-
-#[tauri::command]
-async fn cmd_move_window_to_monitor(
-    hwnd: Option<String>,
-    direction: i32,
-) -> win_windows::WindowActionResult {
-    let dir = if direction < 0 { -1 } else { 1 };
-    let own_pid = std::process::id();
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Some(h) = hwnd.filter(|s| !s.trim().is_empty()) {
-            win_windows::move_window_to_adjacent_monitor(&h, dir)
-        } else {
-            win_windows::move_foreground_window_to_monitor(dir, own_pid)
-        }
-    })
-    .await
-    .unwrap_or(win_windows::WindowActionResult {
-        ok: false,
-        action: Some("move-monitor".into()),
-        closed: None,
-        total: None,
-        message: Some("跨屏移动窗口失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_list_audio_devices() -> win_desktop::AudioOutputDevicesResult {
-    tauri::async_runtime::spawn_blocking(win_desktop::list_audio_output_devices)
-        .await
-        .unwrap_or(win_desktop::AudioOutputDevicesResult {
-            supported: false,
-            devices: Vec::new(),
-        })
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AudioDeviceSwitchResponse {
-    ok: bool,
-    supported: bool,
-    devices: Vec<win_desktop::AudioOutputDevice>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
-}
-
-#[tauri::command]
-async fn cmd_set_audio_device(device_id: String) -> AudioDeviceSwitchResponse {
-    tauri::async_runtime::spawn_blocking(move || {
-        let act = win_desktop::set_default_audio_output_device(&device_id);
-        let list = win_desktop::list_audio_output_devices();
-        AudioDeviceSwitchResponse {
-            ok: act.ok,
-            supported: list.supported,
-            devices: list.devices,
-            message: act.message,
-        }
-    })
-    .await
-    .unwrap_or(AudioDeviceSwitchResponse {
-        ok: false,
-        supported: false,
-        devices: Vec::new(),
-        message: Some("切换音频输出设备失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_open_target_elevated(
-    target: String,
-    launch_args: Option<String>,
-) -> win_shell::BasicResult {
-    tauri::async_runtime::spawn_blocking(move || {
-        win_shell::open_target_elevated(&target, launch_args.as_deref())
-    })
-    .await
-    .unwrap_or(win_shell::BasicResult {
-        ok: false,
-        message: Some("管理员提权启动失败".into()),
-        count: None,
-        canceled: None,
-    })
-}
-
-#[tauri::command]
-async fn cmd_run_workspace_scene(
-    targets: Vec<String>,
-    layout_id: String,
-    ratio: Option<u8>,
-) -> win_windows::WindowActionResult {
-    let own_pid = std::process::id();
-    let own_exe = std::env::current_exe()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let clean_targets: Vec<String> = targets
-        .into_iter()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty() && t.len() <= 2048 && !t.chars().any(|c| c.is_control()))
-        .take(4)
-        .collect();
-    let clamped_ratio = ratio.unwrap_or(65).clamp(40, 80);
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut launched = 0usize;
-        for t in &clean_targets {
-            let res = win_shell::open_target(t);
-            if res.ok {
-                launched += 1;
-            }
-        }
-        if launched > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(750));
-        }
-        let mut layout_res =
-            win_windows::apply_workspace_layout_with_ratio(&layout_id, clamped_ratio, own_pid, &own_exe);
-        if launched > 0 && layout_res.ok {
-            layout_res.message = Some(format!(
-                "已拉起 {} 个应用并按「{}」排布窗口",
-                launched, layout_id
-            ));
-        } else if launched > 0 && !layout_res.ok {
-            layout_res.ok = true;
-            layout_res.message = Some(format!("已启动 {} 个场景应用", launched));
-        }
-        layout_res
-    })
-    .await
-    .unwrap_or(win_windows::WindowActionResult {
-        ok: false,
-        action: Some("workspace-scene".into()),
-        closed: None,
-        total: None,
-        message: Some("工作区场景启动失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_fetch_community_themes() -> win_desktop::CommunityThemesResult {
-    tauri::async_runtime::spawn_blocking(win_desktop::fetch_community_themes)
-        .await
-        .unwrap_or(win_desktop::CommunityThemesResult {
-            ok: false,
-            items: Vec::new(),
-            message: Some("社区主题拉取中断".into()),
-        })
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HealthCheckItem {
-    id: String,
-    title: String,
-    status: String,
-    detail: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fix_action: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fix_label: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HealthCheckReport {
-    ok: bool,
-    runtime: String,
-    version: String,
-    checks: Vec<HealthCheckItem>,
-}
-
-#[tauri::command]
-async fn cmd_run_health_check(
-    app: AppHandle,
-    shared: State<'_, Arc<SharedApp>>,
-) -> Result<HealthCheckReport, String> {
-    let shared_arc = shared.inner().clone();
-    let app_clone = app.clone();
-    Ok(tauri::async_runtime::spawn_blocking(move || {
-        let ver = app_clone.package_info().version.to_string();
-        let displays = win_monitor::enumerate_all_displays(&app_clone);
-        let scales: std::collections::HashSet<u32> = displays
-            .iter()
-            .map(|d| (d.scale_factor * 100.0).round() as u32)
-            .collect();
-        let displays_count = displays.len().max(1);
-        let mixed_dpi = scales.len() > 1;
-        let (taskbar_mode, fullscreen_hide, top_bar_on, err_count) =
-            if let Ok(g) = shared_arc.state.lock() {
-                (
-                    g.taskbar_mode.clone(),
-                    g.fullscreen_hide,
-                    g.top_bar_enabled,
-                    g.recent_errors.len(),
-                )
-            } else {
-                ("off".into(), true, false, 0)
-            };
-        let checks = vec![
-            HealthCheckItem {
-                id: "runtime".into(),
-                title: "Rust + Tauri v2 原生引擎".into(),
-                status: "ok".into(),
-                detail: format!("运行正常（v{ver}，WebView2 轻量化架构，零后台残留）"),
-                fix_action: None,
-                fix_label: None,
-            },
-            HealthCheckItem {
-                id: "displays".into(),
-                title: "显示器与高分屏 DPI 缩放".into(),
-                status: if mixed_dpi { "info".into() } else { "ok".into() },
-                detail: if mixed_dpi {
-                    format!("检测到 {displays_count} 台混合 DPI 显示器，已自动启用 PerMonitorV2 物理像素校准")
-                } else {
-                    format!("检测到 {displays_count} 台显示器，DPI 比例一致")
-                },
-                fix_action: None,
-                fix_label: None,
-            },
-            HealthCheckItem {
-                id: "taskbar".into(),
-                title: "Windows 原生任务栏联动".into(),
-                status: if taskbar_mode == "off" { "info".into() } else { "ok".into() },
-                detail: match taskbar_mode.as_str() {
-                    "full-hide" => "已开启「彻底隐藏任务栏」，退出程序时自动还原".into(),
-                    "auto-hide" => "已开启「系统任务栏自动隐藏」".into(),
-                    _ => "系统任务栏保持默认可见；若感觉底部重叠可一键隐藏".into(),
-                },
-                fix_action: if taskbar_mode == "off" {
-                    Some("taskbar-full-hide".into())
-                } else {
-                    Some("taskbar-restore".into())
-                },
-                fix_label: if taskbar_mode == "off" {
-                    Some("开启彻底隐藏".into())
-                } else {
-                    Some("恢复原生任务栏".into())
-                },
-            },
-            HealthCheckItem {
-                id: "fullscreen".into(),
-                title: "全屏游戏与反作弊防误弹".into(),
-                status: if fullscreen_hide { "ok".into() } else { "warn".into() },
-                detail: if fullscreen_hide {
-                    "全屏自动隐藏与 3D 视角锁防误弹已开启（适配 LOL / FPS / 模拟器）".into()
-                } else {
-                    "当前关闭了全屏自动隐藏，玩全屏游戏时可能被 Dock 遮挡".into()
-                },
-                fix_action: if fullscreen_hide { None } else { Some("enable-fullscreen-hide".into()) },
-                fix_label: if fullscreen_hide { None } else { Some("立即开启".into()) },
-            },
-            HealthCheckItem {
-                id: "topbar".into(),
-                title: "独立顶部状态栏与工作区".into(),
-                status: "ok".into(),
-                detail: if top_bar_on {
-                    "独立顶栏已开启，已启用静默工作区隔离（防 Edge 最大化跳动）".into()
-                } else {
-                    "独立顶栏当前未开启，可随时在「位置与行为」中开启（含悬浮分段风格）".into()
-                },
-                fix_action: None,
-                fix_label: None,
-            },
-            HealthCheckItem {
-                id: "errors".into(),
-                title: "运行期异常监控".into(),
-                status: if err_count == 0 { "ok".into() } else { "warn".into() },
-                detail: if err_count == 0 {
-                    "本次会话零运行时异常，各模块健康".into()
-                } else {
-                    format!("捕获到 {err_count} 条可恢复异常，建议导出脱敏诊断报告排查")
-                },
-                fix_action: if err_count > 0 { Some("export-diagnostics".into()) } else { None },
-                fix_label: if err_count > 0 { Some("导出诊断".into()) } else { None },
-            },
-        ];
-        HealthCheckReport {
-            ok: true,
-            runtime: "tauri-v2".into(),
-            version: ver,
-            checks,
-        }
-    })
-    .await
-    .unwrap_or_else(|_| HealthCheckReport {
-        ok: false,
-        runtime: "tauri-v2".into(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        checks: Vec::new(),
-    }))
-}
-
-#[tauri::command]
-async fn cmd_set_clipboard_history(shared: State<'_, Arc<SharedApp>>, enabled: bool) -> Result<BasicResult, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.clipboard_history_enabled = enabled;
-    }
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        win_clipboard::set_enabled(enabled);
-    })
-    .await;
-    Ok(BasicResult {
-        ok: true,
-        message: None,
-        count: None,
-        canceled: None,
-    })
-}
-
-#[tauri::command]
-async fn cmd_list_clipboard_history(query: Option<String>) -> win_clipboard::ClipboardHistoryResult {
-    tauri::async_runtime::spawn_blocking(move || {
-        win_clipboard::list_history(query.as_deref().unwrap_or(""))
-    })
-    .await
-    .unwrap_or(win_clipboard::ClipboardHistoryResult {
-        enabled: false,
-        supported: cfg!(windows),
-        items: Vec::new(),
-    })
-}
-
-#[tauri::command]
-async fn cmd_copy_clipboard_text(text: String) -> BasicResult {
-    match tauri::async_runtime::spawn_blocking(move || win_clipboard::copy_text(&text)).await {
-        Ok(Ok(())) => BasicResult {
-            ok: true,
-            message: None,
-            count: None,
-            canceled: None,
-        },
-        Ok(Err(msg)) => BasicResult {
-            ok: false,
-            message: Some(msg),
-            count: None,
-            canceled: None,
-        },
-        Err(_) => BasicResult {
-            ok: false,
-            message: Some("复制剪贴板内容失败".into()),
-            count: None,
-            canceled: None,
-        },
-    }
-}
-
-#[tauri::command]
-async fn cmd_clear_clipboard_history() -> BasicResult {
-    let _ = tauri::async_runtime::spawn_blocking(win_clipboard::clear_history).await;
-    BasicResult {
-        ok: true,
-        message: None,
-        count: None,
-        canceled: None,
-    }
-}
-
-#[tauri::command]
-async fn cmd_set_screenshot_flyin(
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-) -> Result<BasicResult, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.screenshot_flyin_enabled = enabled;
-    }
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        win_clipboard::set_screenshot_flyin_enabled(enabled);
-    })
-    .await;
-    Ok(BasicResult {
-        ok: true,
-        message: None,
-        count: None,
-        canceled: None,
-    })
-}
-
-#[tauri::command]
-async fn cmd_set_download_flyin(
-    app: AppHandle,
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-) -> Result<BasicResult, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.download_flyin_enabled = enabled;
-    }
-    let shared_arc = shared.inner().clone();
-    let ok = tauri::async_runtime::spawn_blocking(move || {
-        if let Ok(mut mgr) = shared_arc.download_watcher.lock() {
-            if enabled {
-                mgr.start(app)
-            } else {
-                mgr.stop();
-                true
-            }
-        } else {
-            false
-        }
-    })
-    .await
-    .unwrap_or(false);
-    Ok(BasicResult {
-        ok: !enabled || ok || !cfg!(windows),
-        message: if enabled && !ok && cfg!(windows) {
-            Some("未能打开系统下载文件夹监控".into())
-        } else {
-            None
-        },
-        count: None,
-        canceled: None,
-    })
-}
-
-#[tauri::command]
-async fn cmd_set_otp_capture(
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-) -> Result<BasicResult, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.otp_capture_enabled = enabled;
-    }
-    Ok(BasicResult {
-        ok: true,
-        message: None,
-        count: None,
-        canceled: None,
-    })
-}
-
-#[tauri::command]
-async fn cmd_set_glass_alt_tab(
-    app: AppHandle,
-    shared: State<'_, Arc<SharedApp>>,
-    enabled: bool,
-) -> Result<BasicResult, String> {
-    if let Ok(mut g) = shared.state.lock() {
-        g.glass_alt_tab_enabled = enabled;
-    }
-    let shared_arc = shared.inner().clone();
-    let ok = tauri::async_runtime::spawn_blocking(move || {
-        if let Ok(mut hook) = shared_arc.glass_alt_tab_hook.lock() {
-            if enabled {
-                hook.start(app)
-            } else {
-                hook.stop();
-                true
-            }
-        } else {
-            false
-        }
-    })
-    .await
-    .unwrap_or(false);
-    Ok(BasicResult {
-        ok: !enabled || ok || !cfg!(windows),
-        message: if enabled && !ok && cfg!(windows) {
-            Some("注册玻璃 Alt+Tab 快捷键监听失败".into())
-        } else {
-            None
-        },
-        count: None,
-        canceled: None,
-    })
-}
-
-#[tauri::command]
-async fn cmd_clear_alt_tab_session() -> BasicResult {
-    let _ = tauri::async_runtime::spawn_blocking(win_switcher::clear_active_session).await;
-    BasicResult {
-        ok: true,
-        message: None,
-        count: None,
-        canceled: None,
-    }
-}
-
-#[tauri::command]
-async fn cmd_ocr_clipboard_image(id: u64) -> win_ocr::OcrResult {
-    tauri::async_runtime::spawn_blocking(move || match win_clipboard::get_image_png_bytes(id) {
-        Some(bytes) => win_ocr::ocr_image_bytes(&bytes),
-        None => win_ocr::OcrResult {
-            ok: false,
-            supported: cfg!(windows),
-            text: String::new(),
-            lines: Vec::new(),
-            message: Some("找不到该剪贴板图片或已被清理".into()),
-        },
-    })
-    .await
-    .unwrap_or(win_ocr::OcrResult {
-        ok: false,
-        supported: cfg!(windows),
-        text: String::new(),
-        lines: Vec::new(),
-        message: Some("离线文字识别执行失败".into()),
-    })
-}
-
-#[tauri::command]
-async fn cmd_ocr_image_file(path: String) -> win_ocr::OcrResult {
-    tauri::async_runtime::spawn_blocking(move || {
-        win_ocr::ocr_image_file(std::path::Path::new(&path))
-    })
-        .await
-        .unwrap_or(win_ocr::OcrResult {
-            ok: false,
-            supported: cfg!(windows),
-            text: String::new(),
-            lines: Vec::new(),
-            message: Some("离线文字识别执行失败".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_get_keep_awake() -> win_desktop::KeepAwakeState {
-    tauri::async_runtime::spawn_blocking(win_desktop::get_keep_awake)
-        .await
-        .unwrap_or(win_desktop::KeepAwakeState {
-            supported: false,
-            active: false,
-            minutes: 0,
-            remaining_sec: 0,
-        })
-}
-
-#[tauri::command]
-async fn cmd_set_keep_awake(enabled: bool, minutes: Option<u32>) -> win_desktop::KeepAwakeState {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::set_keep_awake(enabled, minutes.unwrap_or(0)))
-        .await
-        .unwrap_or_else(|_| win_desktop::get_keep_awake())
-}
-
-#[tauri::command]
-async fn cmd_sample_cursor_pixel() -> win_desktop::CursorPixelSample {
-    tauri::async_runtime::spawn_blocking(win_desktop::sample_cursor_pixel)
-        .await
-        .unwrap_or(win_desktop::CursorPixelSample {
-            supported: false,
-            hex: String::new(),
-            r: 0,
-            g: 0,
-            b: 0,
-            x: 0,
-            y: 0,
-            left_down: false,
-            right_down: false,
-            esc_down: false,
-        })
-}
-
-#[tauri::command]
-async fn cmd_get_display_brightness() -> win_desktop::DisplayBrightnessState {
-    tauri::async_runtime::spawn_blocking(win_desktop::get_display_brightness)
-        .await
-        .unwrap_or(win_desktop::DisplayBrightnessState {
-            supported: false,
-            percent: 70,
-            monitor_count: 0,
-        })
-}
-
-#[tauri::command]
-async fn cmd_set_display_brightness(percent: u8) -> win_desktop::DisplayBrightnessState {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::set_display_brightness(percent))
-        .await
-        .unwrap_or(win_desktop::DisplayBrightnessState {
-            supported: false,
-            percent: percent.min(100),
-            monitor_count: 0,
-        })
-}
-
-#[tauri::command]
-async fn cmd_schedule_shutdown(minutes: Option<u32>) -> win_desktop::ScheduledShutdownResult {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::schedule_system_shutdown(minutes))
-        .await
-        .unwrap_or(win_desktop::ScheduledShutdownResult {
-            ok: false,
-            active: false,
-            minutes: 0,
-            message: Some("定时关机执行异常".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_list_audio_sessions() -> win_desktop::AudioSessionsResult {
-    tauri::async_runtime::spawn_blocking(win_desktop::list_audio_sessions)
-        .await
-        .unwrap_or(win_desktop::AudioSessionsResult {
-            supported: false,
-            sessions: Vec::new(),
-        })
-}
-
-#[tauri::command]
-async fn cmd_set_app_audio_volume(
-    pid: u32,
-    percent: Option<u8>,
-    muted: Option<bool>,
-) -> win_desktop::AudioSessionsResult {
-    tauri::async_runtime::spawn_blocking(move || {
-        win_desktop::set_app_audio_volume(pid, percent, muted)
-    })
-    .await
-    .unwrap_or(win_desktop::AudioSessionsResult {
-        supported: false,
-        sessions: Vec::new(),
-    })
-}
-
-#[tauri::command]
-async fn cmd_list_removable_drives() -> win_desktop::RemovableDrivesResult {
-    tauri::async_runtime::spawn_blocking(win_desktop::list_removable_drives)
-        .await
-        .unwrap_or(win_desktop::RemovableDrivesResult {
-            supported: false,
-            drives: Vec::new(),
-        })
-}
-
-#[tauri::command]
-async fn cmd_eject_removable_drive(letter: String) -> win_desktop::EjectDriveResult {
-    let letter_c = letter.clone();
-    tauri::async_runtime::spawn_blocking(move || win_desktop::eject_removable_drive(&letter_c))
-        .await
-        .unwrap_or(win_desktop::EjectDriveResult {
-            ok: false,
-            letter,
-            message: Some("安全弹出磁盘执行异常".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_fetch_website_favicon(url: String) -> win_desktop::FaviconFetchResult {
-    tauri::async_runtime::spawn_blocking(move || win_desktop::fetch_website_favicon(&url))
-        .await
-        .unwrap_or(win_desktop::FaviconFetchResult {
-            ok: false,
-            data_url: None,
-        })
-}
-
-#[tauri::command]
-async fn cmd_fetch_weather(city: String) -> win_desktop::WeatherSnapshot {
-    let city_c = city.clone();
-    tauri::async_runtime::spawn_blocking(move || win_desktop::fetch_weather(&city_c))
-        .await
-        .unwrap_or(win_desktop::WeatherSnapshot {
-            ok: false,
-            city,
-            temp_c: 0,
-            feels_like_c: 0,
-            temp_min_c: 0,
-            temp_max_c: 0,
-            humidity: 0,
-            wind_kmh: 0,
-            weather_code: 0,
-            condition: String::new(),
-            condition_en: String::new(),
-            icon: "⛅".into(),
-            updated_at: String::new(),
-            message: Some("实时天气查询异常".into()),
-        })
-}
-
-#[tauri::command]
-async fn cmd_search_local_files(
-    query: String,
-    limit: Option<usize>,
-    refresh: Option<bool>,
-) -> win_files::FileSearchResult {
-    let lim = limit.unwrap_or(8).clamp(1, 20);
-    let force = refresh.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || win_files::search_local_files(&query, lim, force))
-        .await
-        .unwrap_or(win_files::FileSearchResult {
-            items: Vec::new(),
-            indexed: 0,
-        })
-}
-
-#[tauri::command]
 async fn cmd_set_top_bar(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
 ) -> Result<bool, String> {
     {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.top_bar_enabled = enabled;
         if !enabled {
             g.top_bar_fullscreen_policy.update(false);
@@ -2954,7 +1409,7 @@ fn build_diagnostics_report(
         .get_webview_window("main")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
-    let g = shared.state.lock().unwrap();
+    let g = shared.state.lock_ok();
     serde_json::json!({
         "format": "lume-dock-diagnostics",
         "runtimeEngine": "tauri-v2-rust",
@@ -3090,7 +1545,7 @@ async fn cmd_set_height(
         if label != "main" {
             let win_vis_before = win_monitor::is_window_visible_fast(&window);
             let (should_reveal, should_focus) = {
-                let mut g = shared_arc.state.lock().unwrap();
+                let mut g = shared_arc.state.lock_ok();
                 let expanded_now = h >= 300;
                 let (rev, should_focus) = {
                     let Some(m) = g.mirrors.get_mut(&label) else {
@@ -3124,7 +1579,7 @@ async fn cmd_set_height(
             return;
         }
         {
-            let mut g = shared_arc.state.lock().unwrap();
+            let mut g = shared_arc.state.lock_ok();
             g.expanded = h >= 300;
             g.popover_open = false;
             if g.expanded {
@@ -3143,7 +1598,7 @@ async fn cmd_set_height(
             apply_dock_bounds(&win, &shared_arc.state, &app);
             let win_vis_now = win_monitor::is_window_visible_fast(&win);
             let (should_reveal, should_focus) = {
-                let g = shared_arc.state.lock().unwrap();
+                let g = shared_arc.state.lock_ok();
                 let reveal = !g.dock_immersive.should_hide() && !win_vis_now;
                 (reveal, g.expanded)
             };
@@ -3170,7 +1625,7 @@ async fn cmd_set_popover_open(
         let label = window.label().to_string();
         if label != "main" {
             let changed = {
-                let mut g = shared_arc.state.lock().unwrap();
+                let mut g = shared_arc.state.lock_ok();
                 let Some(m) = g.mirrors.get_mut(&label) else {
                     return;
                 };
@@ -3196,7 +1651,7 @@ async fn cmd_set_popover_open(
             return;
         }
         let changed = {
-            let mut g = shared_arc.state.lock().unwrap();
+            let mut g = shared_arc.state.lock_ok();
             if g.expanded {
                 g.popover_open = false;
                 return;
@@ -3278,7 +1733,7 @@ async fn cmd_show_window_preview(
     let caller_label = window.label().to_string();
     let shared_arc = shared.inner().clone();
     let (dock_bounds_phys, sf, dock_pos, target_disp_id) = {
-        let g = shared_arc.state.lock().unwrap();
+        let g = shared_arc.state.lock_ok();
         if caller_label != "main" {
             if let Some(m) = g.mirrors.get(&caller_label) {
                 (
@@ -3501,7 +1956,7 @@ async fn cmd_set_layout(
         }
         let mut clean = layout.sanitize();
         let changed = {
-            let mut g = shared_arc.state.lock().unwrap();
+            let mut g = shared_arc.state.lock_ok();
             if clean.launcher_fullscreen.is_none() {
                 clean.launcher_fullscreen = g.layout.launcher_fullscreen;
             }
@@ -3536,7 +1991,7 @@ async fn cmd_set_layout(
         let (applied_span, applied_thickness, max_allowed_span, scale_factor) = if is_dock_surface {
             let displays = win_monitor::enumerate_all_displays(&app);
             let vertical = matches!(clean.position, DockPosition::Left | DockPosition::Right);
-            let g = shared_arc.state.lock().unwrap();
+            let g = shared_arc.state.lock_ok();
             let (bounds_phys, sf, disp_id) = if label != "main" {
                 g.mirrors
                     .get(&label)
@@ -3588,7 +2043,7 @@ async fn cmd_set_layout(
 async fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut reveal = false;
     {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.fullscreen_hide = enabled;
         if !enabled {
             g.fullscreen_policy.update(false);
@@ -3611,7 +2066,7 @@ async fn cmd_set_fullscreen_hide(shared: State<'_, Arc<SharedApp>>, app: AppHand
 async fn cmd_set_dodge_window(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut reveal = false;
     {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.dodge_window = enabled;
         if !enabled {
             g.dodge_occluded = false;
@@ -3643,7 +2098,7 @@ async fn cmd_set_dodge_exclude_apps(
         .take(64)
         .collect();
     let reveal = {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.dodge_exclude_apps = clean;
         g.dodge_occluded = false;
         g.fullscreen_policy.update(false);
@@ -3667,7 +2122,7 @@ async fn cmd_set_dodge_exclude_apps(
 #[tauri::command]
 async fn cmd_set_auto_hide(shared: State<'_, Arc<SharedApp>>, app: AppHandle, enabled: bool) -> Result<(), String> {
     let reveal = {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.auto_hide = enabled;
         g.auto_hide_policy.reset();
         for m in g.mirrors.values_mut() {
@@ -3701,7 +2156,7 @@ async fn cmd_set_display_mode(
     mode: String,
 ) -> Result<DisplaySnapshot, String> {
     {
-        let mut g = shared.state.lock().unwrap();
+        let mut g = shared.state.lock_ok();
         g.display_mode = normalize_display_mode(&mode);
         g.auto_hide_policy.reset();
     }
@@ -3922,7 +2377,7 @@ struct ShortcutResult {
 }
 
 fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -> ShortcutResult {
-    let current = shared.state.lock().unwrap().launcher_shortcut.clone();
+    let current = shared.state.lock_ok().launcher_shortcut.clone();
     let Some(norm) = normalize_accelerator(raw) else {
         return ShortcutResult {
             ok: false,
@@ -3941,7 +2396,7 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
         let _ = app.global_shortcut().unregister(old_combo.as_str());
     }
     if norm.is_empty() {
-        shared.state.lock().unwrap().launcher_shortcut = String::new();
+        shared.state.lock_ok().launcher_shortcut = String::new();
         return ShortcutResult {
             ok: true,
             accelerator: String::new(),
@@ -3964,7 +2419,7 @@ fn register_launcher_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &st
             if let Ok(mut prev) = shared.registered_launcher_shortcut.lock() {
                 *prev = Some(tauri_combo);
             }
-            shared.state.lock().unwrap().launcher_shortcut = norm.clone();
+            shared.state.lock_ok().launcher_shortcut = norm.clone();
             ShortcutResult {
                 ok: true,
                 accelerator: norm,
@@ -3998,7 +2453,7 @@ fn clear_boss_shortcut(app: &AppHandle, shared: &SharedApp) {
 }
 
 fn register_boss_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -> ShortcutResult {
-    let current = shared.state.lock().unwrap().boss_key.clone();
+    let current = shared.state.lock_ok().boss_key.clone();
     let Some(norm) = normalize_accelerator(raw) else {
         return ShortcutResult {
             ok: false,
@@ -4009,7 +2464,7 @@ fn register_boss_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -
         };
     };
     if !norm.is_empty() {
-        let launcher = shared.state.lock().unwrap().launcher_shortcut.clone();
+        let launcher = shared.state.lock_ok().launcher_shortcut.clone();
         if !launcher.is_empty() && launcher.eq_ignore_ascii_case(&norm) {
             return ShortcutResult {
                 ok: false,
@@ -4023,7 +2478,7 @@ fn register_boss_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -
     clear_boss_shortcut(app, shared);
     if norm.is_empty() {
         let was_hidden = {
-            let mut g = shared.state.lock().unwrap();
+            let mut g = shared.state.lock_ok();
             g.boss_key = String::new();
             g.boss_hidden
         };
@@ -4045,7 +2500,7 @@ fn register_boss_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -
         .on_shortcut(tauri_combo.as_str(), move |app_handle, _sc, event| {
             if event.state == ShortcutState::Pressed {
                 let next_hidden = {
-                    let g = shared_clone.state.lock().unwrap();
+                    let g = shared_clone.state.lock_ok();
                     !g.boss_hidden
                 };
                 set_boss_hidden(app_handle, &shared_clone.state, next_hidden);
@@ -4055,7 +2510,7 @@ fn register_boss_shortcut(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str) -
             if let Ok(mut prev) = shared.registered_boss_shortcut.lock() {
                 *prev = Some(tauri_combo);
             }
-            shared.state.lock().unwrap().boss_key = norm.clone();
+            shared.state.lock_ok().boss_key = norm.clone();
             ShortcutResult {
                 ok: true,
                 accelerator: norm,
@@ -4124,7 +2579,7 @@ fn apply_slot_shortcut_mode(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str)
     clear_slot_shortcuts(app, shared);
 
     if mode == "off" {
-        shared.state.lock().unwrap().slot_shortcut_mode = mode.clone();
+        shared.state.lock_ok().slot_shortcut_mode = mode.clone();
         return SlotShortcutResult {
             ok: true,
             mode,
@@ -4140,7 +2595,7 @@ fn apply_slot_shortcut_mode(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str)
             .map(|mut h| h.start(app.clone()))
             .unwrap_or(false);
         if started {
-            shared.state.lock().unwrap().slot_shortcut_mode = mode.clone();
+            shared.state.lock_ok().slot_shortcut_mode = mode.clone();
             return SlotShortcutResult {
                 ok: true,
                 mode,
@@ -4148,7 +2603,7 @@ fn apply_slot_shortcut_mode(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str)
                 message: None,
             };
         }
-        shared.state.lock().unwrap().slot_shortcut_mode = "off".to_string();
+        shared.state.lock_ok().slot_shortcut_mode = "off".to_string();
         return SlotShortcutResult {
             ok: false,
             mode: "off".to_string(),
@@ -4183,7 +2638,7 @@ fn apply_slot_shortcut_mode(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str)
         *list = registered;
     }
     if count == 0 {
-        shared.state.lock().unwrap().slot_shortcut_mode = "off".to_string();
+        shared.state.lock_ok().slot_shortcut_mode = "off".to_string();
         return SlotShortcutResult {
             ok: false,
             mode: "off".to_string(),
@@ -4191,7 +2646,7 @@ fn apply_slot_shortcut_mode(app: &AppHandle, shared: &Arc<SharedApp>, raw: &str)
             message: Some("该数字快捷键组合已被其他软件占用，请换一组快捷键".into()),
         };
     }
-    shared.state.lock().unwrap().slot_shortcut_mode = mode.clone();
+    shared.state.lock_ok().slot_shortcut_mode = mode.clone();
     SlotShortcutResult {
         ok: true,
         mode,
@@ -4309,7 +2764,7 @@ async fn cmd_set_media_enabled(
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
 ) -> Result<MediaState, String> {
-    shared.state.lock().unwrap().media_enabled = enabled;
+    shared.state.lock_ok().media_enabled = enabled;
     let state = if enabled {
         tauri::async_runtime::spawn_blocking(query_media_state)
             .await
@@ -4543,7 +2998,7 @@ async fn cmd_migrate_legacy_config(app: AppHandle) -> win_migration::LegacyMigra
         })
 }
 
-fn stop_taskbar_enforcement(shared: &SharedApp) {
+pub(crate) fn stop_taskbar_enforcement(shared: &SharedApp) {
     // The background monitor enforces full-hide every 350ms; stop it before restoring the
     // taskbar/work area or it may race the restore and leave the taskbar hidden on exit.
     if let Ok(mut g) = shared.state.lock() {
@@ -4562,6 +3017,7 @@ fn graceful_quit_app(app: &AppHandle, shared: &Arc<SharedApp>) {
         alt_tab.stop();
     }
     win_clipboard::set_screenshot_flyin_enabled(false);
+    win_clipboard::stop_clipboard_listener();
     win_clipboard::clear_history();
     win_desktop::stop_keep_awake_on_exit();
     stop_taskbar_enforcement(shared);
@@ -4657,7 +3113,7 @@ pub fn run() {
                 }
                 "tray:auto-hide" => {
                     let next = {
-                        let mut g = shared_menu.state.lock().unwrap();
+                        let mut g = shared_menu.state.lock_ok();
                         g.auto_hide = !g.auto_hide;
                         g.auto_hide_policy.reset();
                         g.auto_hide
@@ -4672,7 +3128,7 @@ pub fn run() {
                 }
                 "tray:dodge-window" => {
                     let (next, reveal) = {
-                        let mut g = shared_menu.state.lock().unwrap();
+                        let mut g = shared_menu.state.lock_ok();
                         g.dodge_window = !g.dodge_window;
                         if !g.dodge_window {
                             g.dodge_occluded = false;
@@ -4691,7 +3147,7 @@ pub fn run() {
                 }
                 "tray:hide-taskbar" => {
                     let next_mode = {
-                        let g = shared_menu.state.lock().unwrap();
+                        let g = shared_menu.state.lock_ok();
                         if g.taskbar_mode == "off" {
                             "full-hide"
                         } else {
@@ -4731,7 +3187,7 @@ pub fn run() {
                         _ => (DockPosition::Bottom, "bottom"),
                     };
                     {
-                        let mut g = shared_menu.state.lock().unwrap();
+                        let mut g = shared_menu.state.lock_ok();
                         let axis_changed = matches!(pos, DockPosition::Left | DockPosition::Right)
                             != matches!(g.layout.position, DockPosition::Left | DockPosition::Right);
                         g.layout.position = pos;
@@ -4757,7 +3213,7 @@ pub fn run() {
                         _ => "primary",
                     };
                     {
-                        let mut g = shared_menu.state.lock().unwrap();
+                        let mut g = shared_menu.state.lock_ok();
                         g.display_mode = mode.to_string();
                         g.auto_hide_policy.reset();
                     }
@@ -4964,7 +3420,7 @@ pub fn run() {
                 set_dock_visible(&win, true);
             }
 
-            let initial_sc = shared_setup.state.lock().unwrap().launcher_shortcut.clone();
+            let initial_sc = shared_setup.state.lock_ok().launcher_shortcut.clone();
             let _ = register_launcher_shortcut(&handle, &shared_setup, &initial_sc);
 
             let args: Vec<String> = std::env::args().collect();
@@ -4985,6 +3441,7 @@ pub fn run() {
             let win_events_signal = shared_setup.events.clone();
             win_events::spawn_win_event_hook(win_events_signal.clone());
             win_power::spawn_power_monitor(handle.clone(), shared_setup.state.clone());
+            win_clipboard::spawn_clipboard_listener(handle.clone());
             spawn_background_monitor(handle, shared_setup.state.clone(), win_events_signal);
             Ok(())
         })
@@ -5012,82 +3469,82 @@ pub fn run() {
             cmd_activate_system_tray_icon,
             cmd_quit_tray_app,
             cmd_open_native_tray_overflow,
-            cmd_get_system_volume,
-            cmd_set_system_volume,
-            cmd_get_system_theme,
-            cmd_set_system_theme,
-            cmd_extract_wallpaper_accent,
-            cmd_run_system_action,
-            cmd_import_icon_pack,
-            cmd_import_icon_pack_zip,
-            cmd_pack_shelf_zip,
-            cmd_list_processes,
-            cmd_kill_process,
-            cmd_get_audio_meter,
-            cmd_get_power_plan,
-            cmd_set_power_plan,
-            cmd_apply_workspace_layout,
-            cmd_capture_window_snapshot,
-            cmd_restore_window_snapshot,
+            cmd_system_tools::cmd_get_system_volume,
+            cmd_system_tools::cmd_set_system_volume,
+            cmd_system_tools::cmd_get_system_theme,
+            cmd_system_tools::cmd_set_system_theme,
+            cmd_system_tools::cmd_extract_wallpaper_accent,
+            cmd_system_tools::cmd_run_system_action,
+            cmd_system_tools::cmd_import_icon_pack,
+            cmd_system_tools::cmd_import_icon_pack_zip,
+            cmd_system_tools::cmd_pack_shelf_zip,
+            cmd_system_tools::cmd_list_processes,
+            cmd_system_tools::cmd_kill_process,
+            cmd_system_tools::cmd_get_audio_meter,
+            cmd_system_tools::cmd_get_power_plan,
+            cmd_system_tools::cmd_set_power_plan,
+            cmd_system_tools::cmd_apply_workspace_layout,
+            cmd_system_tools::cmd_capture_window_snapshot,
+            cmd_system_tools::cmd_restore_window_snapshot,
             cmd_set_window_snap_hotkeys,
-            cmd_set_desktop_widgets_window,
-            cmd_set_widgets_hit_rects,
-            cmd_set_glass_notifications_window,
-            cmd_set_notifications_hit_rects,
-            cmd_request_notification_access,
-            cmd_list_system_notifications,
-            cmd_dismiss_system_notification,
-            cmd_clear_system_notifications,
-            cmd_detect_windhawk_status,
-            cmd_apply_windhawk_mod_settings,
-            cmd_restore_windhawk_mod_settings,
-            cmd_export_windhawk_config,
-            cmd_emit_test_glass_notification,
-            cmd_toggle_notifications_drawer,
-            cmd_toggle_start_menu,
-            cmd_get_current_username,
-            cmd_set_top_bar_all_displays,
-            cmd_set_snap_zones,
+            cmd_glass_ui::cmd_set_desktop_widgets_window,
+            cmd_glass_ui::cmd_set_widgets_hit_rects,
+            cmd_glass_ui::cmd_set_glass_notifications_window,
+            cmd_glass_ui::cmd_set_notifications_hit_rects,
+            cmd_glass_ui::cmd_request_notification_access,
+            cmd_glass_ui::cmd_list_system_notifications,
+            cmd_glass_ui::cmd_dismiss_system_notification,
+            cmd_glass_ui::cmd_clear_system_notifications,
+            cmd_glass_ui::cmd_detect_windhawk_status,
+            cmd_glass_ui::cmd_apply_windhawk_mod_settings,
+            cmd_glass_ui::cmd_restore_windhawk_mod_settings,
+            cmd_glass_ui::cmd_export_windhawk_config,
+            cmd_glass_ui::cmd_emit_test_glass_notification,
+            cmd_glass_ui::cmd_toggle_notifications_drawer,
+            cmd_glass_ui::cmd_toggle_start_menu,
+            cmd_glass_ui::cmd_get_current_username,
+            cmd_glass_ui::cmd_set_top_bar_all_displays,
+            cmd_glass_ui::cmd_set_snap_zones,
             cmd_get_shortcut_status,
-            cmd_fetch_synced_lyrics,
-            cmd_save_share_card_png,
-            cmd_list_audio_devices,
-            cmd_set_audio_device,
-            cmd_open_target_elevated,
-            cmd_run_workspace_scene,
-            cmd_move_window_to_monitor,
-            cmd_fetch_community_themes,
-            cmd_run_health_check,
-            cmd_set_clipboard_history,
-            cmd_list_clipboard_history,
-            cmd_copy_clipboard_text,
-            cmd_clear_clipboard_history,
-            cmd_pin_clipboard_entry,
-            cmd_copy_clipboard_image,
-            cmd_save_clipboard_image,
+            cmd_productivity::cmd_fetch_synced_lyrics,
+            cmd_productivity::cmd_save_share_card_png,
+            cmd_system_tools::cmd_list_audio_devices,
+            cmd_system_tools::cmd_set_audio_device,
+            cmd_system_tools::cmd_open_target_elevated,
+            cmd_system_tools::cmd_run_workspace_scene,
+            cmd_system_tools::cmd_move_window_to_monitor,
+            cmd_productivity::cmd_fetch_community_themes,
+            cmd_productivity::cmd_run_health_check,
+            cmd_productivity::cmd_set_clipboard_history,
+            cmd_productivity::cmd_list_clipboard_history,
+            cmd_productivity::cmd_copy_clipboard_text,
+            cmd_productivity::cmd_clear_clipboard_history,
+            cmd_productivity::cmd_pin_clipboard_entry,
+            cmd_productivity::cmd_copy_clipboard_image,
+            cmd_productivity::cmd_save_clipboard_image,
             cmd_set_clipboard_shortcut,
-            cmd_set_screenshot_flyin,
-            cmd_set_download_flyin,
-            cmd_set_otp_capture,
-            cmd_set_glass_alt_tab,
-            cmd_clear_alt_tab_session,
-            cmd_ocr_clipboard_image,
-            cmd_ocr_image_file,
-            cmd_export_lume_pack,
-            cmd_import_lume_pack,
-            cmd_get_keep_awake,
-            cmd_set_keep_awake,
-            cmd_sample_cursor_pixel,
-            cmd_get_display_brightness,
-            cmd_set_display_brightness,
-            cmd_schedule_shutdown,
-            cmd_list_audio_sessions,
-            cmd_set_app_audio_volume,
-            cmd_list_removable_drives,
-            cmd_eject_removable_drive,
-            cmd_fetch_website_favicon,
-            cmd_fetch_weather,
-            cmd_search_local_files,
+            cmd_productivity::cmd_set_screenshot_flyin,
+            cmd_productivity::cmd_set_download_flyin,
+            cmd_productivity::cmd_set_otp_capture,
+            cmd_productivity::cmd_set_glass_alt_tab,
+            cmd_productivity::cmd_clear_alt_tab_session,
+            cmd_productivity::cmd_ocr_clipboard_image,
+            cmd_productivity::cmd_ocr_image_file,
+            cmd_productivity::cmd_export_lume_pack,
+            cmd_productivity::cmd_import_lume_pack,
+            cmd_system_tools::cmd_get_keep_awake,
+            cmd_system_tools::cmd_set_keep_awake,
+            cmd_system_tools::cmd_sample_cursor_pixel,
+            cmd_system_tools::cmd_get_display_brightness,
+            cmd_system_tools::cmd_set_display_brightness,
+            cmd_system_tools::cmd_schedule_shutdown,
+            cmd_system_tools::cmd_list_audio_sessions,
+            cmd_system_tools::cmd_set_app_audio_volume,
+            cmd_system_tools::cmd_list_removable_drives,
+            cmd_system_tools::cmd_eject_removable_drive,
+            cmd_system_tools::cmd_fetch_website_favicon,
+            cmd_system_tools::cmd_fetch_weather,
+            cmd_system_tools::cmd_search_local_files,
             cmd_set_top_bar,
             cmd_set_top_bar_height,
             cmd_open_launcher,
@@ -5163,6 +3620,7 @@ pub fn run() {
                 stop_taskbar_enforcement(&shared);
             }
             win_clipboard::set_screenshot_flyin_enabled(false);
+            win_clipboard::stop_clipboard_listener();
             win_clipboard::clear_history();
             win_desktop::stop_keep_awake_on_exit();
             win_taskbar::restore_if_taken_over(&app_data_dir(app_handle));

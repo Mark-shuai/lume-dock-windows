@@ -164,6 +164,7 @@
     setNotificationsHitRects: (rects) => invoke('cmd_set_notifications_hit_rects', { rects: Array.isArray(rects) ? rects : [] }),
     requestNotificationAccess: () => invoke('cmd_request_notification_access'),
     listSystemNotifications: () => invoke('cmd_list_system_notifications'),
+    onNotificationsSync: (cb) => subscribe('dock:notifications-sync', (p) => cb(p || {})),
     dismissSystemNotification: (id) => invoke('cmd_dismiss_system_notification', { id: Number(id) || 0 }),
     clearSystemNotifications: () => invoke('cmd_clear_system_notifications'),
     detectWindhawkStatus: () => invoke('cmd_detect_windhawk_status'),

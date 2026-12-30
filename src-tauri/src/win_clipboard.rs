@@ -8,6 +8,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::AppHandle;
+#[cfg(windows)]
+use tauri::Emitter;
 
 const MAX_ITEMS: usize = 30;
 const MAX_IMAGES: usize = 8;
@@ -50,6 +53,7 @@ pub struct ClipboardImageSaveResult {
     pub message: Option<String>,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenshotFlyinPayload {
@@ -595,6 +599,7 @@ pub fn set_screenshot_flyin_enabled(enabled: bool) {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn poll_if_enabled() -> Option<ScreenshotFlyinPayload> {
     let history_on = ENABLED.load(Ordering::Relaxed);
     let flyin_on = SCREENSHOT_FLYIN_ENABLED.load(Ordering::Relaxed);
@@ -730,6 +735,125 @@ pub fn save_image_to_dir(id: u64, dest_dir: &Path) -> ClipboardImageSaveResult {
         },
     }
 }
+
+#[cfg(windows)]
+mod listener {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::DataExchange::{
+        AddClipboardFormatListener, RemoveClipboardFormatListener,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+        PostThreadMessageW, RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE,
+        WINDOW_STYLE, WM_CLIPBOARDUPDATE, WM_QUIT, WNDCLASSW,
+    };
+
+    static LISTENER_APP: OnceLock<Mutex<Option<AppHandle>>> = OnceLock::new();
+    static LISTENER_TID: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "system" fn clip_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_CLIPBOARDUPDATE {
+            if let Some(shot) = poll_if_enabled() {
+                if let Some(slot) = LISTENER_APP.get() {
+                    if let Ok(guard) = slot.lock() {
+                        if let Some(app) = guard.as_ref() {
+                            let _ = app.emit("dock:clipboard-screenshot", shot);
+                        }
+                    }
+                }
+            }
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    pub fn spawn_clipboard_listener(app: AppHandle) {
+        if LISTENER_TID.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        let cell = LISTENER_APP.get_or_init(|| Mutex::new(None));
+        if let Ok(mut g) = cell.lock() {
+            *g = Some(app);
+        }
+        std::thread::spawn(move || unsafe {
+            let tid = GetCurrentThreadId();
+            LISTENER_TID.store(tid, Ordering::SeqCst);
+            let hmod = GetModuleHandleW(None).unwrap_or_default();
+            let hinst = HINSTANCE(hmod.0);
+            let class_name: Vec<u16> = OsStr::new("LumeDockClipboardMsgWnd")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(clip_wnd_proc),
+                hInstance: hinst,
+                lpszClassName: PCWSTR(class_name.as_ptr()),
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+            let Ok(hwnd) = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR(class_name.as_ptr()),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                None,
+                hinst,
+                None,
+            ) else {
+                LISTENER_TID.store(0, Ordering::SeqCst);
+                return;
+            };
+            let _ = AddClipboardFormatListener(hwnd);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let _ = RemoveClipboardFormatListener(hwnd);
+            let _ = DestroyWindow(hwnd);
+            LISTENER_TID.store(0, Ordering::SeqCst);
+        });
+    }
+
+    pub fn stop_clipboard_listener() {
+        if let Some(cell) = LISTENER_APP.get() {
+            if let Ok(mut g) = cell.lock() {
+                *g = None;
+            }
+        }
+        let tid = LISTENER_TID.load(Ordering::SeqCst);
+        if tid != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod listener {
+    use super::*;
+    pub fn spawn_clipboard_listener(_app: AppHandle) {}
+    pub fn stop_clipboard_listener() {}
+}
+
+pub use listener::{spawn_clipboard_listener, stop_clipboard_listener};
 
 #[cfg(test)]
 mod tests {

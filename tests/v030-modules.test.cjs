@@ -171,10 +171,21 @@ test('v0.30.0 theme-gallery normalizes and filters online community LUME1 themes
   assert.equal(themeGallery.filterGalleryThemes('all', '', normalized).length, themeGallery.CURATED_THEMES.length + 1);
 });
 
+function readAllRustCommandSources() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const files = ['lib.rs', 'cmd_glass_ui.rs', 'cmd_productivity.rs', 'cmd_system_tools.rs'];
+  return files
+    .map((f) => path.join(__dirname, '../src-tauri/src', f))
+    .filter((p) => fs.existsSync(p))
+    .map((p) => fs.readFileSync(p, 'utf8'))
+    .join('\n');
+}
+
 test('v0.32.12 startup Win32/WinRT commands stay async off UI thread and never use unbounded WinRT .get()', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const allCmdRs = readAllRustCommandSources();
   const shellRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_shell.rs'), 'utf8');
   const monitorRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_monitor.rs'), 'utf8');
 
@@ -196,7 +207,7 @@ test('v0.32.12 startup Win32/WinRT commands stay async off UI thread and never u
     'cmd_detect_legacy_config',
     'cmd_migrate_legacy_config',
   ]) {
-    assert.match(libRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must be async so it never blocks or deadlocks the Win32 STA UI thread`);
+    assert.match(allCmdRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must be async so it never blocks or deadlocks the Win32 STA UI thread`);
   }
 
   // No unbounded WinRT `op.get()` (WaitForSingleObject INFINITE) in win_shell.rs SMTC code
@@ -206,7 +217,7 @@ test('v0.32.12 startup Win32/WinRT commands stay async off UI thread and never u
   assert.match(shellRs, /COINIT_MULTITHREADED/);
 
   // WebView2 set_zoom(1.0) must ONLY run asynchronously via schedule_zoom_reset (never inline inside WebMessageReceived/setup)
-  assert.equal(/\.set_zoom\(/.test(libRs), false, 'lib.rs must use schedule_zoom_reset() instead of direct .set_zoom()');
+  assert.equal(/\.set_zoom\(/.test(allCmdRs), false, 'command modules must use schedule_zoom_reset() instead of direct .set_zoom()');
   const zoomMatches = monitorRs.match(/\.set_zoom\(/g) || [];
   assert.equal(zoomMatches.length, 1, 'win_monitor.rs should only call .set_zoom() inside schedule_zoom_reset()');
 });
@@ -215,7 +226,7 @@ test('v0.33.0 system glass & transparent bar switches default OFF and WinRT noti
   const fs = require('node:fs');
   const path = require('node:path');
   const appJs = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
-  const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const allCmdRs = readAllRustCommandSources();
   const notifRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_notifications.rs'), 'utf8');
 
   // All 4 system glass / transparent bar toggles MUST default to OFF
@@ -232,7 +243,7 @@ test('v0.33.0 system glass & transparent bar switches default OFF and WinRT noti
     'cmd_dismiss_system_notification',
     'cmd_clear_system_notifications',
   ]) {
-    assert.match(libRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must stay async off the UI thread`);
+    assert.match(allCmdRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must stay async off the UI thread`);
   }
   const nonCommentNotif = notifRs.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
   assert.equal(/\.\s*get\(\s*\)/.test(nonCommentNotif), false, 'win_notifications.rs must never call unbounded WinRT .get()');
@@ -244,11 +255,12 @@ test('v0.33.1 zero-sync-command policy eliminates Windows logon ABBA deadlocks &
   const fs = require('node:fs');
   const path = require('node:path');
   const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const allCmdRs = readAllRustCommandSources();
   const monitorRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_monitor.rs'), 'utf8');
   const shellRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_shell.rs'), 'utf8');
 
-  // 1. ZERO synchronous #[tauri::command] functions anywhere in lib.rs
-  const syncCmds = [...libRs.matchAll(/#\[tauri::command\]\s*\n\s*(?:pub\s+)?fn\s+(\w+)/g)].map(m => m[1]);
+  // 1. ZERO synchronous #[tauri::command] functions across all Rust command modules
+  const syncCmds = [...allCmdRs.matchAll(/#\[tauri::command\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)/g)].map(m => m[1]);
   assert.deepEqual(syncCmds, [], `All Tauri commands must be async fn to prevent WebView2 WebMessageReceived deadlocks, found: ${syncCmds.join(', ')}`);
 
   // 2. tray_controls lock must NEVER be held while calling set_text() / set_checked()
@@ -335,7 +347,7 @@ test('v0.33.2 built-in Windhawk Styler glass generator & zero-injection Rust int
   }
 
   // 4. Rust integration is strictly async, allowlisted, zero DLL injection, and switches default OFF
-  const libRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const allCmdRs = readAllRustCommandSources();
   const whRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_windhawk.rs'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8');
   for (const cmd of [
@@ -344,7 +356,7 @@ test('v0.33.2 built-in Windhawk Styler glass generator & zero-injection Rust int
     'cmd_restore_windhawk_mod_settings',
     'cmd_export_windhawk_config',
   ]) {
-    assert.match(libRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must be async`);
+    assert.match(allCmdRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must be async`);
   }
   assert.equal(/CreateRemoteThread|VirtualAllocEx|SetWindowsHookEx/.test(whRs), false, 'win_windhawk.rs must remain 100% zero DLL injection');
   assert.match(whRs, /SettingsChangeTime/);

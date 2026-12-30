@@ -1,6 +1,6 @@
 use crate::state::{
-    compute_dock_bounds, select_display, AutoHidePolicy, DisplayInfo, DisplaySnapshot, Rect,
-    RuntimeState,
+    compute_dock_bounds, select_display, AutoHidePolicy, DisplayInfo, DisplaySnapshot, MutexExt,
+    Rect, RuntimeState,
 };
 #[cfg(windows)]
 use crate::state::{
@@ -9,7 +9,28 @@ use crate::state::{
 use crate::win_events::WindowEventSignal;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+#[cfg(not(windows))]
+use tauri::{LogicalPosition, LogicalSize};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+/// Computes the adaptive sleep interval for the background monitor loop:
+/// - `400ms` while power-paused (locked/suspended) or Boss-Key hidden;
+/// - `45ms` (22Hz) during active interaction or within 2s of cursor/window activity;
+/// - `140ms` (~7Hz) on a quiet, stationary desktop to cut laptop idle wakeups by ~68%.
+pub fn compute_monitor_sleep_ms(
+    paused: bool,
+    boss_hidden: bool,
+    active_interaction: bool,
+    idle_ms: u64,
+) -> u64 {
+    if paused || boss_hidden {
+        return 400;
+    }
+    if active_interaction || idle_ms < 2000 {
+        return 45;
+    }
+    140
+}
 
 #[cfg_attr(not(windows), allow(dead_code))]
 /// How long the pointer must rest on the hidden screen edge before the dock peeks out.
@@ -1171,7 +1192,7 @@ mod platform {
 
 pub fn get_displays_snapshot(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) -> DisplaySnapshot {
     let displays = enumerate_all_displays(app);
-    let guard = state.lock().unwrap();
+    let guard = state.lock_ok();
     let active = select_display(
         &guard.display_mode,
         &displays,
@@ -1333,7 +1354,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
     let displays = enumerate_all_displays(app);
     if label != "main" {
         let (target_display, layout, expanded, panel_height, popover_sized, prev_sf, prev_bounds) = {
-            let guard = state.lock().unwrap();
+            let guard = state.lock_ok();
             let Some(m) = guard.mirrors.get(&label) else {
                 return;
             };
@@ -1372,7 +1393,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
                 })
                 .unwrap_or(true);
         {
-            let mut guard = state.lock().unwrap();
+            let mut guard = state.lock_ok();
             if let Some(m) = guard.mirrors.get_mut(&label) {
                 m.dock_scale_factor = sf;
                 m.dock_bounds_phys = Some(phys_rect);
@@ -1392,7 +1413,7 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
         return;
     }
 
-    let mut guard = state.lock().unwrap();
+    let mut guard = state.lock_ok();
     #[cfg_attr(not(windows), allow(unused_variables))]
     let allow_cursor =
         !guard.expanded && !guard.context_menu_open && !guard.popover_open && !guard.preview_open;
@@ -1492,7 +1513,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
 
     let displays = enumerate_all_displays(app);
     let (mode, layout, should_show, popover_headroom) = {
-        let g = state.lock().unwrap();
+        let g = state.lock_ok();
         let show = !g.is_effective_auto_hide() && !g.dock_immersive.should_hide();
         (g.display_mode.clone(), g.layout.clone(), show, g.popover_headroom)
     };
@@ -1522,7 +1543,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
 
     // Destroy stale mirror windows first
     let stale_labels: Vec<String> = {
-        let mut g = state.lock().unwrap();
+        let mut g = state.lock_ok();
         let stale: Vec<String> = g
             .mirrors
             .keys()
@@ -1544,7 +1565,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
     // Create or reposition desired mirror windows
     for (label, disp) in desired_labels {
         {
-            let mut g = state.lock().unwrap();
+            let mut g = state.lock_ok();
             g.mirrors
                 .entry(label.clone())
                 .or_insert_with(|| MirrorDockRuntime {
@@ -1583,7 +1604,7 @@ pub fn sync_mirror_dock_windows(app: &AppHandle, state: &Arc<Mutex<RuntimeState>
                 }
             });
             {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock_ok();
                 if let Some(m) = g.mirrors.get_mut(&label) {
                     m.dock_scale_factor = sf;
                     m.dock_bounds_phys = Some(phys_rect);
@@ -1624,7 +1645,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
 
     while TOPBAR_PENDING.swap(false, Ordering::SeqCst) {
         let (enabled, all_displays, display_mode, current_id, should_hide_fs, bar_h) = {
-            let mut g = state.lock().unwrap();
+            let mut g = state.lock_ok();
             if !g.top_bar_enabled {
                 g.top_bar_height = 32;
             }
@@ -1682,7 +1703,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             crate::state::compute_top_bar_rects_with_base(disp, bar_h, base_top_phys);
         if let Some(existing) = app.get_webview_window("topbar") {
             let bounds_changed = {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock_ok();
                 let changed = g.top_bar_bounds_phys != Some(phys_rect);
                 g.top_bar_bounds_phys = Some(phys_rect);
                 changed
@@ -1844,7 +1865,7 @@ pub fn sync_desktop_widgets_window(app: &AppHandle, state: &Arc<Mutex<RuntimeSta
         });
         if let Some(existing) = app.get_webview_window("widgets") {
             let changed = {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock_ok();
                 let diff = g.widgets_bounds_phys != Some(phys_rect);
                 g.widgets_bounds_phys = Some(phys_rect);
                 diff
@@ -1912,7 +1933,7 @@ pub fn sync_notifications_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState
 
     while NOTIF_PENDING.swap(false, Ordering::SeqCst) {
         let (enabled, dock_pos, top_bar_enabled, should_hide_fs) = {
-            let g = state.lock().unwrap();
+            let g = state.lock_ok();
             (
                 g.glass_notifications_enabled,
                 g.layout.position,
@@ -1939,7 +1960,7 @@ pub fn sync_notifications_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState
             crate::state::compute_notifications_rects(disp, dock_pos, top_bar_enabled);
         if let Some(existing) = app.get_webview_window("notifications") {
             let changed = {
-                let mut g = state.lock().unwrap();
+                let mut g = state.lock_ok();
                 let diff = g.notifications_bounds_phys != Some(phys_rect);
                 g.notifications_bounds_phys = Some(phys_rect);
                 diff
@@ -2004,7 +2025,7 @@ fn display_phys_work_rect(disp: &DisplayInfo) -> crate::win_taskbar::WorkAreaRec
 pub fn set_top_bar_height(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, raw_height: i32) {
     let bar_h = raw_height.clamp(32, 520);
     let (display_mode, current_id) = {
-        let mut g = state.lock().unwrap();
+        let mut g = state.lock_ok();
         g.top_bar_height = bar_h;
         (g.display_mode.clone(), g.current_display_id.clone())
     };
@@ -2090,7 +2111,7 @@ pub fn set_all_docks_visible(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, 
 
 pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden: bool) {
     let (should_show_topbar, should_show_main) = {
-        let mut g = state.lock().unwrap();
+        let mut g = state.lock_ok();
         g.boss_hidden = hidden;
         if !hidden {
             g.auto_hide_policy.reset();
@@ -2133,7 +2154,7 @@ fn reassert_all_overlays_topmost_inner(
     #[cfg(windows)]
     {
         let (dock_skip, topbar_skip, mirror_labels, top_bar_enabled) = {
-            let g = state.lock().unwrap();
+            let g = state.lock_ok();
             let dock_skip = g.boss_hidden || g.dock_immersive.should_hide();
             let topbar_skip = g.boss_hidden
                 || g.top_bar_fullscreen_policy.should_hide()
@@ -2269,13 +2290,18 @@ pub fn spawn_background_monitor(
         #[cfg(windows)]
         let mut last_fs_probe = past;
         let mut last_media = past;
-        let mut last_clipboard = past;
         #[cfg(windows)]
-        let mut last_otp_probe = past;
+        let mut last_notif_probe = past;
         #[cfg(windows)]
-        let otp_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let notif_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
         #[cfg(windows)]
-        let otp_seen_state = Arc::new(Mutex::new((false, std::collections::HashSet::<u32>::new())));
+        let notif_backoff = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(windows)]
+        let mut last_access_epoch: u64 = crate::win_notifications::access_epoch();
+        #[cfg(windows)]
+        let notif_seen = Arc::new(Mutex::new(crate::win_notifications::BoundedSeenIds::new(256)));
+        let mut last_activity_at = Instant::now();
+        let mut next_sleep_ms: u64 = 45;
         let mut last_keep_awake = past;
         let mut last_displays_at = past;
         let mut last_dirty_emit = past;
@@ -2314,7 +2340,7 @@ pub fn spawn_background_monitor(
         #[cfg(not(windows))]
         let mut last_media_state = crate::win_shell::MediaState::default();
         loop {
-            std::thread::sleep(Duration::from_millis(45));
+            std::thread::sleep(Duration::from_millis(next_sleep_ms));
             let Some(_win) = app.get_webview_window("main") else {
                 break;
             };
@@ -2324,9 +2350,9 @@ pub fn spawn_background_monitor(
             let (
                 paused,
                 boss_hidden,
-                clipboard_enabled,
-                screenshot_flyin_enabled,
+                glass_notifications_enabled,
                 otp_capture_enabled,
+                game_mode_active,
                 expanded,
                 ctx_open,
                 pop_open,
@@ -2342,13 +2368,13 @@ pub fn spawn_background_monitor(
                 _taskbar_mode,
                 _taskbar_appearance,
             ) = {
-                let g = state.lock().unwrap();
+                let g = state.lock_ok();
                 (
                     g.power_paused,
                     g.boss_hidden,
-                    g.clipboard_history_enabled,
-                    g.screenshot_flyin_enabled,
+                    g.glass_notifications_enabled,
                     g.otp_capture_enabled,
+                    g.game_mode_active,
                     g.expanded,
                     g.context_menu_open,
                     g.popover_open,
@@ -2370,64 +2396,100 @@ pub fn spawn_background_monitor(
                 crate::win_desktop::tick_keep_awake_on_monitor_thread();
             }
             if paused {
+                next_sleep_ms = compute_monitor_sleep_ms(true, boss_hidden, false, 9999);
                 continue;
             }
-            if (clipboard_enabled || screenshot_flyin_enabled)
-                && last_clipboard.elapsed() >= Duration::from_millis(400)
-            {
-                last_clipboard = Instant::now();
-                if let Some(shot) = crate::win_clipboard::poll_if_enabled() {
-                    let _ = app.emit("dock:clipboard-screenshot", shot);
-                }
-            }
             #[cfg(not(windows))]
-            let _ = otp_capture_enabled;
+            let _ = (glass_notifications_enabled, otp_capture_enabled, game_mode_active);
             #[cfg(windows)]
-            if otp_capture_enabled
-                && !boss_hidden
-                && last_otp_probe.elapsed() >= Duration::from_millis(1800)
-                && !otp_in_flight.swap(true, std::sync::atomic::Ordering::AcqRel)
             {
-                last_otp_probe = Instant::now();
-                let app_otp = app.clone();
-                let in_flight = otp_in_flight.clone();
-                let seen_state = otp_seen_state.clone();
-                std::thread::spawn(move || {
-                    let res = crate::win_notifications::list_notifications();
-                    if res.access == "allowed" {
-                        if let Ok(mut guard) = seen_state.lock() {
-                            if !guard.0 {
-                                for it in &res.items {
-                                    guard.1.insert(it.id);
-                                }
-                                guard.0 = true;
+                let cur_epoch = crate::win_notifications::access_epoch();
+                if cur_epoch != last_access_epoch {
+                    last_access_epoch = cur_epoch;
+                    notif_backoff.store(false, std::sync::atomic::Ordering::Relaxed);
+                    last_notif_probe = past;
+                }
+                let want_notifs = (glass_notifications_enabled || otp_capture_enabled)
+                    && !boss_hidden
+                    && !game_mode_active;
+                let probe_interval = if notif_backoff.load(std::sync::atomic::Ordering::Relaxed) {
+                    Duration::from_secs(60)
+                } else {
+                    Duration::from_millis(1800)
+                };
+                if want_notifs
+                    && last_notif_probe.elapsed() >= probe_interval
+                    && !notif_in_flight.swap(true, std::sync::atomic::Ordering::AcqRel)
+                {
+                    last_notif_probe = Instant::now();
+                    let app_notif = app.clone();
+                    let in_flight = notif_in_flight.clone();
+                    let backoff_flag = notif_backoff.clone();
+                    let seen_state = notif_seen.clone();
+                    let emit_glass = glass_notifications_enabled;
+                    let emit_otp = otp_capture_enabled;
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let res = crate::win_notifications::list_notifications();
+                        let allowed = res.access == "allowed";
+                        backoff_flag.store(!allowed, std::sync::atomic::Ordering::Relaxed);
+                        if emit_glass {
+                            let _ = app_notif.emit("dock:notifications-sync", &res);
+                        }
+                        if allowed && emit_otp {
+                            let mut guard = seen_state.lock_ok();
+                            if !guard.is_seeded() {
+                                guard.seed(res.items.iter().map(|it| it.id));
                             } else {
                                 let mut fresh = Vec::new();
                                 for it in res.items {
-                                    if guard.1.insert(it.id) {
-                                        let has_digits = it.title.chars().filter(|c| c.is_ascii_digit()).count()
-                                            + it.body.chars().filter(|c| c.is_ascii_digit()).count()
+                                    if guard.insert(it.id) {
+                                        let has_digits = it
+                                            .title
+                                            .chars()
+                                            .filter(|c| c.is_ascii_digit())
+                                            .count()
+                                            + it.body
+                                                .chars()
+                                                .filter(|c| c.is_ascii_digit())
+                                                .count()
                                             >= 4;
                                         if has_digits {
                                             fresh.push(it);
                                         }
                                     }
                                 }
-                                if guard.1.len() > 256 {
-                                    guard.1.clear();
-                                }
+                                drop(guard);
                                 for item in fresh {
-                                    let _ = app_otp.emit("dock:notification-arrived", item);
+                                    let _ = app_notif.emit("dock:notification-arrived", item);
                                 }
                             }
                         }
-                    }
-                    in_flight.store(false, std::sync::atomic::Ordering::Release);
-                });
+                        in_flight.store(false, std::sync::atomic::Ordering::Release);
+                    });
+                }
             }
             if boss_hidden {
+                next_sleep_ms = compute_monitor_sleep_ms(false, true, false, 9999);
                 continue;
             }
+            let active_interaction = expanded
+                || ctx_open
+                || pop_open
+                || preview_open
+                || settings_open
+                || _auto_hide
+                || dodge;
+            let cur_fg = events.fg_seq();
+            let cur_list = events.list_seq();
+            if cur_fg != last_fg_seq || cur_list != last_list_seq || hit_version != last_hit_version {
+                last_activity_at = Instant::now();
+            }
+            next_sleep_ms = compute_monitor_sleep_ms(
+                false,
+                false,
+                active_interaction,
+                last_activity_at.elapsed().as_millis() as u64,
+            );
             #[cfg(not(windows))]
             let _ = preview_open;
 
@@ -2520,7 +2582,7 @@ pub fn spawn_background_monitor(
                     last_fs_probe = Instant::now();
                     let run_dodge = dodge && full_probe_due;
                     let (layout, current_id, exclude_apps) = {
-                        let g = state.lock().unwrap();
+                        let g = state.lock_ok();
                         (
                             g.layout.clone(),
                             g.current_display_id.clone(),
@@ -2581,7 +2643,7 @@ pub fn spawn_background_monitor(
                             .map(|tb| is_window_visible_fast(&tb))
                             .unwrap_or(false);
                         {
-                            let mut g = state.lock().unwrap();
+                            let mut g = state.lock_ok();
                             if !outcome.own {
                                 if top_bar_enabled {
                                     let tb_was_hidden = g.top_bar_fullscreen_policy.should_hide();
@@ -2657,7 +2719,7 @@ pub fn spawn_background_monitor(
                         }
                         let mut game_mode_emit: Option<bool> = None;
                         {
-                            let mut g = state.lock().unwrap();
+                            let mut g = state.lock_ok();
                             let next_gm = g.fullscreen_policy.is_active();
                             if next_gm != g.game_mode_active {
                                 g.game_mode_active = next_gm;
@@ -2717,6 +2779,9 @@ pub fn spawn_background_monitor(
                     || lbutton != last_lbutton
                     || hit_version != last_hit_version
                     || click_modal_open != last_modal_open;
+                if inputs_changed {
+                    last_activity_at = Instant::now();
+                }
                 last_cursor_phys = cursor_phys;
                 last_lbutton = lbutton;
                 last_hit_version = hit_version;
@@ -2724,7 +2789,7 @@ pub fn spawn_background_monitor(
 
                 let visible = is_window_visible_fast(&win);
                 let (strict_fs_active, immersive_active, immersive_hidden, effective_auto) = {
-                    let g = state.lock().unwrap();
+                    let g = state.lock_ok();
                     (
                         g.fullscreen_policy.is_active(),
                         g.dock_immersive.is_active(),
@@ -2745,7 +2810,7 @@ pub fn spawn_background_monitor(
                 if cursor_switch_allowed {
                     if let Some((px, py)) = cursor_phys {
                         let switched = {
-                            let mut g = state.lock().unwrap();
+                            let mut g = state.lock_ok();
                             if let Some(chosen) = select_display_by_phys(
                                 "cursor",
                                 displays,
@@ -2769,7 +2834,7 @@ pub fn spawn_background_monitor(
                             last_ignore_cursor = None;
                             apply_dock_bounds(&win, &state, &app);
                             let should_show_now = {
-                                let g = state.lock().unwrap();
+                                let g = state.lock_ok();
                                 (!g.is_effective_auto_hide()
                                     || g.is_settings_preview_active(now_ms()))
                                     && !g.dock_immersive.should_hide()
@@ -2801,7 +2866,7 @@ pub fn spawn_background_monitor(
                             || peek_guard.d3d_fullscreen
                             || peek_guard.cursor_hidden;
                         {
-                            let mut g = state.lock().unwrap();
+                            let mut g = state.lock_ok();
                             g.dock_peek_policy.reset();
                             if !cur_vis || hard_block {
                                 g.dock_immersive.set_revealed(false);
@@ -2813,7 +2878,7 @@ pub fn spawn_background_monitor(
                         }
                     } else if let Some(cursor) = platform::cursor_dip_point(displays) {
                         let desired = {
-                            let mut g = state.lock().unwrap();
+                            let mut g = state.lock_ok();
                             let disp = cursor_phys
                                 .and_then(|(px, py)| {
                                     select_display_by_phys(
@@ -2871,11 +2936,11 @@ pub fn spawn_background_monitor(
                         ..game_guard
                     };
                     if !cur_vis && should_suppress_edge_peek(auto_guard, false) {
-                        let mut g = state.lock().unwrap();
+                        let mut g = state.lock_ok();
                         g.auto_hide_policy.reset();
                     } else if let Some(cursor) = platform::cursor_dip_point(displays) {
                         let desired = {
-                            let mut g = state.lock().unwrap();
+                            let mut g = state.lock_ok();
                             let disp = cursor_phys
                                 .and_then(|(px, py)| {
                                     select_display_by_phys(
@@ -2931,7 +2996,7 @@ pub fn spawn_background_monitor(
                         false
                     } else if let Some((px, py)) = cursor_phys {
                         let currently_interactive = last_ignore_cursor == Some(false);
-                        let g = state.lock().unwrap();
+                        let g = state.lock_ok();
                         if let Some(dock_bounds) = g.dock_bounds_phys {
                             should_ignore_cursor_events(
                                 Point { x: px, y: py },
@@ -2968,7 +3033,7 @@ pub fn spawn_background_monitor(
                             continue;
                         };
                         let (m_disp_id, m_expanded, m_popover, m_bounds_phys, m_hit_rects, m_sf, m_layout, m_last_ign, m_auto_hide_global) = {
-                            let g = state.lock().unwrap();
+                            let g = state.lock_ok();
                             let Some(m) = g.mirrors.get(&mlabel) else {
                                 continue;
                             };
@@ -3098,7 +3163,7 @@ pub fn spawn_background_monitor(
                         }
 
                         let (m_strict_fs, m_fs_active, m_fs_hidden, m_eff_auto) = {
-                            let g = state.lock().unwrap();
+                            let g = state.lock_ok();
                             if let Some(m) = g.mirrors.get(&mlabel) {
                                 (
                                     m.strict_fullscreen,
@@ -3136,7 +3201,7 @@ pub fn spawn_background_monitor(
                                 }
                             } else if let Some(cur_dip) = cursor_dip {
                                 let desired = {
-                                    let mut g = state.lock().unwrap();
+                                    let mut g = state.lock_ok();
                                     let pos = g.layout.position;
                                     let bounds = compute_dock_bounds(disp.work_area, &g.layout, false, 600, false);
                                     if let Some(m) = g.mirrors.get_mut(&mlabel) {
@@ -3183,7 +3248,7 @@ pub fn spawn_background_monitor(
                                 }
                             } else if let Some(cur_dip) = cursor_dip {
                                 let desired = {
-                                    let mut g = state.lock().unwrap();
+                                    let mut g = state.lock_ok();
                                     let pos = g.layout.position;
                                     let bounds = compute_dock_bounds(disp.work_area, &g.layout, false, 600, false);
                                     if let Some(m) = g.mirrors.get_mut(&mlabel) {
@@ -3245,7 +3310,7 @@ pub fn spawn_background_monitor(
                 if let Some(wwin) = app.get_webview_window("widgets") {
                     if is_window_visible_fast(&wwin) {
                         let desired_w_ignore = if let Some((px, py)) = cursor_phys {
-                            let g = state.lock().unwrap();
+                            let g = state.lock_ok();
                             if let Some(wb) = g.widgets_bounds_phys {
                                 let lx = px - wb.x;
                                 let ly = py - wb.y;
@@ -3280,7 +3345,7 @@ pub fn spawn_background_monitor(
                             set_dock_visible(&nwin, true);
                         }
                         let desired_n_ignore = if let Some((px, py)) = cursor_phys {
-                            let g = state.lock().unwrap();
+                            let g = state.lock_ok();
                             if let Some(nb) = g.notifications_bounds_phys {
                                 let lx = px - nb.x;
                                 let ly = py - nb.y;
@@ -3655,5 +3720,14 @@ mod tests {
         let dragging = EdgePeekGuard { mouse_button_down: true, ..Default::default() };
         assert!(should_suppress_edge_peek(dragging, false));
         assert!(!should_suppress_edge_peek(dragging, true));
+    }
+
+    #[test]
+    fn adaptive_monitor_sleep_slows_when_paused_or_idle_and_wakes_immediately() {
+        assert_eq!(compute_monitor_sleep_ms(true, false, true, 0), 400);
+        assert_eq!(compute_monitor_sleep_ms(false, true, true, 0), 400);
+        assert_eq!(compute_monitor_sleep_ms(false, false, true, 10_000), 45);
+        assert_eq!(compute_monitor_sleep_ms(false, false, false, 500), 45);
+        assert_eq!(compute_monitor_sleep_ms(false, false, false, 3_500), 140);
     }
 }

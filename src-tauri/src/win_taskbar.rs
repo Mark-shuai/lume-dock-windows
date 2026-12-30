@@ -6,6 +6,7 @@
 //!   (`taskbar-state.json` under app data) before taking over, so even an abnormal exit
 //!   can be restored cleanly on next launch or on normal app exit.
 
+use crate::state::MutexExt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1283,7 +1284,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
         }
     };
 
-    let mut guard = RESTORE_LOCK.lock().unwrap();
+    let mut guard = RESTORE_LOCK.lock_ok();
     if guard.is_none() {
         *guard = load_persisted_state(app_data_dir);
     }

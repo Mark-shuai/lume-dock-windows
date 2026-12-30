@@ -5633,7 +5633,7 @@ function renderDock() {
   scheduleReportHitRects();
 }
 
-function syncDockIslandsLayout() {
+function syncDockIslandsLayout({ deferred = false } = {}) {
   if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
   const dockEl = document.querySelector('#dock');
   if (!dockEl || !dockRow || !window.lumeDockIslands?.syncDockIslandsBackdrop) return;
@@ -5641,12 +5641,17 @@ function syncDockIslandsLayout() {
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const padX = Number.isFinite(Number(settings.dockPaddingX)) ? Number(settings.dockPaddingX) : 14;
   const padY = Number.isFinite(Number(settings.dockPaddingY)) ? Number(settings.dockPaddingY) : 12;
-  window.lumeDockIslands.syncDockIslandsBackdrop(dockEl, dockRow, {
+  const opts = {
     enabled,
     vertical,
     padX: Math.max(8, Math.min(20, padX)),
     padY: Math.max(6, Math.min(18, padY)),
-  });
+  };
+  if (deferred && window.lumeDockIslands.scheduleSyncDockIslandsBackdrop) {
+    window.lumeDockIslands.scheduleSyncDockIslandsBackdrop(dockEl, dockRow, opts);
+  } else {
+    window.lumeDockIslands.syncDockIslandsBackdrop(dockEl, dockRow, opts);
+  }
 }
 
 function positionFloatClock() {
@@ -10277,327 +10282,19 @@ document.querySelector('#testFlyinIslandBtn')?.addEventListener('click', () => {
   dispatchV034DemoAction('test-flyin');
 });
 
-// Built-in Windhawk Styler Glass Config generator & safe sync
-var windhawkTarget = 'start';
-var windhawkFormat = 'yaml';
-var windhawkStatusCache = {
-  supported: false,
-  installed: false,
-  startMenuModInstalled: false,
-  notifCenterModInstalled: false,
-  startMenuHasBackup: false,
-  notifCenterHasBackup: false,
-  isElevated: false,
-  canWriteDirectly: false,
-};
-var windhawkPreviewTimer = null;
-var windhawkAutoSyncTimer = null;
-var lastWindhawkSyncedSig = '';
-
-function getActiveWindhawkBundle() {
-  if (!window.windhawkStyler?.buildWindhawkBundle) return null;
-  const resolvedDark = (settings.theme === 'system'
-    ? !(systemTheme?.matches)
-    : settings.theme !== 'light');
-  return window.windhawkStyler.buildWindhawkBundle(settings, {
-    isDark: resolvedDark,
-    preset: settings.windhawkGlassPreset || 'follow-dock',
-  });
-}
-
-function getActiveWindhawkTargetConfig(bundle = getActiveWindhawkBundle()) {
-  if (!bundle) return null;
-  return (windhawkTarget || 'start') === 'notif' ? bundle.notificationCenter : bundle.startMenu;
-}
-
-function renderWindhawkStatusUi() {
-  const badge = document.querySelector('#windhawkStatusBadge');
-  const restoreBtn = document.querySelector('#windhawkRestoreBtn');
-  const isEn = activeLocale() === 'en-US';
-  const s = windhawkStatusCache || {};
-  if (badge) {
-    if (!s.supported) {
-      badge.dataset.state = 'idle';
-      badge.textContent = isEn
-        ? 'Copy / Export ready (Windows 11 Windhawk Styler format)'
-        : '配置已就绪（可一键复制 YAML / 导出文件导入 Windhawk）';
-    } else if (!s.installed) {
-      badge.dataset.state = 'idle';
-      badge.textContent = isEn
-        ? 'Windhawk not detected locally — install Windhawk or copy YAML below'
-        : '未检测到本机 Windhawk（可先安装 Windhawk，或直接复制下方配置）';
-    } else {
-      const startOk = s.startMenuModInstalled ? '✓' : '×';
-      const notifOk = s.notifCenterModInstalled ? '✓' : '×';
-      badge.dataset.state = (s.startMenuModInstalled && s.notifCenterModInstalled) ? 'ready' : 'partial';
-      badge.textContent = isEn
-        ? `Windhawk detected · Start Menu Mod ${startOk} · Notification Center Mod ${notifOk}${s.canWriteDirectly ? ' · Direct Sync Ready' : ' · Copy/Admin Sync'}`
-        : `已检测到 Windhawk · 开始菜单 Mod ${startOk} · 通知中心 Mod ${notifOk}${s.canWriteDirectly ? ' · 支持一键直写' : ' · 复制粘贴或管理员直写'}`;
-    }
-  }
-  if (restoreBtn) {
-    const hasBackup = (windhawkTarget || 'start') === 'notif'
-      ? Boolean(s.notifCenterHasBackup)
-      : Boolean(s.startMenuHasBackup);
-    restoreBtn.hidden = !hasBackup;
-  }
-}
-
-function refreshWindhawkPreview() {
-  const previewEl = document.querySelector('#windhawkConfigPreview');
-  const metaEl = document.querySelector('#windhawkPaletteMeta');
-  if (!previewEl && !metaEl) return;
-  const bundle = getActiveWindhawkBundle();
-  const targetCfg = getActiveWindhawkTargetConfig(bundle);
-  if (!bundle || !targetCfg) return;
-  const p = targetCfg.profile;
-  const isEn = activeLocale() === 'en-US';
-  if (metaEl) {
-    const themeTag = p.isDark ? (isEn ? 'Dark' : '深色') : (isEn ? 'Light' : '浅色');
-    const ruleCount = targetCfg.config.controlStyles.length;
-    metaEl.textContent = isEn
-      ? `${themeTag} · Blur ${p.blur}px · Tint ${p.opacityPercent}% · Radius ${p.radius}px · Border ${p.borderWidth}px · ${ruleCount} Win11 XAML rules`
-      : `${themeTag}皮肤 · 模糊 ${p.blur}px · 浓度 ${p.opacityPercent}% · 圆角 ${p.radius}px · 边框 ${p.borderWidth}px · 已覆盖 ${ruleCount} 项 Win11 原生组件`;
-  }
-  if (previewEl) {
-    previewEl.textContent = (windhawkFormat || 'yaml') === 'json' ? targetCfg.json : targetCfg.yaml;
-  }
-  document.querySelectorAll('#windhawkTargetTabs [data-wh-target]').forEach(btn => {
-    const active = btn.dataset.whTarget === (windhawkTarget || 'start');
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-selected', String(active));
-  });
-  document.querySelectorAll('#windhawkFormatTabs [data-wh-format]').forEach(btn => {
-    const active = btn.dataset.whFormat === (windhawkFormat || 'yaml');
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-selected', String(active));
-  });
-  renderWindhawkStatusUi();
-}
-
-async function detectWindhawkLocalStatus({ silent = true } = {}) {
-  if (!window.dockAPI?.detectWindhawkStatus) {
-    renderWindhawkStatusUi();
-    return windhawkStatusCache;
-  }
-  try {
-    const res = await window.dockAPI.detectWindhawkStatus();
-    if (res && typeof res === 'object') {
-      windhawkStatusCache = { ...(windhawkStatusCache || {}), ...res };
-    }
-  } catch {}
-  renderWindhawkStatusUi();
-  if (!silent) {
-    showToast(activeLocale() === 'en-US' ? 'Windhawk detection refreshed' : '已刷新本机 Windhawk 检测状态');
-  }
-  return windhawkStatusCache;
-}
-
-async function copyTextSafe(text) {
-  if (!text) return false;
-  try {
-    if (window.dockAPI?.copyClipboardText) {
-      await window.dockAPI.copyClipboardText(text);
-      return true;
-    }
-  } catch {}
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {}
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
-async function applyWindhawkForTarget(which, { silent = false } = {}) {
-  const bundle = getActiveWindhawkBundle();
-  if (!bundle) return { ok: false };
-  const targetCfg = which === 'notif' ? bundle.notificationCenter : bundle.startMenu;
-  if (!window.dockAPI?.applyWindhawkModSettings) {
-    if (!silent) {
-      await copyTextSafe(targetCfg.yaml);
-      showToast(activeLocale() === 'en-US'
-        ? 'Direct write requires Windows desktop app — YAML copied to clipboard'
-        : '一键写入需在 Windows 桌面端运行，已自动复制 YAML 配置到剪贴板');
-    }
-    return { ok: false };
-  }
-  const res = await window.dockAPI.applyWindhawkModSettings(targetCfg.modId, targetCfg.entries).catch(() => null);
-  await detectWindhawkLocalStatus({ silent: true });
-  if (res?.ok) {
-    if (!silent) showToast(res.message || '已写入 Windhawk 配置并触发热重载');
-    return res;
-  }
-  if (res?.needsElevation && !silent) {
-    await copyTextSafe(targetCfg.yaml);
-    showToast(activeLocale() === 'en-US'
-      ? 'Writing Windhawk registry needs Admin — YAML copied to clipboard! Paste into Windhawk Textual Mode.'
-      : '直接写入 Windhawk 需要管理员权限：已自动复制 YAML 配置，打开 Windhawk 文本模式粘贴保存即可！');
-    return res;
-  }
-  if (!silent && res?.message) {
-    showToast(res.message);
-  }
-  return res || { ok: false };
-}
-
-function scheduleWindhawkRefreshAndSync() {
-  clearTimeout(windhawkPreviewTimer);
-  windhawkPreviewTimer = setTimeout(() => {
-    refreshWindhawkPreview();
-  }, 45);
-  if (!settings.windhawkStartMenuSync && !settings.windhawkNotifCenterSync) return;
-  if (isTopBarWindow || isMirrorDock) return;
-  if (!windhawkStatusCache?.canWriteDirectly) return;
-  clearTimeout(windhawkAutoSyncTimer);
-  windhawkAutoSyncTimer = setTimeout(async () => {
-    const bundle = getActiveWindhawkBundle();
-    if (!bundle) return;
-    const sig = `${settings.windhawkStartMenuSync ? '1' : '0'}|${settings.windhawkNotifCenterSync ? '1' : '0'}|${bundle.startMenu.json.length}|${bundle.profile.tintHex}|${bundle.profile.blur}|${bundle.profile.radius}|${bundle.profile.borderWidth}|${bundle.profile.preset}|${bundle.profile.isDark}`;
-    if (sig === lastWindhawkSyncedSig) return;
-    lastWindhawkSyncedSig = sig;
-    if (settings.windhawkStartMenuSync && windhawkStatusCache.startMenuModInstalled) {
-      await applyWindhawkForTarget('start', { silent: true });
-    }
-    if (settings.windhawkNotifCenterSync && windhawkStatusCache.notifCenterModInstalled) {
-      await applyWindhawkForTarget('notif', { silent: true });
-    }
-  }, 550);
-}
-
-document.querySelector('#windhawkRefreshBtn')?.addEventListener('click', () => {
-  void detectWindhawkLocalStatus({ silent: false });
-});
-document.querySelector('#windhawkDownloadBtn')?.addEventListener('click', () => {
-  void window.dockAPI?.openTarget?.(window.windhawkStyler?.WINDHAWK_HOME_URL || 'https://windhawk.net/');
-});
-document.querySelector('#windhawkStartModBtn')?.addEventListener('click', () => {
-  const url = window.windhawkStyler?.MOD_URLS?.[window.windhawkStyler.START_MENU_MOD_ID] || 'https://windhawk.net/mods/windows-11-start-menu-styler';
-  void window.dockAPI?.openTarget?.(url);
-});
-document.querySelector('#windhawkNotifModBtn')?.addEventListener('click', () => {
-  const url = window.windhawkStyler?.MOD_URLS?.[window.windhawkStyler.NOTIF_CENTER_MOD_ID] || 'https://windhawk.net/mods/windows-11-notification-center-styler';
-  void window.dockAPI?.openTarget?.(url);
-});
-document.querySelector('#windhawkTargetTabs')?.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-wh-target]');
-  if (!btn) return;
-  windhawkTarget = btn.dataset.whTarget === 'notif' ? 'notif' : 'start';
-  refreshWindhawkPreview();
-});
-document.querySelector('#windhawkFormatTabs')?.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-wh-format]');
-  if (!btn) return;
-  windhawkFormat = btn.dataset.whFormat === 'json' ? 'json' : 'yaml';
-  refreshWindhawkPreview();
-});
-document.querySelector('#windhawkGlassPresetSelect')?.addEventListener('change', (event) => {
-  const val = event.currentTarget.value;
-  settings.windhawkGlassPreset = ['follow-dock', 'liquid-glass', 'translucent', 'frosted-acrylic'].includes(val) ? val : 'follow-dock';
-  persistPreferences();
-  refreshWindhawkPreview();
-  scheduleWindhawkRefreshAndSync();
-});
-document.querySelector('#windhawkStartMenuSyncToggle')?.addEventListener('change', async (event) => {
-  settings.windhawkStartMenuSync = event.currentTarget.checked;
-  persistPreferences();
-  if (settings.windhawkStartMenuSync) {
-    windhawkTarget = 'start';
-    refreshWindhawkPreview();
-    await applyWindhawkForTarget('start', { silent: false });
-  } else if (windhawkStatusCache.startMenuHasBackup && window.dockAPI?.restoreWindhawkModSettings) {
-    const res = await window.dockAPI.restoreWindhawkModSettings(window.windhawkStyler.START_MENU_MOD_ID).catch(() => null);
-    await detectWindhawkLocalStatus({ silent: true });
-    showToast(res?.message || '已关闭原生开始菜单同步');
-  } else {
-    showToast(activeLocale() === 'en-US' ? 'Start Menu Windhawk sync disabled' : '已关闭原生开始菜单 Windhawk 同步');
-  }
-});
-document.querySelector('#windhawkNotifCenterSyncToggle')?.addEventListener('change', async (event) => {
-  settings.windhawkNotifCenterSync = event.currentTarget.checked;
-  persistPreferences();
-  if (settings.windhawkNotifCenterSync) {
-    windhawkTarget = 'notif';
-    refreshWindhawkPreview();
-    await applyWindhawkForTarget('notif', { silent: false });
-  } else if (windhawkStatusCache.notifCenterHasBackup && window.dockAPI?.restoreWindhawkModSettings) {
-    const res = await window.dockAPI.restoreWindhawkModSettings(window.windhawkStyler.NOTIF_CENTER_MOD_ID).catch(() => null);
-    await detectWindhawkLocalStatus({ silent: true });
-    showToast(res?.message || '已关闭原生通知中心同步');
-  } else {
-    showToast(activeLocale() === 'en-US' ? 'Notification Center Windhawk sync disabled' : '已关闭原生通知中心 Windhawk 同步');
-  }
-});
-document.querySelector('#windhawkCopyBtn')?.addEventListener('click', async () => {
-  const targetCfg = getActiveWindhawkTargetConfig();
-  if (!targetCfg) return;
-  const text = windhawkFormat === 'json' ? targetCfg.json : targetCfg.yaml;
-  const ok = await copyTextSafe(text);
-  const modLabel = windhawkTarget === 'notif'
-    ? (activeLocale() === 'en-US' ? 'Notification Center' : '通知与日历中心')
-    : (activeLocale() === 'en-US' ? 'Start Menu' : '开始菜单');
-  showToast(ok
-    ? (activeLocale() === 'en-US'
-        ? `Copied ${modLabel} ${windhawkFormat.toUpperCase()} config — paste into Windhawk Textual Mode`
-        : `已复制「${modLabel}」${windhawkFormat.toUpperCase()} 配置，打开 Windhawk 文本模式粘贴保存即可`)
-    : '复制失败，请手动选中预览框文本复制');
-});
-document.querySelector('#windhawkApplyBtn')?.addEventListener('click', async () => {
-  await applyWindhawkForTarget(windhawkTarget, { silent: false });
-});
-document.querySelector('#windhawkExportBtn')?.addEventListener('click', async () => {
-  const targetCfg = getActiveWindhawkTargetConfig();
-  if (!targetCfg) return;
-  const ext = windhawkFormat === 'json' ? 'json' : 'yaml';
-  const base = windhawkTarget === 'notif' ? 'lume-win11-notification-center-styler' : 'lume-win11-start-menu-styler';
-  const filename = `${base}.${ext}`;
-  const content = windhawkFormat === 'json' ? targetCfg.json : targetCfg.yaml;
-  if (window.dockAPI?.exportWindhawkConfig) {
-    const res = await window.dockAPI.exportWindhawkConfig(filename, content).catch(() => null);
-    if (res?.ok) {
-      showToast(activeLocale() === 'en-US' ? `Exported ${filename}` : `已导出 Windhawk 配置文件：${filename}`);
-      return;
-    }
-    if (res?.canceled) return;
-    if (res?.message) { showToast(res.message); return; }
-  }
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(activeLocale() === 'en-US' ? `Exported ${filename}` : `已导出 Windhawk 配置文件：${filename}`);
-});
-document.querySelector('#windhawkRestoreBtn')?.addEventListener('click', async () => {
-  if (!window.dockAPI?.restoreWindhawkModSettings) return;
-  const modId = windhawkTarget === 'notif'
-    ? window.windhawkStyler.NOTIF_CENTER_MOD_ID
-    : window.windhawkStyler.START_MENU_MOD_ID;
-  const res = await window.dockAPI.restoreWindhawkModSettings(modId).catch(() => null);
-  await detectWindhawkLocalStatus({ silent: true });
-  showToast(res?.message || '已恢复 Windhawk 原始配置');
-});
-if (document.querySelector('#windhawkConfigPreview')) {
-  refreshWindhawkPreview();
-  setTimeout(() => void detectWindhawkLocalStatus({ silent: true }), 180);
-}
+// Built-in Windhawk Styler Glass Config generator & safe sync (extracted to renderer/windhawk-ui.js)
+var windhawkUiCtrl = window.lumeWindhawkUi?.createWindhawkUiController?.({
+  getSettings: () => settings,
+  getSystemTheme: () => systemTheme,
+  activeLocale,
+  persistPreferences,
+  showToast,
+  isTopBarWindow,
+  isMirrorDock,
+}) || null;
+function refreshWindhawkPreview() { windhawkUiCtrl?.refreshPreview?.(); }
+function scheduleWindhawkRefreshAndSync() { windhawkUiCtrl?.scheduleRefreshAndSync?.(); }
+async function copyTextSafe(text) { return windhawkUiCtrl?.copyTextSafe ? windhawkUiCtrl.copyTextSafe(text) : false; }
 document.querySelector('#dynamicIslandToggle')?.addEventListener('change', event => {
   settings.dynamicIsland = event.currentTarget.checked;
   persistPreferences();
@@ -12576,9 +12273,9 @@ window.addEventListener('load', () => {
 if (document.fonts?.ready && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow) {
   void document.fonts.ready.then(() => scheduleSyncDockTightSpan());
 }
-dockRow.addEventListener('scroll', () => { syncDockIslandsLayout(); scheduleReportHitRects(); }, { passive: true });
-dockRow.addEventListener('pointermove', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout(); }, { passive: true });
-dockRow.addEventListener('pointerleave', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout(); }, { passive: true });
+dockRow.addEventListener('scroll', () => { syncDockIslandsLayout({ deferred: true }); scheduleReportHitRects(); }, { passive: true });
+dockRow.addEventListener('pointermove', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout({ deferred: true }); }, { passive: true });
+dockRow.addEventListener('pointerleave', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout({ deferred: true }); }, { passive: true });
 window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
@@ -13052,10 +12749,14 @@ function refreshDynamicIconsInDock() {
   }
 }
 if (!isSettingsWindow && !isTopBarWindow) {
+  let lastDynamicIconDayCheckAt = 0;
   setInterval(() => {
-    if (!isForegroundActive() || settings.dynamicIcons === false) return;
+    if (!isForegroundActive() || gameModeActive || settings.dynamicIcons === false) return;
     const hasClock = items.some(i => window.dockIcons?.dynamicKindFor?.(i) === 'clock');
-    const now = new Date();
+    const nowMs = Date.now();
+    if (!hasClock && (nowMs - lastDynamicIconDayCheckAt) < 30_000) return;
+    lastDynamicIconDayCheckAt = nowMs;
+    const now = new Date(nowMs);
     const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${activeLocale()}`;
     if (hasClock || dateKey !== refreshDynamicIconsInDock._dateKey) refreshDynamicIconsInDock();
   }, 1000);
@@ -13114,8 +12815,6 @@ const activeAppMenuPopover = document.querySelector('#activeAppMenuPopover');
 const clipboardPopover = document.querySelector('#clipboardPopover');
 const glassStartMenuPopover = document.querySelector('#glassStartMenuPopover');
 let startMenuExpandedHeight = false;
-let startMenuConfirmAction = '';
-let startMenuConfirmTimer = null;
 let trayProxyLoading = false;
 let calViewYear = new Date().getFullYear();
 let calViewMonth = new Date().getMonth();
@@ -13130,8 +12829,7 @@ function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
   const wasOpen = hasOpenStatusFlyout();
   const wasStartExpanded = startMenuExpandedHeight;
   startMenuExpandedHeight = false;
-  startMenuConfirmAction = '';
-  clearTimeout(startMenuConfirmTimer);
+  if (typeof glassStartMenuCtrl !== 'undefined') glassStartMenuCtrl?.resetPowerConfirm?.();
   stopEyedropperPolling();
   for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover, weatherPopover, dropShelfPopover, activeAppMenuPopover, clipboardPopover, glassStartMenuPopover]) {
     if (el) el.hidden = true;
@@ -13990,408 +13688,55 @@ document.addEventListener('pointerdown', (event) => {
   closeAllStatusFlyouts();
 });
 
-// === Glass Start Menu Controller (inherits active Dock theme, zero injection, off by default) ===
-let cachedStartUsername = '';
-function resetStartMenuPowerConfirm() {
-  startMenuConfirmAction = '';
-  clearTimeout(startMenuConfirmTimer);
-  document.querySelectorAll('#glassStartMenuPopover [data-gsm-power]').forEach(btn => {
-    btn.classList.remove('is-confirming');
-    const lbl = btn.querySelector('.gsm-confirm-txt');
-    if (lbl) lbl.remove();
-  });
-}
+// === Glass Start Menu Controller (extracted to renderer/glass-start-menu.js) ===
+var glassStartMenuCtrl = window.lumeGlassStartMenu?.createGlassStartMenuController?.({
+  getPopover: () => glassStartMenuPopover,
+  getSettings: () => settings,
+  getItems: () => items,
+  getLibraryItems: () => libraryItems,
+  getRecentItems: () => recentItems,
+  getLauncher: () => launcher,
+  flattenPinnedApps,
+  targetKey,
+  targetName,
+  escapeHtml,
+  activeLocale,
+  closeAllStatusFlyouts,
+  closeWindowPopover,
+  closeFolderStack,
+  closeGroupPopover,
+  collapsedHeight,
+  scheduleReportHitRects,
+  recordRecent,
+  showToast,
+  markStatusFlyoutOpened: () => { statusFlyoutOpenedAt = performance.now(); },
+  setStartMenuExpandedHeight: (v) => { startMenuExpandedHeight = Boolean(v); },
+  isTopBarWindow,
+  isSettingsWindow,
+  isWidgetsWindow,
+  isSnapZonesWindow,
+  isMirrorDock,
+}) || null;
+function resetStartMenuPowerConfirm() { glassStartMenuCtrl?.resetPowerConfirm?.(); }
+function renderGlassStartMenu() { glassStartMenuCtrl?.render?.(); }
+async function toggleGlassStartMenu() { if (glassStartMenuCtrl) await glassStartMenuCtrl.toggle(); }
 
-function renderGlassStartMenu() {
-  const pinnedGrid = document.querySelector('#startMenuPinnedGrid');
-  const recentSection = document.querySelector('#startMenuRecentSection');
-  const recentList = document.querySelector('#startMenuRecentList');
-  const emptyEl = document.querySelector('#startMenuEmpty');
-  if (!pinnedGrid) return;
-  const en = activeLocale() === 'en-US';
-  const searchInput = document.querySelector('#startMenuSearchInput');
-  const q = String(searchInput?.value || '').trim().toLowerCase();
-  const pinnedTitle = document.querySelector('#gsmPinnedTitle');
-  if (pinnedTitle) pinnedTitle.textContent = q ? (en ? 'Search Results' : '搜索结果') : (en ? 'Pinned' : '已固定');
-  const recentTitle = document.querySelector('#gsmRecentTitle');
-  if (recentTitle) recentTitle.textContent = en ? 'Recent' : '最近使用';
-  const allAppsBtn = document.querySelector('#startMenuAllAppsBtn');
-  if (allAppsBtn) allAppsBtn.textContent = en ? 'All Apps ›' : '全部应用 ›';
-  if (searchInput) searchInput.placeholder = en ? 'Search apps, settings, or tools…' : '搜索应用、设置或工具…';
-
-  const flatPinned = flattenPinnedApps(items).filter(it => it && it.target && it.type !== 'separator');
-  const launcherEntries = typeof launcher?.getEntries === 'function' ? (launcher.getEntries() || []) : [];
-  const poolMap = new Map();
-  for (const it of [...flatPinned, ...libraryItems, ...launcherEntries]) {
-    if (!it || !it.target) continue;
-    const k = targetKey(it.target);
-    if (!poolMap.has(k)) poolMap.set(k, it);
-  }
-  const sourceList = q
-    ? [...poolMap.values()].filter(it => `${it.name || ''} ${it.target || ''}`.toLowerCase().includes(q)).slice(0, 18)
-    : flatPinned.slice(0, 18);
-
-  if (emptyEl) {
-    emptyEl.hidden = sourceList.length > 0;
-    emptyEl.textContent = en ? 'No matching apps — press Enter to open All Apps' : '没有匹配的应用，按 Enter 在全部应用中搜索';
-  }
-  pinnedGrid.innerHTML = sourceList.map((it, idx) => {
-    const src = window.dockIcons?.preferred?.(it) || (it.icon && String(it.icon).startsWith('data:image/') ? it.icon : '') || window.dockIcons?.fallback?.(it) || '';
-    return `<button class="gsm-app-tile" type="button" role="listitem" data-gsm-app-idx="${idx}" data-gsm-target="${escapeHtml(it.target)}" title="${escapeHtml(it.name || '')}">
-      <img src="${escapeHtml(src)}" alt="" draggable="false" />
-      <span>${escapeHtml(it.name || targetName(it.target))}</span>
-    </button>`;
-  }).join('');
-
-  if (recentSection && recentList) {
-    const rec = !q ? (Array.isArray(recentItems) ? recentItems.slice(0, 4) : []) : [];
-    recentSection.hidden = rec.length === 0;
-    recentList.innerHTML = rec.map((it) => {
-      const matched = poolMap.get(targetKey(it.target)) || it;
-      const src = window.dockIcons?.preferred?.(matched) || (matched.icon && String(matched.icon).startsWith('data:image/') ? matched.icon : '') || window.dockIcons?.fallback?.(matched) || '';
-      return `<button class="gsm-recent-row" type="button" role="listitem" data-gsm-target="${escapeHtml(it.target)}" title="${escapeHtml(it.name || '')}">
-        <img src="${escapeHtml(src)}" alt="" draggable="false" />
-        <span>${escapeHtml(it.name || targetName(it.target))}</span>
-      </button>`;
-    }).join('');
-  }
-
-  const userEl = document.querySelector('#startMenuUsername');
-  const avatarEl = document.querySelector('#startMenuUserAvatar');
-  const uname = cachedStartUsername || 'User';
-  if (userEl) userEl.textContent = uname;
-  if (avatarEl) avatarEl.textContent = uname.slice(0, 1).toUpperCase();
-  const notifBtn = document.querySelector('#startMenuNotifBtn');
-  if (notifBtn) notifBtn.hidden = settings.glassNotifications !== true;
-}
-
-async function toggleGlassStartMenu() {
-  if (!glassStartMenuPopover) return;
-  if (!glassStartMenuPopover.hidden) {
-    closeAllStatusFlyouts();
-    return;
-  }
-  if (!cachedStartUsername && window.dockAPI?.getCurrentUsername) {
-    try { cachedStartUsername = String(await window.dockAPI.getCurrentUsername() || 'User'); } catch {}
-  }
-  resetStartMenuPowerConfirm();
-  const searchInput = document.querySelector('#startMenuSearchInput');
-  if (searchInput) searchInput.value = '';
-  renderGlassStartMenu();
-  closeAllStatusFlyouts({ restoreWindow: false });
-  statusFlyoutOpenedAt = performance.now();
-  if (isTopBarWindow) {
-    await window.dockAPI?.setTopBarHeight?.(490);
-  } else {
-    closeWindowPopover();
-    closeFolderStack({ restoreHeight: false });
-    closeGroupPopover({ restoreHeight: false });
-    const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
-    if (vertical) {
-      await window.dockAPI?.setPopoverOpen?.(true);
-    } else {
-      startMenuExpandedHeight = true;
-      await window.dockAPI?.setHeight?.(Math.max(collapsedHeight() + 456, 580));
-    }
-  }
-  glassStartMenuPopover.hidden = false;
-  scheduleReportHitRects();
-  requestAnimationFrame(() => searchInput?.focus());
-}
-
-document.querySelector('#startMenuSearchInput')?.addEventListener('input', () => {
-  renderGlassStartMenu();
-  scheduleReportHitRects();
-});
-document.querySelector('#startMenuSearchInput')?.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    closeAllStatusFlyouts();
-    return;
-  }
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    const firstTile = glassStartMenuPopover?.querySelector('.gsm-app-tile[data-gsm-target]');
-    if (firstTile) {
-      firstTile.click();
-    } else {
-      const q = document.querySelector('#startMenuSearchInput')?.value || '';
-      closeAllStatusFlyouts({ restoreWindow: false });
-      if (isTopBarWindow) {
-        void window.dockAPI?.openLauncherFromBar?.();
-      } else {
-        void launcher.open().then(() => {
-          const ls = document.querySelector('#appSearch');
-          if (ls && q) { ls.value = q; ls.dispatchEvent(new Event('input', { bubbles: true })); }
-        });
-      }
-    }
-  }
-});
-document.querySelector('#startMenuAllAppsBtn')?.addEventListener('click', () => {
-  closeAllStatusFlyouts({ restoreWindow: false });
-  if (isTopBarWindow) void window.dockAPI?.openLauncherFromBar?.();
-  else void launcher.open();
-});
-document.querySelector('#startMenuNotifBtn')?.addEventListener('click', () => {
-  closeAllStatusFlyouts();
-  void window.dockAPI?.toggleNotificationsDrawer?.();
-});
-glassStartMenuPopover?.addEventListener('click', (event) => {
-  const appBtn = event.target.closest('[data-gsm-target]');
-  if (appBtn) {
-    const target = appBtn.dataset.gsmTarget;
-    if (!target) return;
-    const title = appBtn.getAttribute('title') || appBtn.textContent.trim();
-    closeAllStatusFlyouts();
-    if (!target.startsWith('shell:') && !target.startsWith('ms-settings:') && !target.endsWith('.exe')) {
-      recordRecent({ id: `start-${Date.now()}`, name: title, target });
-    }
-    void window.dockAPI?.openTarget?.(target);
-    return;
-  }
-  const powerBtn = event.target.closest('[data-gsm-power]');
-  if (!powerBtn) return;
-  const act = powerBtn.dataset.gsmPower;
-  if (!act) return;
-  const needsConfirm = act === 'restart' || act === 'shutdown';
-  if (needsConfirm && startMenuConfirmAction !== act) {
-    resetStartMenuPowerConfirm();
-    startMenuConfirmAction = act;
-    powerBtn.classList.add('is-confirming');
-    const span = document.createElement('span');
-    span.className = 'gsm-confirm-txt';
-    span.textContent = act === 'restart' ? (activeLocale() === 'en-US' ? 'Confirm' : '确认重启') : (activeLocale() === 'en-US' ? 'Confirm' : '确认关机');
-    powerBtn.appendChild(span);
-    startMenuConfirmTimer = setTimeout(resetStartMenuPowerConfirm, 4000);
-    return;
-  }
-  resetStartMenuPowerConfirm();
-  closeAllStatusFlyouts();
-  if (window.dockAPI?.runSystemAction) {
-    void window.dockAPI.runSystemAction(act).then(res => {
-      if (res?.message) showToast(res.message);
-    });
-  } else {
-    showToast('仅在 Windows 安装版中支持系统电源操作');
-  }
-});
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && glassStartMenuPopover && !glassStartMenuPopover.hidden) {
-    event.preventDefault();
-    closeAllStatusFlyouts();
-  }
-});
-if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
-  window.dockAPI?.onToggleStartMenu?.(() => {
-    if (settings.glassStartMenu) void toggleGlassStartMenu();
-  });
-}
-
-// === v0.29.0: Standalone Clipboard 2.0 Popover (Images, Pinning, Filter Tabs, Alt+V) ===
-let clipboardFilterTab = 'all';
-let clipboardPopoverItems = [];
-
-function renderClipboardPopover() {
-  const listEl = document.querySelector('#clipboardPopoverList');
-  const emptyEl = document.querySelector('#clipboardPopoverEmpty');
-  const query = String(document.querySelector('#clipboardSearchInput')?.value || '').trim().toLowerCase();
-  if (!listEl) return;
-  document.querySelectorAll('#clipboardFilterTabs [data-clip-tab]').forEach(btn => {
-    btn.setAttribute('aria-selected', String(btn.dataset.clipTab === clipboardFilterTab));
-  });
-  const filtered = (Array.isArray(clipboardPopoverItems) ? clipboardPopoverItems : []).filter(item => {
-    if (clipboardFilterTab === 'pinned' && !item.pinned) return false;
-    if (clipboardFilterTab === 'image' && item.kind !== 'image') return false;
-    if (!query) return true;
-    const hay = `${item.preview || ''} ${item.text || ''} ${item.kind === 'image' ? 'image 图片 截图' : ''}`.toLowerCase();
-    return hay.includes(query);
-  });
-  listEl.replaceChildren();
-  if (emptyEl) {
-    emptyEl.hidden = filtered.length > 0;
-    if (!settings.clipboardHistory && !clipboardPopoverItems.length) {
-      emptyEl.textContent = '剪贴板历史当前未开启，可在设置 -> 模块与启动台一键启用（纯内存不落盘）';
-    } else if (query) {
-      emptyEl.textContent = `未找到包含「${query}」的剪贴板记录`;
-    } else {
-      emptyEl.textContent = '暂无剪贴板记录；开启后复制文本或截图将纯内存暂存于此';
-    }
-  }
-  for (const item of filtered) {
-    const row = document.createElement('div');
-    row.className = `clip-row${item.pinned ? ' is-pinned' : ''}`;
-    row.setAttribute('role', 'listitem');
-    const mainBtn = document.createElement('button');
-    mainBtn.type = 'button';
-    mainBtn.className = 'clip-row-main';
-    if (item.kind === 'image' && typeof item.imageDataUrl === 'string' && item.imageDataUrl.startsWith('data:image/')) {
-      const img = document.createElement('img');
-      img.className = 'clip-thumb';
-      img.src = item.imageDataUrl;
-      img.alt = '';
-      mainBtn.appendChild(img);
-    } else if (item.kind !== 'image') {
-      const swatch = window.lumeQrCode?.parseColorSwatch?.(item.text || item.preview || '');
-      if (swatch) {
-        const chip = document.createElement('span');
-        chip.className = 'clip-color-swatch';
-        chip.style.background = swatch.css;
-        chip.title = `${swatch.label} (${swatch.format})`;
-        mainBtn.appendChild(chip);
-      }
-    }
-    const col = document.createElement('span');
-    col.className = 'clip-copy-col';
-    const txt = document.createElement('span');
-    txt.className = 'clip-text';
-    txt.textContent = item.kind === 'image'
-      ? (item.preview || `图片 ${item.width || 0}×${item.height || 0}`)
-      : (item.preview || item.text || '');
-    const meta = document.createElement('span');
-    meta.className = 'clip-meta';
-    const ts = Number(item.timestampMs) ? new Date(Number(item.timestampMs)) : null;
-    const hhmm = ts ? `${String(ts.getHours()).padStart(2, '0')}:${String(ts.getMinutes()).padStart(2, '0')}` : '';
-    meta.textContent = item.kind === 'image'
-      ? `${item.width || 0}×${item.height || 0} PNG${hhmm ? ` · ${hhmm}` : ''}`
-      : `${Number(item.length) || String(item.text || '').length} 字符${hhmm ? ` · ${hhmm}` : ''}`;
-    col.append(txt, meta);
-    mainBtn.appendChild(col);
-    mainBtn.addEventListener('click', async () => {
-      if (item.kind === 'image') {
-        const res = await window.dockAPI?.copyClipboardImage?.(item.id).catch(() => null);
-        showToast(res?.ok ? '已复制该图片回剪贴板，可直接 Ctrl+V 粘贴' : (res?.message || '复制图片失败'));
-      } else {
-        const text = String(item.text || '');
-        if (window.dockAPI?.copyClipboardText) await window.dockAPI.copyClipboardText(text).catch(() => null);
-        else await navigator.clipboard?.writeText?.(text).catch(() => null);
-        showToast('已复制文本到剪贴板');
-      }
-      closeAllStatusFlyouts();
-    });
-    row.appendChild(mainBtn);
-    const CLIP_SVG = {
-      ocr: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5V3.5A1 1 0 0 1 3.5 2.5H5M11 2.5h1.5a1 1 0 0 1 1 1V5M13.5 11v1.5a1 1 0 0 1-1 1H11M5 13.5H3.5a1 1 0 0 1-1-1V11"/><path d="M5.5 6h5M8 6v4.5"/></svg>',
-      save: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.2M5.2 7.2 8 10l2.8-2.8M3 12.8h10"/></svg>',
-      shelf: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 5.2 8 2.4l5.8 2.8L8 8 2.2 5.2Z"/><path d="M2.2 8.2 8 11l5.8-2.8M2.2 11.2 8 14l5.8-2.8"/></svg>',
-      qr: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4" height="4" rx=".6"/><rect x="9.5" y="2.5" width="4" height="4" rx=".6"/><rect x="2.5" y="9.5" width="4" height="4" rx=".6"/><path d="M9.5 9.5h1.5v1.5M12.5 9.5h1v4h-4v-1"/></svg>',
-      pin: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5h4l-.6 4 2.1 2v1H8.7v3.8L8 14l-.7-.7V9.5H4.5v-1l2.1-2L6 2.5Z"/></svg>',
-    };
-    if (item.kind === 'image') {
-      const ocrBtn = document.createElement('button');
-      ocrBtn.type = 'button';
-      ocrBtn.className = 'clip-act-btn clip-ocr-btn';
-      ocrBtn.innerHTML = CLIP_SVG.ocr;
-      ocrBtn.title = 'Win11 离线 OCR 识别图片文字并复制';
-      ocrBtn.setAttribute('aria-label', ocrBtn.title);
-      ocrBtn.addEventListener('click', async (event) => {
-        event.stopPropagation();
-        await v034Ctrl?.runClipboardOcrAndShow?.(item.id);
-      });
-      const saveBtn = document.createElement('button');
-      saveBtn.type = 'button';
-      saveBtn.className = 'clip-act-btn';
-      saveBtn.innerHTML = CLIP_SVG.save;
-      saveBtn.title = '另存为 PNG 图片到桌面';
-      saveBtn.setAttribute('aria-label', saveBtn.title);
-      saveBtn.addEventListener('click', async (event) => {
-        event.stopPropagation();
-        const res = await window.dockAPI?.saveClipboardImage?.(item.id).catch(() => null);
-        if (res?.ok) {
-          showToast(`已保存图片至 ${res.path || '桌面'}`);
-          if (res.path) void window.dockAPI?.revealTarget?.(res.path);
-        } else showToast(res?.message || '另存图片失败');
-      });
-      const shelfBtn = document.createElement('button');
-      shelfBtn.type = 'button';
-      shelfBtn.className = 'clip-act-btn';
-      shelfBtn.innerHTML = CLIP_SVG.shelf;
-      shelfBtn.title = '保存并丢入文件暂存架';
-      shelfBtn.setAttribute('aria-label', shelfBtn.title);
-      shelfBtn.addEventListener('click', async (event) => {
-        event.stopPropagation();
-        const res = await window.dockAPI?.saveClipboardImage?.(item.id).catch(() => null);
-        if (res?.ok && res.path) {
-          addPathsToDropShelf([res.path]);
-          showToast('已保存截图并加入文件暂存架');
-        } else showToast(res?.message || '加入暂存架失败');
-      });
-      row.append(ocrBtn, saveBtn, shelfBtn);
-    } else {
-      const rawText = String(item.text || item.preview || '').trim();
-      if (rawText && rawText.length <= 240) {
-        const qrBtn = document.createElement('button');
-        qrBtn.type = 'button';
-        qrBtn.className = 'clip-act-btn clip-qr-btn';
-        qrBtn.innerHTML = CLIP_SVG.qr;
-        qrBtn.title = '生成离线二维码（手机扫码直达）';
-        qrBtn.setAttribute('aria-label', qrBtn.title);
-        qrBtn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          v034Ctrl?.showQrForText?.(rawText);
-        });
-        row.appendChild(qrBtn);
-      }
-    }
-    const pinBtn = document.createElement('button');
-    pinBtn.type = 'button';
-    pinBtn.className = `clip-act-btn${item.pinned ? ' is-active' : ''}`;
-    pinBtn.innerHTML = CLIP_SVG.pin;
-    pinBtn.title = item.pinned ? '取消置顶收藏' : '置顶收藏（清空时保留）';
-    pinBtn.setAttribute('aria-label', pinBtn.title);
-    pinBtn.setAttribute('aria-pressed', String(Boolean(item.pinned)));
-    pinBtn.addEventListener('click', async (event) => {
-      event.stopPropagation();
-      const nextPinned = !item.pinned;
-      await window.dockAPI?.pinClipboardEntry?.(item.id, nextPinned).catch(() => null);
-      item.pinned = nextPinned;
-      clipboardPopoverItems.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (Number(b.timestampMs) || 0) - (Number(a.timestampMs) || 0));
-      renderClipboardPopover();
-    });
-    row.appendChild(pinBtn);
-    listEl.appendChild(row);
-  }
-}
-
-async function refreshClipboardPopover() {
-  if (!window.dockAPI?.listClipboardHistory) { clipboardPopoverItems = []; renderClipboardPopover(); return; }
-  try {
-    const list = await window.dockAPI.listClipboardHistory('');
-    clipboardPopoverItems = Array.isArray(list) ? list : (Array.isArray(list?.items) ? list.items : []);
-  } catch { clipboardPopoverItems = []; }
-  renderClipboardPopover();
-}
-
-async function openClipboardPopover() {
-  if (!clipboardPopover) return;
-  if (!(await openStatusFlyout(clipboardPopover, 336))) return;
-  await refreshClipboardPopover();
-  document.querySelector('#clipboardSearchInput')?.focus();
-}
-
-document.querySelector('#tbClipboardBtn')?.addEventListener('click', () => void openClipboardPopover());
-document.querySelector('#clipboardPopoverClose')?.addEventListener('click', () => closeAllStatusFlyouts());
-document.querySelector('#clipboardSearchInput')?.addEventListener('input', () => renderClipboardPopover());
-document.querySelectorAll('#clipboardFilterTabs [data-clip-tab]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    clipboardFilterTab = btn.dataset.clipTab || 'all';
-    renderClipboardPopover();
-  });
-});
-document.querySelector('#clipboardClearUnpinnedBtn')?.addEventListener('click', async () => {
-  await window.dockAPI?.clearClipboardHistory?.().catch(() => null);
-  await refreshClipboardPopover();
-  showToast('已清空未置顶的剪贴板记录');
-});
-if (!isSettingsWindow && !isMirrorDock) {
-  window.dockAPI?.onOpenClipboard?.(() => {
-    if (isTopBarWindow) {
-      void openClipboardPopover();
-    } else if (!settings.topBar) {
-      void openClipboardPopover();
-    }
-  });
-}
+// === v0.29.0: Standalone Clipboard 2.0 Popover (extracted to renderer/clipboard-ui.js) ===
+var clipboardUiCtrl = window.lumeClipboardUi?.createClipboardUiController?.({
+  getPopover: () => clipboardPopover,
+  getSettings: () => settings,
+  getV034Ctrl: () => (typeof v034Ctrl !== 'undefined' ? v034Ctrl : window.lumeV034),
+  openStatusFlyout,
+  closeAllStatusFlyouts,
+  addPathsToDropShelf,
+  showToast,
+  isTopBarWindow,
+  isSettingsWindow,
+  isMirrorDock,
+}) || null;
+function renderClipboardPopover() { clipboardUiCtrl?.render?.(); }
+async function refreshClipboardPopover() { if (clipboardUiCtrl) await clipboardUiCtrl.refresh(); }
+async function openClipboardPopover() { if (clipboardUiCtrl) await clipboardUiCtrl.open(); }
 
 // === v0.34.0: Unified Island Hub, OTP Auto-Copy, Fly-in Stash, Clipboard 2.0 & Glass Alt+Tab ===
 var v034Ctrl = window.lumeV034Controller?.createV034Controller?.({
@@ -14547,7 +13892,7 @@ for (const id of ['#tbKeepAwakeBtn', '#keepAwakeStatusBtn']) {
 }
 if (!isSettingsWindow) {
   void refreshKeepAwakeUI();
-  setInterval(() => { if (!document.hidden && keepAwakeState.active) void refreshKeepAwakeUI(); }, 15000);
+  setInterval(() => { if (!document.hidden && !powerPaused && !gameModeActive && keepAwakeState.active) void refreshKeepAwakeUI(); }, 15000);
 }
 
 // --- Screen Pixel Eyedropper ---
@@ -15003,7 +14348,7 @@ if (isTopBarWindow) {
     }
   };
   void refreshTopBarTelemetry();
-  setInterval(() => { if (!document.hidden && !powerPaused) void refreshTopBarTelemetry(); }, 2500);
+  setInterval(() => { if (!document.hidden && !powerPaused && !gameModeActive) void refreshTopBarTelemetry(); }, 2500);
 }
 // === v0.23.0: Optional Minimal Weather Capsule (Default OFF, Zero Background Traffic) ===
 function formatWeatherTemp(tempC) {

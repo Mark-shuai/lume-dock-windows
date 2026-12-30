@@ -235,28 +235,35 @@
     scheduleHitRects();
   }
 
-  async function pollSystemNotifications() {
-    if (document.hidden || !window.dockAPI?.listSystemNotifications) return;
-    try {
-      const res = await window.dockAPI.listSystemNotifications();
-      if (!res) return;
-      accessStatus = String(res.access || 'unspecified');
-      const incoming = Array.isArray(res.items) ? res.items : [];
-      if (!initializedSeed) {
-        initializedSeed = true;
-        for (const it of incoming) seenIds.add(it.id);
-      } else {
-        for (const it of incoming) {
-          if (!seenIds.has(it.id)) {
-            seenIds.add(it.id);
-            pushToast(it);
-          }
+  let lastPushSyncAt = 0;
+
+  function applyNotificationPayload(res) {
+    if (!res) return;
+    accessStatus = String(res.access || 'unspecified');
+    const incoming = Array.isArray(res.items) ? res.items : [];
+    if (!initializedSeed) {
+      initializedSeed = true;
+      for (const it of incoming) seenIds.add(it.id);
+    } else {
+      for (const it of incoming) {
+        if (!seenIds.has(it.id)) {
+          seenIds.add(it.id);
+          pushToast(it);
         }
       }
-      // Keep local test notifications merged until cleared
-      const localTests = historyItems.filter(it => it.isTest);
-      historyItems = [...localTests, ...incoming].slice(0, 24);
-      if (drawerOpen) renderDrawer();
+    }
+    // Keep local test notifications merged until cleared
+    const localTests = historyItems.filter(it => it.isTest);
+    historyItems = [...localTests, ...incoming].slice(0, 24);
+    if (drawerOpen) renderDrawer();
+  }
+
+  async function pollSystemNotifications({ force = false } = {}) {
+    if (document.hidden || !window.dockAPI?.listSystemNotifications) return;
+    if (!force && lastPushSyncAt > 0 && (Date.now() - lastPushSyncAt) < 10000) return;
+    try {
+      const res = await window.dockAPI.listSystemNotifications();
+      applyNotificationPayload(res);
     } catch {}
   }
 
@@ -366,9 +373,15 @@
     }
   });
 
+  window.dockAPI?.onNotificationsSync?.((res) => {
+    lastPushSyncAt = Date.now();
+    applyNotificationPayload(res);
+  });
+
   settings = readSettings();
   applyThemeFromDock();
   scheduleHitRects();
-  void pollSystemNotifications();
-  pollTimer = setInterval(() => void pollSystemNotifications(), 1600);
+  void pollSystemNotifications({ force: true });
+  // Fallback poll only fires if backend single-producer push is inactive (e.g. non-Tauri preview)
+  pollTimer = setInterval(() => void pollSystemNotifications({ force: false }), 15000);
 })();

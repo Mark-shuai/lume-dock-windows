@@ -182,7 +182,9 @@ test('v0.34.0 alt-tab-switcher handles MRU selection, cycling, fuzzy filtering, 
 test('v0.34.0 preserves defaults (pill shape, Alt+Tab off), zero sync commands, and zero DLL injection', () => {
   const appJs = fs.readFileSync(path.join(ROOT, 'renderer/app.js'), 'utf8');
   const html = fs.readFileSync(path.join(ROOT, 'renderer/index.html'), 'utf8');
-  const libRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/lib.rs'), 'utf8');
+  const allCmdRs = ['lib.rs', 'cmd_glass_ui.rs', 'cmd_productivity.rs', 'cmd_system_tools.rs']
+    .map((f) => fs.readFileSync(path.join(ROOT, 'src-tauri/src', f), 'utf8'))
+    .join('\n');
   const ocrRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_ocr.rs'), 'utf8');
   const dlRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_downloads.rs'), 'utf8');
   const swRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_switcher.rs'), 'utf8');
@@ -218,8 +220,8 @@ test('v0.34.0 preserves defaults (pill shape, Alt+Tab off), zero sync commands, 
     assert.ok(pos > 0 && pos < appScriptPos, `${script} must be loaded before app.js`);
   }
 
-  // Zero synchronous #[tauri::command]
-  const syncCmds = [...libRs.matchAll(/#\[tauri::command\]\s*\n\s*(?:pub\s+)?fn\s+(\w+)/g)].map((m) => m[1]);
+  // Zero synchronous #[tauri::command] across lib.rs and all cmd_*.rs modules
+  const syncCmds = [...allCmdRs.matchAll(/#\[tauri::command\]\s*\n\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)/g)].map((m) => m[1]);
   assert.deepEqual(syncCmds, [], `Found synchronous Tauri commands: ${syncCmds.join(', ')}`);
 
   // Bounded WinRT wait in win_ocr.rs (never unbounded .get())
@@ -232,4 +234,70 @@ test('v0.34.0 preserves defaults (pill shape, Alt+Tab off), zero sync commands, 
       assert.equal(src.includes(banned), false, `${name} must never contain injection API ${banned}`);
     }
   }
+});
+
+test('v0.34.1 architectural & performance hardening: poison-safe locks, event clipboard, adaptive sleep, modular split', () => {
+  const srcDir = path.join(ROOT, 'src-tauri/src');
+  const rsFiles = fs.readdirSync(srcDir).filter((f) => f.endsWith('.rs'));
+
+  // 1. ZERO non-test `.lock().unwrap()` across entire Rust codebase
+  const badLocks = [];
+  for (const file of rsFiles) {
+    const raw = fs.readFileSync(path.join(srcDir, file), 'utf8');
+    const prodCode = raw.split('#[cfg(test)]')[0];
+    const hits = prodCode.match(/\.lock\(\)\.unwrap\(\)/g);
+    if (hits && hits.length > 0) badLocks.push(`${file}:${hits.length}`);
+  }
+  assert.deepEqual(badLocks, [], `Found non-test .lock().unwrap() calls: ${badLocks.join(', ')}`);
+
+  const stateRs = fs.readFileSync(path.join(srcDir, 'state.rs'), 'utf8');
+  assert.match(stateRs, /pub trait MutexExt/);
+  assert.match(stateRs, /fn lock_ok\b/);
+
+  // 2. True Win32 event-driven clipboard listener (replaces 400ms monitor loop polling)
+  const clipRs = fs.readFileSync(path.join(srcDir, 'win_clipboard.rs'), 'utf8');
+  const monRs = fs.readFileSync(path.join(srcDir, 'win_monitor.rs'), 'utf8');
+  const libRs = fs.readFileSync(path.join(srcDir, 'lib.rs'), 'utf8');
+  assert.match(clipRs, /AddClipboardFormatListener/);
+  assert.match(clipRs, /RemoveClipboardFormatListener/);
+  assert.match(clipRs, /WM_CLIPBOARDUPDATE/);
+  assert.match(clipRs, /pub fn spawn_clipboard_listener\b/);
+  assert.match(clipRs, /pub fn stop_clipboard_listener\b/);
+  assert.match(libRs, /win_clipboard::spawn_clipboard_listener/);
+  assert.match(libRs, /win_clipboard::stop_clipboard_listener/);
+  assert.equal(/win_clipboard::poll_if_enabled/.test(monRs), false, 'win_monitor.rs must not poll clipboard when OS listener is active');
+
+  // 3. Adaptive monitor sleep & single-producer unified notification/OTP push
+  const notifRs = fs.readFileSync(path.join(srcDir, 'win_notifications.rs'), 'utf8');
+  const notifPageJs = fs.readFileSync(path.join(ROOT, 'renderer/notifications-page.js'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(ROOT, 'renderer/tauri-bridge.js'), 'utf8');
+  assert.match(monRs, /fn compute_monitor_sleep_ms\b/);
+  assert.match(monRs, /spawn_blocking/);
+  assert.match(monRs, /dock:notifications-sync/);
+  assert.match(monRs, /dock:notification-arrived/);
+  assert.match(notifRs, /pub struct BoundedSeenIds\b/);
+  assert.match(notifRs, /pub fn notify_access_changed\b/);
+  assert.match(bridgeJs, /onNotificationsSync/);
+  assert.match(notifPageJs, /onNotificationsSync/);
+
+  // 4. Segmented islands rAF coalescing + geometry diff cache
+  const islandsJs = fs.readFileSync(path.join(ROOT, 'renderer/dock-islands.js'), 'utf8');
+  assert.match(islandsJs, /scheduleSyncDockIslandsBackdrop/);
+  assert.match(islandsJs, /_lumeGeom/);
+
+  // 5. Modular frontend split wired cleanly in index.html & loadable as UMD modules
+  const html = fs.readFileSync(path.join(ROOT, 'renderer/index.html'), 'utf8');
+  assert.ok(html.includes('./overlays.css'), 'index.html must load split overlays.css');
+  assert.ok(html.indexOf('./styles.css') < html.indexOf('./overlays.css'), 'overlays.css must load after styles.css');
+  const appPos = html.indexOf('./app.js');
+  for (const mod of ['./windhawk-ui.js', './glass-start-menu.js', './clipboard-ui.js']) {
+    const pos = html.indexOf(mod);
+    assert.ok(pos > 0 && pos < appPos, `${mod} must load before app.js`);
+  }
+  const whUi = require('../renderer/windhawk-ui.js');
+  const gsmUi = require('../renderer/glass-start-menu.js');
+  const clipUi = require('../renderer/clipboard-ui.js');
+  assert.equal(typeof whUi.createWindhawkUiController, 'function');
+  assert.equal(typeof gsmUi.createGlassStartMenuController, 'function');
+  assert.equal(typeof clipUi.createClipboardUiController, 'function');
 });

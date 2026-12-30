@@ -179,10 +179,22 @@
       }
       pill.dataset.islandKind = group.kind;
       pill.classList.toggle('is-hovered', hovered);
-      pill.style.left = `${(clampedL - dockRect.left).toFixed(1)}px`;
-      pill.style.top = `${(clampedT - dockRect.top).toFixed(1)}px`;
-      pill.style.width = `${(clampedR - clampedL).toFixed(1)}px`;
-      pill.style.height = `${(clampedB - clampedT).toFixed(1)}px`;
+      const nextL = clampedL - dockRect.left;
+      const nextT = clampedT - dockRect.top;
+      const nextW = clampedR - clampedL;
+      const nextH = clampedB - clampedT;
+      const prev = pill._lumeGeom;
+      if (!prev
+        || Math.abs(prev.l - nextL) >= 0.5
+        || Math.abs(prev.t - nextT) >= 0.5
+        || Math.abs(prev.w - nextW) >= 0.5
+        || Math.abs(prev.h - nextH) >= 0.5) {
+        pill.style.left = `${nextL.toFixed(1)}px`;
+        pill.style.top = `${nextT.toFixed(1)}px`;
+        pill.style.width = `${nextW.toFixed(1)}px`;
+        pill.style.height = `${nextH.toFixed(1)}px`;
+        pill._lumeGeom = { l: nextL, t: nextT, w: nextW, h: nextH };
+      }
       hitRects.push({ left: clampedL, top: clampedT, right: clampedR, bottom: clampedB });
       pillIdx++;
     }
@@ -194,8 +206,27 @@
     return hitRects;
   }
 
+  /**
+   * Coalesces high-frequency pointermove / resize calls to at most one rAF measurement
+   * per display frame, eliminating layout thrashing on 500Hz–1000Hz gaming mice.
+   */
+  let scheduledRaf = null;
+  let scheduledArgs = null;
+  function scheduleSyncDockIslandsBackdrop(dockEl, rowEl, opts = {}) {
+    scheduledArgs = [dockEl, rowEl, opts];
+    if (scheduledRaf !== null) return;
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+    scheduledRaf = raf(() => {
+      scheduledRaf = null;
+      const args = scheduledArgs;
+      scheduledArgs = null;
+      if (args) syncDockIslandsBackdrop(args[0], args[1], args[2]);
+    });
+  }
+
   return {
     partitionDockItems,
     syncDockIslandsBackdrop,
+    scheduleSyncDockIslandsBackdrop,
   };
 });

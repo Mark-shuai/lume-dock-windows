@@ -1,5 +1,19 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, MutexGuard};
+
+/// Poison-safe mutex helper so a panic on any background worker can never
+/// trigger cascading `panic = "abort"` crashes on unrelated lock acquisitions.
+pub trait MutexExt<T> {
+    fn lock_ok(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> MutexExt<T> for Mutex<T> {
+    #[inline]
+    fn lock_ok(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 pub const DOCK_HEIGHT: i32 = 188;
 pub const DOCK_SIDE_GUTTER: i32 = 96;
@@ -1894,4 +1908,24 @@ pub fn resolve_snap_zone_hit(
             && cursor_y < z.y + z.height
     });
     (hit, zones)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn mutex_ext_lock_ok_recovers_from_poisoned_mutex_without_panicking() {
+        let m = Arc::new(Mutex::new(41u32));
+        let m2 = m.clone();
+        let _ = std::thread::spawn(move || {
+            let mut g = m2.lock_ok();
+            *g = 42;
+            panic!("simulated worker panic");
+        })
+        .join();
+        assert!(m.is_poisoned());
+        assert_eq!(*m.lock_ok(), 42);
+    }
 }

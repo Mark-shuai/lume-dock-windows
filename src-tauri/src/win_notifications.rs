@@ -1,4 +1,67 @@
 use serde::Serialize;
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ACCESS_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Bumped whenever notification access is requested or changed so the background
+/// broadcaster immediately exits any backoff period.
+pub fn notify_access_changed() {
+    ACCESS_EPOCH.fetch_add(1, Ordering::SeqCst);
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn access_epoch() -> u64 {
+    ACCESS_EPOCH.load(Ordering::SeqCst)
+}
+
+/// Bounded FIFO deduplication set that evicts only the oldest ID when full,
+/// preventing bulk `.clear()` resets from re-surfacing historical OTP notifications.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[derive(Debug)]
+pub struct BoundedSeenIds {
+    cap: usize,
+    set: HashSet<u32>,
+    order: VecDeque<u32>,
+    seeded: bool,
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+impl BoundedSeenIds {
+    pub fn new(cap: usize) -> Self {
+        let safe_cap = cap.max(16);
+        Self {
+            cap: safe_cap,
+            set: HashSet::with_capacity(safe_cap),
+            order: VecDeque::with_capacity(safe_cap),
+            seeded: false,
+        }
+    }
+
+    pub fn is_seeded(&self) -> bool {
+        self.seeded
+    }
+
+    pub fn seed(&mut self, ids: impl IntoIterator<Item = u32>) {
+        for id in ids {
+            self.insert(id);
+        }
+        self.seeded = true;
+    }
+
+    pub fn insert(&mut self, id: u32) -> bool {
+        if !self.set.insert(id) {
+            return false;
+        }
+        if self.order.len() >= self.cap {
+            if let Some(oldest) = self.order.pop_front() {
+                self.set.remove(&oldest);
+            }
+        }
+        self.order.push_back(id);
+        true
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -395,7 +458,9 @@ mod platform {
 }
 
 pub fn request_access() -> NotificationAccessResult {
-    platform::request_access()
+    let res = platform::request_access();
+    notify_access_changed();
+    res
 }
 
 pub fn list_notifications() -> NotificationListResult {
@@ -459,5 +524,19 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].id, 3);
         assert_eq!(out[1].id, 1);
+    }
+
+    #[test]
+    fn bounded_seen_ids_evicts_oldest_only_and_never_reemits_recent_otps() {
+        let mut seen = BoundedSeenIds::new(16);
+        assert!(!seen.is_seeded());
+        seen.seed(1..=16);
+        assert!(seen.is_seeded());
+        assert!(!seen.insert(16));
+        // Inserting 17 evicts oldest (1) while keeping 2..=16 intact
+        assert!(seen.insert(17));
+        assert!(!seen.insert(2));
+        assert!(!seen.insert(16));
+        assert!(seen.insert(1));
     }
 }

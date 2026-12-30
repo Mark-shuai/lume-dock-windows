@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.34.0`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.34.1`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.34.0-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.34.0-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.34.1-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.34.1-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.34.0）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.34.1）</strong></summary>
+
+- **`v0.34.1`（底层性能、真事件驱动与模块化架构重构：零 `.lock().unwrap()`、Win32 事件驱动剪贴板、自适应监控休眠、通知/OTP 单生产者广播、前端 rAF 批处理与巨型文件拆分）**：① **防毒锁雪崩加固**：引入 `MutexExt::lock_ok()` 并替换全仓 76 处非测试 `.lock().unwrap()`，彻底消除 `panic = "abort"` 模式下的连锁崩溃风险；② **真 Win32 事件驱动剪贴板**：在 `win_clipboard.rs` 实现 `HWND_MESSAGE` + `AddClipboardFormatListener` + `WM_CLIPBOARDUPDATE` 系统事件监听与退出释放，彻底移除主监控循环内的 400ms 剪贴板轮询；③ **自适应监控休眠与通知/OTP 单生产者合并**：`win_monitor.rs` 引入 `compute_monitor_sleep_ms()`（暂停/隐藏 `400ms`、交互活跃 `45ms`、桌面静止 `140ms`），通知与 OTP 探测改由 `spawn_blocking` + 未授权 60s 退避 + 有界 FIFO `BoundedSeenIds` 统一读取并双广播 `dock:notifications-sync` 与 `dock:notification-arrived`，全屏游戏期间自动跳过且静默前端非关键定时器；④ **分段玻璃岛 rAF 批处理**：新增 `scheduleSyncDockIslandsBackdrop` 与 `< 0.5px` 几何 diff 缓存，消除高刷鼠标（500Hz–1000Hz）移动导致的同步布局回流；⑤ **巨型文件高内聚模块化拆分**：`lib.rs` 抽离 `cmd_glass_ui.rs`、`cmd_productivity.rs`、`cmd_system_tools.rs` 三个零平台分支异步命令模块（精简 30%）；`styles.css` 拆出 `overlays.css`（精简 47%）；`app.js` 拆出 `windhawk-ui.js`、`glass-start-menu.js`、`clipboard-ui.js` 三个独立 UMD 控制器（精简 664 行）。
 
 - **`v0.34.0`（模块化灵动岛统一事件中枢 + 五大生产力与视觉大升级：分段玻璃浮岛形态、截图/下载零轮询飞入灵动岛、通知验证码自动提取、玻璃 `Alt+Tab` 切换器、剪贴板 2.0 色块/二维码/离线 OCR）**：① **统一事件中枢与高内聚模块化架构**：新建 `island-hub.js`（优先级状态机：`OTP > 截图/下载飞入 > 提示/音量 > 媒体`，支持悬停保活与全屏游戏/演示护盾自动静默）、`otp-parser.js`、`qr-code.js`、`dock-islands.js`、`alt-tab-switcher.js`、`v034-controller.js` 6 个独立前端模块与 `win_downloads.rs`、`win_ocr.rs`、`win_switcher.rs` 3 个零注入 Rust 后端模块，全仓维持 0 同步 `#[tauri::command]`；② **分段玻璃浮岛 Dock 形态（可选，默认仍保持原有单条悬浮胶囊）**：在「外观与皮肤 → 底座形态结构」新增 `分段玻璃浮岛（Smooth 风格）`，自动将固定应用、运行中应用、内置模块、系统与托盘、时钟切分为多座独立呼吸毛玻璃岛并完整继承深浅色/液态/亚克力/纹理皮肤；③ **截图与下载零轮询飞入灵动岛**：采用 Win32 `ReadDirectoryChangesW` + `OVERLAPPED` 内核异步挂起（空闲 0% CPU）自动过滤 `.crdownload`/`.part`/`.tmp` 临时文件，下载完成或截屏瞬间弹入灵动岛卡片（支持一键打开、定位、离线识字、存桌面或加入暂存架）；④ **通知验证码自动捕获（OTP Auto-Copy）**：中英文短信/微信/邮件 4–8 位验证码与 Steam/AWS 动态码智能识别，严格过滤年份/金额/尾号/手机号/版本号防误报，高优弹至灵动岛一键复制；⑤ **玻璃质感 `Alt+Tab` 窗口切换器（默认关闭）**：沿用当前 Dock 玻璃皮肤与实时窗口缩略图，支持松开 `Alt` 极速切窗、直接打字模糊筛选、`1–9` 直达与 `Delete`/`Ctrl+W` 关窗，全屏游戏自动静默；⑥ **剪贴板历史 2.0 升级**：内置 CSS 色块芯片预览（`#HEX`/`rgb`/`hsl`/`oklch`）、零依赖纯 JS ISO 离线二维码生成，以及基于 `Windows.Media.Ocr::OcrEngine`（MTA COM + 有界超时）的零联网纯内存图片离线 OCR 识字，并将操作栏统一为 14px 单色线性 SVG 图标。
 
