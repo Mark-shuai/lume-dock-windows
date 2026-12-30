@@ -57,7 +57,7 @@ const defaultSettings = {
   hoverEffect: 'magnify', magnifyCurve: 'gaussian', magnifyRange: 100, hoverSpeed: 100, hoverLift: 0, hoverSpring: false,
   dockAlign: 'center', dockOffsetX: 0, dockOffsetY: 0, dockZOrder: 'topmost',
   windowPreview: 'off',
-  topBar: false, topBarStyle: 'classic', topBarTransparent: false, topBarAllDisplays: false, glassNotifications: false, glassStartMenu: false, windhawkStartMenuSync: false, windhawkNotifCenterSync: false, windhawkGlassPreset: 'follow-dock', dynamicIsland: true, audioReactiveIsland: true, audioReactiveDock: false, presentationMode: false, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, onlineLyricsEnabled: false, localLyricsDir: '', showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockFont: 'system', dockClockCustomFont: '', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
+  topBar: false, topBarStyle: 'classic', topBarTransparent: false, topBarAllDisplays: false, glassNotifications: false, glassStartMenu: false, glassAltTab: false, windhawkStartMenuSync: false, windhawkNotifCenterSync: false, windhawkGlassPreset: 'follow-dock', dynamicIsland: true, screenshotFlyin: true, downloadFlyin: true, otpCapture: true, audioReactiveIsland: true, audioReactiveDock: false, presentationMode: false, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, onlineLyricsEnabled: false, localLyricsDir: '', showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockFont: 'system', dockClockCustomFont: '', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
   dockWidgetCpu: false, dockWidgetRam: false, dockWidgetNet: false, dockWidgetWeather: false, dockWidgetBattery: false, dockWidgetVolume: false, dockWidgetDisk: false, dockWidgetClock: false, dockWidgetStyle: 'ring',
   desktopWidgets: false, desktopWidgetClock: true, desktopWidgetNotes: true, desktopWidgetPerf: true, desktopWidgetWeather: false, desktopWidgetCalendar: false, desktopWidgetMedia: false, desktopWidgetPomo: false, desktopWidgetSkin: 'glass', desktopWidgetsLocked: false, desktopWidgetScale: 100, desktopWidgetOpacity: 85,
   autoDayNightTheme: false, dayNightMode: 'system', dayThemeId: 'macos-light', nightThemeId: 'macos-dark', dayStartHour: 7, nightStartHour: 19,
@@ -304,6 +304,7 @@ function normalizeSettings(value) {
   result.topBarAllDisplays = source.topBarAllDisplays === true;
   result.glassNotifications = source.glassNotifications === true;
   result.glassStartMenu = source.glassStartMenu === true;
+  result.glassAltTab = source.glassAltTab === true;
   result.windhawkStartMenuSync = source.windhawkStartMenuSync === true;
   result.windhawkNotifCenterSync = source.windhawkNotifCenterSync === true;
   result.windhawkGlassPreset = ['follow-dock', 'liquid-glass', 'translucent', 'frosted-acrylic'].includes(source.windhawkGlassPreset)
@@ -315,6 +316,9 @@ function normalizeSettings(value) {
   const rawMirror = boundedString(source.updateCustomMirror || '', 240);
   result.updateCustomMirror = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[^\s?#]*)?$/i.test(rawMirror) ? rawMirror : '';
   result.dynamicIsland = source.dynamicIsland !== false;
+  result.screenshotFlyin = source.screenshotFlyin !== false;
+  result.downloadFlyin = source.downloadFlyin !== false;
+  result.otpCapture = source.otpCapture !== false;
   result.audioReactiveIsland = source.audioReactiveIsland !== false;
   result.audioReactiveDock = source.audioReactiveDock === true;
   result.presentationMode = source.presentationMode === true;
@@ -396,7 +400,7 @@ function normalizeSettings(value) {
   result.dockGradEnd = typeof source.dockGradEnd === 'string' && /^#[a-f\d]{6}$/i.test(source.dockGradEnd) ? source.dockGradEnd.toUpperCase() : defaultSettings.dockGradEnd;
   const gradAng = Number(source.dockGradAngle);
   result.dockGradAngle = Number.isFinite(gradAng) ? Math.max(0, Math.min(360, Math.round(gradAng))) : defaultSettings.dockGradAngle;
-  result.dockShape = ['pill', 'bar', 'shelf-3d'].includes(source.dockShape) ? source.dockShape : 'pill';
+  result.dockShape = ['pill', 'islands', 'bar', 'shelf-3d'].includes(source.dockShape) ? source.dockShape : 'pill';
   result.separatorStyle = ['line', 'dot', 'glow', 'space', 'hidden'].includes(source.separatorStyle) ? source.separatorStyle : 'line';
   result.dockBgImageFit = ['cover', 'tile', 'stretch'].includes(source.dockBgImageFit) ? source.dockBgImageFit : 'cover';
   result.dockBgImage = typeof source.dockBgImage === 'string' && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]{16,700000}$/i.test(source.dockBgImage.trim())
@@ -807,6 +811,10 @@ function reportHitRectsNow() {
         pushRect(br.left, br.top, br.right, br.bottom);
       }
     }
+  }
+  const altTabEl = document.querySelector('#altTabOverlay');
+  if (altTabEl && !altTabEl.hidden) {
+    pushRect(0, 0, window.innerWidth || 1280, window.innerHeight || 720);
   }
   const flyricsEl = document.querySelector('#floatingLyricsBar');
   if (flyricsEl && !flyricsEl.hidden && !flyricsEl.classList.contains('is-locked')) {
@@ -1463,6 +1471,7 @@ function updateMiniDockPreview(overridePatch = null, overrideLabel = '') {
   const floating = Boolean(s.hideDockBackground);
   const shape = s.dockShape || 'pill';
   miniDock.classList.toggle('is-floating', floating);
+  miniDock.classList.toggle('is-islands', !floating && shape === 'islands');
   miniDock.classList.toggle('is-bar', !floating && shape === 'bar');
   miniDock.classList.toggle('is-shelf3d', !floating && shape === 'shelf-3d');
   miniDock.classList.toggle('has-reflection', Boolean(s.iconReflection));
@@ -1507,8 +1516,8 @@ function updateMiniDockPreview(overridePatch = null, overrideLabel = '') {
       summaryEl.textContent = isEn ? `Preview: ${overrideLabel}` : `对比预览：${overrideLabel}`;
     } else {
       const shapeLabels = isEn
-        ? { pill: 'Floating Pill', bar: 'Edge Bar', 'shelf-3d': '3D Shelf' }
-        : { pill: '悬浮胶囊', bar: '贴边通栏', 'shelf-3d': '3D 台面' };
+        ? { pill: 'Floating Pill', islands: 'Glass Islands', bar: 'Edge Bar', 'shelf-3d': '3D Shelf' }
+        : { pill: '悬浮胶囊', islands: '分段浮岛', bar: '贴边通栏', 'shelf-3d': '3D 台面' };
       const glassLabels = isEn
         ? { classic: 'Classic Glass', acrylic: 'Win11 Acrylic', liquid: 'Liquid Glass' }
         : { classic: '经典磨砂', acrylic: 'Win11 亚克力', liquid: '液态玻璃' };
@@ -1889,7 +1898,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['autoExpandDock', 'dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarTransparent', 'topBarAllDisplays', 'glassNotifications', 'glassStartMenu', 'windhawkStartMenuSync', 'windhawkNotifCenterSync', 'dynamicIsland', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
+  for (const key of ['autoExpandDock', 'dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconReflection', 'hoverSpring', 'topBar', 'topBarTransparent', 'topBarAllDisplays', 'glassNotifications', 'glassStartMenu', 'glassAltTab', 'windhawkStartMenuSync', 'windhawkNotifCenterSync', 'dynamicIsland', 'screenshotFlyin', 'downloadFlyin', 'otpCapture', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -1900,6 +1909,8 @@ function syncPreferenceControls() {
   if (glassNotifActionsRow) glassNotifActionsRow.hidden = settings.glassNotifications !== true;
   const glassStartActionsRow = document.querySelector('#glassStartActionsRow');
   if (glassStartActionsRow) glassStartActionsRow.hidden = settings.glassStartMenu !== true;
+  const glassAltTabActionsRow = document.querySelector('#glassAltTabActionsRow');
+  if (glassAltTabActionsRow) glassAltTabActionsRow.hidden = settings.glassAltTab !== true;
   const transparentTaskbarToggle = document.querySelector('#transparentTaskbarToggle');
   if (transparentTaskbarToggle) transparentTaskbarToggle.checked = settings.taskbarAppearance === 'clear';
   const dockWidthRow = document.querySelector('#dockWidthRow');
@@ -2843,8 +2854,12 @@ function applyGlassSettings() {
   if (typeof updateMiniDockPreview === 'function') updateMiniDockPreview();
   if (typeof scheduleWindhawkRefreshAndSync === 'function') scheduleWindhawkRefreshAndSync();
   if (!isSettingsWindow && !isTopBarWindow) {
+    if (typeof syncDockIslandsLayout === 'function') syncDockIslandsLayout();
     scheduleReportHitRects();
-    requestAnimationFrame(() => scheduleReportHitRects());
+    requestAnimationFrame(() => {
+      if (typeof syncDockIslandsLayout === 'function') syncDockIslandsLayout();
+      scheduleReportHitRects();
+    });
   }
 }
 
@@ -3949,8 +3964,12 @@ document.querySelector('#floatingLyricsCloseBtn')?.addEventListener('click', (ev
 function hideDynamicIsland({ immediate = false } = {}) {
   clearTimeout(dynamicIslandTimer);
   dynamicIslandTimer = null;
+  if (immediate && typeof v034Ctrl !== 'undefined' && v034Ctrl?.dismissHub) {
+    v034Ctrl.dismissHub();
+  }
   const hud = document.querySelector('#dynamicIslandHud');
   if (!hud || hud.hidden) return;
+  if (!immediate && hud.dataset.hubManaged === '1') return;
   if (!immediate && (dynamicIslandHover || islandExpanded)) {
     if (!islandExpanded) dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 1500);
     return;
@@ -3959,7 +3978,12 @@ function hideDynamicIsland({ immediate = false } = {}) {
   const drawer = document.querySelector('#islandExpandedDrawer');
   if (drawer) drawer.hidden = true;
   hud.hidden = true;
-  hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive');
+  hud.dataset.hubManaged = '0';
+  hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive', 'is-rich-card', 'is-otp-card');
+  const actionsRow = document.querySelector('#islandQuickActions');
+  if (actionsRow) { actionsRow.hidden = true; actionsRow.replaceChildren(); }
+  const otpPill = document.querySelector('#islandOtpBadge');
+  if (otpPill) { otpPill.hidden = true; otpPill.textContent = ''; }
   if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
     void window.dockAPI?.setTopBarHeight?.(32);
   } else if (!isTopBarWindow && window.__TAURI__ && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden) && !hasOpenStatusFlyout()) {
@@ -3972,8 +3996,15 @@ function hideDynamicIsland({ immediate = false } = {}) {
 function showDynamicIsland({ mode = 'info', title = '', sub = '', cover = '', glyph = '✦', playing = false, percent = null, durationMs = 3200 } = {}) {
   if (isSettingsWindow || !settings.dynamicIsland || settings.presentationMode === true) return;
   if (!isTopBarWindow && settings.topBar) return; // When standalone Top Bar is active, Top Bar owns the Dynamic Island
+  if (typeof v034Ctrl !== 'undefined' && v034Ctrl?.isHubHoldingIsland?.()) return; // Higher-priority OTP / Fly-in card holds the Island
   const hud = document.querySelector('#dynamicIslandHud');
   if (!hud) return;
+  hud.dataset.hubManaged = '0';
+  hud.classList.remove('is-rich-card', 'is-otp-card');
+  const actionsRow = document.querySelector('#islandQuickActions');
+  if (actionsRow) { actionsRow.hidden = true; actionsRow.replaceChildren(); }
+  const otpPill = document.querySelector('#islandOtpBadge');
+  if (otpPill) { otpPill.hidden = true; otpPill.textContent = ''; }
   const img = document.querySelector('#islandArtImg');
   const gl = document.querySelector('#islandGlyph');
   const titleEl = document.querySelector('#islandTitle');
@@ -4713,6 +4744,10 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
   void window.dockAPI?.setDesktopWidgetsWindow?.(Boolean(settings.desktopWidgets));
   void window.dockAPI?.setSnapZones?.(Boolean(settings.snapZonesEnabled), settings.snapZonesLayout || 'code-browse');
   void window.dockAPI?.setClipboardHistory?.(Boolean(settings.clipboardHistory));
+  void window.dockAPI?.setScreenshotFlyin?.(Boolean(settings.dynamicIsland && settings.screenshotFlyin !== false))?.catch?.(() => null);
+  void window.dockAPI?.setDownloadFlyin?.(Boolean(settings.dynamicIsland && settings.downloadFlyin !== false))?.catch?.(() => null);
+  void window.dockAPI?.setOtpCapture?.(Boolean(settings.dynamicIsland && settings.otpCapture !== false))?.catch?.(() => null);
+  void window.dockAPI?.setGlassAltTab?.(settings.glassAltTab === true)?.catch?.(() => null);
   void window.dockAPI?.setClipboardShortcut?.(settings.clipboardShortcut || '');
   void window.dockAPI?.setWindowSnapHotkeys?.(Boolean(settings.winSnapHotkeys));
   void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
@@ -5591,7 +5626,27 @@ function renderDock() {
   dockSpanDeficitBoost = 0;
   dockSpanDeficitRetries = 0;
   scheduleSyncDockTightSpan();
+  if (typeof syncDockIslandsLayout === 'function') {
+    syncDockIslandsLayout();
+    requestAnimationFrame(() => syncDockIslandsLayout());
+  }
   scheduleReportHitRects();
+}
+
+function syncDockIslandsLayout() {
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  const dockEl = document.querySelector('#dock');
+  if (!dockEl || !dockRow || !window.lumeDockIslands?.syncDockIslandsBackdrop) return;
+  const enabled = settings.dockShape === 'islands' && !settings.hideDockBackground;
+  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+  const padX = Number.isFinite(Number(settings.dockPaddingX)) ? Number(settings.dockPaddingX) : 14;
+  const padY = Number.isFinite(Number(settings.dockPaddingY)) ? Number(settings.dockPaddingY) : 12;
+  window.lumeDockIslands.syncDockIslandsBackdrop(dockEl, dockRow, {
+    enabled,
+    vertical,
+    padX: Math.max(8, Math.min(20, padX)),
+    padY: Math.max(6, Math.min(18, padY)),
+  });
 }
 
 function positionFloatClock() {
@@ -9599,7 +9654,12 @@ const launcher = window.createLauncher({
     return true;
   },
 });
-window.dockAPI?.onDismissFloating?.(() => { dismissFloatingSurfaces(); });
+window.dockAPI?.onDismissFloating?.(() => {
+  dismissFloatingSurfaces();
+  if (typeof v034Ctrl !== 'undefined' && v034Ctrl?.isAltTabOpen?.()) {
+    v034Ctrl.closeAltTabOverlay({ notifyHook: true });
+  }
+});
 const iconEditor = window.createIconEditor({
   store: customIconStore, notify: showToast,
   setGroupCover: (item, coverId) => { if (item?.id) setGroupCoverIcon(item.id, coverId); },
@@ -9870,8 +9930,12 @@ document.querySelector('#attentionEffectSelect')?.addEventListener('change', eve
   applyDockPreferences(); syncPreferenceControls(); persistPreferences();
 });
 document.querySelector('#dockShapeSelect')?.addEventListener('change', event => {
-  settings.dockShape = ['pill', 'bar', 'shelf-3d'].includes(event.currentTarget.value) ? event.currentTarget.value : 'pill';
+  settings.dockShape = ['pill', 'islands', 'bar', 'shelf-3d'].includes(event.currentTarget.value) ? event.currentTarget.value : 'pill';
   applyGlassSettings(); applyDockPreferences(); syncPreferenceControls(); persistPreferences();
+  if (typeof syncDockIslandsLayout === 'function') {
+    syncDockIslandsLayout();
+    requestAnimationFrame(() => syncDockIslandsLayout());
+  }
 });
 document.querySelector('#separatorStyleSelect')?.addEventListener('change', event => {
   settings.separatorStyle = ['line', 'dot', 'glow', 'space', 'hidden'].includes(event.currentTarget.value) ? event.currentTarget.value : 'line';
@@ -10129,6 +10193,88 @@ document.querySelector('#previewGlassStartBtn')?.addEventListener('click', () =>
   }
   closeSettings();
   setTimeout(() => void toggleGlassStartMenu(), 120);
+});
+const V034_DEMO_KEY = 'lume-dock-v034-demo-v1';
+function dispatchV034DemoAction(action) {
+  if (isSettingsWindow && window.__TAURI__) {
+    try { localStorage.setItem(V034_DEMO_KEY, JSON.stringify({ action, ts: Date.now() })); } catch {}
+    window.dockAPI?.notifySharedState?.();
+    if (action === 'test-otp') {
+      void window.dockAPI?.emitTestGlassNotification?.({
+        appName: '短信',
+        title: 'Lume 安全验证',
+        body: '【Lume Dock】您的登录验证码为 482910，5 分钟内有效，请勿泄露。',
+      }).catch(() => null);
+    }
+    showToast(action === 'preview-alttab'
+      ? '已在桌面弹出玻璃 Alt+Tab 窗口切换器预览'
+      : '已在灵动岛发送测试卡片预览');
+    return;
+  }
+  closeSettings();
+  setTimeout(() => runV034DemoAction(action), 120);
+}
+function runV034DemoAction(action) {
+  if (!v034Ctrl) return;
+  if (action === 'preview-alttab') {
+    void v034Ctrl.openOrStepAltTab({ step: 1, preview: true });
+  } else if (action === 'test-otp') {
+    v034Ctrl.handleIncomingNotification({
+      appName: '短信',
+      title: 'Lume 安全验证',
+      body: '【Lume Dock】您的登录验证码为 482910，5 分钟内有效，请勿泄露。',
+    }, { force: true });
+  } else if (action === 'test-flyin') {
+    v034Ctrl.pushDownloadFlyin({
+      path: 'C:\\Users\\Demo\\Downloads\\Lume-Design-System.pdf',
+      name: 'Lume-Design-System.pdf',
+      ext: 'pdf',
+      sizeBytes: 2480120,
+      isImage: false,
+      timestampMs: Date.now(),
+    }, { force: true });
+  }
+}
+document.querySelector('#glassAltTabToggle')?.addEventListener('change', async event => {
+  const enabled = event.currentTarget.checked;
+  settings.glassAltTab = enabled;
+  syncPreferenceControls();
+  persistPreferences();
+  const res = await window.dockAPI?.setGlassAltTab?.(enabled).catch(() => null);
+  if (res && res.ok === false) {
+    showToast(res.message || '开启玻璃 Alt+Tab 切换器失败');
+    return;
+  }
+  showToast(enabled
+    ? '已开启玻璃质感 Alt+Tab 窗口切换器（按 Alt+Tab 切窗，全屏游戏自动静默）'
+    : '已关闭玻璃质感 Alt+Tab 窗口切换器，恢复系统默认');
+});
+document.querySelector('#previewGlassAltTabBtn')?.addEventListener('click', () => {
+  dispatchV034DemoAction('preview-alttab');
+});
+document.querySelector('#screenshotFlyinToggle')?.addEventListener('change', event => {
+  settings.screenshotFlyin = event.currentTarget.checked;
+  persistPreferences();
+  void window.dockAPI?.setScreenshotFlyin?.(Boolean(settings.dynamicIsland && settings.screenshotFlyin));
+  showToast(settings.screenshotFlyin ? '已开启截图自动飞入灵动岛（含离线 OCR）' : '已关闭截图飞入灵动岛');
+});
+document.querySelector('#downloadFlyinToggle')?.addEventListener('change', event => {
+  settings.downloadFlyin = event.currentTarget.checked;
+  persistPreferences();
+  void window.dockAPI?.setDownloadFlyin?.(Boolean(settings.dynamicIsland && settings.downloadFlyin));
+  showToast(settings.downloadFlyin ? '已开启浏览器下载完成零轮询飞入灵动岛' : '已关闭下载飞入灵动岛');
+});
+document.querySelector('#otpCaptureToggle')?.addEventListener('change', event => {
+  settings.otpCapture = event.currentTarget.checked;
+  persistPreferences();
+  void window.dockAPI?.setOtpCapture?.(Boolean(settings.dynamicIsland && settings.otpCapture));
+  showToast(settings.otpCapture ? '已开启通知验证码自动提取到灵动岛' : '已关闭验证码自动提取');
+});
+document.querySelector('#testOtpIslandBtn')?.addEventListener('click', () => {
+  dispatchV034DemoAction('test-otp');
+});
+document.querySelector('#testFlyinIslandBtn')?.addEventListener('click', () => {
+  dispatchV034DemoAction('test-flyin');
 });
 
 // Built-in Windhawk Styler Glass Config generator & safe sync
@@ -10456,8 +10602,13 @@ document.querySelector('#dynamicIslandToggle')?.addEventListener('change', event
   settings.dynamicIsland = event.currentTarget.checked;
   persistPreferences();
   if (!settings.dynamicIsland) hideDynamicIsland({ immediate: true });
-  if (!isSettingsWindow && !isMirrorDock) void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
-  showToast(settings.dynamicIsland ? '已开启灵动岛胶囊 HUD（切歌/调音量/专注时优雅弹出）' : '已关闭灵动岛胶囊 HUD');
+  if (!isSettingsWindow && !isMirrorDock) {
+    void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
+    void window.dockAPI?.setScreenshotFlyin?.(Boolean(settings.dynamicIsland && settings.screenshotFlyin !== false))?.catch?.(() => null);
+    void window.dockAPI?.setDownloadFlyin?.(Boolean(settings.dynamicIsland && settings.downloadFlyin !== false))?.catch?.(() => null);
+    void window.dockAPI?.setOtpCapture?.(Boolean(settings.dynamicIsland && settings.otpCapture !== false))?.catch?.(() => null);
+  }
+  showToast(settings.dynamicIsland ? '已开启灵动岛胶囊 HUD（切歌/调音量/截图下载飞入/验证码）' : '已关闭灵动岛胶囊 HUD');
 });
 document.querySelector('#audioReactiveIslandToggle')?.addEventListener('change', event => {
   settings.audioReactiveIsland = event.currentTarget.checked;
@@ -10472,6 +10623,7 @@ function togglePresentationMode(forceValue) {
     hideDynamicIsland({ immediate: true });
     if (typeof closeAllStatusFlyouts === 'function') closeAllStatusFlyouts({ restoreWindow: true });
   }
+  if (typeof v034Ctrl !== 'undefined') v034Ctrl?.setQuietMode?.({ presentationMode: next });
   applyDockPreferences();
   syncPreferenceControls();
   renderFloatingLyrics();
@@ -12396,6 +12548,7 @@ window.dockAPI?.onGameModeChanged?.(active => {
   if (gameModeActive === next) return;
   gameModeActive = next;
   if (gameModeActive) iconRequestGeneration++;
+  if (typeof v034Ctrl !== 'undefined') v034Ctrl?.setQuietMode?.({ fullscreenGame: next });
   syncActivityState();
 });
 document.addEventListener('visibilitychange', () => {
@@ -12409,6 +12562,7 @@ window.addEventListener('resize', () => {
       preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
     });
     positionFloatClock();
+    syncDockIslandsLayout();
     scheduleSettledTightSpanVerify(280);
   }
   if (isWidgetsWindow) renderDesktopWidgets();
@@ -12422,7 +12576,9 @@ window.addEventListener('load', () => {
 if (document.fonts?.ready && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow) {
   void document.fonts.ready.then(() => scheduleSyncDockTightSpan());
 }
-dockRow.addEventListener('scroll', () => scheduleReportHitRects(), { passive: true });
+dockRow.addEventListener('scroll', () => { syncDockIslandsLayout(); scheduleReportHitRects(); }, { passive: true });
+dockRow.addEventListener('pointermove', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout(); }, { passive: true });
+dockRow.addEventListener('pointerleave', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout(); }, { passive: true });
 window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowPopoverOpenTimer); clearTimeout(windowPopoverCloseTimer); clearTimeout(windowsDirtyTimer); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
@@ -12453,6 +12609,18 @@ if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWind
   }
   if (settings.clipboardHistory) {
     void window.dockAPI?.setClipboardHistory?.(true);
+  }
+  if (settings.dynamicIsland && settings.screenshotFlyin !== false) {
+    void window.dockAPI?.setScreenshotFlyin?.(true)?.catch?.(() => null);
+  }
+  if (settings.dynamicIsland && settings.downloadFlyin !== false) {
+    void window.dockAPI?.setDownloadFlyin?.(true)?.catch?.(() => null);
+  }
+  if (settings.dynamicIsland && settings.otpCapture !== false) {
+    void window.dockAPI?.setOtpCapture?.(true)?.catch?.(() => null);
+  }
+  if (settings.glassAltTab === true) {
+    void window.dockAPI?.setGlassAltTab?.(true)?.catch?.(() => null);
   }
   if (settings.clipboardShortcut) {
     void window.dockAPI?.setClipboardShortcut?.(settings.clipboardShortcut);
@@ -12493,6 +12661,15 @@ window.addEventListener('storage', event => {
   if (event.key === WINDOW_SNAPSHOTS_KEY) { renderWindowSnapshots(); return; }
   if (event.key === (window.lumeWorkspaceScenes?.SCENES_KEY || 'lume-dock-workspace-scenes-v1')) { renderWorkspaceScenes(); return; }
   if (event.key === QUICK_NOTES_KEY) { renderQuickNotes(); renderDesktopWidgetsNotes(); return; }
+  if (event.key === V034_DEMO_KEY && !isSettingsWindow && !isMirrorDock) {
+    try {
+      const payload = JSON.parse(event.newValue || '{}');
+      if (payload?.action && (Date.now() - Number(payload.ts || 0)) < 4000) {
+        runV034DemoAction(payload.action);
+      }
+    } catch {}
+    return;
+  }
   if (event.key === (window.lumeDesktopWidgets?.WIDGET_LAYOUT_KEY || 'lume-dock-widget-layout-v1')) { desktopWidgetsCtrl?.reloadLayout?.(); renderDesktopWidgets(); return; }
   if (event.key !== null && !savedState.has(event.key) && event.key !== window.customIcons.STORAGE_KEY) return;
   scheduleSharedStateSync();
@@ -12740,6 +12917,33 @@ function syncSharedState(hint = null) {
       renderDock();
       if (!settings.glassStartMenu && glassStartMenuPopover && !glassStartMenuPopover.hidden) closeAllStatusFlyouts();
     }
+    if (previous.dockShape !== settings.dockShape) {
+      syncDockIslandsLayout();
+      requestAnimationFrame(() => syncDockIslandsLayout());
+    }
+    if (previous.dynamicIsland !== settings.dynamicIsland || previous.screenshotFlyin !== settings.screenshotFlyin) {
+      void window.dockAPI?.setScreenshotFlyin?.(Boolean(settings.dynamicIsland && settings.screenshotFlyin !== false));
+    }
+    if (previous.dynamicIsland !== settings.dynamicIsland || previous.downloadFlyin !== settings.downloadFlyin) {
+      void window.dockAPI?.setDownloadFlyin?.(Boolean(settings.dynamicIsland && settings.downloadFlyin !== false));
+    }
+    if (previous.dynamicIsland !== settings.dynamicIsland || previous.otpCapture !== settings.otpCapture) {
+      void window.dockAPI?.setOtpCapture?.(Boolean(settings.dynamicIsland && settings.otpCapture !== false));
+    }
+    if (previous.glassAltTab !== settings.glassAltTab) {
+      void window.dockAPI?.setGlassAltTab?.(settings.glassAltTab === true);
+    }
+    try {
+      const demoRaw = localStorage.getItem(V034_DEMO_KEY);
+      if (demoRaw) {
+        const demo = JSON.parse(demoRaw);
+        const ts = Number(demo?.ts) || 0;
+        if (demo?.action && ts > (window.__lumeLastV034DemoTs || 0) && (Date.now() - ts) < 4000) {
+          window.__lumeLastV034DemoTs = ts;
+          runV034DemoAction(demo.action);
+        }
+      }
+    } catch {}
     if (previous.snapZonesEnabled !== settings.snapZonesEnabled || previous.snapZonesLayout !== settings.snapZonesLayout || previous.snapZonesRatio !== settings.snapZonesRatio) {
       void window.dockAPI?.setSnapZones?.(Boolean(settings.snapZonesEnabled), settings.snapZonesLayout || 'code-browse', settings.snapZonesRatio || 65);
     }
@@ -12932,6 +13136,7 @@ function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
   for (const el of [trayProxyPopover, calendarPopover, volumePopover, perfPopover, focusHubPopover, eyedropperPopover, weatherPopover, dropShelfPopover, activeAppMenuPopover, clipboardPopover, glassStartMenuPopover]) {
     if (el) el.hidden = true;
   }
+  if (typeof v034Ctrl !== 'undefined') v034Ctrl?.hideClipboardPreviewBox?.();
   clearInterval(perfFlyoutTimer);
   perfFlyoutTimer = null;
   if (!wasOpen || !restoreWindow) return;
@@ -14026,6 +14231,15 @@ function renderClipboardPopover() {
       img.src = item.imageDataUrl;
       img.alt = '';
       mainBtn.appendChild(img);
+    } else if (item.kind !== 'image') {
+      const swatch = window.lumeQrCode?.parseColorSwatch?.(item.text || item.preview || '');
+      if (swatch) {
+        const chip = document.createElement('span');
+        chip.className = 'clip-color-swatch';
+        chip.style.background = swatch.css;
+        chip.title = `${swatch.label} (${swatch.format})`;
+        mainBtn.appendChild(chip);
+      }
     }
     const col = document.createElement('span');
     col.className = 'clip-copy-col';
@@ -14056,12 +14270,30 @@ function renderClipboardPopover() {
       closeAllStatusFlyouts();
     });
     row.appendChild(mainBtn);
+    const CLIP_SVG = {
+      ocr: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5V3.5A1 1 0 0 1 3.5 2.5H5M11 2.5h1.5a1 1 0 0 1 1 1V5M13.5 11v1.5a1 1 0 0 1-1 1H11M5 13.5H3.5a1 1 0 0 1-1-1V11"/><path d="M5.5 6h5M8 6v4.5"/></svg>',
+      save: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.2M5.2 7.2 8 10l2.8-2.8M3 12.8h10"/></svg>',
+      shelf: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 5.2 8 2.4l5.8 2.8L8 8 2.2 5.2Z"/><path d="M2.2 8.2 8 11l5.8-2.8M2.2 11.2 8 14l5.8-2.8"/></svg>',
+      qr: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4" height="4" rx=".6"/><rect x="9.5" y="2.5" width="4" height="4" rx=".6"/><rect x="2.5" y="9.5" width="4" height="4" rx=".6"/><path d="M9.5 9.5h1.5v1.5M12.5 9.5h1v4h-4v-1"/></svg>',
+      pin: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5h4l-.6 4 2.1 2v1H8.7v3.8L8 14l-.7-.7V9.5H4.5v-1l2.1-2L6 2.5Z"/></svg>',
+    };
     if (item.kind === 'image') {
+      const ocrBtn = document.createElement('button');
+      ocrBtn.type = 'button';
+      ocrBtn.className = 'clip-act-btn clip-ocr-btn';
+      ocrBtn.innerHTML = CLIP_SVG.ocr;
+      ocrBtn.title = 'Win11 离线 OCR 识别图片文字并复制';
+      ocrBtn.setAttribute('aria-label', ocrBtn.title);
+      ocrBtn.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        await v034Ctrl?.runClipboardOcrAndShow?.(item.id);
+      });
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'clip-act-btn';
-      saveBtn.textContent = '💾';
+      saveBtn.innerHTML = CLIP_SVG.save;
       saveBtn.title = '另存为 PNG 图片到桌面';
+      saveBtn.setAttribute('aria-label', saveBtn.title);
       saveBtn.addEventListener('click', async (event) => {
         event.stopPropagation();
         const res = await window.dockAPI?.saveClipboardImage?.(item.id).catch(() => null);
@@ -14073,8 +14305,9 @@ function renderClipboardPopover() {
       const shelfBtn = document.createElement('button');
       shelfBtn.type = 'button';
       shelfBtn.className = 'clip-act-btn';
-      shelfBtn.textContent = '📥';
+      shelfBtn.innerHTML = CLIP_SVG.shelf;
       shelfBtn.title = '保存并丢入文件暂存架';
+      shelfBtn.setAttribute('aria-label', shelfBtn.title);
       shelfBtn.addEventListener('click', async (event) => {
         event.stopPropagation();
         const res = await window.dockAPI?.saveClipboardImage?.(item.id).catch(() => null);
@@ -14083,13 +14316,29 @@ function renderClipboardPopover() {
           showToast('已保存截图并加入文件暂存架');
         } else showToast(res?.message || '加入暂存架失败');
       });
-      row.append(saveBtn, shelfBtn);
+      row.append(ocrBtn, saveBtn, shelfBtn);
+    } else {
+      const rawText = String(item.text || item.preview || '').trim();
+      if (rawText && rawText.length <= 240) {
+        const qrBtn = document.createElement('button');
+        qrBtn.type = 'button';
+        qrBtn.className = 'clip-act-btn clip-qr-btn';
+        qrBtn.innerHTML = CLIP_SVG.qr;
+        qrBtn.title = '生成离线二维码（手机扫码直达）';
+        qrBtn.setAttribute('aria-label', qrBtn.title);
+        qrBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          v034Ctrl?.showQrForText?.(rawText);
+        });
+        row.appendChild(qrBtn);
+      }
     }
     const pinBtn = document.createElement('button');
     pinBtn.type = 'button';
     pinBtn.className = `clip-act-btn${item.pinned ? ' is-active' : ''}`;
-    pinBtn.textContent = '📌';
+    pinBtn.innerHTML = CLIP_SVG.pin;
     pinBtn.title = item.pinned ? '取消置顶收藏' : '置顶收藏（清空时保留）';
+    pinBtn.setAttribute('aria-label', pinBtn.title);
     pinBtn.setAttribute('aria-pressed', String(Boolean(item.pinned)));
     pinBtn.addEventListener('click', async (event) => {
       event.stopPropagation();
@@ -14108,7 +14357,7 @@ async function refreshClipboardPopover() {
   if (!window.dockAPI?.listClipboardHistory) { clipboardPopoverItems = []; renderClipboardPopover(); return; }
   try {
     const list = await window.dockAPI.listClipboardHistory('');
-    clipboardPopoverItems = Array.isArray(list) ? list : [];
+    clipboardPopoverItems = Array.isArray(list) ? list : (Array.isArray(list?.items) ? list.items : []);
   } catch { clipboardPopoverItems = []; }
   renderClipboardPopover();
 }
@@ -14143,6 +14392,27 @@ if (!isSettingsWindow && !isMirrorDock) {
     }
   });
 }
+
+// === v0.34.0: Unified Island Hub, OTP Auto-Copy, Fly-in Stash, Clipboard 2.0 & Glass Alt+Tab ===
+var v034Ctrl = window.lumeV034Controller?.createV034Controller?.({
+  getSettings: () => settings,
+  isEn: () => activeLocale() === 'en-US',
+  showToast,
+  addPathsToDropShelf,
+  scheduleReportHitRects,
+  syncAudioMeterTimer,
+  hasOpenStatusFlyout,
+  isTopBarWindow,
+  isSettingsWindow,
+  isMirrorDock,
+}) || null;
+if (!isSettingsWindow && !isMirrorDock && v034Ctrl) {
+  v034Ctrl.setQuietMode({ presentationMode: settings.presentationMode === true, fullscreenGame: Boolean(gameModeActive) });
+  window.dockAPI?.onTestGlassNotification?.((payload) => {
+    v034Ctrl.handleIncomingNotification(payload || {}, { force: false });
+  });
+}
+window.lumeV034 = v034Ctrl;
 
 // === v0.30.0: Dedicated Desktop Widgets 2.0 (5 Free-Draggable Cards + 16px Snap + Interactive Todo) ===
 function reportDesktopWidgetsHitRects() {

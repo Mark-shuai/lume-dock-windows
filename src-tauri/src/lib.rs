@@ -5,6 +5,7 @@ mod win_apps;
 mod win_backdrop;
 mod win_clipboard;
 mod win_desktop;
+mod win_downloads;
 mod win_events;
 mod win_files;
 mod win_hotkeys;
@@ -12,9 +13,11 @@ mod win_icons;
 mod win_migration;
 mod win_monitor;
 mod win_notifications;
+mod win_ocr;
 mod win_power;
 mod win_recent;
 mod win_shell;
+mod win_switcher;
 mod win_sysmon;
 mod win_taskbar;
 mod win_tray_proxy;
@@ -154,6 +157,8 @@ struct SharedApp {
     registered_clipboard_shortcut: Mutex<Option<String>>,
     registered_win_snap_shortcuts: Mutex<Vec<String>>,
     win_slot_hook: Mutex<win_hotkeys::WinSlotHookManager>,
+    download_watcher: Mutex<win_downloads::DownloadWatcherManager>,
+    glass_alt_tab_hook: Mutex<win_switcher::GlassAltTabHookManager>,
 }
 
 /// Syncs tray menu checkmarks asynchronously on the main UI thread with zero locks held so
@@ -2301,6 +2306,162 @@ async fn cmd_clear_clipboard_history() -> BasicResult {
 }
 
 #[tauri::command]
+async fn cmd_set_screenshot_flyin(
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<BasicResult, String> {
+    if let Ok(mut g) = shared.state.lock() {
+        g.screenshot_flyin_enabled = enabled;
+    }
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        win_clipboard::set_screenshot_flyin_enabled(enabled);
+    })
+    .await;
+    Ok(BasicResult {
+        ok: true,
+        message: None,
+        count: None,
+        canceled: None,
+    })
+}
+
+#[tauri::command]
+async fn cmd_set_download_flyin(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<BasicResult, String> {
+    if let Ok(mut g) = shared.state.lock() {
+        g.download_flyin_enabled = enabled;
+    }
+    let shared_arc = shared.inner().clone();
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(mut mgr) = shared_arc.download_watcher.lock() {
+            if enabled {
+                mgr.start(app)
+            } else {
+                mgr.stop();
+                true
+            }
+        } else {
+            false
+        }
+    })
+    .await
+    .unwrap_or(false);
+    Ok(BasicResult {
+        ok: !enabled || ok || !cfg!(windows),
+        message: if enabled && !ok && cfg!(windows) {
+            Some("未能打开系统下载文件夹监控".into())
+        } else {
+            None
+        },
+        count: None,
+        canceled: None,
+    })
+}
+
+#[tauri::command]
+async fn cmd_set_otp_capture(
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<BasicResult, String> {
+    if let Ok(mut g) = shared.state.lock() {
+        g.otp_capture_enabled = enabled;
+    }
+    Ok(BasicResult {
+        ok: true,
+        message: None,
+        count: None,
+        canceled: None,
+    })
+}
+
+#[tauri::command]
+async fn cmd_set_glass_alt_tab(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<BasicResult, String> {
+    if let Ok(mut g) = shared.state.lock() {
+        g.glass_alt_tab_enabled = enabled;
+    }
+    let shared_arc = shared.inner().clone();
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(mut hook) = shared_arc.glass_alt_tab_hook.lock() {
+            if enabled {
+                hook.start(app)
+            } else {
+                hook.stop();
+                true
+            }
+        } else {
+            false
+        }
+    })
+    .await
+    .unwrap_or(false);
+    Ok(BasicResult {
+        ok: !enabled || ok || !cfg!(windows),
+        message: if enabled && !ok && cfg!(windows) {
+            Some("注册玻璃 Alt+Tab 快捷键监听失败".into())
+        } else {
+            None
+        },
+        count: None,
+        canceled: None,
+    })
+}
+
+#[tauri::command]
+async fn cmd_clear_alt_tab_session() -> BasicResult {
+    let _ = tauri::async_runtime::spawn_blocking(win_switcher::clear_active_session).await;
+    BasicResult {
+        ok: true,
+        message: None,
+        count: None,
+        canceled: None,
+    }
+}
+
+#[tauri::command]
+async fn cmd_ocr_clipboard_image(id: u64) -> win_ocr::OcrResult {
+    tauri::async_runtime::spawn_blocking(move || match win_clipboard::get_image_png_bytes(id) {
+        Some(bytes) => win_ocr::ocr_image_bytes(&bytes),
+        None => win_ocr::OcrResult {
+            ok: false,
+            supported: cfg!(windows),
+            text: String::new(),
+            lines: Vec::new(),
+            message: Some("找不到该剪贴板图片或已被清理".into()),
+        },
+    })
+    .await
+    .unwrap_or(win_ocr::OcrResult {
+        ok: false,
+        supported: cfg!(windows),
+        text: String::new(),
+        lines: Vec::new(),
+        message: Some("离线文字识别执行失败".into()),
+    })
+}
+
+#[tauri::command]
+async fn cmd_ocr_image_file(path: String) -> win_ocr::OcrResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        win_ocr::ocr_image_file(std::path::Path::new(&path))
+    })
+        .await
+        .unwrap_or(win_ocr::OcrResult {
+            ok: false,
+            supported: cfg!(windows),
+            text: String::new(),
+            lines: Vec::new(),
+            message: Some("离线文字识别执行失败".into()),
+        })
+}
+
+#[tauri::command]
 async fn cmd_get_keep_awake() -> win_desktop::KeepAwakeState {
     tauri::async_runtime::spawn_blocking(win_desktop::get_keep_awake)
         .await
@@ -4394,6 +4555,13 @@ fn stop_taskbar_enforcement(shared: &SharedApp) {
 fn graceful_quit_app(app: &AppHandle, shared: &Arc<SharedApp>) {
     clear_boss_shortcut(app, shared);
     clear_slot_shortcuts(app, shared);
+    if let Ok(mut dw) = shared.download_watcher.lock() {
+        dw.stop();
+    }
+    if let Ok(mut alt_tab) = shared.glass_alt_tab_hook.lock() {
+        alt_tab.stop();
+    }
+    win_clipboard::set_screenshot_flyin_enabled(false);
     win_clipboard::clear_history();
     win_desktop::stop_keep_awake_on_exit();
     stop_taskbar_enforcement(shared);
@@ -4440,6 +4608,8 @@ pub fn run() {
         registered_clipboard_shortcut: Mutex::new(None),
         registered_win_snap_shortcuts: Mutex::new(Vec::new()),
         win_slot_hook: Mutex::new(win_hotkeys::WinSlotHookManager::new()),
+        download_watcher: Mutex::new(win_downloads::DownloadWatcherManager::new()),
+        glass_alt_tab_hook: Mutex::new(win_switcher::GlassAltTabHookManager::new()),
     });
 
     let shared_single = shared.clone();
@@ -4896,6 +5066,13 @@ pub fn run() {
             cmd_copy_clipboard_image,
             cmd_save_clipboard_image,
             cmd_set_clipboard_shortcut,
+            cmd_set_screenshot_flyin,
+            cmd_set_download_flyin,
+            cmd_set_otp_capture,
+            cmd_set_glass_alt_tab,
+            cmd_clear_alt_tab_session,
+            cmd_ocr_clipboard_image,
+            cmd_ocr_image_file,
             cmd_export_lume_pack,
             cmd_import_lume_pack,
             cmd_get_keep_awake,
@@ -4977,8 +5154,15 @@ pub fn run() {
             if let Some(shared) = app_handle.try_state::<Arc<SharedApp>>() {
                 clear_boss_shortcut(app_handle, &shared);
                 clear_slot_shortcuts(app_handle, &shared);
+                if let Ok(mut dw) = shared.download_watcher.lock() {
+                    dw.stop();
+                }
+                if let Ok(mut alt_tab) = shared.glass_alt_tab_hook.lock() {
+                    alt_tab.stop();
+                }
                 stop_taskbar_enforcement(&shared);
             }
+            win_clipboard::set_screenshot_flyin_enabled(false);
             win_clipboard::clear_history();
             win_desktop::stop_keep_awake_on_exit();
             win_taskbar::restore_if_taken_over(&app_data_dir(app_handle));

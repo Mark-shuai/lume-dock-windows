@@ -180,7 +180,7 @@
     theme: new Set(['system', 'light', 'dark']),
     glassStyle: new Set(['classic', 'acrylic', 'liquid']),
     glassTexture: new Set(['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom']),
-    dockShape: new Set(['pill', 'bar', 'shelf-3d']),
+    dockShape: new Set(['pill', 'islands', 'bar', 'shelf-3d']),
     separatorStyle: new Set(['line', 'dot', 'glow', 'space', 'hidden']),
     dockBgImageFit: new Set(['cover', 'tile', 'stretch']),
     clickEffect: new Set(['bounce', 'ripple', 'jelly', 'glow', 'spin', 'burst', 'double-bounce', 'off']),

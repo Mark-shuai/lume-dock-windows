@@ -1706,6 +1706,23 @@ ipcMain.handle('dock:set-clipboard-shortcut', (_event, accelerator) => {
   const acc = String(accelerator || '').trim();
   return { ok: true, accelerator: acc, registered: Boolean(acc), disabled: !acc || undefined };
 });
+ipcMain.handle('dock:set-screenshot-flyin', (_event, enabled) => ({ ok: true, enabled: Boolean(enabled) }));
+ipcMain.handle('dock:set-download-flyin', (_event, enabled) => ({ ok: true, enabled: Boolean(enabled) }));
+ipcMain.handle('dock:set-otp-capture', (_event, enabled) => ({ ok: true, enabled: Boolean(enabled) }));
+ipcMain.handle('dock:set-glass-alt-tab', (_event, enabled) => ({ ok: true, enabled: Boolean(enabled) }));
+ipcMain.handle('dock:clear-alt-tab-session', () => ({ ok: true }));
+ipcMain.handle('dock:ocr-clipboard-image', (_event, id) => ({
+  ok: true,
+  supported: true,
+  text: `Lume Dock 离线 OCR 预览 (#${Number(id) || 0})`,
+  lines: [`Lume Dock 离线 OCR 预览 (#${Number(id) || 0})`],
+}));
+ipcMain.handle('dock:ocr-image-file', (_event, filePath) => ({
+  ok: true,
+  supported: true,
+  text: `Lume Dock 离线 OCR 预览 (${path.basename(String(filePath || ''))})`,
+  lines: [`Lume Dock 离线 OCR 预览 (${path.basename(String(filePath || ''))})`],
+}));
 let mockPowerPlan = 'balanced';
 ipcMain.handle('dock:get-audio-meter', () => ({ supported: true, peak: 0.58, bars: [52, 78, 66, 48] }));
 ipcMain.handle('dock:get-power-plan', () => ({

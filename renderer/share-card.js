@@ -17,6 +17,7 @@
     const styleMap = { liquid: 'Liquid Glass', acrylic: 'Win11 Acrylic', classic: 'Classic Glass' };
     badges.push(styleMap[s.glassStyle] || 'Classic Glass');
     if (s.dockShape === 'shelf-3d') badges.push('3D Shelf');
+    else if (s.dockShape === 'islands') badges.push('Glass Islands');
     else if (s.dockShape === 'bar') badges.push('Edge Bar');
     else if (s.hideDockBackground) badges.push('Frameless Float');
     else badges.push('Floating Pill');

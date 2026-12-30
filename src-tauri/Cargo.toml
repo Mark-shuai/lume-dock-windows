@@ -1,6 +1,6 @@
 [package]
 name = "lume-dock"
-version = "0.33.3"
+version = "0.34.0"
 description = "A calm, compact Windows 11 desktop dock built with Rust and Tauri v2."
 authors = ["Lume Dock"]
 edition = "2021"
@@ -62,7 +62,9 @@ windows = { version = "0.58", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
     "ApplicationModel",
+    "Graphics_Imaging",
     "Media_Control",
+    "Media_Ocr",
     "Storage_Streams",
     "UI_Notifications",
     "UI_Notifications_Management",

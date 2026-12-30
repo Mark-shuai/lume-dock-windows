@@ -172,6 +172,7 @@
             <small class="island-sub" id="islandSub"></small>
             <div class="island-meter" id="islandMeter" hidden><span class="island-meter-fill" id="islandMeterFill"></span></div>
           </div>
+          <code class="island-otp-badge" id="islandOtpBadge" hidden></code>
           <div class="island-eq" id="islandEq" aria-hidden="true" hidden><span></span><span></span><span></span><span></span></div>
           <div class="island-controls" id="islandMediaControls" hidden>
             <button class="island-btn" id="islandPrevBtn" type="button" aria-label="上一首">‹</button>
@@ -179,6 +180,7 @@
             <button class="island-btn" id="islandNextBtn" type="button" aria-label="下一首">›</button>
           </div>
         </div>
+        <div class="island-quick-actions" id="islandQuickActions" hidden></div>
         <div class="island-expanded-drawer" id="islandExpandedDrawer" hidden>
           <div class="island-vol-row">
             <button class="island-btn" id="islandMuteBtn" type="button" title="静音切换">🔊</button>
@@ -199,14 +201,42 @@
           </div>
           <button class="icon-button" id="clipboardPopoverClose" type="button" aria-label="关闭剪贴板浮窗">×</button>
         </header>
-        <input class="clip-search" id="clipboardSearchInput" type="search" placeholder="筛选纯内存文本或图片历史…" autocomplete="off" />
+        <input class="clip-search" id="clipboardSearchInput" type="search" placeholder="筛选纯内存文本、色值或图片历史…" autocomplete="off" />
+        <div class="clip-preview-box" id="clipboardPreviewBox" hidden>
+          <div class="clip-preview-head">
+            <strong id="clipboardPreviewTitle">预览</strong>
+            <div class="clip-preview-acts">
+              <button class="text-button" id="clipboardPreviewCopyBtn" type="button">复制文本</button>
+              <button class="icon-button" id="clipboardPreviewCloseBtn" type="button" aria-label="关闭预览">×</button>
+            </div>
+          </div>
+          <div class="clip-preview-body" id="clipboardPreviewBody"></div>
+        </div>
         <div class="clip-list" id="clipboardPopoverList" role="list"></div>
         <p class="clip-empty" id="clipboardPopoverEmpty" hidden>暂无剪贴板记录；开启后复制文本或截图将纯内存暂存于此</p>
         <footer class="flyout-footer">
-          <span class="flyout-meta">纯内存不落盘 · 置顶防清除</span>
+          <span class="flyout-meta">纯内存不落盘 · 色块 / 二维码 / 离线 OCR</span>
           <button class="text-button" id="clipboardClearUnpinnedBtn" type="button">清空未置顶</button>
         </footer>
       </section>
+
+      <div class="alttab-overlay" id="altTabOverlay" role="dialog" aria-modal="true" aria-labelledby="altTabTitle" hidden>
+        <section class="alttab-panel">
+          <header class="alttab-head">
+            <div class="alttab-head-left">
+              <strong id="altTabTitle">玻璃窗口切换器</strong>
+              <span class="alttab-count" id="altTabCount">0 个窗口</span>
+            </div>
+            <input class="alttab-search" id="altTabSearchInput" type="search" placeholder="直接打字筛选窗口 · 1–9 直达 · Del 关闭…" autocomplete="off" />
+            <button class="icon-button" id="altTabCloseOverlayBtn" type="button" aria-label="关闭窗口切换器">×</button>
+          </header>
+          <div class="alttab-grid" id="altTabGrid" role="listbox" aria-label="运行中窗口"></div>
+          <p class="alttab-empty" id="altTabEmpty" hidden>没有匹配的运行中窗口</p>
+          <footer class="alttab-foot">
+            <span>Alt+Tab 切换 · Shift+Tab 反向 · 1–9 直达 · Delete / Ctrl+W 关窗 · Esc 取消</span>
+          </footer>
+        </section>
+      </div>
 
       <section class="status-flyout active-app-flyout" id="activeAppMenuPopover" aria-labelledby="activeAppMenuTitle" hidden>
         <header class="flyout-header">
@@ -874,9 +904,10 @@
                   <input class="switch" id="hideDockBackgroundToggle" type="checkbox" />
                 </label>
                 <label class="setting-row theme-setting">
-                  <span><strong>底座形态结构</strong><small>悬浮胶囊、贴边通栏或 3D 立体台面</small></span>
+                  <span><strong>底座形态结构</strong><small>悬浮胶囊（默认）、分段玻璃浮岛、贴边通栏或 3D 立体台面</small></span>
                   <select id="dockShapeSelect" aria-label="底座形态结构">
                     <option value="pill">悬浮胶囊（默认）</option>
+                    <option value="islands">分段玻璃浮岛（Smooth 风格）</option>
                     <option value="bar">贴边长条（底边平贴）</option>
                     <option value="shelf-3d">3D 透视玻璃托盘（经典立体台面）</option>
                   </select>
@@ -936,6 +967,13 @@
                 </label>
                 <div class="sys-glass-actions" id="glassStartActionsRow" hidden>
                   <button class="text-button" id="previewGlassStartBtn" type="button">打开开始菜单预览</button>
+                </div>
+                <label class="setting-row">
+                  <span><strong>玻璃质感 Alt+Tab 窗口切换器</strong><small>默认关闭；开启后按 Alt+Tab 弹出沿用当前 Dock 玻璃皮肤的实时缩略图切换器（支持打字筛选、1–9 直达与关窗，全屏游戏自动静默）</small></span>
+                  <input class="switch" id="glassAltTabToggle" type="checkbox" />
+                </label>
+                <div class="sys-glass-actions" id="glassAltTabActionsRow" hidden>
+                  <button class="text-button" id="previewGlassAltTabBtn" type="button">预览 Alt+Tab 切换器</button>
                 </div>
                 <label class="setting-row">
                   <span><strong>透明顶部状态栏</strong><small>默认关闭；开启后让 Lume 顶部状态栏背景全透明，图标与文字浮空在壁纸上</small></span>
@@ -1738,9 +1776,25 @@
                   <button class="text-button" id="restoreHiddenTrayBtn" type="button">恢复全部</button>
                 </div>
                 <label class="setting-row">
-                  <span><strong>启用灵动岛交互胶囊（Dynamic Island HUD 2.0）</strong><small>切歌（含真实专辑封面）、调音量、静音与专注时弹出；点击胶囊可展开大岛播放卡</small></span>
+                  <span><strong>启用灵动岛交互胶囊（Dynamic Island HUD 2.0）</strong><small>切歌（含真实专辑封面）、调音量、截图/下载飞入与验证码捕获时自动弹出</small></span>
                   <input class="switch" id="dynamicIslandToggle" type="checkbox" checked />
                 </label>
+                <label class="setting-row">
+                  <span><strong>截图自动飞入灵动岛（含离线 OCR 识字）</strong><small>Win+Shift+S 等截屏瞬间弹出缩略图卡片，支持一键离线识字、存桌面或加入暂存架</small></span>
+                  <input class="switch" id="screenshotFlyinToggle" type="checkbox" checked />
+                </label>
+                <label class="setting-row">
+                  <span><strong>浏览器下载完成飞入灵动岛（零轮询）</strong><small>内核级零轮询监听系统下载目录，下载完成后自动弹出卡片支持一键打开、定位与暂存</small></span>
+                  <input class="switch" id="downloadFlyinToggle" type="checkbox" checked />
+                </label>
+                <label class="setting-row">
+                  <span><strong>通知验证码自动捕获（灵动岛一键复制）</strong><small>自动提取中英文通知里的 4–8 位验证码并高优先级弹至灵动岛，过滤年份/金额/手机号防误报</small></span>
+                  <input class="switch" id="otpCaptureToggle" type="checkbox" checked />
+                </label>
+                <div class="sys-glass-actions" id="islandLabActionsRow">
+                  <button class="text-button" id="testOtpIslandBtn" type="button">测试验证码胶囊</button>
+                  <button class="text-button" id="testFlyinIslandBtn" type="button">测试飞入卡片</button>
+                </div>
                 <label class="setting-row">
                   <span><strong>真实音频节拍频谱联动（WASAPI 零录音权限）</strong><small>按需读取系统实时输出电平，让灵动岛均衡器与 Dock 黑胶光环随真实音乐节拍跳动</small></span>
                   <input class="switch" id="audioReactiveIslandToggle" type="checkbox" checked />
@@ -2369,6 +2423,12 @@
     <script src="./workspace-scenes.js"></script>
     <script src="./launcher.js"></script>
     <script src="./windhawk-styler.js"></script>
+    <script src="./island-hub.js"></script>
+    <script src="./otp-parser.js"></script>
+    <script src="./qr-code.js"></script>
+    <script src="./dock-islands.js"></script>
+    <script src="./alt-tab-switcher.js"></script>
+    <script src="./v034-controller.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>
   </body>

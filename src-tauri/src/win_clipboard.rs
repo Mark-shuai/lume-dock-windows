@@ -50,6 +50,16 @@ pub struct ClipboardImageSaveResult {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotFlyinPayload {
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub preview_data_url: String,
+    pub timestamp_ms: u64,
+}
+
 #[derive(Debug, Default)]
 pub struct ClipboardStore {
     next_id: u64,
@@ -191,16 +201,16 @@ impl ClipboardStore {
         true
     }
 
-    pub fn record_image(
+    pub fn record_image_with_id(
         &mut self,
         full_png: Vec<u8>,
         thumb_data_url: String,
         width: u32,
         height: u32,
         now_ms: u64,
-    ) -> bool {
+    ) -> Option<u64> {
         if full_png.is_empty() || full_png.len() > 4 * 1024 * 1024 || width == 0 || height == 0 {
-            return false;
+            return None;
         }
         let hash = fnv1a_64(&full_png);
         if let Some((&dup_id, _)) = self.image_hashes.iter().find(|(_, &h)| h == hash) {
@@ -209,7 +219,7 @@ impl ClipboardStore {
                     existing.timestamp_ms = now_ms;
                     self.items.push_front(existing);
                 }
-                return true;
+                return Some(dup_id);
             }
         }
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -230,7 +240,20 @@ impl ClipboardStore {
         self.image_blobs.insert(id, full_png);
         self.image_hashes.insert(id, hash);
         self.evict_if_needed();
-        true
+        Some(id)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn record_image(
+        &mut self,
+        full_png: Vec<u8>,
+        thumb_data_url: String,
+        width: u32,
+        height: u32,
+        now_ms: u64,
+    ) -> bool {
+        self.record_image_with_id(full_png, thumb_data_url, width, height, now_ms)
+            .is_some()
     }
 
     pub fn set_pinned(&mut self, id: u64, pinned: bool) -> bool {
@@ -310,11 +333,37 @@ fn now_ms() -> u64 {
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+static SCREENSHOT_FLYIN_ENABLED: AtomicBool = AtomicBool::new(false);
 static LAST_SEQ: AtomicU32 = AtomicU32::new(0);
+static FLYIN_SHOT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(9_000_000_000);
 static STORE: OnceLock<Mutex<ClipboardStore>> = OnceLock::new();
+static LATEST_FLYIN_SHOT: OnceLock<Mutex<Option<(u64, Vec<u8>)>>> = OnceLock::new();
 
 fn store() -> &'static Mutex<ClipboardStore> {
     STORE.get_or_init(|| Mutex::new(ClipboardStore::default()))
+}
+
+fn latest_flyin_slot() -> &'static Mutex<Option<(u64, Vec<u8>)>> {
+    LATEST_FLYIN_SHOT.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn store_flyin_shot_only(png: Vec<u8>) -> u64 {
+    let id = FLYIN_SHOT_SEQ.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    if let Ok(mut slot) = latest_flyin_slot().lock() {
+        *slot = Some((id, png));
+    }
+    id
+}
+
+pub fn get_image_png_bytes(id: u64) -> Option<Vec<u8>> {
+    if let Some(bytes) = store().lock().ok().and_then(|g| g.get_image_png(id)) {
+        return Some(bytes);
+    }
+    latest_flyin_slot()
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().filter(|(sid, _)| *sid == id).map(|(_, b)| b.clone()))
 }
 
 #[cfg(windows)]
@@ -512,7 +561,9 @@ mod platform {
 pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
     if !enabled {
-        LAST_SEQ.store(0, Ordering::Relaxed);
+        if !SCREENSHOT_FLYIN_ENABLED.load(Ordering::Relaxed) {
+            LAST_SEQ.store(0, Ordering::Relaxed);
+        }
         if let Ok(mut g) = store().lock() {
             g.clear_all();
         }
@@ -525,32 +576,79 @@ pub fn set_enabled(enabled: bool) {
     }
 }
 
-pub fn poll_if_enabled() {
-    if !ENABLED.load(Ordering::Relaxed) {
-        return;
+pub fn set_screenshot_flyin_enabled(enabled: bool) {
+    let was_watching =
+        ENABLED.load(Ordering::Relaxed) || SCREENSHOT_FLYIN_ENABLED.load(Ordering::Relaxed);
+    SCREENSHOT_FLYIN_ENABLED.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        if let Ok(mut slot) = latest_flyin_slot().lock() {
+            *slot = None;
+        }
+        if !ENABLED.load(Ordering::Relaxed) {
+            LAST_SEQ.store(0, Ordering::Relaxed);
+        }
+    } else if !was_watching {
+        #[cfg(windows)]
+        {
+            LAST_SEQ.store(platform::current_sequence(), Ordering::Relaxed);
+        }
+    }
+}
+
+pub fn poll_if_enabled() -> Option<ScreenshotFlyinPayload> {
+    let history_on = ENABLED.load(Ordering::Relaxed);
+    let flyin_on = SCREENSHOT_FLYIN_ENABLED.load(Ordering::Relaxed);
+    if !history_on && !flyin_on {
+        return None;
     }
     #[cfg(windows)]
     {
         let seq = platform::current_sequence();
         if seq == 0 || seq == LAST_SEQ.load(Ordering::Relaxed) {
-            return;
+            return None;
         }
         LAST_SEQ.store(seq, Ordering::Relaxed);
         match platform::read_clipboard_if_safe() {
             Some(platform::ClipboardPayload::Text(text)) => {
-                if let Ok(mut g) = store().lock() {
-                    g.record_text(&text, now_ms());
+                if history_on {
+                    if let Ok(mut g) = store().lock() {
+                        g.record_text(&text, now_ms());
+                    }
                 }
+                None
             }
             Some(platform::ClipboardPayload::Dib(dib)) => {
                 if let Some((png, thumb, w, h)) = dib_bytes_to_png_and_thumb(&dib) {
-                    if let Ok(mut g) = store().lock() {
-                        g.record_image(png, thumb, w, h, now_ms());
+                    let ts = now_ms();
+                    let id = if history_on {
+                        store()
+                            .lock()
+                            .ok()
+                            .and_then(|mut g| {
+                                g.record_image_with_id(png.clone(), thumb.clone(), w, h, ts)
+                            })
+                            .unwrap_or_else(|| store_flyin_shot_only(png))
+                    } else {
+                        store_flyin_shot_only(png)
+                    };
+                    if flyin_on {
+                        return Some(ScreenshotFlyinPayload {
+                            id,
+                            width: w,
+                            height: h,
+                            preview_data_url: thumb,
+                            timestamp_ms: ts,
+                        });
                     }
                 }
+                None
             }
-            None => {}
+            None => None,
         }
+    }
+    #[cfg(not(windows))]
+    {
+        None
     }
 }
 
@@ -596,11 +694,7 @@ pub fn pin_entry(id: u64, pinned: bool) -> bool {
 }
 
 pub fn copy_image(id: u64) -> Result<(), String> {
-    let png = store()
-        .lock()
-        .ok()
-        .and_then(|g| g.get_image_png(id))
-        .ok_or_else(|| "找不到该剪贴板图片记录".to_string())?;
+    let png = get_image_png_bytes(id).ok_or_else(|| "找不到该剪贴板图片记录".to_string())?;
     #[cfg(windows)]
     {
         platform::write_clipboard_png_as_dib(&png)?;
@@ -614,7 +708,7 @@ pub fn copy_image(id: u64) -> Result<(), String> {
 }
 
 pub fn save_image_to_dir(id: u64, dest_dir: &Path) -> ClipboardImageSaveResult {
-    let png = store().lock().ok().and_then(|g| g.get_image_png(id));
+    let png = get_image_png_bytes(id);
     let Some(bytes) = png else {
         return ClipboardImageSaveResult {
             ok: false,
@@ -704,5 +798,14 @@ mod tests {
         assert!(!p.contains("  "));
         assert!(p.ends_with('…'));
         assert!(p.chars().count() <= PREVIEW_CHARS + 1);
+    }
+
+    #[test]
+    fn flyin_shot_slot_serves_ocr_and_save_even_without_history() {
+        let fake_png = vec![137u8, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3];
+        let id = store_flyin_shot_only(fake_png.clone());
+        assert_eq!(get_image_png_bytes(id), Some(fake_png));
+        set_screenshot_flyin_enabled(false);
+        assert_eq!(get_image_png_bytes(id), None);
     }
 }

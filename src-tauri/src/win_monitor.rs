@@ -2270,6 +2270,12 @@ pub fn spawn_background_monitor(
         let mut last_fs_probe = past;
         let mut last_media = past;
         let mut last_clipboard = past;
+        #[cfg(windows)]
+        let mut last_otp_probe = past;
+        #[cfg(windows)]
+        let otp_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(windows)]
+        let otp_seen_state = Arc::new(Mutex::new((false, std::collections::HashSet::<u32>::new())));
         let mut last_keep_awake = past;
         let mut last_displays_at = past;
         let mut last_dirty_emit = past;
@@ -2319,6 +2325,8 @@ pub fn spawn_background_monitor(
                 paused,
                 boss_hidden,
                 clipboard_enabled,
+                screenshot_flyin_enabled,
+                otp_capture_enabled,
                 expanded,
                 ctx_open,
                 pop_open,
@@ -2339,6 +2347,8 @@ pub fn spawn_background_monitor(
                     g.power_paused,
                     g.boss_hidden,
                     g.clipboard_history_enabled,
+                    g.screenshot_flyin_enabled,
+                    g.otp_capture_enabled,
                     g.expanded,
                     g.context_menu_open,
                     g.popover_open,
@@ -2362,9 +2372,58 @@ pub fn spawn_background_monitor(
             if paused {
                 continue;
             }
-            if clipboard_enabled && last_clipboard.elapsed() >= Duration::from_millis(700) {
+            if (clipboard_enabled || screenshot_flyin_enabled)
+                && last_clipboard.elapsed() >= Duration::from_millis(400)
+            {
                 last_clipboard = Instant::now();
-                crate::win_clipboard::poll_if_enabled();
+                if let Some(shot) = crate::win_clipboard::poll_if_enabled() {
+                    let _ = app.emit("dock:clipboard-screenshot", shot);
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = otp_capture_enabled;
+            #[cfg(windows)]
+            if otp_capture_enabled
+                && !boss_hidden
+                && last_otp_probe.elapsed() >= Duration::from_millis(1800)
+                && !otp_in_flight.swap(true, std::sync::atomic::Ordering::AcqRel)
+            {
+                last_otp_probe = Instant::now();
+                let app_otp = app.clone();
+                let in_flight = otp_in_flight.clone();
+                let seen_state = otp_seen_state.clone();
+                std::thread::spawn(move || {
+                    let res = crate::win_notifications::list_notifications(8);
+                    if res.access == "allowed" {
+                        if let Ok(mut guard) = seen_state.lock() {
+                            if !guard.0 {
+                                for it in &res.items {
+                                    guard.1.insert(it.id);
+                                }
+                                guard.0 = true;
+                            } else {
+                                let mut fresh = Vec::new();
+                                for it in res.items {
+                                    if guard.1.insert(it.id) {
+                                        let has_digits = it.title.chars().filter(|c| c.is_ascii_digit()).count()
+                                            + it.body.chars().filter(|c| c.is_ascii_digit()).count()
+                                            >= 4;
+                                        if has_digits {
+                                            fresh.push(it);
+                                        }
+                                    }
+                                }
+                                if guard.1.len() > 256 {
+                                    guard.1.clear();
+                                }
+                                for item in fresh {
+                                    let _ = app_otp.emit("dock:notification-arrived", item);
+                                }
+                            }
+                        }
+                    }
+                    in_flight.store(false, std::sync::atomic::Ordering::Release);
+                });
             }
             if boss_hidden {
                 continue;
@@ -2606,6 +2665,7 @@ pub fn spawn_background_monitor(
                             }
                         }
                         if let Some(gm) = game_mode_emit {
+                            crate::win_switcher::set_suppressed(gm);
                             let _ = app.emit("dock:game-mode", gm);
                         }
                         if need_hide {
