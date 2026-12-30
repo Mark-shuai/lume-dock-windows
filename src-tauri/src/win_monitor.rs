@@ -2393,7 +2393,7 @@ pub fn spawn_background_monitor(
                 let in_flight = otp_in_flight.clone();
                 let seen_state = otp_seen_state.clone();
                 std::thread::spawn(move || {
-                    let res = crate::win_notifications::list_notifications(8);
+                    let res = crate::win_notifications::list_notifications();
                     if res.access == "allowed" {
                         if let Ok(mut guard) = seen_state.lock() {
                             if !guard.0 {
