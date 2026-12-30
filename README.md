@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.3`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.4`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.3-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.3-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.4-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.4-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.3）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.4）</strong></summary>
+
+- **`v0.35.4`（新增「显隐桌面图标」零注入系统快捷指令，一键纯净欣赏桌面壁纸）**：在 Rust 后端 `win_desktop.rs` 实现 `toggle-desktop-icons` 系统指令，自动兼容标准 `Progman`、Win11 24H2/25H2 嵌套 `WorkerW` 与动态壁纸顶层 `WorkerW` 层级，通过 Explorer 官方内置 `SHELLDLL_DefView` `WM_COMMAND 0x7402`（带 500ms 防卡死超时）原子切换 Windows 桌面全部图标与文件夹显隐（与系统桌面右键菜单状态完全同步、零 DLL 注入）；同步接入「设置 → 应用与场景 → + 系统指令」可固定青蓝渐变矢量图标到程序坞单击切换，并支持在全部应用启动台直接搜索「显隐桌面图标 / 桌面图标 / 壁纸」一键触发。
 
 - **`v0.35.3`（托盘任务图标 1:1 等大对齐主图标、移除平铺无数字箭头并入 Dock 右键菜单、新增图标悬停圆角背景框开关且默认关闭）**：① **托盘任务图标真正 1:1 缩放并可与主图标完全等大**：将「托盘任务图标大小」上限改为动态跟随主图标尺寸（最高 `128px`）并新增一键「与主图标同大」按钮；竖向模式 `24–36px` 保持紧凑双行叠排（单槽最高 `34px` 且收紧至 `1px` 内边距更清晰），滑块拉过 `36px` 自动展开单行大图并支持直达主图标同大（`data-tray-full-size="on"` 时采用与左侧主图标一致的占位、投影、悬浮波浪缩放与统一图标形状），同时托盘浮窗继续保留竖排开关列表；② **移除平铺模式下没有数字的孤立 `⌃` 箭头并入 Dock 右键菜单**：平铺模式下当可见托盘图标无溢出时彻底取消空白 `⌃` 圆圈按钮，并在程序坞空白处右键菜单与托盘图标右键菜单新增「后台托盘管理（已收起 N 个）…」，随时一键呼出托盘开关浮窗；③ **新增「图标悬停圆角背景框」开关（默认关闭）**：在「设置 → 图标与标签」新增 `iconHoverBgToggle`，将液态玻璃、亚克力、经典玻璃与托盘图标悬停时背后的半透明圆角方形高光框改为可选开启，默认悬停圆形及异形图标四角纯净无框。
 

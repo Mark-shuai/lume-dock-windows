@@ -268,4 +268,13 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(appJs, /iconHoverBg:\s*false/, 'iconHoverBg must default OFF');
   assert.ok(html.includes('id="iconHoverBgToggle"'), 'Settings must include #iconHoverBgToggle switch');
   assert.equal(/(?<!\[data-icon-hover-bg="on"\])\[data-glass-style="(?:liquid|acrylic)"\][^\n{]*\.dock-icon:hover/.test(stylesCss), false, 'liquid/acrylic icon hover rounded backdrop must be gated behind data-icon-hover-bg="on"');
+
+  // 17. System action: Toggle Desktop Icons (zero-injection Explorer SHELLDLL_DefView WM_COMMAND 0x7402)
+  assert.match(desktopRs, /"toggle-desktop-icons"/, 'win_desktop.rs must implement toggle-desktop-icons system action');
+  assert.match(desktopRs, /0x7402/, 'win_desktop.rs must toggle Explorer desktop icons via official WM_COMMAND 0x7402');
+  const iconsJs = fs.readFileSync(path.join(ROOT, 'renderer/icons.js'), 'utf8');
+  assert.match(iconsJs, /'toggle-desktop-icons'/, 'icons.js must define toggle-desktop-icons catalog item & vector SVG');
+  assert.ok(html.includes('value="toggle-desktop-icons"'), 'Settings system action picker must include toggle-desktop-icons');
+  const quickToolsJs = fs.readFileSync(path.join(ROOT, 'renderer/quick-tools.js'), 'utf8');
+  assert.match(quickToolsJs, /lume-action:toggle-desktop-icons/, 'quick-tools.js must expose toggle-desktop-icons in Launcher search');
 });

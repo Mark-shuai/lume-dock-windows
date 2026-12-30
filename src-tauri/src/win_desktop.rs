@@ -45,6 +45,21 @@ pub struct SystemActionResult {
     pub message: Option<String>,
 }
 
+pub fn desktop_icons_toggle_message(
+    visible_before: Option<bool>,
+    visible_after: Option<bool>,
+) -> String {
+    match visible_after {
+        Some(false) => "已隐藏桌面图标，尽情欣赏壁纸".into(),
+        Some(true) => "已恢复显示桌面图标".into(),
+        None => match visible_before {
+            Some(true) => "已隐藏桌面图标，尽情欣赏壁纸".into(),
+            Some(false) => "已恢复显示桌面图标".into(),
+            None => "已切换桌面图标显示状态".into(),
+        },
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IconPackTarget {
@@ -2924,6 +2939,145 @@ mod platform {
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
     }
 
+    /// Locates Windows Explorer's active desktop `SHELLDLL_DefView` (under `Progman`, nested
+    /// child `WorkerW` on Win11 24H2+, or top-level `WorkerW` when live wallpapers split the
+    /// desktop hierarchy) and its `SysListView32` desktop icon list child. Zero DLL injection.
+    fn find_desktop_defview_and_listview() -> Option<(HWND, Option<HWND>)> {
+        let defview_cls = wide_nul("SHELLDLL_DefView");
+        let listview_cls = wide_nul("SysListView32");
+        let progman_cls = wide_nul("Progman");
+        let workerw_cls = wide_nul("WorkerW");
+
+        let mut defview: Option<HWND> = None;
+        if let Ok(progman) = unsafe { FindWindowW(PCWSTR(progman_cls.as_ptr()), PCWSTR::null()) } {
+            if !progman.0.is_null() {
+                if let Ok(h) = unsafe {
+                    FindWindowExW(
+                        progman,
+                        HWND::default(),
+                        PCWSTR(defview_cls.as_ptr()),
+                        PCWSTR::null(),
+                    )
+                } {
+                    if !h.0.is_null() {
+                        defview = Some(h);
+                    }
+                }
+                // Win11 24H2+ may nest a child WorkerW inside Progman.
+                if defview.is_none() {
+                    let mut after = HWND::default();
+                    for _ in 0..16 {
+                        let child_w = match unsafe {
+                            FindWindowExW(
+                                progman,
+                                after,
+                                PCWSTR(workerw_cls.as_ptr()),
+                                PCWSTR::null(),
+                            )
+                        } {
+                            Ok(h) if !h.0.is_null() => h,
+                            _ => break,
+                        };
+                        if let Ok(h) = unsafe {
+                            FindWindowExW(
+                                child_w,
+                                HWND::default(),
+                                PCWSTR(defview_cls.as_ptr()),
+                                PCWSTR::null(),
+                            )
+                        } {
+                            if !h.0.is_null() {
+                                defview = Some(h);
+                                break;
+                            }
+                        }
+                        after = child_w;
+                    }
+                }
+            }
+        }
+        if defview.is_none() {
+            struct DefViewCtx {
+                defview_cls: Vec<u16>,
+                found: Option<HWND>,
+            }
+            unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+                let ctx = &mut *(lparam.0 as *mut DefViewCtx);
+                if let Ok(h) = FindWindowExW(
+                    hwnd,
+                    HWND::default(),
+                    PCWSTR(ctx.defview_cls.as_ptr()),
+                    PCWSTR::null(),
+                ) {
+                    if !h.0.is_null() {
+                        ctx.found = Some(h);
+                        return BOOL(0);
+                    }
+                }
+                BOOL(1)
+            }
+            let mut ctx = DefViewCtx {
+                defview_cls,
+                found: None,
+            };
+            unsafe {
+                let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut DefViewCtx as isize));
+            }
+            defview = ctx.found;
+        }
+        let dv = defview?;
+        let lv = unsafe {
+            FindWindowExW(
+                dv,
+                HWND::default(),
+                PCWSTR(listview_cls.as_ptr()),
+                PCWSTR::null(),
+            )
+            .ok()
+            .filter(|h| !h.0.is_null())
+        };
+        Some((dv, lv))
+    }
+
+    fn toggle_desktop_icons() -> SystemActionResult {
+        const WM_COMMAND_MSG: u32 = 0x0111;
+        const DESKTOP_TOGGLE_ICONS_CMD: usize = 0x7402;
+        let Some((defview, listview)) = find_desktop_defview_and_listview() else {
+            return SystemActionResult {
+                ok: false,
+                message: Some("未找到 Windows 桌面图标视图，请稍后重试".into()),
+            };
+        };
+        let visible_before = listview.map(|lv| unsafe { IsWindowVisible(lv).as_bool() });
+        let mut cmd_res: usize = 0;
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                defview,
+                WM_COMMAND_MSG,
+                WPARAM(DESKTOP_TOGGLE_ICONS_CMD),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                500,
+                Some(&mut cmd_res),
+            )
+            .0 != 0
+        };
+        if !sent {
+            return SystemActionResult {
+                ok: false,
+                message: Some("切换桌面图标显隐超时，请稍后重试".into()),
+            };
+        }
+        let visible_after = listview.map(|lv| unsafe { IsWindowVisible(lv).as_bool() });
+        SystemActionResult {
+            ok: true,
+            message: Some(super::desktop_icons_toggle_message(
+                visible_before,
+                visible_after,
+            )),
+        }
+    }
+
     pub fn run_system_action(action_id: &str) -> SystemActionResult {
         match action_id {
             "lock" => {
@@ -2947,6 +3101,7 @@ mod platform {
                     message: if ok { None } else { Some("无法切换显示桌面".into()) },
                 }
             }
+            "toggle-desktop-icons" => toggle_desktop_icons(),
             "task-view" => {
                 let ok = crate::win_windows::open_task_view();
                 SystemActionResult {
@@ -4845,6 +5000,7 @@ pub fn run_system_action(action_id: &str) -> SystemActionResult {
         "lock"
             | "screenshot"
             | "show-desktop"
+            | "toggle-desktop-icons"
             | "task-view"
             | "toggle-mute"
             | "sleep"
@@ -5379,5 +5535,30 @@ mod tests {
             .expect("must resolve preview.jpg from project.json");
         assert_eq!(resolved, prev);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn desktop_icons_toggle_action_and_status_copy_stay_accurate() {
+        assert_eq!(
+            desktop_icons_toggle_message(Some(true), Some(false)),
+            "已隐藏桌面图标，尽情欣赏壁纸"
+        );
+        assert_eq!(
+            desktop_icons_toggle_message(Some(false), Some(true)),
+            "已恢复显示桌面图标"
+        );
+        assert_eq!(
+            desktop_icons_toggle_message(None, None),
+            "已切换桌面图标显示状态"
+        );
+        #[cfg(not(windows))]
+        {
+            let res = run_system_action("toggle-desktop-icons");
+            assert!(!res.ok);
+            assert_eq!(
+                res.message.as_deref(),
+                Some("该系统快捷指令仅支持 Windows")
+            );
+        }
     }
 }

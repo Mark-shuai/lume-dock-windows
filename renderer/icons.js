@@ -139,6 +139,7 @@
     { id: 'lock', name: '一键锁屏', nameEn: 'Lock Screen', target: 'lume-action:lock' },
     { id: 'screenshot', name: '屏幕截图', nameEn: 'Screenshot', target: 'lume-action:screenshot' },
     { id: 'show-desktop', name: '显示桌面', nameEn: 'Show Desktop', target: 'lume-action:show-desktop' },
+    { id: 'toggle-desktop-icons', name: '显隐桌面图标', nameEn: 'Toggle Desktop Icons', target: 'lume-action:toggle-desktop-icons' },
     { id: 'task-view', name: '多桌面视图', nameEn: 'Task View', target: 'lume-action:task-view' },
     { id: 'toggle-mute', name: '静音切换', nameEn: 'Toggle Mute', target: 'lume-action:toggle-mute' },
     { id: 'toggle-theme', name: '切换深浅色', nameEn: 'Light / Dark', target: 'lume-action:toggle-theme' },
@@ -164,6 +165,10 @@
       'show-desktop': {
         c1: '#34d399', c2: '#059669',
         glyph: '<rect x="28" y="32" width="72" height="50" rx="10" fill="none" stroke="#ffffff" stroke-width="6.5"/><rect x="40" y="92" width="48" height="8" rx="4" fill="#ffffff"/><path d="M44 64 L57 51 L68 62 L76 54 L86 66 H44 Z" fill="#ffffff" opacity="0.9"/>',
+      },
+      'toggle-desktop-icons': {
+        c1: '#2dd4bf', c2: '#0284c7',
+        glyph: '<path d="M22 64 C33 44 48 36 64 36 C80 36 95 44 106 64 C95 84 80 92 64 92 C48 92 33 84 22 64 Z" fill="none" stroke="#ffffff" stroke-width="7" stroke-linejoin="round"/><circle cx="64" cy="64" r="13" fill="#ffffff"/><line x1="30" y1="98" x2="98" y2="30" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>',
       },
       'task-view': {
         c1: '#818cf8', c2: '#4f46e5',

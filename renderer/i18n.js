@@ -384,6 +384,7 @@
     ['#addSystemActionSelect option[value="lock"]', 'Lock Screen'],
     ['#addSystemActionSelect option[value="screenshot"]', 'Screenshot'],
     ['#addSystemActionSelect option[value="show-desktop"]', 'Show Desktop'],
+    ['#addSystemActionSelect option[value="toggle-desktop-icons"]', 'Toggle Desktop Icons'],
     ['#addSystemActionSelect option[value="task-view"]', 'Task View'],
     ['#addSystemActionSelect option[value="toggle-mute"]', 'Toggle Mute'],
     ['#addSystemActionSelect option[value="toggle-theme"]', 'Light / Dark Theme'],

@@ -22,6 +22,7 @@
     { id: 'sys-calc', title: '系统计算器', subtitle: '打开 Windows 计算器', target: 'calc.exe', badge: 'CALC', keywords: ['计算器', 'jsq', 'calc', 'calculator'] },
     { id: 'sys-taskview', title: '任务视图 / 虚拟桌面', subtitle: '查看与切换多个 Windows 桌面 (Win+Tab)', action: 'open-task-view', badge: 'DESK', keywords: ['任务视图', '虚拟桌面', '多桌面', 'rwst', 'xnzm', 'dzm', 'task view', 'desktop', 'desktops'] },
     { id: 'sys-screenshot', title: '屏幕截图', subtitle: '启动 Windows 截图工具', target: 'ms-screenclip:', badge: 'SNAP', keywords: ['截图', '截屏', 'jt', 'jp', 'screenshot', 'snip', 'screenclip'] },
+    { id: 'sys-desktop-icons', title: '显隐桌面图标', subtitle: '一键隐藏或恢复桌面全部图标与文件夹，纯净欣赏壁纸', target: 'lume-action:toggle-desktop-icons', badge: 'VIEW', keywords: ['隐藏桌面图标', '显示桌面图标', '显隐桌面图标', '桌面图标', '清爽桌面', '壁纸', 'yczmtb', 'xszmtb', 'xyzmtb', 'zmtb', 'desktop icons', 'hide icons', 'show icons', 'clean desktop'] },
     { id: 'sys-resmon', title: '资源监视器', subtitle: '查看实时磁盘/网络/内存详情', target: 'resmon.exe', badge: 'MON', keywords: ['资源监视器', 'zyjsq', 'resmon', 'resource monitor'] },
     { id: 'sys-lock', title: '一键锁屏', subtitle: '立即锁定当前 Windows 账户', target: 'lume-action:lock', badge: 'LOCK', keywords: ['锁屏', '锁定', 'sp', 'lock', 'lock screen'] },
     { id: 'sys-shutdown', title: '立即关机', subtitle: '安全恢复任务栏并关闭电脑（需确认）', target: 'lume-action:shutdown', badge: 'PWR', keywords: ['关机', '关闭电脑', '电源', 'gj', 'shutdown', 'power off', 'poweroff'] },

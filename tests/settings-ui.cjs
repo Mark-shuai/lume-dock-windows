@@ -494,6 +494,12 @@ app.whenReady().then(async () => {
     assert.ok(await js('Boolean(document.querySelector(\'.dock-item[data-id^="action-lock-"] img[src^="data:image/svg+xml"]\'))'), 'system action renders vector SVG icon');
     await prefs('(() => { const idx=items.findIndex(i=>i.target==="lume-action:lock"); if(idx>=0){ const btns=document.querySelectorAll("#manageList .remove-item"); btns[idx]?.click(); } })()');
     await until(() => js('!items.some(i => i.target === "lume-action:lock")'), 'system action cleanup syncs');
+    // v0.35.4: Toggle Desktop Icons system action pins to Dock with vector SVG icon and cleans up cleanly
+    await prefs('(() => { const s=document.querySelector("#addSystemActionSelect"); s.value="toggle-desktop-icons"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await until(() => js('items.some(i => i.target === "lume-action:toggle-desktop-icons")'), 'toggle-desktop-icons system action pins live to Dock');
+    assert.ok(await js('Boolean(document.querySelector(\'.dock-item[data-id^="action-toggle-desktop-icons-"] img[src^="data:image/svg+xml"]\'))'), 'toggle-desktop-icons renders crisp vector SVG icon');
+    await prefs('(() => { const idx=items.findIndex(i=>i.target==="lume-action:toggle-desktop-icons"); if(idx>=0){ const btns=document.querySelectorAll("#manageList .remove-item"); btns[idx]?.click(); } })()');
+    await until(() => js('!items.some(i => i.target === "lume-action:toggle-desktop-icons")'), 'toggle-desktop-icons cleanup syncs');
     await prefs('(() => { const b=document.querySelector("#bossKeySelect"); b.value="Alt+H"; b.dispatchEvent(new Event("change",{bubbles:true})); const c=document.querySelector("#clipboardHistoryToggle"); c.click(); const cs=document.querySelector("#customSearchEnginesInput"); cs.value="tb=淘宝=https://s.taobao.com/search?q=%s"; cs.dispatchEvent(new Event("input",{bubbles:true})); })()');
     await until(() => js('settings.bossKey === "Alt+H" && settings.clipboardHistory === true && settings.customSearchEngines.includes("tb=淘宝")'), 'boss key, clipboard history & custom search sync live');
     await prefs('(() => { const b=document.querySelector("#bossKeySelect"); b.value=""; b.dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#clipboardHistoryToggle").click(); })()');
