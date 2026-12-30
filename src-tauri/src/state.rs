@@ -1041,6 +1041,9 @@ pub struct RuntimeState {
     pub download_flyin_enabled: bool,
     pub otp_capture_enabled: bool,
     pub glass_alt_tab_enabled: bool,
+    pub try_mode: bool,
+    pub auto_wallpaper_accent: bool,
+    pub drop_notch_enabled: bool,
     pub dodge_occluded: bool,
     pub fullscreen_hide: bool,
     pub dodge_exclude_apps: Vec<String>,
@@ -1090,6 +1093,7 @@ impl RuntimeState {
             settings_backdrop: "mica".to_string(),
             settings_dark: true,
             dock_scale_factor: 1.0,
+            drop_notch_enabled: true,
             dock_peek_policy: AutoHidePolicy::screen_peek(),
             ..Default::default()
         }

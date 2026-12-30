@@ -1,3 +1,4 @@
+use crate::state::MutexExt;
 use crate::win_shell::BasicResult;
 use crate::{win_clipboard, win_desktop, win_monitor, win_ocr, win_switcher, SharedApp};
 use serde::Serialize;
@@ -442,6 +443,9 @@ pub async fn cmd_set_clipboard_history(shared: State<'_, Arc<SharedApp>>, enable
     if let Ok(mut g) = shared.state.lock() {
         g.clipboard_history_enabled = enabled;
     }
+    shared
+        .providers
+        .set_active(crate::providers::ProviderKind::Clipboard, enabled);
     let _ = tauri::async_runtime::spawn_blocking(move || {
         win_clipboard::set_enabled(enabled);
     })
@@ -531,6 +535,9 @@ pub async fn cmd_set_download_flyin(
     if let Ok(mut g) = shared.state.lock() {
         g.download_flyin_enabled = enabled;
     }
+    shared
+        .providers
+        .set_active(crate::providers::ProviderKind::Downloads, enabled);
     let shared_arc = shared.inner().clone();
     let ok = tauri::async_runtime::spawn_blocking(move || {
         if let Ok(mut mgr) = shared_arc.download_watcher.lock() {
@@ -566,6 +573,9 @@ pub async fn cmd_set_otp_capture(
     if let Ok(mut g) = shared.state.lock() {
         g.otp_capture_enabled = enabled;
     }
+    shared
+        .providers
+        .set_active(crate::providers::ProviderKind::Otp, enabled);
     Ok(BasicResult {
         ok: true,
         message: None,
@@ -583,6 +593,9 @@ pub async fn cmd_set_glass_alt_tab(
     if let Ok(mut g) = shared.state.lock() {
         g.glass_alt_tab_enabled = enabled;
     }
+    shared
+        .providers
+        .set_active(crate::providers::ProviderKind::AltTab, enabled);
     let shared_arc = shared.inner().clone();
     let ok = tauri::async_runtime::spawn_blocking(move || {
         if let Ok(mut hook) = shared_arc.glass_alt_tab_hook.lock() {
@@ -656,4 +669,58 @@ pub async fn cmd_ocr_image_file(path: String) -> win_ocr::OcrResult {
             lines: Vec::new(),
             message: Some("离线文字识别执行失败".into()),
         })
+}
+
+#[tauri::command]
+pub async fn cmd_get_runtime_flags(
+    shared: State<'_, Arc<SharedApp>>,
+) -> Result<crate::win_watchdog::RuntimeFlagsSnapshot, String> {
+    let try_mode = shared.state.lock_ok().try_mode;
+    Ok(crate::win_watchdog::RuntimeFlagsSnapshot {
+        try_mode,
+        watchdog_active: crate::win_watchdog::is_watchdog_active(),
+        pid: std::process::id(),
+    })
+}
+
+#[tauri::command]
+pub async fn cmd_sync_provider_demand(
+    shared: State<'_, Arc<SharedApp>>,
+    demand: crate::providers::FrontendProviderDemand,
+) -> Result<crate::providers::ProviderSnapshot, String> {
+    {
+        let mut g = shared.state.lock_ok();
+        if let Some(v) = demand.wallpaper_accent {
+            g.auto_wallpaper_accent = v;
+        }
+        if let Some(v) = demand.drop_notch {
+            g.drop_notch_enabled = v;
+        }
+    }
+    shared.providers.apply_frontend_demand(&demand);
+    Ok(shared.providers.snapshot())
+}
+
+#[tauri::command]
+pub async fn cmd_get_provider_status(
+    shared: State<'_, Arc<SharedApp>>,
+) -> Result<crate::providers::ProviderSnapshot, String> {
+    Ok(shared.providers.snapshot())
+}
+
+#[tauri::command]
+pub async fn cmd_capture_window_thumbnails_batch(
+    hwnds: Vec<String>,
+    max_w: Option<u32>,
+    max_h: Option<u32>,
+    live: Option<bool>,
+) -> std::collections::HashMap<String, String> {
+    let w = max_w.unwrap_or(320).clamp(120, 360);
+    let h = max_h.unwrap_or(200).clamp(80, 240);
+    let is_live = live.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::win_windows::capture_window_thumbnails_batch(&hwnds, w, h, is_live)
+    })
+    .await
+    .unwrap_or_default()
 }

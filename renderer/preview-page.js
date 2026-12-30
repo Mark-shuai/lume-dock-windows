@@ -11,7 +11,15 @@
 
   let state = null;
   let thumbGen = 0;
+  let liveTimer = null;
+  let liveInFlight = false;
+  let kbIndex = -1;
   const thumbCache = new Map();
+
+  function stopLiveRefresh() {
+    clearInterval(liveTimer);
+    liveTimer = null;
+  }
 
   function applyTheme(payload) {
     const theme = payload?.theme === 'light' ? 'light' : 'dark';
@@ -24,7 +32,7 @@
     document.body.dataset.dockPosition = pos;
   }
 
-  function renderThumb(frame, src, isMinimized, immediate = false) {
+  function renderThumb(frame, src, isMinimized, immediate = false, isLive = false) {
     const existing = frame.querySelector('img');
     if (existing) {
       if (existing.src !== src) existing.src = src;
@@ -49,24 +57,65 @@
     } else if (badge) {
       badge.remove();
     }
+    let liveBadge = frame.querySelector('.win-live-badge');
+    if (isLive && !isMinimized) {
+      if (!liveBadge) {
+        liveBadge = document.createElement('span');
+        liveBadge.className = 'win-live-badge';
+        liveBadge.textContent = 'LIVE';
+        frame.appendChild(liveBadge);
+      }
+    } else if (liveBadge) {
+      liveBadge.remove();
+    }
   }
 
-  function hydrateThumbs(gen) {
-    if (!listEl) return;
+  async function hydrateThumbs(gen, { livePass = false } = {}) {
+    if (!listEl || (livePass && liveInFlight)) return;
     const frames = [...listEl.querySelectorAll('.win-thumb[data-hwnd]')];
+    if (!frames.length) return;
+    const liveEnabled = state?.liveWindowPreview !== false;
+    const staleMs = liveEnabled ? 600 : 1500;
+    const needHwnds = [];
+    const frameByHwnd = new Map();
+
     for (const frame of frames) {
       const hwnd = frame.dataset.hwnd;
       if (!hwnd) continue;
+      frameByHwnd.set(hwnd, frame);
       const isMin = frame.dataset.minimized === '1';
       const cached = thumbCache.get(hwnd);
-      if (cached) {
-        renderThumb(frame, cached.src, isMin, true);
-        if (isMin || Date.now() - cached.at < 1500) continue;
+      if (cached && !livePass) {
+        renderThumb(frame, cached.src, isMin, true, liveEnabled);
+        if (isMin || Date.now() - cached.at < staleMs) continue;
+      } else if (livePass && isMin) {
+        continue;
       }
-      invoke('cmd_capture_window_thumbnail', { hwnd })
-        .then((src) => {
-          if (gen !== thumbGen || !frame.isConnected) return;
-          if (!src) {
+      needHwnds.push(hwnd);
+    }
+    if (!needHwnds.length) return;
+
+    liveInFlight = true;
+    try {
+      const batch = await invoke('cmd_capture_window_thumbnails_batch', {
+        hwnds: needHwnds.slice(0, 8),
+        maxW: 320,
+        maxH: 200,
+        live: liveEnabled,
+      }).catch(() => null);
+      if (gen !== thumbGen) return;
+      if (batch && typeof batch === 'object') {
+        for (const hwnd of needHwnds) {
+          const frame = frameByHwnd.get(hwnd);
+          if (!frame || !frame.isConnected) continue;
+          const isMin = frame.dataset.minimized === '1';
+          const src = batch[hwnd];
+          if (src) {
+            const hadCache = thumbCache.has(hwnd);
+            thumbCache.set(hwnd, { at: Date.now(), src });
+            while (thumbCache.size > 48) thumbCache.delete(thumbCache.keys().next().value);
+            renderThumb(frame, src, isMin, hadCache || livePass, liveEnabled);
+          } else if (!livePass && !frame.querySelector('img')) {
             const ph = frame.querySelector('.win-thumb-ph');
             if (ph) {
               const en = state?.lang === 'en-US';
@@ -74,22 +123,44 @@
                 ? (en ? 'Minimized · Click to restore' : '已最小化 · 点击还原')
                 : (en ? 'Click to focus' : '点击切换窗口');
             }
-            return;
           }
-          thumbCache.set(hwnd, { at: Date.now(), src });
-          while (thumbCache.size > 48) thumbCache.delete(thumbCache.keys().next().value);
-          renderThumb(frame, src, isMin, Boolean(cached));
-        })
-        .catch(() => {});
+        }
+        return;
+      }
+      for (const hwnd of needHwnds) {
+        const frame = frameByHwnd.get(hwnd);
+        if (!frame || !frame.isConnected) continue;
+        const isMin = frame.dataset.minimized === '1';
+        invoke('cmd_capture_window_thumbnail', { hwnd })
+          .then((src) => {
+            if (gen !== thumbGen || !frame.isConnected || !src) return;
+            thumbCache.set(hwnd, { at: Date.now(), src });
+            renderThumb(frame, src, isMin, livePass, liveEnabled);
+          })
+          .catch(() => {});
+      }
+    } finally {
+      liveInFlight = false;
     }
+  }
+
+  function startLiveRefresh(gen) {
+    stopLiveRefresh();
+    if (state?.liveWindowPreview === false) return;
+    liveTimer = setInterval(() => {
+      if (document.hidden || gen !== thumbGen || !state?.windows?.length) return;
+      void hydrateThumbs(gen, { livePass: true });
+    }, 900);
   }
 
   function render(payload) {
     if (!payload || !Array.isArray(payload.windows) || !payload.windows.length) {
+      stopLiveRefresh();
       void invoke('cmd_hide_window_preview');
       return;
     }
     state = payload;
+    kbIndex = -1;
     applyTheme(payload);
     const en = payload.lang === 'en-US';
     if (titleEl) titleEl.textContent = payload.name || (en ? 'Windows' : '窗口');
@@ -200,7 +271,8 @@
       card.append(mainBtn, closeBtn, tools);
       listEl.appendChild(card);
     }
-    hydrateThumbs(gen);
+    void hydrateThumbs(gen);
+    startLiveRefresh(gen);
   }
 
   shellEl?.addEventListener('pointerenter', () => {
@@ -210,8 +282,62 @@
     void invoke('cmd_preview_hover', { hovered: false });
   });
 
+  listEl?.addEventListener('wheel', (e) => {
+    if (document.body.dataset.dockPosition === 'left' || document.body.dataset.dockPosition === 'right') return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      listEl.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  listEl?.addEventListener('auxclick', async (event) => {
+    if (event.button !== 1) return;
+    const card = event.target.closest('.win-card');
+    const hwnd = card?.dataset?.hwnd;
+    if (!hwnd) return;
+    event.preventDefault();
+    const res = await invoke('cmd_window_action', { payload: { action: 'close', hwnd } }).catch(() => null);
+    if (res?.ok) {
+      card.remove();
+      if (!listEl.children.length) {
+        stopLiveRefresh();
+        void invoke('cmd_hide_window_preview');
+      } else if (countEl) {
+        countEl.textContent = String(listEl.children.length);
+      }
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopLiveRefresh();
+    else if (state?.windows?.length) startLiveRefresh(thumbGen);
+  });
+
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') void invoke('cmd_hide_window_preview');
+    if (e.key === 'Escape') {
+      stopLiveRefresh();
+      void invoke('cmd_hide_window_preview');
+      return;
+    }
+    const cards = [...(listEl?.querySelectorAll('.win-card[data-hwnd]') || [])];
+    if (!cards.length) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      kbIndex = (kbIndex + 1) % cards.length;
+      cards.forEach((c, i) => c.classList.toggle('is-kb-focus', i === kbIndex));
+      cards[kbIndex]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      kbIndex = (kbIndex - 1 + cards.length) % cards.length;
+      cards.forEach((c, i) => c.classList.toggle('is-kb-focus', i === kbIndex));
+      cards[kbIndex]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else if (e.key === 'Enter' && kbIndex >= 0 && cards[kbIndex]) {
+      e.preventDefault();
+      const hwnd = cards[kbIndex].dataset.hwnd;
+      stopLiveRefresh();
+      void invoke('cmd_hide_window_preview');
+      void invoke('cmd_window_action', { payload: { action: 'activate', hwnd } });
+    }
   });
 
   listEl?.addEventListener('click', async (event) => {

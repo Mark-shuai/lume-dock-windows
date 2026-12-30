@@ -89,8 +89,8 @@
     },
     {
       id: 'nexus-3d-crystal',
-      name: 'Nexus 3D 晶体台面',
-      author: 'Nexus 老玩家致敬',
+      name: '3D 晶体立体台面',
+      author: 'Lume 官方精选',
       category: 'classic3d',
       tags: ['3D 立体台面', '镜面倒影', '子坞条'],
       swatches: ['#64D2FF', '#1E293B', '#E2E8F0'],

@@ -28,6 +28,10 @@ pub struct WallpaperAccentResult {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_tint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
     pub palette: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -1779,12 +1783,32 @@ pub fn extract_wallpaper_palette_from_rgb(pixels: &[[u8; 3]]) -> Vec<String> {
     palette
 }
 
+/// Derives a calm, low-saturation glass surface tint RGB triplet (`"r, g, b"`) from a `#RRGGBB`
+/// wallpaper accent color so translucent glass panels gently harmonize with the active desktop
+/// wallpaper without hurting dark/light text contrast.
+pub fn derive_wallpaper_surface_tint(accent_hex: &str) -> Option<String> {
+    let raw = accent_hex.trim().strip_prefix('#')?;
+    if raw.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+    let (h, s, _l) = rgb_to_hsl(r, g, b);
+    let calm_hex = hsl_to_hex(h, (s * 0.58).clamp(0.24, 0.52), 0.50);
+    let cr = u8::from_str_radix(&calm_hex[1..3], 16).ok()?;
+    let cg = u8::from_str_radix(&calm_hex[3..5], 16).ok()?;
+    let cb = u8::from_str_radix(&calm_hex[5..7], 16).ok()?;
+    Some(format!("{cr}, {cg}, {cb}"))
+}
+
 #[cfg(windows)]
 mod platform {
     use super::{
         brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex, derive_eq_bars,
-        encode_favicon_bytes_to_data_url, extract_display_brightness_percent,
-        extract_wallpaper_palette_from_rgb, format_drive_usage, friendly_audio_app_name,
+        derive_wallpaper_surface_tint, encode_favicon_bytes_to_data_url,
+        extract_display_brightness_percent, extract_wallpaper_palette_from_rgb, format_drive_usage,
+        friendly_audio_app_name,
         merge_audio_sessions, normalize_drive_letter, normalize_power_plan_id,
         parse_open_meteo_forecast, parse_open_meteo_geocode, parse_public_favicon_origin,
         percent_encode_query, AudioMeterSnapshot, AudioSessionItem, AudioSessionsResult,
@@ -2167,6 +2191,40 @@ mod platform {
         get_system_theme()
     }
 
+    fn wallpaper_file_signature(path: &str) -> Option<String> {
+        let meta = std::fs::metadata(path).ok()?;
+        let len = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Some(format!("{}|{}|{}", path.to_ascii_lowercase(), len, mtime))
+    }
+
+    pub fn current_wallpaper_signature() -> Option<String> {
+        let mut buf = vec![0u16; 520];
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETDESKWALLPAPER,
+                buf.len() as u32,
+                Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
+                Default::default(),
+            )
+            .is_ok()
+        };
+        if !ok {
+            return None;
+        }
+        let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let wp_path = String::from_utf16_lossy(&buf[..nul]).trim().to_string();
+        if wp_path.is_empty() {
+            return None;
+        }
+        wallpaper_file_signature(&wp_path)
+    }
+
     pub fn extract_wallpaper_accent() -> WallpaperAccentResult {
         let mut buf = vec![0u16; 520];
         let ok = unsafe {
@@ -2182,6 +2240,8 @@ mod platform {
             return WallpaperAccentResult {
                 ok: false,
                 accent: None,
+                surface_tint: None,
+                signature: None,
                 palette: Vec::new(),
                 message: Some("无法读取当前 Windows 壁纸路径".into()),
             };
@@ -2192,16 +2252,21 @@ mod platform {
             return WallpaperAccentResult {
                 ok: false,
                 accent: None,
+                surface_tint: None,
+                signature: None,
                 palette: Vec::new(),
                 message: Some("当前桌面未设置图片壁纸（可能是纯色背景）".into()),
             };
         }
+        let sig = wallpaper_file_signature(&wp_path);
         let img = match image::open(&wp_path) {
             Ok(i) => i,
             Err(_) => {
                 return WallpaperAccentResult {
                     ok: false,
                     accent: None,
+                    surface_tint: None,
+                    signature: sig,
                     palette: Vec::new(),
                     message: Some("壁纸格式暂不支持取色（支持 JPG/PNG/BMP）".into()),
                 };
@@ -2211,9 +2276,12 @@ mod platform {
         let pixels: Vec<[u8; 3]> = thumb.pixels().map(|p| p.0).collect();
         let palette = extract_wallpaper_palette_from_rgb(&pixels);
         let accent = palette.first().cloned();
+        let surface_tint = accent.as_deref().and_then(derive_wallpaper_surface_tint);
         WallpaperAccentResult {
             ok: true,
             accent,
+            surface_tint,
+            signature: sig,
             palette,
             message: None,
         }
@@ -4051,12 +4119,13 @@ pub fn normalize_audio_output_devices(
 
 #[cfg(windows)]
 pub use platform::{
-    eject_removable_drive, extract_wallpaper_accent, fetch_community_themes, fetch_weather,
-    fetch_website_favicon, get_audio_peak_meter, get_display_brightness, get_power_plan,
-    get_system_theme, get_system_volume, list_audio_output_devices, list_audio_sessions,
-    list_removable_drives, run_system_action, sample_cursor_pixel, schedule_system_shutdown,
-    set_app_audio_volume, set_default_audio_output_device, set_display_brightness, set_power_plan,
-    set_system_theme, set_system_volume,
+    current_wallpaper_signature, eject_removable_drive, extract_wallpaper_accent,
+    fetch_community_themes, fetch_weather, fetch_website_favicon, get_audio_peak_meter,
+    get_display_brightness, get_power_plan, get_system_theme, get_system_volume,
+    list_audio_output_devices, list_audio_sessions, list_removable_drives, run_system_action,
+    sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume,
+    set_default_audio_output_device, set_display_brightness, set_power_plan, set_system_theme,
+    set_system_volume,
 };
 
 #[cfg(not(windows))]
@@ -4142,9 +4211,17 @@ pub fn extract_wallpaper_accent() -> WallpaperAccentResult {
     WallpaperAccentResult {
         ok: false,
         accent: None,
+        surface_tint: None,
+        signature: None,
         palette: Vec::new(),
         message: Some("壁纸自动取色仅支持 Windows 桌面".into()),
     }
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+pub fn current_wallpaper_signature() -> Option<String> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -4590,5 +4667,14 @@ mod tests {
         assert!(list[0].active && list[0].kind == "headphones");
         assert!(list.iter().any(|d| d.kind == "monitor"));
         assert!(list.iter().any(|d| d.kind == "speaker"));
+    }
+
+    #[test]
+    fn wallpaper_surface_tint_derives_calm_rgb_triplet_and_rejects_bad_hex() {
+        let tint = derive_wallpaper_surface_tint("#0A84FF").expect("valid hex tint");
+        let parts: Vec<u8> = tint.split(',').map(|p| p.trim().parse::<u8>().unwrap()).collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts[2] > parts[0], "blue accent should keep blue channel dominant");
+        assert!(derive_wallpaper_surface_tint("not-a-color").is_none());
     }
 }

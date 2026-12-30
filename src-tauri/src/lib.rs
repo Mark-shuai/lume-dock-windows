@@ -3,6 +3,7 @@ mod cmd_productivity;
 mod cmd_system_tools;
 mod context_menu;
 mod folder_stack;
+mod providers;
 mod state;
 mod win_apps;
 mod win_backdrop;
@@ -25,6 +26,7 @@ mod win_sysmon;
 mod win_taskbar;
 mod win_tray_proxy;
 mod win_updater;
+mod win_watchdog;
 mod win_windhawk;
 mod win_windows;
 
@@ -147,6 +149,7 @@ fn apply_tray_language(app: &AppHandle, shared: &SharedApp, lang: &str) {
 
 pub(crate) struct SharedApp {
     pub(crate) state: Arc<Mutex<RuntimeState>>,
+    pub(crate) providers: Arc<providers::ProviderRegistry>,
     events: Arc<win_events::WindowEventSignal>,
     pending_ctx_tx: Mutex<Option<std::sync::mpsc::Sender<String>>>,
     pending_imports: Mutex<VecDeque<PendingDesktopImport>>,
@@ -1090,6 +1093,10 @@ async fn cmd_set_top_bar(
     shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
 ) -> Result<bool, String> {
+    if enabled {
+        let wd_dir = app_data_dir(&app);
+        win_watchdog::ensure_watchdog_spawned(&wd_dir, false);
+    }
     {
         let mut g = shared.state.lock_ok();
         g.top_bar_enabled = enabled;
@@ -1504,18 +1511,20 @@ async fn cmd_report_runtime_error(shared: State<'_, Arc<SharedApp>>, source: Str
 }
 
 #[tauri::command]
-async fn cmd_get_battery() -> Option<BatteryState> {
-    tauri::async_runtime::spawn_blocking(get_battery)
+async fn cmd_get_battery(shared: State<'_, Arc<SharedApp>>) -> Result<Option<BatteryState>, String> {
+    shared.providers.record_sample(providers::ProviderKind::Battery);
+    Ok(tauri::async_runtime::spawn_blocking(get_battery)
         .await
         .ok()
-        .flatten()
+        .flatten())
 }
 
 #[tauri::command]
-async fn cmd_get_system_monitor() -> SystemMonitorSnapshot {
-    tauri::async_runtime::spawn_blocking(query_system_monitor)
+async fn cmd_get_system_monitor(shared: State<'_, Arc<SharedApp>>) -> Result<SystemMonitorSnapshot, String> {
+    shared.providers.record_sample(providers::ProviderKind::SysMon);
+    Ok(tauri::async_runtime::spawn_blocking(query_system_monitor)
         .await
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 #[tauri::command]
@@ -2299,10 +2308,16 @@ async fn cmd_window_action(
 }
 
 #[tauri::command]
-async fn cmd_set_login_item(enabled: bool) -> bool {
-    tauri::async_runtime::spawn_blocking(move || set_login_item(enabled))
+async fn cmd_set_login_item(
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if shared.state.lock_ok().try_mode {
+        return Ok(false);
+    }
+    Ok(tauri::async_runtime::spawn_blocking(move || set_login_item(enabled))
         .await
-        .unwrap_or(false)
+        .unwrap_or(false))
 }
 
 #[tauri::command]
@@ -2319,12 +2334,22 @@ async fn cmd_get_privilege_status() -> PrivilegeAutostartStatus {
 
 #[tauri::command]
 async fn cmd_configure_login_item(
+    shared: State<'_, Arc<SharedApp>>,
     enabled: bool,
     elevated: bool,
     interactive: Option<bool>,
-) -> AutostartUpdateResult {
+) -> Result<AutostartUpdateResult, String> {
+    if shared.state.lock_ok().try_mode {
+        return Ok(AutostartUpdateResult {
+            ok: false,
+            enabled: false,
+            elevated: false,
+            canceled: None,
+            message: Some("当前处于安全试玩模式（--try），已禁止写入开机自启项".into()),
+        });
+    }
     let allow_prompt = interactive.unwrap_or(true);
-    tauri::async_runtime::spawn_blocking(move || {
+    Ok(tauri::async_runtime::spawn_blocking(move || {
         configure_login_item(enabled, elevated, allow_prompt)
     })
     .await
@@ -2334,7 +2359,7 @@ async fn cmd_configure_login_item(
         elevated: false,
         canceled: None,
         message: Some("更新开机自启任务异常".into()),
-    })
+    }))
 }
 
 #[tauri::command]
@@ -2765,7 +2790,11 @@ async fn cmd_set_media_enabled(
     enabled: bool,
 ) -> Result<MediaState, String> {
     shared.state.lock_ok().media_enabled = enabled;
+    shared
+        .providers
+        .set_active(providers::ProviderKind::Media, enabled);
     let state = if enabled {
+        shared.providers.record_sample(providers::ProviderKind::Media);
         tauri::async_runtime::spawn_blocking(query_media_state)
             .await
             .unwrap_or_default()
@@ -2817,15 +2846,26 @@ async fn cmd_integration_status() -> IntegrationStatus {
 }
 
 #[tauri::command]
-async fn cmd_set_desktop_integration(enabled: bool) -> BasicResult {
-    tauri::async_runtime::spawn_blocking(move || set_desktop_integration(enabled))
+async fn cmd_set_desktop_integration(
+    shared: State<'_, Arc<SharedApp>>,
+    enabled: bool,
+) -> Result<BasicResult, String> {
+    if shared.state.lock_ok().try_mode {
+        return Ok(BasicResult {
+            ok: false,
+            message: Some("当前处于安全试玩模式（--try），已禁止写入系统右键菜单".into()),
+            count: None,
+            canceled: None,
+        });
+    }
+    Ok(tauri::async_runtime::spawn_blocking(move || set_desktop_integration(enabled))
         .await
         .unwrap_or(BasicResult {
             ok: false,
             message: Some("更新桌面右键集成失败".into()),
             count: None,
             canceled: None,
-        })
+        }))
 }
 
 #[derive(Debug, Serialize)]
@@ -2927,6 +2967,10 @@ async fn cmd_set_taskbar_mode(
     .await
     .map_err(|e| e.to_string())?;
     if res.ok && res.supported {
+        if norm != "off" {
+            let wd_dir = app_data_dir(&app);
+            win_watchdog::ensure_watchdog_spawned(&wd_dir, false);
+        }
         if let Ok(mut g) = shared.state.lock() {
             g.taskbar_mode = norm.to_string();
             g.hide_taskbar = norm != "off";
@@ -2956,6 +3000,10 @@ async fn cmd_set_taskbar_appearance(
     dark: bool,
 ) -> Result<win_taskbar::TaskbarAppearanceResult, String> {
     let norm = win_taskbar::normalize_taskbar_appearance(&mode);
+    if norm != "default" {
+        let wd_dir = app_data_dir(&app);
+        win_watchdog::ensure_watchdog_spawned(&wd_dir, true);
+    }
     let state = app.state::<Arc<SharedApp>>().state.clone();
     if let Ok(mut g) = state.lock() {
         g.taskbar_appearance = norm.to_string();
@@ -3047,11 +3095,18 @@ async fn cmd_quit(app: AppHandle, shared: State<'_, Arc<SharedApp>>) -> Result<(
 
 pub fn run() {
     let startup_args: Vec<String> = std::env::args().collect();
+    let cli_flags = win_watchdog::parse_cli_flags(&startup_args);
+    if let Some(wd) = cli_flags.watchdog {
+        win_watchdog::run_watchdog_and_exit(&wd);
+    }
     win_shell::wait_for_relaunch_parent_exit(&startup_args);
     win_shell::wait_for_explorer_shell_ready();
     let win_events_signal = Arc::new(win_events::WindowEventSignal::new());
+    let mut initial_state = RuntimeState::new();
+    initial_state.try_mode = cli_flags.try_mode;
     let shared = Arc::new(SharedApp {
-        state: Arc::new(Mutex::new(RuntimeState::new())),
+        state: Arc::new(Mutex::new(initial_state)),
+        providers: Arc::new(providers::ProviderRegistry::new()),
         events: win_events_signal.clone(),
         pending_ctx_tx: Mutex::new(None),
         pending_imports: Mutex::new(VecDeque::new()),
@@ -3438,11 +3493,21 @@ pub fn run() {
                 });
             }
 
+            if shared_setup.state.lock_ok().try_mode {
+                let wd_dir = app_data_dir(&handle);
+                win_watchdog::ensure_watchdog_spawned(&wd_dir, true);
+            }
             let win_events_signal = shared_setup.events.clone();
+            let providers_reg = shared_setup.providers.clone();
             win_events::spawn_win_event_hook(win_events_signal.clone());
             win_power::spawn_power_monitor(handle.clone(), shared_setup.state.clone());
             win_clipboard::spawn_clipboard_listener(handle.clone());
-            spawn_background_monitor(handle, shared_setup.state.clone(), win_events_signal);
+            spawn_background_monitor(
+                handle,
+                shared_setup.state.clone(),
+                win_events_signal,
+                providers_reg,
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -3530,6 +3595,10 @@ pub fn run() {
             cmd_productivity::cmd_clear_alt_tab_session,
             cmd_productivity::cmd_ocr_clipboard_image,
             cmd_productivity::cmd_ocr_image_file,
+            cmd_productivity::cmd_get_runtime_flags,
+            cmd_productivity::cmd_sync_provider_demand,
+            cmd_productivity::cmd_get_provider_status,
+            cmd_productivity::cmd_capture_window_thumbnails_batch,
             cmd_productivity::cmd_export_lume_pack,
             cmd_productivity::cmd_import_lume_pack,
             cmd_system_tools::cmd_get_keep_awake,

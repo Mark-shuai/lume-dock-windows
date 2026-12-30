@@ -900,8 +900,8 @@ app.whenReady().then(async () => {
     await until(() => prefs('document.querySelector("#themeGalleryDialog").open && document.querySelectorAll("#themeGalleryGrid .gallery-card").length === 12'), 'built-in theme gallery opens with 12 curated themes');
     await prefs('document.querySelector("#themeGalleryCats [data-cat=\'classic3d\']").click()');
     assert.ok(await prefs('document.querySelectorAll("#themeGalleryGrid .gallery-card").length >= 2'), 'category filter narrows gallery cards');
-    await prefs('(() => { const s = document.querySelector("#themeGallerySearch"); s.value = "Nexus"; s.dispatchEvent(new Event("input", { bubbles: true })); })()');
-    assert.equal(await prefs('document.querySelectorAll("#themeGalleryGrid .gallery-card").length'), 1, 'keyword search narrows to Nexus 3D Crystal');
+    await prefs('(() => { const s = document.querySelector("#themeGallerySearch"); s.value = "晶体"; s.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    assert.equal(await prefs('document.querySelectorAll("#themeGalleryGrid .gallery-card").length'), 1, 'keyword search narrows to 3D Crystal Shelf');
     await prefs('document.querySelector("#themeGalleryGrid .gallery-card .primary-button").click()');
     await until(() => prefs('!document.querySelector("#themeGalleryDialog").open') && js('settings.dockShape === "shelf-3d" && settings.iconReflection === true'), 'applying gallery theme syncs live to Dock');
 

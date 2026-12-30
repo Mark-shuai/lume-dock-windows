@@ -1,10 +1,10 @@
 use crate::state::{
     compute_dock_bounds, select_display, AutoHidePolicy, DisplayInfo, DisplaySnapshot, MutexExt,
-    Rect, RuntimeState,
+    Point, Rect, RuntimeState,
 };
 #[cfg(windows)]
 use crate::state::{
-    compute_dock_visual_rect, select_display_by_phys, should_ignore_cursor_events, Point,
+    compute_dock_visual_rect, select_display_by_phys, should_ignore_cursor_events,
 };
 use crate::win_events::WindowEventSignal;
 use std::sync::{Arc, Mutex};
@@ -2277,10 +2277,67 @@ pub fn show_dock_and_focus(win: &WebviewWindow) {
     let _ = win.emit("dock:visibility", true);
 }
 
+/// Pure state machine for boring.notch-style drag-to-top-edge Drop Notch activation.
+/// Arms only when a drag gesture starts below the top chrome (`y > top + 44`) and activates
+/// once the held pointer enters the top-center notch band, preventing normal titlebar drags
+/// or simple top-edge clicks from misfiring the file drop tray.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TopNotchDragDetector {
+    armed: bool,
+    active: bool,
+}
+
+impl TopNotchDragDetector {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn reset(&mut self) -> bool {
+        let was = self.active;
+        self.armed = false;
+        self.active = false;
+        was
+    }
+
+    pub fn update(
+        &mut self,
+        cursor: Option<Point>,
+        lbutton: bool,
+        mon_bounds: Rect,
+        sf: f64,
+    ) -> Option<bool> {
+        let prev = self.active;
+        if !lbutton {
+            self.armed = false;
+            self.active = false;
+            return (self.active != prev).then_some(false);
+        }
+        let Some(pt) = cursor else {
+            return None;
+        };
+        let scale = sf.max(0.5);
+        let arm_y = mon_bounds.y + (48.0 * scale).round() as i32;
+        let trigger_y = mon_bounds.y + (16.0 * scale).round() as i32;
+        let release_y = mon_bounds.y + (180.0 * scale).round() as i32;
+        let center_x = mon_bounds.x + mon_bounds.width / 2;
+        let half_band = ((220.0 * scale).round() as i32).min(mon_bounds.width / 3);
+        let in_x_band = (pt.x - center_x).abs() <= half_band;
+
+        if !self.armed && !self.active && pt.y >= arm_y {
+            self.armed = true;
+        }
+        if self.armed && !self.active && pt.y <= trigger_y && in_x_band {
+            self.active = true;
+        } else if self.active && (pt.y > release_y || (pt.x - center_x).abs() > half_band + 80) {
+            self.active = false;
+            self.armed = false;
+        }
+        (self.active != prev).then_some(self.active)
+    }
+}
+
 pub fn spawn_background_monitor(
     app: AppHandle,
     state: Arc<Mutex<RuntimeState>>,
     events: Arc<WindowEventSignal>,
+    providers: Arc<crate::providers::ProviderRegistry>,
 ) {
     std::thread::spawn(move || {
         let past = Instant::now()
@@ -2290,6 +2347,16 @@ pub fn spawn_background_monitor(
         #[cfg(windows)]
         let mut last_fs_probe = past;
         let mut last_media = past;
+        #[cfg(windows)]
+        let mut last_wallpaper_probe = past;
+        #[cfg(windows)]
+        let mut last_wallpaper_epoch: u64 = crate::win_power::wallpaper_change_epoch();
+        #[cfg(windows)]
+        let last_wallpaper_sig = Arc::new(Mutex::new(String::new()));
+        #[cfg(windows)]
+        let wallpaper_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(windows)]
+        let mut drop_notch_detector = TopNotchDragDetector::default();
         #[cfg(windows)]
         let mut last_notif_probe = past;
         #[cfg(windows)]
@@ -2428,8 +2495,15 @@ pub fn spawn_background_monitor(
                     let seen_state = notif_seen.clone();
                     let emit_glass = glass_notifications_enabled;
                     let emit_otp = otp_capture_enabled;
+                    let providers_notif = providers.clone();
                     tauri::async_runtime::spawn_blocking(move || {
                         let res = crate::win_notifications::list_notifications();
+                        if emit_glass {
+                            providers_notif.record_sample(crate::providers::ProviderKind::Notifications);
+                        }
+                        if emit_otp {
+                            providers_notif.record_sample(crate::providers::ProviderKind::Otp);
+                        }
                         let allowed = res.access == "allowed";
                         backoff_flag.store(!allowed, std::sync::atomic::Ordering::Relaxed);
                         if emit_glass {
@@ -2466,6 +2540,49 @@ pub fn spawn_background_monitor(
                         }
                         in_flight.store(false, std::sync::atomic::Ordering::Release);
                     });
+                }
+
+                // On-Demand Reactive Wallpaper Accent Provider (Seelen UI + Zebar inspired):
+                // Runs ONLY when subscribed; responds instantly to WM_SETTINGCHANGE
+                // (`SPI_SETDESKWALLPAPER`) and skips decoding pixels when file signature is unchanged.
+                let want_wp = providers.is_active(crate::providers::ProviderKind::WallpaperAccent)
+                    && !boss_hidden
+                    && !game_mode_active;
+                if want_wp {
+                    let cur_wp_epoch = crate::win_power::wallpaper_change_epoch();
+                    let epoch_changed = cur_wp_epoch != last_wallpaper_epoch;
+                    if epoch_changed || last_wallpaper_probe.elapsed() >= Duration::from_secs(4) {
+                        last_wallpaper_epoch = cur_wp_epoch;
+                        last_wallpaper_probe = Instant::now();
+                        if !wallpaper_in_flight.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                            let app_wp = app.clone();
+                            let flag_wp = wallpaper_in_flight.clone();
+                            let sig_wp = last_wallpaper_sig.clone();
+                            let prov_wp = providers.clone();
+                            let force_decode = epoch_changed;
+                            tauri::async_runtime::spawn_blocking(move || {
+                                let cur_sig = crate::win_desktop::current_wallpaper_signature()
+                                    .unwrap_or_default();
+                                let changed = {
+                                    let g = sig_wp.lock_ok();
+                                    force_decode || (!cur_sig.is_empty() && *g != cur_sig)
+                                };
+                                if changed {
+                                    let res = crate::win_desktop::extract_wallpaper_accent();
+                                    if res.ok {
+                                        if let Some(ref s) = res.signature {
+                                            *sig_wp.lock_ok() = s.clone();
+                                        }
+                                        prov_wp.record_sample(
+                                            crate::providers::ProviderKind::WallpaperAccent,
+                                        );
+                                        let _ = app_wp.emit("dock:wallpaper-accent-changed", &res);
+                                    }
+                                }
+                                flag_wp.store(false, std::sync::atomic::Ordering::Release);
+                            });
+                        }
+                    }
                 }
             }
             if boss_hidden {
@@ -3500,6 +3617,44 @@ pub fn spawn_background_monitor(
                     snap_last_zones.clear();
                 }
 
+                // boring.notch-style Drag-to-Top Drop Notch detector (Provider-gated):
+                // Opens the Dynamic Island file tray automatically when dragging toward screen top-center.
+                let want_drop_notch =
+                    providers.is_active(crate::providers::ProviderKind::DropNotch)
+                        && !boss_hidden
+                        && !strict_fs_active
+                        && !snap_overlay_active
+                        && !expanded;
+                if want_drop_notch {
+                    if let Some(primary_disp) =
+                        displays.iter().find(|d| d.primary).or_else(|| displays.first())
+                    {
+                        let mon_phys = primary_disp.bounds_phys.unwrap_or(primary_disp.bounds);
+                        let pt = cursor_phys.map(|(x, y)| Point { x, y });
+                        if let Some(active) = drop_notch_detector.update(
+                            pt,
+                            lbutton,
+                            mon_phys,
+                            primary_disp.scale_factor,
+                        ) {
+                            providers.record_sample(crate::providers::ProviderKind::DropNotch);
+                            if active && !top_bar_enabled {
+                                let _ = set_click_through(&win, false);
+                                last_ignore_cursor = Some(false);
+                            }
+                            let _ = app.emit(
+                                "dock:drop-notch-hover",
+                                serde_json::json!({ "active": active }),
+                            );
+                        }
+                    }
+                } else if drop_notch_detector.reset() {
+                    let _ = app.emit(
+                        "dock:drop-notch-hover",
+                        serde_json::json!({ "active": false }),
+                    );
+                }
+
                 // Live SMTC + desktop player media bar polling: dispatched asynchronously via
                 // single-flight `spawn_blocking` so stalled WinRT SMTC / audiosrv COM RPCs under
                 // heavy games/emulators (e.g. LOL + MuMu) can NEVER freeze the monitor thread,
@@ -3519,6 +3674,7 @@ pub fn spawn_background_monitor(
                         let app_m = app.clone();
                         let last_m = last_media_state.clone();
                         let flag_m = media_in_flight.clone();
+                        let prov_m = providers.clone();
                         tauri::async_runtime::spawn_blocking(move || {
                             struct MediaGuard(Arc<std::sync::atomic::AtomicBool>);
                             impl Drop for MediaGuard {
@@ -3528,6 +3684,7 @@ pub fn spawn_background_monitor(
                             }
                             let _guard = MediaGuard(flag_m);
                             let next = crate::win_shell::query_media_state();
+                            prov_m.record_sample(crate::providers::ProviderKind::Media);
                             let changed = if let Ok(mut prev) = last_m.lock() {
                                 if *prev != next {
                                     *prev = next.clone();
@@ -3549,6 +3706,7 @@ pub fn spawn_background_monitor(
             {
                 let _ = (
                     &events,
+                    &providers,
                     &mut last_probe,
                     &mut last_media,
                     &mut last_displays_at,
@@ -3729,5 +3887,22 @@ mod tests {
         assert_eq!(compute_monitor_sleep_ms(false, false, true, 10_000), 45);
         assert_eq!(compute_monitor_sleep_ms(false, false, false, 500), 45);
         assert_eq!(compute_monitor_sleep_ms(false, false, false, 3_500), 140);
+    }
+
+    #[test]
+    fn top_notch_drag_detector_requires_armed_drag_from_below_top_edge() {
+        let mon = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        let mut det = TopNotchDragDetector::default();
+        // Clicking directly at top edge without dragging from below must NOT trigger.
+        assert_eq!(det.update(Some(Point { x: 960, y: 4 }), true, mon, 1.0), None);
+        // Releasing resets cleanly.
+        assert_eq!(det.update(Some(Point { x: 960, y: 4 }), false, mon, 1.0), None);
+        // Starting drag in desktop area (y=300) arms detector; moving to top-center activates!
+        assert_eq!(det.update(Some(Point { x: 900, y: 300 }), true, mon, 1.0), None);
+        assert_eq!(det.update(Some(Point { x: 960, y: 8 }), true, mon, 1.0), Some(true));
+        // Staying near top-center keeps it active (no duplicate event).
+        assert_eq!(det.update(Some(Point { x: 980, y: 60 }), true, mon, 1.0), None);
+        // Dropping (lbutton up) releases cleanly.
+        assert_eq!(det.update(Some(Point { x: 980, y: 60 }), false, mon, 1.0), Some(false));
     }
 }

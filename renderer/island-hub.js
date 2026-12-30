@@ -4,6 +4,7 @@
   if (root) root.lumeIslandHub = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, () => {
   const PRIORITY = Object.freeze({
+    'drop-notch': 110,
     otp: 100,
     'flyin-screenshot': 82,
     'flyin-download': 80,
@@ -15,6 +16,7 @@
   });
 
   const DEFAULT_DURATION_MS = Object.freeze({
+    'drop-notch': 9000,
     otp: 12000,
     'flyin-screenshot': 8500,
     'flyin-download': 8500,

@@ -1732,3 +1732,191 @@ body:not([data-dock-position="left"]):not([data-dock-position="right"]) .dock-is
 :root[data-presentation-mode="on"] #altTabOverlay {
   display: none !important;
 }
+
+/* ==========================================================================
+   v0.35.0 — Safe Trial Banner, Adaptive Wallpaper Tint, Drop Notch & Providers
+   ========================================================================== */
+.try-mode-banner {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 640;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #fef3c7;
+  background: rgba(24, 24, 32, 0.90);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  pointer-events: auto;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+body.settings-window .try-mode-banner {
+  top: 16px;
+}
+@media (max-width: 880px) {
+  body.settings-window .try-mode-banner {
+    display: none !important;
+  }
+}
+.try-mode-banner[hidden] {
+  display: none !important;
+}
+:root[data-theme="light"] .try-mode-banner {
+  color: #78350f;
+  background: rgba(255, 251, 235, 0.94);
+  border-color: rgba(217, 119, 6, 0.42);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+}
+.try-mode-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.8);
+  flex: none;
+}
+.try-mode-quit-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(245, 158, 11, 0.24);
+  color: inherit;
+  transition: background 120ms ease;
+}
+.try-mode-quit-btn:hover {
+  background: rgba(245, 158, 11, 0.42);
+}
+
+#dynamicIslandHud.is-drop-notch {
+  height: auto;
+  border-style: dashed;
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--accent, #0A84FF) 84%, rgba(255, 255, 255, 0.45));
+  background: linear-gradient(180deg, rgba(16, 20, 30, 0.95), rgba(10, 13, 21, 0.98));
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.46),
+    0 0 0 1px color-mix(in srgb, var(--accent, #0A84FF) 36%, transparent),
+    inset 0 0 24px color-mix(in srgb, var(--accent, #0A84FF) 18%, transparent);
+}
+:root[data-theme="light"] #dynamicIslandHud.is-drop-notch {
+  border-color: color-mix(in srgb, var(--accent, #0A84FF) 90%, #1d4ed8);
+  box-shadow:
+    0 16px 36px rgba(15, 23, 42, 0.28),
+    0 0 0 2px color-mix(in srgb, var(--accent, #0A84FF) 28%, transparent),
+    inset 0 0 22px color-mix(in srgb, var(--accent, #0A84FF) 20%, transparent);
+}
+#dynamicIslandHud.is-drop-notch .island-quick-actions {
+  justify-content: flex-end;
+}
+#dynamicIslandHud.is-drop-notch .island-chip-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #f8fafc;
+}
+#dynamicIslandHud.is-drop-notch .island-chip-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+#dynamicIslandHud.is-drop-notch.is-drop-active {
+  transform: translateX(-50%) scale(1.03);
+  border-color: var(--accent, #0A84FF);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.5),
+    0 0 0 3px color-mix(in srgb, var(--accent, #0A84FF) 38%, transparent),
+    inset 0 0 32px color-mix(in srgb, var(--accent, #0A84FF) 28%, transparent);
+}
+
+:root[data-theme="dark"][data-wallpaper-tint="1"] .dock-island-pill,
+:root[data-theme="dark"][data-wallpaper-tint="1"]:not([data-dock-shape="islands"]) #dock {
+  background:
+    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.26), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.10)),
+    linear-gradient(180deg, rgb(32 36 46 / calc(var(--dock-opacity, .35) + .28)), rgb(18 22 30 / calc(var(--dock-opacity, .35) + .36)));
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 12px 28px rgba(0, 0, 0, 0.32),
+    0 0 18px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.20);
+}
+:root[data-theme="light"][data-wallpaper-tint="1"] .dock-island-pill,
+:root[data-theme="light"][data-wallpaper-tint="1"]:not([data-dock-shape="islands"]) #dock {
+  background:
+    linear-gradient(180deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.20), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.08)),
+    linear-gradient(180deg, rgb(252 253 255 / calc(var(--dock-opacity, .35) + .46)), rgb(232 238 248 / calc(var(--dock-opacity, .35) + .50)));
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.44);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 10px 24px rgba(15, 23, 42, 0.16),
+    0 0 14px rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.16);
+}
+
+.wallpaper-live-toggle-row {
+  margin-top: 8px;
+}
+#watchdogStatusBadge[data-state="active"] {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.42);
+}
+:root[data-theme="light"] #watchdogStatusBadge[data-state="active"] {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.34);
+}
+.provider-status-row {
+  display: flex !important;
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 8px;
+}
+.provider-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.provider-status-head > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.provider-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.provider-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: inherit;
+  opacity: 0.66;
+}
+.provider-chip.is-active {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent, #0A84FF) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #0A84FF) 42%, transparent);
+}
+:root[data-theme="light"] .provider-chip {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+:root[data-theme="light"] .provider-chip.is-active {
+  background: color-mix(in srgb, var(--accent, #0A84FF) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #0A84FF) 36%, transparent);
+}

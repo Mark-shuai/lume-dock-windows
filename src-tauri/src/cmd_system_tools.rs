@@ -60,6 +60,8 @@ pub async fn cmd_extract_wallpaper_accent() -> win_desktop::WallpaperAccentResul
         .unwrap_or(win_desktop::WallpaperAccentResult {
             ok: false,
             accent: None,
+            surface_tint: None,
+            signature: None,
             palette: Vec::new(),
             message: Some("壁纸取色任务失败".into()),
         })

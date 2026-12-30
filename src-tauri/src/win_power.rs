@@ -1,6 +1,22 @@
 use crate::state::RuntimeState;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
+
+static WALLPAPER_CHANGE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic counter incremented whenever Windows broadcasts `WM_SETTINGCHANGE`
+/// (`SPI_SETDESKWALLPAPER`) or unlocks a session so the reactive Wallpaper Accent
+/// provider refreshes immediately without high-frequency polling.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn wallpaper_change_epoch() -> u64 {
+    WALLPAPER_CHANGE_EPOCH.load(Ordering::Relaxed)
+}
+
+#[cfg(windows)]
+fn bump_wallpaper_change_epoch() {
+    WALLPAPER_CHANGE_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PowerStateTracker {
@@ -33,7 +49,7 @@ pub fn spawn_power_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>) {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::OnceLock;
-    use tauri::{Emitter, Manager};
+    use tauri::Emitter;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -42,9 +58,10 @@ pub fn spawn_power_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>) {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
-        TranslateMessage, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMECRITICAL,
-        PBT_APMRESUMESTANDBY, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, WINDOW_EX_STYLE, WINDOW_STYLE,
-        WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        TranslateMessage, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMECRITICAL,
+        PBT_APMRESUMESTANDBY, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, SPI_SETDESKWALLPAPER,
+        WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
 
     struct PowerHook {
@@ -90,11 +107,16 @@ pub fn spawn_power_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>) {
         lparam: LPARAM,
     ) -> LRESULT {
         if let Some(hook) = POWER_HOOK.get() {
-            if msg == WM_WTSSESSION_CHANGE {
+            if msg == WM_SETTINGCHANGE && wparam.0 as u32 == SPI_SETDESKWALLPAPER.0 {
+                bump_wallpaper_change_epoch();
+            } else if msg == WM_WTSSESSION_CHANGE {
                 let changed = if let Ok(mut t) = hook.tracker.lock() {
                     match wparam.0 as u32 {
                         WTS_SESSION_LOCK => t.set_locked(true),
-                        WTS_SESSION_UNLOCK => t.set_locked(false),
+                        WTS_SESSION_UNLOCK => {
+                            bump_wallpaper_change_epoch();
+                            t.set_locked(false)
+                        }
                         _ => None,
                     }
                 } else {
@@ -138,16 +160,19 @@ pub fn spawn_power_monitor(app: AppHandle, state: Arc<Mutex<RuntimeState>>) {
             ..Default::default()
         };
         RegisterClassW(&wc);
+        // Invisible unshown top-level tool window (0x0) so Windows delivers both
+        // WTS session notifications, power broadcasts, AND top-level WM_SETTINGCHANGE
+        // (`SPI_SETDESKWALLPAPER`) broadcasts (which HWND_MESSAGE windows do not receive).
         let Ok(hwnd) = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(class_name.as_ptr()),
-            WINDOW_STYLE(0),
+            WS_POPUP,
             0,
             0,
             0,
             0,
-            HWND_MESSAGE,
+            None,
             None,
             hinst,
             None,

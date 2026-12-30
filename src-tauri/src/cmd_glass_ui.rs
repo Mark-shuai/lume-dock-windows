@@ -48,6 +48,9 @@ pub async fn cmd_set_glass_notifications_window(
     if let Ok(mut g) = shared.state.lock() {
         g.glass_notifications_enabled = enabled;
     }
+    shared
+        .providers
+        .set_active(crate::providers::ProviderKind::Notifications, enabled);
     let app_c = app.clone();
     let state_c = shared.state.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {

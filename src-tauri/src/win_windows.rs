@@ -4313,6 +4313,38 @@ mod platform {
     }
 
     pub fn capture_window_thumbnail(raw_hwnd: &str, max_w: u32, max_h: u32) -> Option<String> {
+        capture_window_thumbnail_with_ttl(raw_hwnd, max_w, max_h, 1500)
+    }
+
+    /// Captures up to 8 window thumbnails in one IPC round-trip for smooth multi-window live
+    /// hover previews (`live = true` uses a 550ms fresh cache TTL while preserving minimized
+    /// cached snapshots and anti-cheat/emulator stall guards).
+    pub fn capture_window_thumbnails_batch(
+        hwnds: &[String],
+        max_w: u32,
+        max_h: u32,
+        live: bool,
+    ) -> HashMap<String, String> {
+        let ttl_ms = if live { 550 } else { 1500 };
+        let mut out = HashMap::new();
+        for raw in hwnds.iter().take(8) {
+            let key = raw.trim();
+            if key.is_empty() || out.contains_key(key) {
+                continue;
+            }
+            if let Some(src) = capture_window_thumbnail_with_ttl(key, max_w, max_h, ttl_ms) {
+                out.insert(key.to_string(), src);
+            }
+        }
+        out
+    }
+
+    pub fn capture_window_thumbnail_with_ttl(
+        raw_hwnd: &str,
+        max_w: u32,
+        max_h: u32,
+        ttl_ms: u64,
+    ) -> Option<String> {
         use std::ffi::c_void;
         use windows::Win32::Graphics::Gdi::{
             CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
@@ -4336,11 +4368,12 @@ mod platform {
 
         let is_iconic = unsafe { IsIconic(hwnd).as_bool() };
         let is_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+        let ttl = std::time::Duration::from_millis(ttl_ms.clamp(250, 5000));
         if let Ok(guard) = cache.lock() {
             if let Some((at, data)) = guard.get(&key) {
                 // For minimized windows, always serve the last captured live snapshot so
                 // hovering a minimized Dock item still shows a crisp window preview.
-                if is_iconic || at.elapsed() < std::time::Duration::from_millis(1500) {
+                if is_iconic || at.elapsed() < ttl {
                     return Some(data.clone());
                 }
             }
@@ -5017,11 +5050,11 @@ mod platform {
 
 #[cfg(windows)]
 pub use platform::{
-    activate_window, capture_window_thumbnail, close_window, find_music_player_window_track,
-    get_running_targets, is_current_process_elevated, list_hidden_tray_resident_apps,
-    list_hidden_tray_resident_apps_with_snapshot, list_running_process_paths, list_windows,
-    list_windows_with_attention, minimize_other_windows, minimize_window,
-    prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app,
+    activate_window, capture_window_thumbnail, capture_window_thumbnails_batch, close_window,
+    find_music_player_window_track, get_running_targets, is_current_process_elevated,
+    list_hidden_tray_resident_apps, list_hidden_tray_resident_apps_with_snapshot,
+    list_running_process_paths, list_windows, list_windows_with_attention, minimize_other_windows,
+    minimize_window, prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app,
     quit_tray_app_with_pid, resolve_lnk_app_id, resolve_lnk_details, reveal_hidden_app_window,
     reveal_hidden_app_window_with_hint, reveal_hidden_app_window_with_hint_and_pid,
     set_window_opacity, snap_window, tile_windows, toggle_window_topmost,
@@ -5184,6 +5217,16 @@ pub fn prewarm_window_thumbnail(_hwnd_raw: usize) {}
 #[cfg(not(windows))]
 pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Option<String> {
     None
+}
+
+#[cfg(not(windows))]
+pub fn capture_window_thumbnails_batch(
+    _hwnds: &[String],
+    _max_w: u32,
+    _max_h: u32,
+    _live: bool,
+) -> HashMap<String, String> {
+    HashMap::new()
 }
 
 #[derive(Debug, Clone, Serialize)]

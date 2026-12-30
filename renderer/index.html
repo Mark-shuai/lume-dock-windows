@@ -10,6 +10,11 @@
   <body>
     <script src="./boot-view.js"></script>
     <main class="dock-shell" aria-label="Lume Dock">
+      <div class="try-mode-banner" id="tryModeBanner" role="status" hidden>
+        <span class="try-mode-dot" aria-hidden="true"></span>
+        <span id="tryModeBannerText">安全试玩模式（--try）· 不写入系统自启，退出自动还原全部任务栏设置</span>
+        <button class="try-mode-quit-btn" id="tryModeQuitBtn" type="button">退出并还原</button>
+      </div>
       <header class="top-status-bar" id="topStatusBar" aria-label="顶部极简状态栏">
         <div class="topbar-group topbar-left">
           <button class="topbar-chip topbar-brand" id="tbWinXBtn" type="button" title="Windows 快捷菜单 (Win+X)">⊞</button>
@@ -863,6 +868,10 @@
                   <button class="text-button wallpaper-accent-btn" id="screenColorPickerBtn" type="button" title="实时拾取屏幕任意像素颜色并一键应用或复制 #HEX">屏幕取色</button>
                 </div>
                 <div class="wallpaper-palette" id="wallpaperPaletteRow" hidden aria-label="壁纸推荐配色"></div>
+                <label class="setting-row wallpaper-live-toggle-row">
+                  <span><strong>实时跟随壁纸自动取色与玻璃染色</strong><small>切换 Windows 壁纸时自动提取主色调并柔和微调玻璃底色与光晕（默认关闭，不覆盖手动主题）</small></span>
+                  <input class="switch" id="autoWallpaperAccentToggle" type="checkbox" />
+                </label>
               </div>
               <div class="setting-row theme-setting">
                 <span><strong>外观主题</strong><small>浅色、深色，或跟随系统外观</small></span>
@@ -908,7 +917,7 @@
                   <span><strong>底座形态结构</strong><small>悬浮胶囊（默认）、分段玻璃浮岛、贴边通栏或 3D 立体台面</small></span>
                   <select id="dockShapeSelect" aria-label="底座形态结构">
                     <option value="pill">悬浮胶囊（默认）</option>
-                    <option value="islands">分段玻璃浮岛（Smooth 风格）</option>
+                    <option value="islands">分段玻璃浮岛</option>
                     <option value="bar">贴边长条（底边平贴）</option>
                     <option value="shelf-3d">3D 透视玻璃托盘（经典立体台面）</option>
                   </select>
@@ -1043,7 +1052,7 @@
               <details class="adv-fold" id="skinAdvancedFold">
                 <summary>
                   <span>高级皮肤定制（自定义背景图 · 描边 · 内边距 · 分隔线）</span>
-                  <span class="adv-badge">Nexus 级自由度</span>
+                  <span class="adv-badge">深度自定义</span>
                 </summary>
                 <div class="adv-fold-body">
                   <div class="setting-row theme-setting">
@@ -1229,7 +1238,7 @@
                 <div class="section-heading">
                   <div>
                     <p class="section-title" id="hoverMotionTitle">悬停触碰动效（13 种）</p>
-                    <p class="section-description">鼠标划过图标时的物理放大曲线与 Nexus 经典花式动效</p>
+                    <p class="section-description">鼠标划过图标时的物理放大曲线与多款灵动悬停动效</p>
                   </div>
                   <button class="text-button" id="resetHoverMotion" type="button">恢复默认</button>
                 </div>
@@ -1240,13 +1249,13 @@
                 <label class="setting-row theme-setting">
                   <span><strong>悬停特效风格</strong><small>经典波浪放大、3D 翻转、360° 旋转、水波光环、果冻挤压等</small></span>
                   <select id="hoverEffectSelect" aria-label="悬停特效风格">
-                    <option value="magnify">波浪放大（经典 macOS）</option>
+                    <option value="magnify">波浪放大（经典）</option>
                     <option value="magnify-bounce">弹跳波浪放大（弹性物理）</option>
                     <option value="lift">轻柔上浮（不挤压邻居）</option>
                     <option value="swing">轻盈摇摆（俏皮律动）</option>
                     <option value="pulse">柔光呼吸（柔和脉动）</option>
                     <option value="glow">主题微光高亮</option>
-                    <option value="flip">3D 水平翻转（Nexus 经典）</option>
+                    <option value="flip">3D 水平翻转</option>
                     <option value="spin">360° 轻盈旋转</option>
                     <option value="wave">连跳波浪起舞</option>
                     <option value="ripple-hover">悬浮光环扩散</option>
@@ -1459,6 +1468,10 @@
                     <option value="fast">悬停即显示（约 0.3 秒）</option>
                   </select>
                 </label>
+                <label class="setting-row">
+                  <span><strong>悬停窗口预览实时刷新画面（LIVE）</strong><small>打开多窗口缩略图卡片时以约 0.9 秒轻量刷新实时画面，支持中键关窗、滚轮横滑与方向键切换</small></span>
+                  <input class="switch" id="liveWindowPreviewToggle" type="checkbox" checked />
+                </label>
                 <label class="setting-row"><span><strong>显示未固定的运行中应用</strong><small>在程序坞右侧动态列出当前打开的未固定应用，也用于展示 QQ / 微信多开分身</small></span><input class="switch" id="showRunningAppsToggle" type="checkbox" /></label>
                 <label class="setting-row"><span><strong>Dock 空白处滚轮切换虚拟桌面</strong><small>在程序坞空白处滚动滚轮快速切换 Windows 多个虚拟桌面（Ctrl+Win+←/→）</small></span><input class="switch" id="wheelSwitchDesktopToggle" type="checkbox" /></label>
                 <label class="setting-row">
@@ -1472,9 +1485,25 @@
                 <div class="setting-row privilege-setting-row" id="privilegeStatusRow">
                   <span>
                     <strong class="privilege-title-row">管理员权限模式 <span class="privilege-badge" id="privilegeStatusBadge">普通权限</span></strong>
-                    <small id="privilegeStatusHint">普通权限下已优先通过系统任务栏代理唤醒高权限窗口；若仍无法切出或关闭《燕云十六声》等高权限游戏，可点击右侧一键以管理员身份重启</small>
+                    <small id="privilegeStatusHint">普通权限下已优先通过系统任务栏代理唤醒高权限窗口；若仍无法切出或关闭高权限游戏或系统工具，可点击右侧一键以管理员身份重启</small>
                   </span>
                   <button class="text-button privilege-action-btn" id="relaunchElevatedBtn" type="button">以管理员身份重启</button>
+                </div>
+                <div class="setting-row privilege-setting-row" id="watchdogStatusRow">
+                  <span>
+                    <strong class="privilege-title-row">任务栏崩溃守护与安全试玩（--try） <span class="privilege-badge" id="watchdogStatusBadge" data-state="standby">按需自动守护</span></strong>
+                    <small id="watchdogStatusHint">开启任务栏联动隐藏/透明或顶部状态栏时自动启动独立守护进程，即使异常崩溃或被任务管理器强杀，也能毫秒级自动还原 Windows 原生任务栏。</small>
+                  </span>
+                </div>
+                <div class="setting-row provider-status-row" id="providerStatusRow">
+                  <div class="provider-status-head">
+                    <span>
+                      <strong>Rust 按需数据引擎（零闲置轮询）</strong>
+                      <small id="providerStatusSummary">正在同步按需模块订阅状态…</small>
+                    </span>
+                    <button class="text-button" id="refreshProvidersBtn" type="button">刷新状态</button>
+                  </div>
+                  <div class="provider-status-strip" id="providerStatusStrip" aria-label="按需数据引擎运行状态"></div>
                 </div>
                 <label class="setting-row theme-setting">
                   <span><strong>软件更新 GitHub 加速通道</strong><small>默认智能加速（直连超时自动切换多节点国内镜像与 jsDelivr，所有安装包均严格强制 SHA-256 校验）</small></span>
@@ -1532,7 +1561,7 @@
                   <input class="switch" id="winSnapHotkeysToggle" type="checkbox" />
                 </label>
                 <label class="setting-row">
-                  <span><strong>Shift 拖拽玻璃分屏热区（平替 FancyZones）</strong><small>默认关闭；开启后按住 Shift 拖动任意窗口时桌面浮现半透明分区热区，松手即吸附</small></span>
+                  <span><strong>Shift 拖拽玻璃分屏热区</strong><small>默认关闭；开启后按住 Shift 拖动任意窗口时桌面浮现半透明分区热区，松手即吸附</small></span>
                   <input class="switch" id="snapZonesToggle" type="checkbox" />
                 </label>
                 <label class="setting-row theme-setting" id="snapZonesLayoutRow" hidden>
@@ -1639,7 +1668,7 @@
               <div class="material-section" aria-labelledby="dockLiveWidgetsTitle">
                 <div class="section-heading">
                   <div>
-                    <p class="section-title" id="dockLiveWidgetsTitle">Dock 实时仪表盘图标（Nexus 模块）</p>
+                    <p class="section-title" id="dockLiveWidgetsTitle">Dock 实时仪表盘图标</p>
                     <p class="section-description">将 CPU、内存、实时网速与天气直接做成程序坞图标，随程序坞放大与倒影；左键看实时曲线，右键可快捷管理</p>
                   </div>
                 </div>
@@ -1688,7 +1717,7 @@
                 <div class="section-heading">
                   <div>
                     <p class="section-title" id="groupSubDockTitle">应用分组与子坞条（Sub-Dock）</p>
-                    <p class="section-description">支持 Nexus 风格悬浮迷你子坞条展开，并可在创建/编辑分组或右键菜单里自定义封面图标</p>
+                    <p class="section-description">支持悬浮迷你子坞条展开，并可在创建/编辑分组或右键菜单里自定义封面图标</p>
                   </div>
                 </div>
                 <label class="setting-row theme-setting">
@@ -1792,9 +1821,14 @@
                   <span><strong>通知验证码自动捕获（灵动岛一键复制）</strong><small>自动提取中英文通知里的 4–8 位验证码并高优先级弹至灵动岛，过滤年份/金额/手机号防误报</small></span>
                   <input class="switch" id="otpCaptureToggle" type="checkbox" checked />
                 </label>
+                <label class="setting-row">
+                  <span><strong>顶部拖拽自动张开灵动岛文件托盘（Drop Notch）</strong><small>拖住文件甩到屏幕顶部中央时，灵动岛自动张开变身临时中转托盘，松手即存入暂存架并支持打包 ZIP</small></span>
+                  <input class="switch" id="dropNotchToggle" type="checkbox" checked />
+                </label>
                 <div class="sys-glass-actions" id="islandLabActionsRow">
                   <button class="text-button" id="testOtpIslandBtn" type="button">测试验证码胶囊</button>
                   <button class="text-button" id="testFlyinIslandBtn" type="button">测试飞入卡片</button>
+                  <button class="text-button" id="testDropNotchBtn" type="button">测试拖拽托盘</button>
                 </div>
                 <label class="setting-row">
                   <span><strong>真实音频节拍频谱联动（WASAPI 零录音权限）</strong><small>按需读取系统实时输出电平，让灵动岛均衡器与 Dock 黑胶光环随真实音乐节拍跳动</small></span>
@@ -1868,10 +1902,10 @@
                 </div>
                 <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>在屏幕顶部独立显示 macOS 风格状态栏并自动预留顶部 32px 工作区，全屏自动隐藏</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
                 <label class="setting-row theme-setting" id="topBarStyleRow">
-                  <span><strong>顶部状态栏形态</strong><small>经典贴边通栏，或 Seelen / Yasb 风格悬浮圆角分段胶囊</small></span>
+                  <span><strong>顶部状态栏形态</strong><small>经典贴边通栏，或悬浮圆角分段胶囊</small></span>
                   <select id="topBarStyleSelect" aria-label="顶部状态栏形态">
                     <option value="classic">经典贴边通栏</option>
-                    <option value="floating">悬浮分段胶囊（Seelen 风格）</option>
+                    <option value="floating">悬浮分段胶囊</option>
                   </select>
                 </label>
                 <label class="setting-row" id="topBarAllDisplaysRow" hidden>
@@ -2335,7 +2369,7 @@
             </button>
             <button class="welcome-style-card" type="button" data-welcome-style="shelf-3d-glass" aria-pressed="false">
               <span class="welcome-swatch" style="background:linear-gradient(180deg,#334155,#0f172a 70%,#64d2ff)"></span>
-              <strong>Nexus 3D 立体台面</strong>
+              <strong>3D 晶体立体台面</strong>
               <small>经典立体透视托盘 + 实时图标镜面倒影</small>
             </button>
             <button class="welcome-style-card" type="button" data-welcome-style="floating-reflection" aria-pressed="false">
@@ -2348,7 +2382,7 @@
         <div class="welcome-pane" data-welcome-pane="2" hidden>
           <p class="welcome-lead">按喜好勾选想开启的桌面增强模块（随时可在设置里微调）：</p>
           <div class="welcome-mod-list">
-            <label class="setting-row"><span><strong>悬浮分段顶部状态栏（Seelen 风格）</strong><small>顶部独立展示前台应用菜单、媒体控制、音量、时间与剪贴板</small></span><input class="switch" id="welcomeModTopBar" type="checkbox" checked /></label>
+            <label class="setting-row"><span><strong>悬浮分段顶部状态栏</strong><small>顶部独立展示前台应用菜单、媒体控制、音量、时间与剪贴板</small></span><input class="switch" id="welcomeModTopBar" type="checkbox" checked /></label>
             <label class="setting-row"><span><strong>灵动岛 2.0 + 真实音频节拍频谱</strong><small>切歌弹真实专辑封面与律动均衡器，点击展开大岛播放卡</small></span><input class="switch" id="welcomeModIsland" type="checkbox" checked /></label>
             <label class="setting-row"><span><strong>Dock 右侧大字时间方块</strong><small>一眼看清时间与日期，左键直开农历迷你月历</small></span><input class="switch" id="welcomeModClock" type="checkbox" /></label>
             <label class="setting-row"><span><strong>联动彻底隐藏原 Windows 任务栏</strong><small>彻底告别底部双任务栏重叠（退出程序自动无损恢复原任务栏）</small></span><input class="switch" id="welcomeModHideTaskbar" type="checkbox" /></label>
@@ -2433,6 +2467,7 @@
     <script src="./dock-islands.js"></script>
     <script src="./alt-tab-switcher.js"></script>
     <script src="./v034-controller.js"></script>
+    <script src="./v035-controller.js"></script>
     <script src="./i18n.js"></script>
     <script src="./app.js"></script>
   </body>

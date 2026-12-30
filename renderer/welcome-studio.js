@@ -24,7 +24,7 @@
     },
     {
       id: 'shelf-3d-glass',
-      title: 'Nexus 3D 立体台面',
+      title: '3D 晶体立体台面',
       titleEn: '3D Glass Shelf',
       desc: '经典立体透视托盘 + 实时图标镜面倒影',
       descEn: 'Classic 3D perspective shelf + reflection',

@@ -30,7 +30,10 @@
     const getSettings = deps.getSettings || (() => ({}));
     const isEn = deps.isEn || (() => false);
     const showToast = deps.showToast || (() => {});
-    const addPathsToDropShelf = deps.addPathsToDropShelf || (() => {});
+    const addPathsToDropShelf = deps.addPathsToDropShelf || (() => 0);
+    const getDropShelfCount = deps.getDropShelfCount || (() => 0);
+    const openDropShelf = deps.openDropShelf || (() => {});
+    const packDropShelfZip = deps.packDropShelfZip || (() => {});
     const scheduleReportHitRects = deps.scheduleReportHitRects || (() => {});
     const syncAudioMeterTimer = deps.syncAudioMeterTimer || (() => {});
     const hasOpenStatusFlyout = deps.hasOpenStatusFlyout || (() => false);
@@ -49,6 +52,7 @@
     let altTabThumbCache = new Map();
     let altTabIconCache = new Map();
     let altTabRenderToken = 0;
+    let dropNotchLeaveTimer = null;
 
     function isIslandOwner() {
       if (isSettingsWindow || isMirrorDock) return false;
@@ -97,7 +101,7 @@
         if (hud.dataset.hubManaged === '1') {
           hud.dataset.hubManaged = '0';
           hud.hidden = true;
-          hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive', 'is-rich-card', 'is-otp-card');
+          hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive', 'is-rich-card', 'is-otp-card', 'is-drop-notch');
           setIslandWindowHeight(32);
           syncAudioMeterTimer();
           scheduleReportHitRects();
@@ -106,7 +110,10 @@
       }
 
       const ev = snap.active;
-      const isRich = ev.kind === 'otp' || ev.kind === 'flyin-screenshot' || ev.kind === 'flyin-download';
+      const isRich = ev.kind === 'otp'
+        || ev.kind === 'flyin-screenshot'
+        || ev.kind === 'flyin-download'
+        || ev.kind === 'drop-notch';
       if (!isRich) return;
 
       const img = document.querySelector('#islandArtImg');
@@ -123,6 +130,7 @@
       hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive');
       hud.classList.add('is-rich-card');
       hud.classList.toggle('is-otp-card', ev.kind === 'otp');
+      hud.classList.toggle('is-drop-notch', ev.kind === 'drop-notch');
 
       if (drawer) drawer.hidden = true;
       if (meter) meter.hidden = true;
@@ -776,7 +784,114 @@
       }
     });
 
-    // Sync Island hover state with hub
+    function openDropNotch({ droppedPaths = null, force = false } = {}) {
+      if (!hub) return false;
+      const s = getSettings();
+      if (!force && (s.dropNotch === false || !isIslandOwner())) return false;
+      clearTimeout(dropNotchLeaveTimer);
+      dropNotchLeaveTimer = null;
+      const en = isEn();
+      const count = getDropShelfCount();
+      if (Array.isArray(droppedPaths) && droppedPaths.length > 0) {
+        const added = addPathsToDropShelf(droppedPaths);
+        const total = getDropShelfCount();
+        const firstName = String(droppedPaths[0] || '').split(/[\\/]/).filter(Boolean).pop() || '文件';
+        const title = droppedPaths.length === 1
+          ? (en ? `Stashed · ${firstName}` : `已存入灵动岛托盘 · ${firstName}`)
+          : (en ? `Stashed ${droppedPaths.length} files` : `已存入 ${droppedPaths.length} 个文件到暂存托盘`);
+        const sub = en
+          ? `Drop Shelf now holds ${total} item(s)${added === 0 ? ' (already stashed)' : ''}`
+          : `文件暂存架共 ${total} 项 · 可随时一键打包 ZIP 或复制路径`;
+        hub.push({
+          kind: 'drop-notch',
+          dedupeKey: 'drop-notch-tray',
+          glyph: '📥',
+          title,
+          sub,
+          durationMs: 7500,
+          actions: [
+            {
+              label: en ? 'Open Shelf' : '打开暂存架',
+              primary: true,
+              onClick: () => {
+                hub.dismiss(null, { force: true });
+                void openDropShelf();
+              },
+            },
+            {
+              label: en ? 'Pack ZIP' : '打包 ZIP',
+              onClick: () => {
+                hub.dismiss(null, { force: true });
+                void packDropShelfZip();
+              },
+            },
+            {
+              label: en ? 'Copy Path' : '复制路径',
+              onClick: async () => {
+                const ok = await copyTextSafe(droppedPaths.join('\n'));
+                showToast(ok ? (en ? 'Copied file paths' : '已复制文件路径') : (en ? 'Copy failed' : '复制失败'));
+              },
+            },
+            {
+              label: '×',
+              onClick: () => hub.dismiss(null, { force: true }),
+            },
+          ],
+        });
+        return true;
+      }
+      hub.push({
+        kind: 'drop-notch',
+        dedupeKey: 'drop-notch-tray',
+        glyph: '📥',
+        title: en ? 'Drop Files into Notch Tray' : '释放文件到灵动岛临时托盘',
+        sub: en
+          ? `Release here to stash instantly · ${count} item(s) waiting in Drop Shelf`
+          : `松手即可暂存，跨应用随时取用 · 当前暂存架已有 ${count} 项`,
+        durationMs: 9000,
+        actions: count > 0
+          ? [
+              {
+                label: en ? `Open Shelf (${count})` : `查看暂存 (${count})`,
+                primary: true,
+                onClick: () => {
+                  hub.dismiss(null, { force: true });
+                  void openDropShelf();
+                },
+              },
+              {
+                label: en ? 'Pack ZIP' : '打包 ZIP',
+                onClick: () => {
+                  hub.dismiss(null, { force: true });
+                  void packDropShelfZip();
+                },
+              },
+              {
+                label: '×',
+                onClick: () => hub.dismiss(null, { force: true }),
+              },
+            ]
+          : [
+              {
+                label: en ? 'Cancel' : '取消',
+                onClick: () => hub.dismiss(null, { force: true }),
+              },
+            ],
+      });
+      return true;
+    }
+
+    function scheduleCloseDropNotch() {
+      clearTimeout(dropNotchLeaveTimer);
+      dropNotchLeaveTimer = setTimeout(() => {
+        const snap = hub?.getSnapshot?.();
+        if (snap?.active?.kind === 'drop-notch') {
+          hub.dismiss(snap.active.id, { force: false });
+        }
+      }, 700);
+    }
+
+    // Sync Island hover state with hub & accept HTML5 file drops directly onto Drop Notch
     const hudEl = document.querySelector('#dynamicIslandHud');
     hudEl?.addEventListener('pointerenter', () => {
       if (hudEl.dataset.hubManaged === '1') hub?.setHover?.(true);
@@ -784,8 +899,33 @@
     hudEl?.addEventListener('pointerleave', () => {
       if (hudEl.dataset.hubManaged === '1') hub?.setHover?.(false);
     });
+    hudEl?.addEventListener('dragover', (event) => {
+      if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      hudEl.classList.add('is-drop-active');
+      if (hudEl.dataset.islandKind !== 'drop-notch') {
+        openDropNotch({ force: false });
+      }
+    });
+    hudEl?.addEventListener('dragleave', (event) => {
+      if (event.relatedTarget && hudEl.contains(event.relatedTarget)) return;
+      hudEl.classList.remove('is-drop-active');
+    });
+    hudEl?.addEventListener('drop', (event) => {
+      if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hudEl.classList.remove('is-drop-active');
+      const paths = [...(event.dataTransfer?.files || [])]
+        .map((f) => window.dockAPI?.getPathForFile?.(f) || f.path || '')
+        .filter(Boolean);
+      if (paths.length) {
+        openDropNotch({ droppedPaths: paths, force: true });
+      }
+    });
 
-    // Subscribe to backend v0.34.0 events
+    // Subscribe to backend v0.34.0 / v0.35.0 events
     if (!isSettingsWindow && !isMirrorDock) {
       window.dockAPI?.onClipboardScreenshot?.((shot) => {
         pushScreenshotFlyin(shot);
@@ -795,6 +935,13 @@
       });
       window.dockAPI?.onNotificationArrived?.((item) => {
         handleIncomingNotification(item);
+      });
+      window.dockAPI?.onDropNotchHover?.((payload) => {
+        if (payload?.active) {
+          openDropNotch({ force: false });
+        } else {
+          scheduleCloseDropNotch();
+        }
       });
       window.dockAPI?.onAltTabStep?.((payload) => {
         if (getSettings().glassAltTab === true) {
@@ -818,6 +965,7 @@
       pushOtpCapsule,
       pushScreenshotFlyin,
       pushDownloadFlyin,
+      openDropNotch,
       handleIncomingNotification,
       showQrForText,
       hideClipboardPreviewBox,
