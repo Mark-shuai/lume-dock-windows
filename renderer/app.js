@@ -1172,10 +1172,59 @@ function verifyDockTightSpan() {
     scheduleSyncDockTightSpan();
   }
 }
-function persistPreferences() {
+const PERSIST_COALESCE_MS = 32;
+let persistCoalesceTimer = null;
+let lastPersistCommitAt = 0;
+let lastPersistCommitWallMs = 0;
+let persistPending = false;
+let continuousInputDepth = 0;
+function commitPreferencesNow() {
+  persistPending = false;
+  if (persistCoalesceTimer) {
+    clearTimeout(persistCoalesceTimer);
+    persistCoalesceTimer = null;
+  }
+  lastPersistCommitAt = performance.now();
+  lastPersistCommitWallMs = Date.now();
   if (typeof v035Ctrl !== 'undefined') void v035Ctrl?.syncProviderDemand?.();
-  return writeSharedState([[SETTINGS_KEY, JSON.stringify(settings)]]);
+  const nextJson = JSON.stringify(settings);
+  if (savedState.get(SETTINGS_KEY) === nextJson) return true;
+  return writeSharedState([[SETTINGS_KEY, nextJson]]);
 }
+function flushPendingPreferences() {
+  if (!persistPending && !persistCoalesceTimer) return;
+  commitPreferencesNow();
+}
+function persistPreferences({ immediate = false, coalesce = false } = {}) {
+  const now = performance.now();
+  const shouldCoalesce = !immediate && (coalesce || continuousInputDepth > 0);
+  if (!shouldCoalesce || (!persistCoalesceTimer && (now - lastPersistCommitAt) >= PERSIST_COALESCE_MS)) {
+    return commitPreferencesNow();
+  }
+  persistPending = true;
+  if (!persistCoalesceTimer) {
+    const wait = Math.max(12, Math.ceil(PERSIST_COALESCE_MS - (now - lastPersistCommitAt)));
+    persistCoalesceTimer = setTimeout(() => {
+      persistCoalesceTimer = null;
+      if (persistPending) commitPreferencesNow();
+    }, wait);
+  }
+  return true;
+}
+window.addEventListener('input', (event) => {
+  const target = event?.target;
+  if (target && target.tagName === 'INPUT' && (target.type === 'range' || target.type === 'color')) {
+    continuousInputDepth++;
+    queueMicrotask(() => { continuousInputDepth = Math.max(0, continuousInputDepth - 1); });
+  }
+}, true);
+window.addEventListener('click', () => { continuousInputDepth = 0; }, true);
+window.addEventListener('change', () => { continuousInputDepth = 0; }, true);
+window.addEventListener('pointerup', flushPendingPreferences, { passive: true });
+window.addEventListener('change', flushPendingPreferences);
+window.addEventListener('beforeunload', flushPendingPreferences);
+window.addEventListener('pagehide', flushPendingPreferences);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushPendingPreferences(); });
 function hexHueDegrees(hex) {
   const m = String(hex || '#0A84FF').slice(1).match(/../g);
   if (!m) return 210;
@@ -1568,7 +1617,7 @@ function applySavedThemeEntry(entry, { silent = false, skipPersist = false } = {
   for (const key of SAVED_THEME_VISUAL_KEYS) {
     if (entry.settings[key] !== undefined) settings[key] = clean[key];
   }
-  themeSelect.value = settings.theme;
+  if (themeSelect) themeSelect.value = settings.theme;
   for (const [controlId, outputId, unit] of glassControls) {
     const inp = document.querySelector(`#${controlId}`);
     const out = document.querySelector(`#${outputId}`);
@@ -1851,6 +1900,7 @@ function updateLauncherGridSummary() {
     : `当前屏幕 ${preview.aspectLabel} · ${settings.launcherGridMode === 'auto' ? '自动' : '自定义'} ${preview.cols}×${preview.rows} 网格（每页 ${preview.pageSize} 个）`;
 }
 function syncPreferenceControls() {
+  if (settingsPanel?.dataset?.pruned === '1') return;
   for (const [id, unit] of [['iconSize', 'px'], ['dockTrayIconSize', 'px'], ['iconGap', 'px'], ['iconCornerRadius', '%'], ['iconShadow', '%'], ['iconSaturation', '%'], ['iconBrightness', '%'], ['reflectionOpacity', '%'], ['reflectionHeight', '%'], ['reflectionGap', 'px'], ['labelFontSize', 'px'], ['labelBgOpacity', '%'], ['indicatorSize', 'px'], ['dockBorderWidth', 'px'], ['dockPaddingX', 'px'], ['dockPaddingY', 'px'], ['dockBgImageOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['dockOffsetX', 'px'], ['dockOffsetY', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px'], ['floatingLyricsSize', 'px'], ['floatingLyricsOpacity', '%'], ['desktopWidgetScale', '%'], ['desktopWidgetOpacity', '%'], ['snapZonesRatio', '%'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
     const input = document.querySelector(`#${id}`);
     const out = document.querySelector(`#${id}Value`);
@@ -2618,7 +2668,8 @@ function syncRunningTimer() {
   }
   if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settings.showRemovableDrives && window.dockAPI?.listRemovableDrives && isForegroundActive()) {
     void refreshRemovableDrives();
-    drivesTimer = setInterval(() => void refreshRemovableDrives(), 4500);
+    const drivesPollMs = typeof window.dockAPI?.onDrivesDirty === 'function' ? 45_000 : 4500;
+    drivesTimer = setInterval(() => void refreshRemovableDrives(), drivesPollMs);
   } else if (!settings.showRemovableDrives && removableDrives.length) {
     removableDrives = [];
     removableDrivesSignature = '';
@@ -2626,7 +2677,8 @@ function syncRunningTimer() {
   }
   if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settings.showDockTray && window.dockAPI?.listSystemTrayIcons && isForegroundActive()) {
     void refreshDockTray();
-    dockTrayTimer = setInterval(() => void refreshDockTray(), 6000);
+    const trayPollMs = typeof window.dockAPI?.onWindowsDirty === 'function' ? 15_000 : 6000;
+    dockTrayTimer = setInterval(() => void refreshDockTray(), trayPollMs);
   } else if (!settings.showDockTray && dockTrayItems.length) {
     dockTrayItems = [];
     dockTraySignature = '';
@@ -3086,6 +3138,17 @@ if (!isSettingsWindow && typeof window.dockAPI?.onWindowsDirty === 'function') {
         }, waitMs);
       }
     }, 240);
+  });
+}
+let drivesDirtyTimer = null;
+if (!isSettingsWindow && typeof window.dockAPI?.onDrivesDirty === 'function') {
+  window.dockAPI.onDrivesDirty(() => {
+    if (!settings.showRemovableDrives || !isForegroundActive()) return;
+    clearTimeout(drivesDirtyTimer);
+    drivesDirtyTimer = setTimeout(() => {
+      drivesDirtyTimer = null;
+      void refreshRemovableDrives(true);
+    }, 120);
   });
 }
 const glassControls = [
@@ -3873,9 +3936,9 @@ let weatherTimer = null;
 let weatherPending = false;
 let lastWeatherSnap = null;
 
-let widgetClockTimer = null;
-let audioMeterTimer = null;
-let audioMeterPending = false;
+var widgetClockTimer = null;
+var audioMeterTimer = null;
+var audioMeterPending = false;
 function syncSystemInfoTimers() {
   clearInterval(timeTimer);
   clearInterval(batteryTimer);
@@ -5007,7 +5070,7 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
     showToast(failure.message || '导入配置失败');
     return false;
   }
-  themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
+  if (themeSelect) themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
   applyTheme();
   applyLanguage({ rerender: false });
   applyGlassSettings();
@@ -5024,8 +5087,8 @@ function applyImportedConfigData(data, { toastPrefix = '已导入配置', copied
     const toggle = document.querySelector(`#${key}Toggle`);
     if (toggle) toggle.checked = Boolean(settings[key]);
   }
-  recycleBinToggle.checked = Boolean(settings.showRecycleBin);
-  lyricsToggle.checked = Boolean(settings.lyricsBar);
+  if (recycleBinToggle) recycleBinToggle.checked = Boolean(settings.showRecycleBin);
+  if (lyricsToggle) lyricsToggle.checked = Boolean(settings.lyricsBar);
   lyricsConfig.hidden = !settings.lyricsBar;
   renderLyrics({ reset: true });
   document.body.classList.toggle('no-magnify', !settings.magnify);
@@ -9160,6 +9223,7 @@ function openSettings() {
 }
 
 function closeSettings() {
+  flushPendingPreferences();
   if (isSettingsWindow) return window.dockAPI?.closeSettings?.();
   settingsPanel.inert = true;
   settingsPanel.classList.remove('is-open');
@@ -9167,6 +9231,78 @@ function closeSettings() {
   window.dockAPI?.setHeight?.(collapsedHeight());
   syncRunningTimer();
 }
+
+let activeGlassConfirmResolve = null;
+async function lumeConfirm({ title = '', message = '', confirmText = '', cancelText = '', danger = false } = {}) {
+  const isEn = activeLocale() === 'en-US';
+  const dlg = document.querySelector('#glassConfirmDialog');
+  if (!dlg || typeof dlg.showModal !== 'function') {
+    return false;
+  }
+  if (activeGlassConfirmResolve) {
+    const prev = activeGlassConfirmResolve;
+    activeGlassConfirmResolve = null;
+    try { if (dlg.open) dlg.close('cancel'); } catch {}
+    prev(false);
+  }
+  const titleEl = document.querySelector('#glassConfirmTitle');
+  const msgEl = document.querySelector('#glassConfirmMessage');
+  const okBtn = document.querySelector('#glassConfirmOkBtn');
+  const cancelBtn = document.querySelector('#glassConfirmCancelBtn');
+  const closeBtn = document.querySelector('#glassConfirmCloseBtn');
+  if (titleEl) titleEl.textContent = title || (isEn ? 'Confirm Action' : '确认操作');
+  if (msgEl) msgEl.textContent = String(message || '');
+  if (okBtn) {
+    okBtn.textContent = confirmText || (isEn ? 'Confirm' : '确认');
+    okBtn.classList.toggle('is-danger', Boolean(danger));
+  }
+  if (cancelBtn) cancelBtn.textContent = cancelText || (isEn ? 'Cancel' : '取消');
+
+  const needDockExpand = !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !launcherOpenState;
+  if (needDockExpand) {
+    await window.dockAPI?.setPopoverOpen?.(true).catch(() => {});
+  } else if (isTopBarWindow) {
+    await window.dockAPI?.setTopBarHeight?.(280).catch(() => {});
+  }
+
+  return new Promise(resolve => {
+    activeGlassConfirmResolve = resolve;
+    const finish = (confirmed) => {
+      if (activeGlassConfirmResolve !== resolve) return;
+      activeGlassConfirmResolve = null;
+      okBtn?.removeEventListener('click', onOk);
+      cancelBtn?.removeEventListener('click', onCancel);
+      closeBtn?.removeEventListener('click', onCancel);
+      dlg.removeEventListener('cancel', onDialogCancel);
+      dlg.removeEventListener('click', onBackdropClick);
+      try { if (dlg.open) dlg.close(confirmed ? 'ok' : 'cancel'); } catch {}
+      if (needDockExpand && !launcherOpenState && !hasOpenStatusFlyout()) {
+        void window.dockAPI?.setPopoverOpen?.(false);
+      } else if (isTopBarWindow && !hasOpenStatusFlyout()) {
+        void window.dockAPI?.setTopBarHeight?.(0);
+      }
+      scheduleReportHitRects();
+      resolve(Boolean(confirmed));
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onDialogCancel = (ev) => { ev.preventDefault(); finish(false); };
+    const onBackdropClick = (ev) => { if (ev.target === dlg) finish(false); };
+    okBtn?.addEventListener('click', onOk);
+    cancelBtn?.addEventListener('click', onCancel);
+    closeBtn?.addEventListener('click', onCancel);
+    dlg.addEventListener('cancel', onDialogCancel);
+    dlg.addEventListener('click', onBackdropClick);
+    try {
+      dlg.showModal();
+      (danger ? cancelBtn : okBtn)?.focus?.();
+      scheduleReportHitRects();
+    } catch {
+      finish(false);
+    }
+  });
+}
+window.lumeConfirm = lumeConfirm;
 
 function showToast(message) {
   const text = String(message || '');
@@ -9915,7 +10051,7 @@ function dismissFloatingSurfaces() {
   return true;
 }
 
-const launcher = window.createLauncher({
+var launcher = window.createLauncher({
   getPinned: () => flattenPinnedApps(items), getLibrary: () => libraryItems, getRecent: () => recentItems, recordRecent, keyForTarget: targetKey, escape: escapeHtml,
   getLauncherHeight: () => settings.launcherHeight,
   getLauncherConfig: () => ({
@@ -10172,7 +10308,7 @@ async function receiveDesktopImports() {
 }
 if (!isSettingsWindow && !isMirrorDock) window.dockAPI?.onDesktopImportsChanged(() => void receiveDesktopImports());
 settingsPanel.inert = true;
-const dockMotion = window.createDockMotion(dockRow);
+var dockMotion = window.createDockMotion(dockRow);
 if (!window.dockAPI) document.body.classList.add('browser-preview');
 renderDock();
 async function importTaskbarPinned({ automatic = false } = {}) {
@@ -11025,15 +11161,68 @@ document.querySelector('#showSettingsInDockToggle')?.addEventListener('change', 
     ? '已在程序坞显示设置图标'
     : '已隐藏程序坞设置图标（右键程序坞随时可打开设置）');
 });
+function clearSettingsSearchMarks(root) {
+  if (!root) return;
+  const marks = root.querySelectorAll('mark.settings-search-mark');
+  for (const mark of marks) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+    parent.normalize();
+  }
+}
+
+function highlightSettingsSearchMatches(block, queryLower) {
+  if (!block || !queryLower) return 0;
+  let matchCount = 0;
+  const targets = block.querySelectorAll('strong, small, .section-title, .section-description, .range-row > span, summary > span, .preset-card > span:not(.preset-swatch)');
+  for (const el of targets) {
+    if (el.closest('select, option, input, textarea, pre, code, .range-row-actions')) continue;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement?.closest('output, select, code, pre, mark')) continue;
+      if ((node.nodeValue || '').toLowerCase().includes(queryLower)) textNodes.push(node);
+    }
+    for (const tn of textNodes) {
+      const text = tn.nodeValue || '';
+      const lower = text.toLowerCase();
+      let cursor = 0;
+      let idx = lower.indexOf(queryLower, cursor);
+      if (idx < 0) continue;
+      const frag = document.createDocumentFragment();
+      while (idx >= 0) {
+        if (idx > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, idx)));
+        const mark = document.createElement('mark');
+        mark.className = 'settings-search-mark';
+        mark.textContent = text.slice(idx, idx + queryLower.length);
+        frag.appendChild(mark);
+        matchCount++;
+        cursor = idx + queryLower.length;
+        idx = lower.indexOf(queryLower, cursor);
+      }
+      if (cursor < text.length) frag.appendChild(document.createTextNode(text.slice(cursor)));
+      tn.parentNode?.replaceChild(frag, tn);
+    }
+  }
+  return matchCount;
+}
+
 function filterSettingsByQuery(raw) {
   const q = String(raw || '').trim().toLowerCase();
   const body = document.querySelector('#settingsTabBody');
   const emptyEl = document.querySelector('#settingsSearchEmpty');
+  const clearBtn = document.querySelector('#settingsSearchClear');
+  const countEl = document.querySelector('#settingsSearchCount');
+  if (clearBtn) clearBtn.hidden = !q;
   if (!body) return;
+  clearSettingsSearchMarks(body);
   const panes = [...body.querySelectorAll('.settings-tab-pane')];
   if (!q) {
     body.classList.remove('is-searching');
     if (emptyEl) emptyEl.hidden = true;
+    if (countEl) countEl.hidden = true;
     panes.forEach(p => {
       p.classList.remove('is-search-empty-pane');
       p.hidden = p.dataset.tabPane !== activeSettingsTab;
@@ -11068,15 +11257,46 @@ function filterSettingsByQuery(raw) {
             sub.dataset.searchOpened = '1';
           }
         });
+        highlightSettingsSearchMatches(block, q);
       }
     });
     pane.classList.toggle('is-search-empty-pane', paneHits === 0);
     totalHits += paneHits;
   });
   if (emptyEl) emptyEl.hidden = totalHits > 0;
+  if (countEl) {
+    countEl.hidden = false;
+    countEl.textContent = activeLocale() === 'en-US' ? `${totalHits}` : `${totalHits} 组`;
+  }
 }
 document.querySelector('#settingsSearchInput')?.addEventListener('input', event => {
   filterSettingsByQuery(event.currentTarget.value);
+});
+document.querySelector('#settingsSearchClear')?.addEventListener('click', () => {
+  const input = document.querySelector('#settingsSearchInput');
+  if (input) {
+    input.value = '';
+    filterSettingsByQuery('');
+    input.focus();
+  }
+});
+document.addEventListener('keydown', event => {
+  const inSettings = isSettingsWindow || settingsPanel?.classList?.contains('is-open');
+  if (!inSettings) return;
+  const searchEl = document.querySelector('#settingsSearchInput');
+  if (!searchEl) return;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    searchEl.focus();
+    searchEl.select();
+    return;
+  }
+  if (event.key === 'Escape' && document.activeElement === searchEl && searchEl.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    searchEl.value = '';
+    filterSettingsByQuery('');
+  }
 });
 document.querySelector('#bossKeySelect')?.addEventListener('change', async event => {
   const prev = settings.bossKey || '';
@@ -12319,10 +12539,19 @@ document.querySelector('#restoreIconPackBtn')?.addEventListener('click', () => {
     showToast('还原图标包备份失败');
   }
 });
-document.querySelector('#resetAllCustomIconsBtn')?.addEventListener('click', () => {
+document.querySelector('#resetAllCustomIconsBtn')?.addEventListener('click', async () => {
   const existing = customIconStore.export();
   if (!existing.length) { showToast('当前没有自定义或批量替换的图标'); return; }
-  if (!window.confirm(`确认清除全部 ${existing.length} 个自定义图标并还原为系统默认图标吗？`)) return;
+  const isEn = activeLocale() === 'en-US';
+  const confirmed = await lumeConfirm({
+    title: isEn ? 'Reset Custom Icons' : '还原全部默认图标',
+    message: isEn
+      ? `Clear all ${existing.length} custom icons and restore system defaults?`
+      : `确认清除全部 ${existing.length} 个自定义图标并还原为系统默认图标吗？`,
+    confirmText: isEn ? 'Reset All' : '确认清除',
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
     customIconStore.clear();
     localStorage.removeItem(ICON_PACK_BACKUP_KEY);
@@ -12943,10 +13172,16 @@ function syncSharedState(hint = null) {
   const iconsChanged = customIconStore.sync();
   const previous = settings;
   let hintedSettings = null;
-  if (hint && typeof hint.settingsJson === 'string' && hint.settingsJson) {
+  if (window.__TAURI__ && hint && typeof hint.settingsJson === 'string' && hint.settingsJson) {
     try { hintedSettings = JSON.parse(hint.settingsJson); } catch { hintedSettings = null; }
   }
-  const incoming = normalizeSettings(hintedSettings || readJSON(SETTINGS_KEY, defaultSettings));
+  const rawStorageSettings = localStorage.getItem(SETTINGS_KEY);
+  const storageAdvanced = Boolean(rawStorageSettings && rawStorageSettings !== savedState.get(SETTINGS_KEY));
+  const incoming = normalizeSettings(
+    storageAdvanced || !hintedSettings || (Date.now() - lastPersistCommitWallMs) < 120
+      ? readJSON(SETTINGS_KEY, defaultSettings)
+      : hintedSettings
+  );
   const dirty = Object.fromEntries(Object.keys(settings).filter(key => settings[key] !== savedSettings[key]).map(key => [key, settings[key]]));
   savedSettings = { ...incoming };
   savedState.set(SETTINGS_KEY, JSON.stringify(incoming));
@@ -13019,17 +13254,22 @@ function syncSharedState(hint = null) {
   }
   if (previous.language !== settings.language) applyLanguage();
   if (profilesChanged || itemsChanged) renderProfileBar();
-  themeSelect.value = settings.theme;
-  for (const [id, outputId, unit] of glassControls) {
-    document.getElementById(id).value = settings[id];
-    document.getElementById(outputId).textContent = `${settings[id]}${unit}`;
+  if (themeSelect) themeSelect.value = settings.theme;
+  if (settingsPanel?.dataset?.pruned !== '1') {
+    for (const [id, outputId, unit] of glassControls) {
+      const inpEl = document.getElementById(id);
+      const outEl = document.getElementById(outputId);
+      if (inpEl) inpEl.value = settings[id];
+      if (outEl) outEl.textContent = `${settings[id]}${unit}`;
+    }
+    for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo']) {
+      const el = document.getElementById(`${key}Toggle`);
+      if (el) el.checked = settings[key];
+    }
+    if (recycleBinToggle) recycleBinToggle.checked = settings.showRecycleBin;
+    if (lyricsToggle) lyricsToggle.checked = settings.lyricsBar;
+    if (lyricsConfig) lyricsConfig.hidden = !settings.lyricsBar;
   }
-  for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo']) {
-    const el = document.getElementById(`${key}Toggle`);
-    if (el) el.checked = settings[key];
-  }
-  recycleBinToggle.checked = settings.showRecycleBin;
-  lyricsToggle.checked = settings.lyricsBar; lyricsConfig.hidden = !settings.lyricsBar;
   document.body.classList.toggle('no-magnify', !settings.magnify);
   dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
   if (itemsChanged || iconsChanged || previous.showRecycleBin !== settings.showRecycleBin || previous.showSettingsInDock !== settings.showSettingsInDock || previous.showDropShelf !== settings.showDropShelf) {
@@ -14197,7 +14437,15 @@ async function executePowerAction(act, label = '') {
     sleep: isEn ? 'Sleep' : '睡眠',
     lock: isEn ? 'Lock Screen' : '锁屏',
   };
-  if (prompts[act] && !window.confirm(prompts[act])) return false;
+  if (prompts[act]) {
+    const confirmed = await lumeConfirm({
+      title: label || fallbackLabels[act] || (isEn ? 'Power Action' : '电源操作'),
+      message: prompts[act],
+      confirmText: fallbackLabels[act] || (isEn ? 'Confirm' : '确认'),
+      danger: act !== 'sleep',
+    });
+    if (!confirmed) return false;
+  }
   if (!window.dockAPI?.runSystemAction) {
     showToast(isEn ? 'Power actions are available in the Windows app' : '电源操作仅在 Windows 客户端可用');
     return false;
@@ -15004,7 +15252,16 @@ if (isTopBarWindow) {
     if (act === 'kill-process') {
       const pid = Number(win.pid) || 0;
       if (!pid || !window.dockAPI?.killProcess) { showToast('当前应用无法获取进程 PID'); return; }
-      if (!window.confirm(`确认强制结束「${win.appName}」(PID ${pid}) 吗？未保存的数据可能会丢失。`)) return;
+      const isEn = activeLocale() === 'en-US';
+      const confirmed = await lumeConfirm({
+        title: isEn ? 'Force Quit Process' : '强制结束进程',
+        message: isEn
+          ? `Force quit "${win.appName}" (PID ${pid})? Unsaved data may be lost.`
+          : `确认强制结束「${win.appName}」(PID ${pid}) 吗？未保存的数据可能会丢失。`,
+        confirmText: isEn ? 'Force Quit' : '强制结束',
+        danger: true,
+      });
+      if (!confirmed) return;
       const res = await window.dockAPI.killProcess(pid).catch(() => null);
       showToast(res?.ok ? `已结束进程 ${win.appName}` : (res?.message || '结束进程失败'));
       return;
@@ -15344,4 +15601,10 @@ syncWeatherTimer();
 renderFloatingLyrics();
 renderDesktopWidgets();
 
-window.addEventListener('beforeunload', () => { clearTimeout(sharedStateTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); clearInterval(weatherTimer); clearInterval(audioMeterTimer); clearInterval(syncedLrcTicker); stopEyedropperPolling(); });
+// Prune ~1,150 idle Settings form DOM nodes on dedicated Tauri Dock window (Settings always opens in its own native window).
+if (window.__TAURI__ && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settingsPanel) {
+  settingsPanel.querySelector('#settingsWorkspace')?.replaceChildren();
+  settingsPanel.dataset.pruned = '1';
+}
+
+window.addEventListener('beforeunload', () => { flushPendingPreferences(); clearTimeout(sharedStateTimer); clearTimeout(drivesDirtyTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); clearInterval(weatherTimer); clearInterval(audioMeterTimer); clearInterval(syncedLrcTicker); stopEyedropperPolling(); });

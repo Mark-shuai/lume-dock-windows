@@ -911,7 +911,17 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
         'sign-out': '确认注销当前 Windows 账户吗？',
         sleep: '确认让电脑立即进入睡眠状态吗？',
       };
-      if (confirmCopy[act] && !window.confirm(confirmCopy[act])) return;
+      if (confirmCopy[act]) {
+        const confirmed = typeof window.lumeConfirm === 'function'
+          ? await window.lumeConfirm({
+              title: action.title || '确认系统操作',
+              message: confirmCopy[act],
+              confirmText: action.title || '确认',
+              danger: act !== 'sleep',
+            })
+          : false;
+        if (!confirmed) return;
+      }
       if (window.dockAPI?.runSystemAction) {
         const res = await window.dockAPI.runSystemAction(act).catch(() => null);
         if (res?.ok) {

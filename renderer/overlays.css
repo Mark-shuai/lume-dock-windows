@@ -2439,3 +2439,99 @@ body.settings-window .try-mode-banner {
   border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.30);
   color: #182026;
 }
+/* v0.35.5: Unified Lume Glass Confirm Dialog (replaces blocking native browser window.confirm alerts) */
+.glass-confirm-dialog {
+  width: min(404px, calc(100vw - 32px));
+  padding: 18px 20px 16px;
+  border-radius: var(--lume-panel-radius, 18px);
+  backdrop-filter: blur(26px) saturate(165%);
+  box-shadow: 0 20px 48px rgb(0 0 0 / .42), inset 0 1px 0 rgb(255 255 255 / .24);
+}
+.glass-confirm-dialog::backdrop {
+  background: rgb(8 10 16 / .44);
+  backdrop-filter: blur(4px);
+}
+:root[data-theme="light"] .glass-confirm-dialog::backdrop {
+  background: rgb(15 23 42 / .24);
+}
+.glass-confirm-message {
+  margin: 10px 0 18px;
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: var(--muted);
+  word-break: break-word;
+}
+.glass-confirm-dialog .dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+.glass-confirm-dialog .dialog-actions button {
+  height: 36px;
+  min-width: 80px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  outline: none;
+  transition: background .14s ease, border-color .14s ease, box-shadow .14s ease, transform .1s ease;
+}
+.glass-confirm-dialog .dialog-actions button:focus,
+.glass-confirm-dialog .icon-button:focus {
+  outline: none;
+}
+.glass-confirm-dialog .dialog-actions button:focus-visible,
+.glass-confirm-dialog .icon-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 60%, transparent);
+}
+.glass-confirm-dialog #glassConfirmCancelBtn {
+  background: rgb(255 255 255 / .09);
+  border: 1px solid rgb(255 255 255 / .16);
+  color: rgb(255 255 255 / .92);
+}
+.glass-confirm-dialog #glassConfirmCancelBtn:hover {
+  background: rgb(255 255 255 / .15);
+  border-color: rgb(255 255 255 / .24);
+}
+:root[data-theme="light"] .glass-confirm-dialog #glassConfirmCancelBtn {
+  background: rgb(15 23 42 / .06);
+  border: 1px solid rgb(15 23 42 / .14);
+  color: #182026;
+}
+:root[data-theme="light"] .glass-confirm-dialog #glassConfirmCancelBtn:hover {
+  background: rgb(15 23 42 / .11);
+  border-color: rgb(15 23 42 / .2);
+}
+.glass-confirm-dialog .primary-button.is-danger {
+  background: linear-gradient(180deg, #ef4444, #dc2626);
+  border: 1px solid rgb(255 255 255 / .22);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgb(239 68 68 / .34);
+}
+.glass-confirm-dialog .primary-button.is-danger:hover {
+  background: linear-gradient(180deg, #f87171, #ef4444);
+}
+.glass-confirm-dialog .primary-button.is-danger:focus-visible {
+  outline: none;
+  box-shadow: 0 4px 14px rgb(239 68 68 / .34), 0 0 0 2px rgb(248 113 113 / .75);
+}
+:root[data-theme="dark"][data-wallpaper-tint="1"] .glass-confirm-dialog {
+  background:
+    linear-gradient(165deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.18), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.06)),
+    rgb(22 26 34 / .94);
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.34);
+}
+:root[data-theme="light"][data-wallpaper-tint="1"] .glass-confirm-dialog {
+  background:
+    linear-gradient(165deg, rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.12), rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.04)),
+    rgb(248 250 254 / .96);
+  border-color: rgba(var(--wallpaper-tint-rgb, 10, 132, 255), 0.28);
+}

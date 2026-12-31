@@ -117,6 +117,7 @@
       live: live !== false,
     }),
     onWindowsDirty: (cb) => subscribe('dock:windows-dirty', (seq) => cb(seq)),
+    onDrivesDirty: (cb) => subscribe('dock:drives-dirty', (seq) => cb(seq)),
     windowAction: (payload) => invoke('cmd_window_action', { payload }),
     onVisibilityChanged: (cb) => subscribe('dock:visibility', (v) => cb(v === true)),
     onResized: (cb) => subscribe('dock:resized', () => cb()),

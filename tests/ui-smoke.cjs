@@ -78,6 +78,7 @@ app.whenReady().then(async () => {
         input.dispatchEvent(new Event('input', { bubbles: true }));
       }
     })()`);
+    await new Promise((resolve) => setTimeout(resolve, 80));
     const glassChanged = await win.webContents.executeJavaScript(`(() => {
       const shell = document.querySelector('.dock-shell');
       const saved = JSON.parse(localStorage.getItem('lume-dock-settings-v1'));

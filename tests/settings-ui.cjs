@@ -1312,6 +1312,44 @@ app.whenReady().then(async () => {
     await until(() => prefs('document.querySelector("#workspaceScenesTitle").textContent === "One-Click Workspace Scenes (Launch + Snap)" && document.querySelector("#dockClockFontSelect option[value=\\"neon-led\\"]").textContent === "Cyber Neon LED"'), 'en-US translates v0.32.0 controls cleanly');
     await prefs('(() => { const l = document.querySelector("#languageSelect"); l.value = "zh-CN"; l.dispatchEvent(new Event("change", { bubbles: true })); })()');
 
+    // v0.35.5 Route A: Upgraded Settings Search (Ctrl+F, Clear button, count pill, <mark> highlight) & Unified Glass Confirm Dialog
+    const searchUpgradeRes = await prefs(`(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+      const inp = document.querySelector('#settingsSearchInput');
+      const focused = document.activeElement === inp;
+      inp.value = '倒影';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const marksDuring = document.querySelectorAll('#settingsTabBody mark.settings-search-mark').length;
+      const clearVisible = !document.querySelector('#settingsSearchClear')?.hidden;
+      const countText = document.querySelector('#settingsSearchCount')?.textContent || '';
+      document.querySelector('#settingsSearchClear').click();
+      const marksAfter = document.querySelectorAll('#settingsTabBody mark.settings-search-mark').length;
+      const clearHiddenAfter = Boolean(document.querySelector('#settingsSearchClear')?.hidden);
+      return { focused, marksDuring, clearVisible, countText, marksAfter, clearHiddenAfter, valueAfter: inp.value };
+    })()`);
+    assert.equal(searchUpgradeRes.focused, true, 'Ctrl+F must focus #settingsSearchInput');
+    assert.ok(searchUpgradeRes.marksDuring >= 1, `Settings search must highlight matched keywords: ${JSON.stringify(searchUpgradeRes)}`);
+    assert.equal(searchUpgradeRes.clearVisible, true, 'clear button must appear when query is non-empty');
+    assert.ok(searchUpgradeRes.countText.length > 0, 'result count pill must populate during search');
+    assert.equal(searchUpgradeRes.marksAfter, 0, 'clearing search must unwrap all <mark> nodes cleanly');
+    assert.equal(searchUpgradeRes.clearHiddenAfter, true, 'clear button must hide once cleared');
+    assert.equal(searchUpgradeRes.valueAfter, '', 'input value must clear');
+
+    const confirmRes = await prefs(`(async () => {
+      const p1 = window.lumeConfirm({ title: '危险确认测试', message: '确认执行测试操作？', confirmText: '确认执行', danger: true });
+      await new Promise(r => setTimeout(r, 30));
+      const dlg = document.querySelector('#glassConfirmDialog');
+      const openedDanger = Boolean(dlg?.open && document.querySelector('#glassConfirmOkBtn')?.classList.contains('is-danger'));
+      document.querySelector('#glassConfirmCancelBtn').click();
+      const r1 = await p1;
+      const p2 = window.lumeConfirm({ title: '普通确认', message: '确认继续？', danger: false });
+      await new Promise(r => setTimeout(r, 30));
+      document.querySelector('#glassConfirmOkBtn').click();
+      const r2 = await p2;
+      return { openedDanger, r1, r2, closedAfter: !dlg?.open };
+    })()`);
+    assert.deepEqual(confirmRes, { openedDanger: true, r1: false, r2: true, closedAfter: true }, 'Unified Glass Confirm Dialog resolves cancel/ok cleanly without blocking');
+
     // v0.32.9: Elevated relaunch & silent high-privilege ONLOGON autostart UI + UAC cancel rollback
     await prefs('window.selectSettingsTab("position")');
     await until(() => prefs('document.querySelector("#privilegeStatusBadge")?.textContent === "普通权限" && !document.querySelector("#relaunchElevatedBtn")?.hidden && !document.querySelector("#launchElevatedToggle")?.disabled'), 'privilege controls hydrate in non-elevated Windows mode');

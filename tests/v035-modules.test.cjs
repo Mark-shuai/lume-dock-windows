@@ -277,4 +277,22 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.ok(html.includes('value="toggle-desktop-icons"'), 'Settings system action picker must include toggle-desktop-icons');
   const quickToolsJs = fs.readFileSync(path.join(ROOT, 'renderer/quick-tools.js'), 'utf8');
   assert.match(quickToolsJs, /lume-action:toggle-desktop-icons/, 'quick-tools.js must expose toggle-desktop-icons in Launcher search');
+
+  // 18. Route A hardening: 0 native window.confirm(), coalesced persistence, idle DOM pruning, WM_DEVICECHANGE drives, upgraded Settings search
+  for (const name of fs.readdirSync(path.join(ROOT, 'renderer')).filter(f => f.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(ROOT, 'renderer', name), 'utf8');
+    assert.equal(/\bwindow\.confirm\s*\(/.test(src), false, `renderer/${name} must use window.lumeConfirm instead of blocking native window.confirm()`);
+  }
+  assert.match(appJs, /const PERSIST_COALESCE_MS\s*=/);
+  assert.match(appJs, /function flushPendingPreferences\b/);
+  assert.match(appJs, /settingsPanel\.dataset\.pruned\s*=\s*'1'/);
+  assert.match(appJs, /function highlightSettingsSearchMatches\b/);
+  assert.ok(html.includes('id="glassConfirmDialog"'), 'index.html must include unified #glassConfirmDialog');
+  assert.ok(html.includes('id="settingsSearchClear"'), 'index.html must include #settingsSearchClear button');
+  assert.match(overlaysCss, /\.glass-confirm-dialog\b/);
+  const eventsRs = fs.readFileSync(path.join(srcDir, 'win_events.rs'), 'utf8');
+  assert.match(eventsRs, /WM_DEVICECHANGE_MSG/);
+  assert.match(monRs, /dock:drives-dirty/);
+  const bridgeJs = fs.readFileSync(path.join(ROOT, 'renderer/tauri-bridge.js'), 'utf8');
+  assert.match(bridgeJs, /onDrivesDirty/);
 });

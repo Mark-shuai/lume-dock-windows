@@ -737,7 +737,9 @@
             </div>
             <label class="settings-search-box" aria-label="搜索设置项">
               <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>
-              <input id="settingsSearchInput" type="search" placeholder="搜索设置（3D、倒影、音效…）" autocomplete="off" spellcheck="false" />
+              <input id="settingsSearchInput" type="search" placeholder="搜索设置（Ctrl+F · 3D、倒影…）" autocomplete="off" spellcheck="false" />
+              <span class="settings-search-count" id="settingsSearchCount" hidden></span>
+              <button class="settings-search-clear" id="settingsSearchClear" type="button" aria-label="清空搜索" title="清空搜索 (Esc)" hidden>×</button>
             </label>
             <button class="icon-button" id="closeSettings" type="button" aria-label="关闭设置">×</button>
           </div>
@@ -2491,6 +2493,17 @@
         <div class="dialog-actions">
           <button class="text-button" id="healthRecheckBtn" type="button" style="margin-right:auto">重新体检</button>
           <button class="primary-button" type="button" data-close-dialog>关闭</button>
+        </div>
+      </dialog>
+      <dialog class="add-dialog glass-confirm-dialog" id="glassConfirmDialog" aria-labelledby="glassConfirmTitle" aria-describedby="glassConfirmMessage">
+        <div class="dialog-header">
+          <h2 id="glassConfirmTitle">确认操作</h2>
+          <button class="icon-button" id="glassConfirmCloseBtn" type="button" aria-label="取消">×</button>
+        </div>
+        <p class="glass-confirm-message" id="glassConfirmMessage"></p>
+        <div class="dialog-actions">
+          <button class="text-button" id="glassConfirmCancelBtn" type="button">取消</button>
+          <button class="primary-button" id="glassConfirmOkBtn" type="button">确认</button>
         </div>
       </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>

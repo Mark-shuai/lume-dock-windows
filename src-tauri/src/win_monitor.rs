@@ -2377,6 +2377,8 @@ pub fn spawn_background_monitor(
         let mut last_displays_at = past;
         let mut last_dirty_emit = past;
         #[cfg(windows)]
+        let mut last_drives_emit = past;
+        #[cfg(windows)]
         let mut last_taskbar_guard = past;
         #[cfg(windows)]
         let mut last_tb_appearance_guard = past;
@@ -2385,6 +2387,8 @@ pub fn spawn_background_monitor(
         let mut cached_displays: Vec<DisplayInfo> = Vec::new();
         let mut last_fg_seq: u64 = 0;
         let mut last_list_seq: u64 = 0;
+        #[cfg(windows)]
+        let mut last_drives_seq: u64 = 0;
         let mut last_cursor_phys: Option<(i32, i32)> = None;
         let mut last_lbutton: bool = false;
         let mut last_hit_version: u64 = u64::MAX;
@@ -2660,8 +2664,10 @@ pub fn spawn_background_monitor(
                 }
                 let fg_seq = events.fg_seq();
                 let list_seq = events.list_seq();
+                let drives_seq = events.drives_seq();
                 let fg_changed = fg_seq != last_fg_seq;
                 let list_changed = list_seq != last_list_seq;
+                let drives_changed = drives_seq != last_drives_seq;
 
                 // Push OS-driven window list invalidations to all Dock windows (throttled to 350ms
                 // so noisy games/emulators like LOL + MuMu cannot flood the UI thread).
@@ -2669,6 +2675,11 @@ pub fn spawn_background_monitor(
                     last_list_seq = list_seq;
                     last_dirty_emit = Instant::now();
                     let _ = app.emit("dock:windows-dirty", list_seq);
+                }
+                if drives_changed && last_drives_emit.elapsed() >= Duration::from_millis(250) {
+                    last_drives_seq = drives_seq;
+                    last_drives_emit = Instant::now();
+                    let _ = app.emit("dock:drives-dirty", drives_seq);
                 }
                 // Drain minimize hint without running synchronous PrintWindow on the monitor thread
                 // (calling PrintWindow on DirectX/Vulkan emulators like MuMu or anti-cheat clients

@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.4`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.5`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.4-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.4-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.5-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.5-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.4）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.5）</strong></summary>
+
+- **`v0.35.5`（性能与交互体验五项打磨：滑块拖动防抖落盘、主 Dock 窗口闲置 DOM 瘦身、U 盘原生热插拔事件驱动、全套毛玻璃确认弹窗替换原生白框、设置搜索高亮与快捷键升级）**：① **滑块防抖合并落盘 + 跨窗口防覆写保护**：拖动任意连续滑块与取色器时保持 120fps 实时预览同时将磁盘持久化与 IPC 广播按 `32ms` 前沿+尾沿合并（松手、切后台或关窗零丢失刷盘，离散开关保持即时落盘），消除低配机滑块微掉帧并加固跨窗口旧快照防覆盖；② **Tauri 主程序坞窗口闲置设置 DOM 瘦身**：独立 Dock 渲染进程启动后自动裁剪无用的 `#settingsWorkspace` 隐藏表单节点并短路跳空设置控件写入，显著降低主窗口内存与重排开销；③ **U 盘 `WM_DEVICECHANGE` 原生事件驱动 + 托盘空闲降频**：在 Rust 既有隐藏事件窗口捕获 `WM_DEVICECHANGE` 并节流推送 `dock:drives-dirty` 实现 `<150ms` 瞬时响应，同时在事件通道在线时将 U 盘兜底轮询拉长至 `45s`、托盘轮询拉长至 `15s`；④ **统一 Lume 毛玻璃确认弹窗**：新增 `#glassConfirmDialog` / `window.lumeConfirm()` 并替换前端全部 4 处阻塞式原生 `window.confirm()`（关机/重启/注销、强制结束进程、重置全部自定义图标），沿用当前皮肤与壁纸取色且支持红色危险按钮与 `Esc` 快捷键；⑤ **设置页搜索体验升级**：支持 `Ctrl+F` / `Cmd+F` 快捷聚焦、`Esc` 优先清空搜索、命中组数徽标、`20×20px` 一键清空 `×` 按钮，以及安全文本节点 `<mark>` 主题色关键词高亮（含预设卡片与全部开关/滑块行）。
 
 - **`v0.35.4`（新增「显隐桌面图标」零注入系统快捷指令，一键纯净欣赏桌面壁纸）**：在 Rust 后端 `win_desktop.rs` 实现 `toggle-desktop-icons` 系统指令，自动兼容标准 `Progman`、Win11 24H2/25H2 嵌套 `WorkerW` 与动态壁纸顶层 `WorkerW` 层级，通过 Explorer 官方内置 `SHELLDLL_DefView` `WM_COMMAND 0x7402`（带 500ms 防卡死超时）原子切换 Windows 桌面全部图标与文件夹显隐（与系统桌面右键菜单状态完全同步、零 DLL 注入）；同步接入「设置 → 应用与场景 → + 系统指令」可固定青蓝渐变矢量图标到程序坞单击切换，并支持在全部应用启动台直接搜索「显隐桌面图标 / 桌面图标 / 壁纸」一键触发。
 

@@ -14,15 +14,29 @@ const FLASH_TTL: Duration = Duration::from_secs(180);
 
 /// Win32 `HSHELL_FLASH` (`HSHELL_REDRAW | HSHELL_HIGHBIT` = `0x8006`).
 pub const HSHELL_FLASH_CODE: usize = 0x8006;
+/// Win32 `WM_DEVICECHANGE` (`0x0219`) broadcast for removable USB arrival/removal.
+pub const WM_DEVICECHANGE_MSG: u32 = 0x0219;
+pub const DBT_DEVNODES_CHANGED_CODE: usize = 0x0007;
+pub const DBT_DEVICEARRIVAL_CODE: usize = 0x8000;
+pub const DBT_DEVICEREMOVECOMPLETE_CODE: usize = 0x8004;
 
 pub fn is_shell_flash_wparam(wparam: usize) -> bool {
     wparam == HSHELL_FLASH_CODE
+}
+
+pub fn is_device_change_event(msg: u32, wparam: usize) -> bool {
+    msg == WM_DEVICECHANGE_MSG
+        && matches!(
+            wparam,
+            DBT_DEVICEARRIVAL_CODE | DBT_DEVICEREMOVECOMPLETE_CODE | DBT_DEVNODES_CHANGED_CODE
+        )
 }
 
 #[derive(Debug, Default)]
 pub struct WindowEventSignal {
     fg_seq: AtomicU64,
     list_seq: AtomicU64,
+    drives_seq: AtomicU64,
     #[cfg_attr(not(windows), allow(dead_code))]
     fg_hwnd: AtomicUsize,
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -44,6 +58,14 @@ impl WindowEventSignal {
 
     pub fn list_seq(&self) -> u64 {
         self.list_seq.load(Ordering::Acquire)
+    }
+
+    pub fn drives_seq(&self) -> u64 {
+        self.drives_seq.load(Ordering::Acquire)
+    }
+
+    pub fn mark_drives_changed(&self) {
+        self.drives_seq.fetch_add(1, Ordering::Release);
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -229,6 +251,12 @@ pub fn spawn_win_event_hook(signal: Arc<WindowEventSignal>) {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if is_device_change_event(msg, wparam.0) {
+            if let Some(sig) = SIGNAL_SLOT.get() {
+                sig.mark_drives_changed();
+            }
+            return LRESULT(1);
+        }
         let hook_msg = SHELLHOOK_MSG.load(Ordering::Acquire);
         if hook_msg != 0 && msg == hook_msg && is_shell_flash_wparam(wparam.0) {
             let target_hwnd = lparam.0 as usize;
@@ -432,6 +460,14 @@ mod tests {
 
         assert!(is_shell_flash_wparam(HSHELL_FLASH_CODE));
         assert!(!is_shell_flash_wparam(6));
+        assert!(is_device_change_event(WM_DEVICECHANGE_MSG, DBT_DEVICEARRIVAL_CODE));
+        assert!(is_device_change_event(WM_DEVICECHANGE_MSG, DBT_DEVICEREMOVECOMPLETE_CODE));
+        assert!(is_device_change_event(WM_DEVICECHANGE_MSG, DBT_DEVNODES_CHANGED_CODE));
+        assert!(!is_device_change_event(WM_DEVICECHANGE_MSG, 0x8001));
+        assert!(!is_device_change_event(0x0010, DBT_DEVICEARRIVAL_CODE));
+        assert_eq!(sig.drives_seq(), 0);
+        sig.mark_drives_changed();
+        assert_eq!(sig.drives_seq(), 1);
         sig.record_flash(0x1234, Some("c:\\apps\\weixin.exe".into()));
         let (hwnds, exes) = sig.snapshot_flashing();
         assert!(hwnds.contains(&0x1234));
