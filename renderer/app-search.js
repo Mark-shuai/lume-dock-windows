@@ -260,7 +260,64 @@
     return freqScore + recencyScore;
   }
 
-  const api = { indexNames, prepareQuery, score, usageBoost };
+  // Locate exact character range [start, end] of a Pinyin match inside rawText for UI highlighting.
+  function findPinyinSpan(rawText, rawQuery) {
+    const token = normalize(rawQuery);
+    if (!rawText || !HAN_RE.test(rawText) || !ASCII_QUERY_RE.test(token)) return null;
+    const text = String(rawText);
+    const units = [];
+    for (let i = 0; i < text.length && units.length < 48; ) {
+      const ch = text[i];
+      if (HAN_RE.test(ch)) {
+        const readings = lookupHanSyllables(ch);
+        if (readings.length) units.push({ start: i, end: i + 1, readings, han: true });
+        i += 1;
+      } else if (/[A-Za-z\d]/.test(ch)) {
+        let j = i + 1;
+        while (j < text.length && /[A-Za-z\d]/.test(text[j])) j++;
+        units.push({ start: i, end: j, readings: [text.slice(i, j).toLowerCase()], han: false });
+        i = j;
+      } else {
+        i += 1;
+      }
+    }
+    const uLen = units.length;
+    const qLen = token.length;
+    for (let start = 0; start < uLen; start++) {
+      const memo = new Map();
+      function dfs(u, pos) {
+        if (pos === qLen) return { end: u, hasHan: false };
+        if (u >= uLen) return null;
+        const key = u * (qLen + 1) + pos;
+        if (memo.has(key)) return memo.get(key);
+        const unit = units[u];
+        const rem = qLen - pos;
+        let best = null;
+        for (const reading of unit.readings) {
+          if (reading.length <= rem && token.startsWith(reading, pos)) {
+            const sub = dfs(u + 1, pos + reading.length);
+            if (sub && (!best || sub.end < best.end)) best = { end: sub.end, hasHan: unit.han || sub.hasHan };
+          } else if (rem < reading.length && reading.startsWith(token.slice(pos))) {
+            if (!best || u + 1 < best.end) best = { end: u + 1, hasHan: unit.han };
+          }
+          if (reading.length > 1 && token[pos] === reading[0]) {
+            const sub = dfs(u + 1, pos + 1);
+            if (sub && (!best || sub.end < best.end)) best = { end: sub.end, hasHan: unit.han || sub.hasHan };
+          }
+        }
+        memo.set(key, best);
+        return best;
+      }
+      const res = dfs(start, 0);
+      if (!res || !res.hasHan) continue;
+      const spanned = res.end - start;
+      if (start > 0 && spanned < 2 && qLen < 3) continue;
+      return [units[start].start, units[res.end - 1].end];
+    }
+    return null;
+  }
+
+  const api = { indexNames, prepareQuery, score, usageBoost, findPinyinSpan };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.launcherSearch = api;
 })(typeof window !== 'undefined' ? window : globalThis);

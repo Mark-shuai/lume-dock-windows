@@ -1727,6 +1727,49 @@ app.whenReady().then(async () => {
     assert.equal(routeFI18nAppsRes.persistedAppearanceTab, 'appearance', 'restoring appearance tab updates persisted localStorage');
     assert.equal(routeFI18nAppsRes.lazyApiReady, true, 'lazy-loader API must be available in Settings window');
 
+    // Routes I + J + K (v0.35.9): Unified switch modified dot + dblclick title reset, Pinyin + bilingual row-level search, Ctrl+1..6 tab shortcuts & extracted UI controllers
+    stage = 'route-ijk-ux';
+    const routeIjkRes = await prefs(`(() => {
+      document.querySelector('#settingsTabBar button[data-tab="appearance"]').click();
+      const hideTog = document.querySelector('#hideDockBackgroundToggle');
+      const hideRow = hideTog.closest('.setting-row');
+      hideTog.checked = true;
+      hideTog.dispatchEvent(new Event('change', { bubbles: true }));
+      const rowHasModDot = hideRow.classList.contains('is-modified');
+      hideRow.querySelector('strong').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const resetAfterDbl = hideTog.checked === false && !hideRow.classList.contains('is-modified');
+
+      const searchEl = document.querySelector('#settingsSearchInput');
+      searchEl.value = 'tuopan';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const pinyinMatched = !document.querySelector('#settingsSearchEmpty').hidden === false;
+      const hiddenSiblingRows = document.querySelectorAll('#settingsTabBody .material-section:not(.is-search-hidden) .setting-row.is-search-hidden').length;
+
+      searchEl.value = 'blur';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const blurMarks = [...document.querySelectorAll('#settingsTabBody mark.settings-search-mark')].map((m) => m.textContent);
+      const blurHighlightedZh = blurMarks.some((t) => t.includes('模糊'));
+
+      searchEl.value = '';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '3', ctrlKey: true, bubbles: true, cancelable: true }));
+      const tabAfterCtrl3 = document.querySelector('#settingsTabBar .settings-tab[aria-selected="true"]')?.dataset?.tab;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', ctrlKey: true, bubbles: true, cancelable: true }));
+      const tabAfterCtrl1 = document.querySelector('#settingsTabBar .settings-tab[aria-selected="true"]')?.dataset?.tab;
+
+      const modulesLoaded = Boolean(window.lumeManageAppsUI && window.lumeWorkspaceScenesUI && window.lumeSnapZonesUI);
+      return { rowHasModDot, resetAfterDbl, pinyinMatched, hiddenSiblingRows, blurHighlightedZh, tabAfterCtrl3, tabAfterCtrl1, modulesLoaded };
+    })()`);
+    assert.equal(routeIjkRes.rowHasModDot, true, 'modified non-slider switch row must display .is-modified dot');
+    assert.equal(routeIjkRes.resetAfterDbl, true, 'double-clicking modified switch row title must reset it to factory default');
+    assert.equal(routeIjkRes.pinyinMatched, true, 'Settings search must match Chinese labels via Pinyin query ("tuopan")');
+    assert.ok(routeIjkRes.hiddenSiblingRows > 0, 'Settings search must hide non-matching sibling rows inside matched cards');
+    assert.equal(routeIjkRes.blurHighlightedZh, true, 'English alias query ("blur") must match and highlight Chinese "模糊"');
+    assert.equal(routeIjkRes.tabAfterCtrl3, 'motion', 'Ctrl+3 must switch Settings to the 3rd tab (motion)');
+    assert.equal(routeIjkRes.tabAfterCtrl1, 'appearance', 'Ctrl+1 must switch Settings back to the 1st tab (appearance)');
+    assert.equal(routeIjkRes.modulesLoaded, true, 'extracted K1 UI controllers must be loaded');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

@@ -15,6 +15,8 @@ window.createDockMotion = function createDockMotion(row) {
   let glassInsetTotal = 148;
   let wanted = [];
   let extra = [];
+  let appliedStyles = [];
+  let lastGlassExpansion = '';
   let nativeVisible = true;
   let visible = !document.hidden;
   let maxScale = 1.62;
@@ -29,6 +31,22 @@ window.createDockMotion = function createDockMotion(row) {
     return pos === 'left' || pos === 'right';
   }
   let lastVertical = isVertical();
+  function applyCellVars(cell, index, s, x, l, r) {
+    let prev = appliedStyles[index];
+    if (!prev) {
+      prev = { s: '', x: '', l: '', r: '' };
+      appliedStyles[index] = prev;
+    }
+    if (prev.s !== s) { prev.s = s; cell.style.setProperty('--dock-scale', s); }
+    if (prev.x !== x) { prev.x = x; cell.style.setProperty('--dock-shift', x); }
+    if (prev.l !== l) { prev.l = l; cell.style.setProperty('--dock-lift', l); }
+    if (prev.r !== r) { prev.r = r; cell.style.setProperty('--icon-rise', r); }
+  }
+  function applyGlassExpansion(val) {
+    if (lastGlassExpansion === val) return;
+    lastGlassExpansion = val;
+    dock.style.setProperty('--glass-expansion', val);
+  }
   function syncOverflow() {
     const vertical = isVertical();
     if (vertical !== lastVertical) {
@@ -37,13 +55,10 @@ window.createDockMotion = function createDockMotion(row) {
       row.scrollTop = 0;
       dock.style.width = '';
       dock.style.height = '';
-      dock.style.setProperty('--glass-expansion', '0px');
+      applyGlassExpansion('0px');
       cells.forEach((cell, index) => {
         scales[index] = 1; velocities[index] = 0; offsets[index] = 0;
-        cell.style.setProperty('--dock-scale', '1');
-        cell.style.setProperty('--dock-shift', '0px');
-        cell.style.setProperty('--dock-lift', '0px');
-        cell.style.setProperty('--icon-rise', '0px');
+        applyCellVars(cell, index, '1', '0px', '0px', '0px');
       });
     }
     const rowStyle = getComputedStyle(row);
@@ -198,13 +213,17 @@ window.createDockMotion = function createDockMotion(row) {
         }
       }
       const lift = liftPx > 0 ? Math.max(0, (scales[index] - 1) / liftDenom) * liftPx : 0;
-      cell.style.setProperty('--dock-scale', scales[index].toFixed(4));
-      cell.style.setProperty('--dock-shift', `${offsets[index].toFixed(2)}px`);
-      cell.style.setProperty('--dock-lift', `${lift.toFixed(2)}px`);
-      cell.style.setProperty('--icon-rise', `${(Math.max(0, scales[index] - 1) * metrics[index].cross + lift).toFixed(2)}px`);
+      applyCellVars(
+        cell,
+        index,
+        scales[index].toFixed(4),
+        `${offsets[index].toFixed(2)}px`,
+        `${lift.toFixed(2)}px`,
+        `${(Math.max(0, scales[index] - 1) * metrics[index].cross + lift).toFixed(2)}px`,
+      );
     });
     const expansion = scales.reduce((sum, scale, index) => sum + (scale - 1) * metrics[index].span, 0) * Math.max(0, rowSpan - glassInsetTotal) / Math.max(1, rowSpan) / 2;
-    dock.style.setProperty('--glass-expansion', `${expansion.toFixed(2)}px`);
+    applyGlassExpansion(`${expansion.toFixed(2)}px`);
     // Smooth edge auto-pan while hovering near either end of a scrollable strip.
     if (pointer !== null && row.classList.contains('is-scrollable')) {
       const startEdge = vertical ? rect.top : rect.left;
@@ -242,12 +261,9 @@ window.createDockMotion = function createDockMotion(row) {
     frame = overflowFrame = lastTime = pointer = null;
     cells.forEach((cell, index) => {
       scales[index] = 1; velocities[index] = 0; offsets[index] = 0;
-      cell.style.setProperty('--dock-scale', '1');
-      cell.style.setProperty('--dock-shift', '0px');
-      cell.style.setProperty('--dock-lift', '0px');
-      cell.style.setProperty('--icon-rise', '0px');
+      applyCellVars(cell, index, '1', '0px', '0px', '0px');
     });
-    dock.style.setProperty('--glass-expansion', '0px');
+    applyGlassExpansion('0px');
     if (document.activeElement && row.contains?.(document.activeElement)) {
       document.activeElement.blur?.();
     }
@@ -351,6 +367,8 @@ window.createDockMotion = function createDockMotion(row) {
       offsets = sameLength ? prevOffsets.slice() : cells.map(() => 0);
       wanted = new Array(cells.length);
       extra = new Array(cells.length);
+      appliedStyles = new Array(cells.length);
+      lastGlassExpansion = '';
       syncOverflow();
       schedule();
     },

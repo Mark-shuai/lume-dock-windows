@@ -14,38 +14,121 @@
     }
   }
 
-  function highlightSettingsSearchMatches(block, queryLower) {
-    if (!block || !queryLower) return 0;
+  // Bilingual search aliases so users in Chinese UI can type common English terms (e.g. "blur", "tray", "mica") and vice versa
+  const BILINGUAL_SEARCH_ALIASES = Object.freeze({
+    blur: ['模糊'],
+    mica: ['云母'],
+    acrylic: ['亚克力'],
+    liquid: ['液态'],
+    glass: ['玻璃'],
+    opacity: ['透明', '不透明'],
+    transparent: ['透明'],
+    radius: ['圆角'],
+    shadow: ['阴影'],
+    tray: ['托盘'],
+    clock: ['时钟', '时间'],
+    weather: ['天气'],
+    recycle: ['回收站'],
+    trash: ['回收站'],
+    sound: ['音效', '声音'],
+    audio: ['音频', '音量', '音效'],
+    lyrics: ['歌词'],
+    island: ['灵动岛'],
+    wallpaper: ['壁纸'],
+    launcher: ['启动台', '全部应用'],
+    hotkey: ['快捷键', '热键'],
+    shortcut: ['快捷键'],
+    startup: ['开机', '自启'],
+    autostart: ['开机', '自启'],
+    autohide: ['自动隐藏'],
+    dodge: ['避让'],
+    magnify: ['放大', '波浪'],
+    reflection: ['倒影'],
+    theme: ['主题', '皮肤'],
+    language: ['语言'],
+    backup: ['备份', '导入', '导出'],
+    topbar: ['状态栏', '顶栏'],
+    widget: ['小组件', '仪表盘'],
+    clipboard: ['剪贴板'],
+    snap: ['分屏', '吸附'],
+    notification: ['通知'],
+    alttab: ['切窗', 'alt+tab'],
+    icon: ['图标'],
+    size: ['大小', '尺寸'],
+    border: ['边框'],
+    color: ['颜色', '取色', '强调色'],
+    frameless: ['隐藏底座背景', '无背景'],
+    admin: ['管理员', '提权'],
+    update: ['更新', '加速'],
+  });
+
+  function expandQueryTerms(rawLower) {
+    const terms = [rawLower];
+    const clean = rawLower.replace(/[\s_-]+/g, '');
+    for (const [alias, zhList] of Object.entries(BILINGUAL_SEARCH_ALIASES)) {
+      if (clean === alias || (clean.length >= 3 && alias.startsWith(clean))) {
+        for (const z of zhList) if (!terms.includes(z)) terms.push(z);
+      }
+    }
+    return terms;
+  }
+
+  function highlightSettingsSearchMatches(block, queryTerms, pinyinQuery = '') {
+    const terms = Array.isArray(queryTerms) ? queryTerms.filter(Boolean) : (queryTerms ? [queryTerms] : []);
+    if (!block || (!terms.length && !pinyinQuery)) return 0;
     let matchCount = 0;
+    const findPinyinSpan = pinyinQuery && globalScope.launcherSearch?.findPinyinSpan
+      ? globalScope.launcherSearch.findPinyinSpan
+      : null;
     const targets = block.querySelectorAll('strong, small, .section-title, .section-description, .range-row > span, summary > span, .preset-card > span:not(.preset-swatch)');
     for (const el of targets) {
-      if (el.closest('select, option, input, textarea, pre, code, .range-row-actions')) continue;
+      if (el.closest('select, option, input, textarea, pre, code, .range-row-actions, .is-search-hidden')) continue;
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       const textNodes = [];
       let node;
       while ((node = walker.nextNode())) {
         if (node.parentElement?.closest('output, select, code, pre, mark')) continue;
-        if ((node.nodeValue || '').toLowerCase().includes(queryLower)) textNodes.push(node);
+        const rawText = node.nodeValue || '';
+        const low = rawText.toLowerCase();
+        if (terms.some((t) => low.includes(t)) || (findPinyinSpan && findPinyinSpan(rawText, pinyinQuery))) {
+          textNodes.push(node);
+        }
       }
       for (const tn of textNodes) {
         const text = tn.nodeValue || '';
         const lower = text.toLowerCase();
-        let cursor = 0;
-        let idx = lower.indexOf(queryLower, cursor);
-        if (idx < 0) continue;
-        const frag = document.createDocumentFragment();
-        while (idx >= 0) {
-          if (idx > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, idx)));
+        const hitTerm = terms.find((t) => lower.includes(t));
+        if (hitTerm) {
+          let cursor = 0;
+          let idx = lower.indexOf(hitTerm, cursor);
+          if (idx < 0) continue;
+          const frag = document.createDocumentFragment();
+          while (idx >= 0) {
+            if (idx > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, idx)));
+            const mark = document.createElement('mark');
+            mark.className = 'settings-search-mark';
+            mark.textContent = text.slice(idx, idx + hitTerm.length);
+            frag.appendChild(mark);
+            matchCount++;
+            cursor = idx + hitTerm.length;
+            idx = lower.indexOf(hitTerm, cursor);
+          }
+          if (cursor < text.length) frag.appendChild(document.createTextNode(text.slice(cursor)));
+          tn.parentNode?.replaceChild(frag, tn);
+        } else if (findPinyinSpan) {
+          const span = findPinyinSpan(text, pinyinQuery);
+          if (!span) continue;
+          const [s, e] = span;
+          const frag = document.createDocumentFragment();
+          if (s > 0) frag.appendChild(document.createTextNode(text.slice(0, s)));
           const mark = document.createElement('mark');
           mark.className = 'settings-search-mark';
-          mark.textContent = text.slice(idx, idx + queryLower.length);
+          mark.textContent = text.slice(s, e);
           frag.appendChild(mark);
+          if (e < text.length) frag.appendChild(document.createTextNode(text.slice(e)));
           matchCount++;
-          cursor = idx + queryLower.length;
-          idx = lower.indexOf(queryLower, cursor);
+          tn.parentNode?.replaceChild(frag, tn);
         }
-        if (cursor < text.length) frag.appendChild(document.createTextNode(text.slice(cursor)));
-        tn.parentNode?.replaceChild(frag, tn);
       }
     }
     return matchCount;
@@ -246,6 +329,40 @@
       onTabChanged?.(valid);
     }
 
+    const rowPinyinCache = new WeakMap();
+    function getRowPinyinIndex(el) {
+      const searchEngine = globalScope.launcherSearch;
+      if (!searchEngine?.indexNames) return null;
+      const titleText = (el.querySelector('strong, .section-title')?.textContent || el.firstElementChild?.textContent || el.textContent || '').trim().slice(0, 48);
+      const descText = (el.querySelector('small, .section-description')?.textContent || '').trim().slice(0, 64);
+      const sig = `${titleText}|${descText}`;
+      const cached = rowPinyinCache.get(el);
+      if (cached && cached.sig === sig) return cached.indexed;
+      const parts = [titleText, descText].filter(Boolean);
+      const indexed = parts.length ? searchEngine.indexNames(parts) : null;
+      rowPinyinCache.set(el, { sig, indexed });
+      return indexed;
+    }
+
+    function matchesSearchTerms(el, rawLower, terms, preparedPinyin) {
+      const text = (el.textContent || '').toLowerCase();
+      if (terms.some((t) => text.includes(t))) return true;
+      if (preparedPinyin && globalScope.launcherSearch?.score) {
+        const indexed = getRowPinyinIndex(el);
+        if (indexed && globalScope.launcherSearch.score(indexed, preparedPinyin) >= 330) return true;
+      }
+      return false;
+    }
+
+    function getVisibleBlockCopy(block) {
+      const chunks = [];
+      for (const el of block.querySelectorAll('.section-title, .section-description, summary > span, .preset-card > span:not(.preset-swatch)')) {
+        if (el.closest('pre, code, script, style')) continue;
+        chunks.push(el.textContent || '');
+      }
+      return chunks.join(' ').toLowerCase();
+    }
+
     function filterSettingsByQuery(raw) {
       if (skipBind) return;
       const q = String(raw || '').trim().toLowerCase();
@@ -278,29 +395,71 @@
         });
         return;
       }
+      const terms = expandQueryTerms(q);
+      const isAsciiPinyin = /^[a-z]{2,32}$/.test(q) && Boolean(globalScope.launcherSearch?.prepareQuery);
+      const preparedPinyin = isAsciiPinyin ? globalScope.launcherSearch.prepareQuery(q) : null;
       body.classList.add('is-searching');
       let totalHits = 0;
       panes.forEach((pane) => {
         pane.hidden = false;
+        pane.querySelectorAll('.is-search-hidden').forEach((n) => n.classList.remove('is-search-hidden'));
         let paneHits = 0;
         const blocks = [...pane.querySelectorAll(':scope > .panel-column > .material-section, :scope > .panel-column > .adv-fold, :scope > .panel-column > .profile-section')];
         blocks.forEach((block) => {
-          const text = (block.textContent || '').toLowerCase();
-          const matched = text.includes(q);
+          const rows = [...block.querySelectorAll('.setting-row, .range-row, .compact-switch-tile')];
+          let rowHits = 0;
+          const rowMatchFlags = rows.map((row) => {
+            const hit = matchesSearchTerms(row, q, terms, preparedPinyin);
+            if (hit) rowHits++;
+            return hit;
+          });
+          const headingEl = block.querySelector(':scope > .section-heading, :scope > summary');
+          const headingMatched = headingEl ? matchesSearchTerms(headingEl, q, terms, preparedPinyin) : false;
+          // Exclude <pre>/<code> generated config snippets from matching as prose
+          const visibleCopyMatched = !rowHits && !headingMatched && terms.some((t) => getVisibleBlockCopy(block).includes(t));
+          const matched = rowHits > 0 || headingMatched || visibleCopyMatched;
           block.classList.toggle('is-search-hidden', !matched);
           if (matched) {
             paneHits++;
+            // Row-level precision filtering: whenever >=1 row inside a card matches, hide unrelated sibling rows (even if card title also matched)
+            if (rowHits > 0) {
+              rows.forEach((row, idx) => {
+                row.classList.toggle('is-search-hidden', !rowMatchFlags[idx]);
+                if (rowMatchFlags[idx]) {
+                  let parentFold = row.closest('details.adv-fold');
+                  while (parentFold) {
+                    if (!parentFold.open) {
+                      parentFold.open = true;
+                      parentFold.dataset.searchOpened = '1';
+                    }
+                    parentFold = parentFold.parentElement?.closest('details.adv-fold');
+                  }
+                }
+              });
+              // Hide unrelated auxiliary boxes (e.g. Windhawk status bar / code preview) when row-level filter is active
+              block.querySelectorAll('.wh-status-box, .wh-code-wrap, .wh-actions-row, .setting-mutual-notice, .preset-grid').forEach((aux) => {
+                const auxText = (aux.textContent || '').toLowerCase();
+                if (!terms.some((t) => auxText.includes(t)) && !aux.querySelector('.setting-row:not(.is-search-hidden), .range-row:not(.is-search-hidden)')) {
+                  aux.classList.add('is-search-hidden');
+                }
+              });
+            }
             if (block.tagName === 'DETAILS' && !block.open) {
               block.open = true;
               block.dataset.searchOpened = '1';
             }
             block.querySelectorAll('details.adv-fold').forEach((sub) => {
-              if ((sub.textContent || '').toLowerCase().includes(q) && !sub.open) {
+              const subVisibleRows = [...sub.querySelectorAll('.setting-row, .range-row, .compact-switch-tile')].some((r) => !r.classList.contains('is-search-hidden'));
+              const subSummary = sub.querySelector(':scope > summary');
+              const subSummaryHit = subSummary ? matchesSearchTerms(subSummary, q, terms, preparedPinyin) : false;
+              if ((subVisibleRows || subSummaryHit) && !sub.open) {
                 sub.open = true;
                 sub.dataset.searchOpened = '1';
+              } else if (!subVisibleRows && !subSummaryHit && rowHits > 0) {
+                sub.classList.add('is-search-hidden');
               }
             });
-            highlightSettingsSearchMatches(block, q);
+            highlightSettingsSearchMatches(block, terms, isAsciiPinyin ? q : '');
           }
         });
         pane.classList.toggle('is-search-empty-pane', paneHits === 0);
@@ -317,7 +476,14 @@
       selectSettingsTab(activeSettingsTab);
       applySettingsNavLayout();
 
-      // Modules sticky quick-jump anchor bar
+      // Modules sticky quick-jump anchor bar + scroll-spy highlight sync
+      let anchorScrollLockUntil = 0;
+      function setActiveModulesAnchor(targetId) {
+        if (!targetId) return;
+        document.querySelectorAll('#modulesAnchorBar .modules-anchor-btn').forEach((b) => {
+          b.classList.toggle('is-active', b.dataset.jumpTarget === targetId);
+        });
+      }
       document.querySelector('#modulesAnchorBar')?.addEventListener('click', (event) => {
         const btn = event.target.closest('.modules-anchor-btn[data-jump-target]');
         if (!btn) return;
@@ -325,34 +491,93 @@
         const heading = document.getElementById(targetId);
         const section = heading?.closest('.material-section') || heading;
         if (!section) return;
-        document.querySelectorAll('#modulesAnchorBar .modules-anchor-btn').forEach((b) => {
-          b.classList.toggle('is-active', b === btn);
-        });
+        anchorScrollLockUntil = Date.now() + 500;
+        setActiveModulesAnchor(targetId);
         section.scrollIntoView({ behavior: 'smooth', block: 'start' });
         section.classList.remove('section-jump-flash');
         void section.offsetWidth;
         section.classList.add('section-jump-flash');
         setTimeout(() => section.classList.remove('section-jump-flash'), 950);
       });
+      const modulesPane = document.querySelector('.settings-tab-pane[data-tab-pane="modules"]');
+      if (modulesPane) {
+        let spyFrame = 0;
+        const syncModulesScrollSpy = () => {
+          spyFrame = 0;
+          if (activeSettingsTab !== 'modules' || Date.now() < anchorScrollLockUntil) return;
+          const bodyEl = document.querySelector('#settingsTabBody');
+          if (!bodyEl || bodyEl.classList.contains('is-searching')) return;
+          const anchorBar = document.querySelector('#modulesAnchorBar');
+          const refTop = (anchorBar?.getBoundingClientRect().bottom || bodyEl.getBoundingClientRect().top) + 28;
+          const anchorBtns = [...document.querySelectorAll('#modulesAnchorBar .modules-anchor-btn[data-jump-target]')];
+          let bestId = anchorBtns[0]?.dataset.jumpTarget || '';
+          let bestScore = Infinity;
+          for (const b of anchorBtns) {
+            const tid = b.dataset.jumpTarget;
+            const sec = document.getElementById(tid)?.closest('.material-section') || document.getElementById(tid);
+            if (!sec) continue;
+            const r = sec.getBoundingClientRect();
+            if (r.bottom < refTop - 20) continue;
+            const dist = Math.abs(r.top - refTop);
+            if (dist < bestScore) {
+              bestScore = dist;
+              bestId = tid;
+            }
+          }
+          if (bestId) setActiveModulesAnchor(bestId);
+        };
+        const scheduleSpy = () => {
+          if (!spyFrame) spyFrame = requestAnimationFrame(syncModulesScrollSpy);
+        };
+        document.querySelector('#settingsTabBody')?.addEventListener('scroll', scheduleSpy, { passive: true });
+        modulesPane.querySelectorAll(':scope > .panel-column').forEach((col) => {
+          col.addEventListener('scroll', scheduleSpy, { passive: true });
+        });
+      }
 
-      // Double-click any Settings range slider (or its label/value pill) to reset to factory default
+      // Double-click any Settings range slider OR modified switch/select title to reset to factory default
       settingsPanel?.addEventListener('dblclick', (event) => {
         const schema = globalScope.lumeSettingsSchema;
         if (!schema) return;
-        const row = event.target.closest('.range-row');
-        if (!row) return;
-        const input = row.querySelector('input[type="range"][id]');
-        if (!input) return;
-        const spec = schema.SLIDER_BY_ID.get(input.id);
-        if (!spec || !(spec.key in defaultSettings)) return;
+        const rangeRow = event.target.closest('.range-row');
+        if (rangeRow) {
+          const input = rangeRow.querySelector('input[type="range"][id]');
+          if (!input) return;
+          const spec = schema.SLIDER_BY_ID.get(input.id);
+          if (!spec || !(spec.key in defaultSettings)) return;
+          const s = getSettings();
+          const defVal = defaultSettings[spec.key];
+          if (schema.valuesEqual(Number(s[spec.key]), Number(defVal))) return;
+          input.value = String(defVal);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          const defLabel = schema.formatSliderValue(spec, defVal);
+          showToast(isEn() ? `Reset slider to default (${defLabel})` : `已恢复默认值（${defLabel}）`);
+          return;
+        }
+        const modRow = event.target.closest('.setting-row.is-modified, .compact-switch-tile.is-modified');
+        if (!modRow || event.target.closest('input, select, textarea, button, a')) return;
+        const controls = [...modRow.querySelectorAll('input[id]:not([type="range"]), select[id]')];
         const s = getSettings();
-        const defVal = defaultSettings[spec.key];
-        if (schema.valuesEqual(Number(s[spec.key]), Number(defVal))) return;
-        input.value = String(defVal);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        const defLabel = schema.formatSliderValue(spec, defVal);
-        showToast(isEn() ? `Reset slider to default (${defLabel})` : `已恢复默认值（${defLabel}）`);
+        let resetAny = false;
+        for (const ctrl of controls) {
+          const key = schema.resolveControlSettingKey(ctrl, defaultSettings);
+          if (!key || !(key in defaultSettings)) continue;
+          const defVal = defaultSettings[key];
+          if (schema.valuesEqual(s[key], defVal)) continue;
+          if (ctrl.type === 'checkbox') {
+            ctrl.checked = Boolean(defVal);
+            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+            resetAny = true;
+          } else {
+            ctrl.value = String(defVal);
+            ctrl.dispatchEvent(new Event('change', { bubbles: true }));
+            resetAny = true;
+          }
+        }
+        if (resetAny) {
+          showToast(isEn() ? 'Reset setting to factory default' : '已恢复该项出厂默认');
+        }
       });
 
       // Per-tab "Reset Tab Defaults" button with Glass Confirm + 5.2s Undo Toast
@@ -472,6 +697,20 @@
         if (!inSettings) return;
         const searchEl = document.querySelector('#settingsSearchInput');
         if (!searchEl) return;
+        if ((event.ctrlKey || event.metaKey || event.altKey) && !event.shiftKey && /^[1-6]$/.test(event.key)) {
+          const activeTag = document.activeElement?.tagName;
+          if (!event.ctrlKey && !event.metaKey && (activeTag === 'INPUT' || activeTag === 'TEXTAREA')) return;
+          event.preventDefault();
+          const tabId = VALID_TABS[Number(event.key) - 1];
+          if (tabId) {
+            if (searchEl.value) {
+              searchEl.value = '';
+              filterSettingsByQuery('');
+            }
+            selectSettingsTab(tabId);
+          }
+          return;
+        }
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
           event.preventDefault();
           searchEl.focus();
@@ -515,6 +754,8 @@
 
   const api = Object.freeze({
     VALID_TABS,
+    BILINGUAL_SEARCH_ALIASES,
+    expandQueryTerms,
     clearSettingsSearchMarks,
     highlightSettingsSearchMatches,
     createSettingsUIController,

@@ -260,7 +260,9 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(trayRs, /fn tray_alias_group\b/, 'win_tray_proxy.rs must define shared tray_alias_group');
   assert.match(trayRs, /"leigod"/, 'win_tray_proxy.rs must include Leigod Accelerator brand aliases');
   const winWinRs = fs.readFileSync(path.join(srcDir, 'win_windows.rs'), 'utf8');
-  assert.match(winWinRs, /"leigod\.exe"/, 'win_windows.rs must recognize Leigod Accelerator resident processes');
+  const trayHeuristicsRs = fs.readFileSync(path.join(srcDir, 'win_tray_heuristics.rs'), 'utf8');
+  assert.match(trayHeuristicsRs, /"leigod\.exe"/, 'win_tray_heuristics.rs must recognize Leigod Accelerator resident processes');
+  assert.match(winWinRs, /pub use crate::win_tray_heuristics::\*;/, 'win_windows.rs must re-export win_tray_heuristics');
 
   // 16. Regression guards: no lonely numberless chevron in expanded tray mode; Dock context menu opens tray manager; full main-icon size parity
   assert.equal(/hiddenTrayCount\s*>\s*0\s*\?\s*`<article class="dock-item dock-tray-item dock-tray-folder"/.test(appJs), false, 'expanded tray mode must not render a lonely chevron circle when overflow is 0');
@@ -496,6 +498,69 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     ['win_wallpaper.rs', wallpaperRs],
     ['win_snap.rs', snapRs],
     ['win_thumbnail.rs', thumbRs],
+  ]) {
+    const prod = src.split('#[cfg(test)]')[0];
+    assert.equal(/\.lock\(\)\.unwrap\(\)/.test(prod), false, `${label} must have 0 non-test .lock().unwrap()`);
+    for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+      assert.equal(src.includes(banned), false, `${label} must never contain injection API ${banned}`);
+    }
+  }
+
+  // 22. Routes I + J + K (v0.35.9): Unified switch/select modified dots + dblclick reset, Pinyin + bilingual row-level Settings search, anchor scroll-spy + Ctrl+1..6 shortcuts, syncPreferenceControls slimming, multi-window DOM pruning, text/textarea coalesce, top-bar split cadence, dock-motion CSSOM dirty check, frontend & Rust modularization
+  const settingsUiMod = require(path.join(ROOT, 'renderer/settings-ui.js'));
+  assert.ok(settingsUiMod.expandQueryTerms('blur').includes('模糊'), 'bilingual search alias must expand blur -> 模糊');
+  assert.ok(settingsUiMod.expandQueryTerms('tray').includes('托盘'), 'bilingual search alias must expand tray -> 托盘');
+  assert.ok(settingsUiMod.expandQueryTerms('mica').includes('云母'), 'bilingual search alias must expand mica -> 云母');
+  const appSearchMod = require(path.join(ROOT, 'renderer/app-search.js'));
+  assert.deepEqual(appSearchMod.findPinyinSpan('程序坞内置模块与托盘', 'tuopan'), [8, 10], 'findPinyinSpan must locate exact Chinese substring for Pinyin query');
+  assert.deepEqual(appSearchMod.findPinyinSpan('显示回收站图标', 'hsz'), [2, 5], 'findPinyinSpan must locate Pinyin initials substring');
+
+  const snapZonesUiMod = require(path.join(ROOT, 'renderer/snap-zones-ui.js'));
+  assert.equal(snapZonesUiMod.computeSnapZoneDefs('quad', 65, false).length, 4);
+  const cbZones = snapZonesUiMod.computeSnapZoneDefs('code-browse', 70, true);
+  assert.equal(cbZones[0].w, 70);
+  assert.equal(cbZones[1].w, 30);
+
+  const manageAppsUiMod = require(path.join(ROOT, 'renderer/manage-apps-ui.js'));
+  const workspaceScenesUiMod = require(path.join(ROOT, 'renderer/workspace-scenes-ui.js'));
+  assert.equal(typeof manageAppsUiMod.createManageAppsUI, 'function');
+  assert.equal(typeof workspaceScenesUiMod.createWorkspaceScenesUI, 'function');
+
+  for (const scriptSrc of ['./manage-apps-ui.js', './workspace-scenes-ui.js', './snap-zones-ui.js']) {
+    const pos = html.indexOf(scriptSrc);
+    assert.ok(pos > 0 && pos < appIdx, `index.html must load ${scriptSrc} before app.js`);
+  }
+  assert.match(stylesCss, /\.setting-row\.is-modified\s*>\s*span\s*>\s*strong::before/);
+  assert.match(settingsUiJs, /syncModulesScrollSpy/);
+  assert.match(settingsUiJs, /getRowPinyinIndex/);
+  assert.match(appJs, /cachedModControlRows/);
+  assert.match(appJs, /lastTimeMachineSyncSig/);
+  assert.match(appJs, /lastSnapshotsSyncSig/);
+  assert.match(appJs, /lastScenesSyncSig/);
+  assert.match(appJs, /function pruneIdleWindowDom\b/);
+  assert.match(appJs, /lastTopBarBatteryAt/);
+  assert.match(appJs, /lastTopBarVolumeAt/);
+  assert.match(appJs, /target\.tagName === 'TEXTAREA'/);
+  assert.ok(appJs.split('\n').length < 15350, `renderer/app.js should stay slim (<15350 lines) after Route K1 extraction, got ${appJs.split('\n').length}`);
+
+  const dockMotionJs = fs.readFileSync(path.join(ROOT, 'renderer/dock-motion.js'), 'utf8');
+  assert.match(dockMotionJs, /function applyCellVars\b/);
+  assert.match(dockMotionJs, /function applyGlassExpansion\b/);
+
+  const mediaRs = fs.readFileSync(path.join(srcDir, 'win_media.rs'), 'utf8');
+  const autostartRs = fs.readFileSync(path.join(srcDir, 'win_autostart.rs'), 'utf8');
+  const shellRs = fs.readFileSync(path.join(srcDir, 'win_shell.rs'), 'utf8');
+  for (const modName of ['win_tray_heuristics', 'win_media', 'win_autostart']) {
+    assert.match(libRs, new RegExp(`^mod ${modName};`, 'm'), `lib.rs must declare mod ${modName}`);
+  }
+  assert.match(shellRs, /pub use crate::win_media::/);
+  assert.match(shellRs, /pub use crate::win_autostart::/);
+  assert.ok(winWinRs.split('\n').length < 5100, `win_windows.rs should stay <5100 lines after extracting win_tray_heuristics, got ${winWinRs.split('\n').length}`);
+  assert.ok(shellRs.split('\n').length < 1800, `win_shell.rs should stay <1800 lines after extracting win_media & win_autostart, got ${shellRs.split('\n').length}`);
+  for (const [label, src] of [
+    ['win_tray_heuristics.rs', trayHeuristicsRs],
+    ['win_media.rs', mediaRs],
+    ['win_autostart.rs', autostartRs],
   ]) {
     const prod = src.split('#[cfg(test)]')[0];
     assert.equal(/\.lock\(\)\.unwrap\(\)/.test(prod), false, `${label} must have 0 non-test .lock().unwrap()`);

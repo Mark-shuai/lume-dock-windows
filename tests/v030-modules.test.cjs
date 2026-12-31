@@ -210,11 +210,12 @@ test('v0.32.12 startup Win32/WinRT commands stay async off UI thread and never u
     assert.match(allCmdRs, new RegExp(`async fn ${cmd}\\b`), `${cmd} must be async so it never blocks or deadlocks the Win32 STA UI thread`);
   }
 
-  // No unbounded WinRT `op.get()` (WaitForSingleObject INFINITE) in win_shell.rs SMTC code
-  const nonCommentShell = shellRs.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
-  assert.equal(/\.\s*get\(\s*\)/.test(nonCommentShell), false, 'win_shell.rs must use bounded wait_winrt_info() instead of unbounded WinRT .get()');
-  assert.match(shellRs, /fn wait_winrt_info\b/);
-  assert.match(shellRs, /COINIT_MULTITHREADED/);
+  // No unbounded WinRT `op.get()` (WaitForSingleObject INFINITE) in win_shell.rs / win_media.rs SMTC code
+  const mediaRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_media.rs'), 'utf8');
+  const nonCommentShell = `${shellRs}\n${mediaRs}`.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
+  assert.equal(/\.\s*get\(\s*\)/.test(nonCommentShell), false, 'win_shell.rs / win_media.rs must use bounded wait_winrt_info() instead of unbounded WinRT .get()');
+  assert.match(mediaRs, /fn wait_winrt_info\b/);
+  assert.match(mediaRs, /COINIT_MULTITHREADED/);
 
   // WebView2 set_zoom(1.0) must ONLY run asynchronously via schedule_zoom_reset (never inline inside WebMessageReceived/setup)
   assert.equal(/\.set_zoom\(/.test(allCmdRs), false, 'command modules must use schedule_zoom_reset() instead of direct .set_zoom()');
@@ -279,10 +280,11 @@ test('v0.33.1 zero-sync-command policy eliminates Windows logon ABBA deadlocks &
   assert.match(zOrderBody, /run_on_main_thread/, 'apply_window_z_order must dispatch asynchronously to main thread');
 
   // 4. Cold-boot logon protection: Explorer shell readiness + PT3S logon trigger delay
+  const autostartRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_autostart.rs'), 'utf8');
   assert.match(libRs, /win_shell::wait_for_explorer_shell_ready\(\)/);
   assert.match(shellRs, /fn wait_for_explorer_shell_ready\b/);
-  assert.match(shellRs, /<Delay>PT3S<\/Delay>/);
-  assert.match(shellRs, /fn autostart_task_matches\b/);
+  assert.match(autostartRs, /<Delay>PT3S<\/Delay>/);
+  assert.match(autostartRs, /fn autostart_task_matches\b/);
 });
 
 test('v0.33.2 built-in Windhawk Styler glass generator & zero-injection Rust integration', () => {

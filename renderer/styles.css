@@ -1440,6 +1440,7 @@ body[data-dock-position="left"] .dock-shell.has-float-clock-left.is-crowded-floa
 .settings-window .panel-header .settings-search-clear:hover { background: color-mix(in oklch, var(--ink) 22%, transparent); color: var(--ink); }
 .settings-search-clear[hidden], .settings-search-count[hidden] { display: none; }
 mark.settings-search-mark { background: color-mix(in oklch, var(--primary) 34%, transparent); color: var(--ink); font-weight: 600; border-radius: 4px; padding: 0 3px; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 55%, transparent); }
+.is-dimmed mark.settings-search-mark { background: color-mix(in srgb, var(--primary) 64%, transparent); color: #ffffff; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 95%, #ffffff 30%); }
 
 .settings-workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .settings-main-column { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; container-name: settings-content; }
@@ -1498,6 +1499,10 @@ mark.settings-search-mark { background: color-mix(in oklch, var(--primary) 34%, 
 .range-row > span { cursor: pointer; }
 .range-row.is-modified > span output { position: relative; padding-left: 10px; color: var(--ink); font-weight: 700; }
 .range-row.is-modified > span output::before { content: ""; position: absolute; left: 0; top: 50%; width: 5px; height: 5px; border-radius: 999px; background: var(--primary); transform: translateY(-50%); box-shadow: 0 0 6px color-mix(in srgb, var(--primary) 70%, transparent); }
+.setting-row.is-modified > span > strong,
+.compact-switch-tile.is-modified > span > strong { cursor: pointer; }
+.setting-row.is-modified > span > strong::before,
+.compact-switch-tile.is-modified > span > strong::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 999px; vertical-align: middle; background: var(--primary); box-shadow: 0 0 6px color-mix(in srgb, var(--primary) 70%, transparent); }
 .reset-tab-btn.has-modified { color: var(--primary); font-weight: 600; }
 .reset-tab-btn[hidden] { display: none; }
 
