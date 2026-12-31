@@ -4,6 +4,7 @@
 //! 3. Per-application audio session listing & mute/volume adjustment (`IAudioSessionManager2`).
 //! 4. Active audio output device listing & default endpoint switching (`IPolicyConfig`).
 
+#[cfg(not(windows))]
 use crate::win_desktop::SystemActionResult;
 use serde::Serialize;
 

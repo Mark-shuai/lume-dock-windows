@@ -61,8 +61,6 @@ pub use crate::win_snap::{
     compute_cross_monitor_rect, compute_snap_rect, compute_tile_rects,
     compute_workspace_layout_rects_with_ratio, snap_window_to_rect,
 };
-#[cfg(windows)]
-pub use crate::win_thumbnail::prewarm_window_thumbnail;
 pub use crate::win_thumbnail::{capture_window_thumbnail, capture_window_thumbnails_batch};
 
 #[derive(Debug, Clone, Serialize)]
@@ -545,15 +543,15 @@ mod platform {
         GetClassNameW, GetCursorPos, GetForegroundWindow, GetLastActivePopup,
         GetLayeredWindowAttributes, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
         GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic,
-        IsWindow, IsWindowVisible, PostMessageW, SendMessageTimeoutW, SetCursorPos,
-        SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow,
-        ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST,
-        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, SC_CLOSE, SC_RESTORE, SMTO_ABORTIFHUNG,
-        SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL,
-        WINDOWPLACEMENT, WM_ACTIVATEAPP, WM_CANCELMODE, WM_CLOSE, WM_NULL, WM_SYSCOMMAND,
-        WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        IsWindow, IsWindowVisible, PostMessageW, SetCursorPos, SetForegroundWindow,
+        SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, ShowWindowAsync,
+        ASFW_ANY, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, SC_CLOSE, SC_RESTORE, SWP_ASYNCWINDOWPOS,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNA, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        WM_ACTIVATEAPP, WM_CANCELMODE, WM_CLOSE, WM_SYSCOMMAND, WS_CAPTION, WS_EX_APPWINDOW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX,
+        WS_SYSMENU, WS_THICKFRAME,
     };
 
     static APP_NAME_CACHE: std::sync::OnceLock<Mutex<HashMap<String, String>>> =
@@ -3611,6 +3609,7 @@ pub(crate) fn parse_hwnd_win(raw: &str) -> Option<windows::Win32::Foundation::HW
 pub(crate) use platform::query_process_path;
 
 #[cfg(windows)]
+#[allow(unused_imports)]
 pub use platform::{
     activate_window, close_window, find_music_player_window_track, get_running_targets,
     is_current_process_elevated, list_hidden_tray_resident_apps,

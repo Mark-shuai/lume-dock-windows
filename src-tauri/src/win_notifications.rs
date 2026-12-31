@@ -155,7 +155,6 @@ mod platform {
     }
 
     fn wait_winrt_info<I: windows::core::Interface>(op: &I, timeout_ms: u64) -> bool {
-        use windows::core::Interface;
         use windows::Foundation::{AsyncStatus, IAsyncInfo};
         let Ok(info) = op.cast::<IAsyncInfo>() else {
             return false;

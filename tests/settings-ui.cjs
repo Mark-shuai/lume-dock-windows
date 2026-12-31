@@ -639,7 +639,7 @@ app.whenReady().then(async () => {
     await until(() => js('!document.querySelector("#weatherPopover").hidden && document.querySelector("#weatherCityTitle").textContent === "上海" && document.querySelector("#weatherHumVal").textContent === "62%"'), 'weather flyout displays city, humidity, and range');
     await js('closeAllStatusFlyouts()');
     await prefs('(() => { document.querySelector("#weatherUnitSelect").value="c"; document.querySelector("#weatherUnitSelect").dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#showWeatherToggle").click(); })()');
-    await until(() => js('settings.showWeather === false && document.querySelector("#weatherStatus").hidden && weatherTimer === null'), 'turning weather off hides capsule and stops timer');
+    await until(() => js('settings.showWeather === false && document.querySelector("#weatherStatus").hidden && !weatherCtrl?.hasTimer?.()'), 'turning weather off hides capsule and stops timer');
 
     // v0.24.0: Inline background system tray strip trailing the Dock + hidden resident wake target propagation.
     const trayActivations = [];
@@ -1777,6 +1777,43 @@ app.whenReady().then(async () => {
     assert.equal(routeIjkRes.tabAfterCtrl3, 'motion', 'Ctrl+3 must switch Settings to the 3rd tab (motion)');
     assert.equal(routeIjkRes.tabAfterCtrl1, 'appearance', 'Ctrl+1 must switch Settings back to the 1st tab (appearance)');
     assert.equal(routeIjkRes.modulesLoaded, true, 'extracted K1 UI controllers must be loaded');
+
+    stage = 'route-lmn-ux';
+    const routeLmnRes = await prefs(`(() => {
+      document.querySelector('#settingsTabBar button[data-tab="appearance"]').click();
+      const beforePreset = { theme: settings.theme, glassTexture: settings.glassTexture, accentColor: settings.accentColor, dockShape: settings.dockShape };
+      document.querySelector('[data-preset="cyber-neon"]').click();
+      const afterApply = {
+        glassTexture: settings.glassTexture,
+        toastHasAction: document.querySelector('#toast')?.classList.contains('has-action'),
+        toastShown: document.querySelector('#toast')?.classList.contains('show'),
+        undoText: document.querySelector('#toast .toast-action')?.textContent || '',
+      };
+      document.querySelector('#toast .toast-action')?.click();
+      const afterUndo = {
+        theme: settings.theme,
+        glassTexture: settings.glassTexture,
+        accentColor: settings.accentColor,
+        dockShape: settings.dockShape,
+      };
+      const searchEl = document.querySelector('#settingsSearchInput');
+      searchEl.value = 'blur';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const wrappedRangeMarks = document.querySelectorAll('#settingsTabBody .range-row > span > .range-label-text mark.settings-search-mark').length;
+      searchEl.value = '';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const leftoverRangeWraps = document.querySelectorAll('#settingsTabBody span.range-label-text').length;
+      const n1Loaded = Boolean(window.lumeFolderStackUI && window.lumeFocusHubUI && window.lumeWeatherUI && window.lumeTopBarUI);
+      return { beforePreset, afterApply, afterUndo, wrappedRangeMarks, leftoverRangeWraps, n1Loaded };
+    })()`);
+    assert.equal(routeLmnRes.afterApply.glassTexture, 'cyber', 'clicking cyber-neon preset must apply cyber texture');
+    assert.equal(routeLmnRes.afterApply.toastShown, true, 'preset click must show Toast');
+    assert.equal(routeLmnRes.afterApply.toastHasAction, true, 'preset Toast must render actionable Undo button');
+    assert.ok(routeLmnRes.afterApply.undoText.length > 0, 'preset Undo button must have non-empty label');
+    assert.deepEqual(routeLmnRes.afterUndo, routeLmnRes.beforePreset, 'clicking Undo must cleanly restore previous visual settings');
+    assert.ok(routeLmnRes.wrappedRangeMarks >= 1, 'slider search highlights must wrap inside .range-label-text to eliminate flex gaps');
+    assert.equal(routeLmnRes.leftoverRangeWraps, 0, 'clearing search must unwrap all temporary .range-label-text spans');
+    assert.equal(routeLmnRes.n1Loaded, true, 'extracted N1 UI controllers (folder-stack, focus-hub, weather, top-bar) must be loaded');
 
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);

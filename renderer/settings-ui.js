@@ -12,6 +12,14 @@
       parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
       parent.normalize();
     }
+    const rangeWraps = root.querySelectorAll('span.range-label-text');
+    for (const wrap of rangeWraps) {
+      const parent = wrap.parentNode;
+      if (!parent) continue;
+      while (wrap.firstChild) parent.insertBefore(wrap.firstChild, wrap);
+      parent.removeChild(wrap);
+      parent.normalize();
+    }
   }
 
   // Bilingual search aliases so users in Chinese UI can type common English terms (e.g. "blur", "tray", "mica") and vice versa
@@ -92,6 +100,21 @@
         const low = rawText.toLowerCase();
         if (terms.some((t) => low.includes(t)) || (findPinyinSpan && findPinyinSpan(rawText, pinyinQuery))) {
           textNodes.push(node);
+        }
+      }
+      if (textNodes.length && el.matches('.range-row > span') && !el.querySelector(':scope > .range-label-text')) {
+        const wrap = document.createElement('span');
+        wrap.className = 'range-label-text';
+        const stopBefore = el.querySelector(':scope > output, :scope > .range-row-actions, :scope > button');
+        const toMove = [];
+        for (const child of [...el.childNodes]) {
+          if (child === stopBefore) break;
+          if (child.nodeType === 1 && child.matches('output, .range-row-actions, button')) break;
+          toMove.push(child);
+        }
+        if (toMove.length) {
+          for (const nodeToMove of toMove) wrap.appendChild(nodeToMove);
+          el.insertBefore(wrap, stopBefore || el.firstChild);
         }
       }
       for (const tn of textNodes) {
@@ -679,14 +702,44 @@
         }
       });
 
-      document.querySelector('#settingsSearchInput')?.addEventListener('input', (event) => {
-        filterSettingsByQuery(event.currentTarget.value);
+      const SEARCH_COALESCE_MS = 45;
+      let searchCoalesceTimer = 0;
+      let searchPendingQuery = '';
+      function cancelPendingSearchFilter() {
+        if (searchCoalesceTimer) {
+          clearTimeout(searchCoalesceTimer);
+          searchCoalesceTimer = 0;
+        }
+      }
+      function scheduleSettingsSearchFilter(rawQuery, { immediate = false } = {}) {
+        const value = String(rawQuery ?? '');
+        if (immediate || !value.trim()) {
+          cancelPendingSearchFilter();
+          filterSettingsByQuery(value);
+          return;
+        }
+        searchPendingQuery = value;
+        cancelPendingSearchFilter();
+        searchCoalesceTimer = setTimeout(() => {
+          searchCoalesceTimer = 0;
+          filterSettingsByQuery(searchPendingQuery);
+        }, SEARCH_COALESCE_MS);
+      }
+
+      const searchInputEl = document.querySelector('#settingsSearchInput');
+      searchInputEl?.addEventListener('input', (event) => {
+        // Real user keystrokes coalesce across 45ms bursts; programmatic/test events & empty clears run synchronously
+        scheduleSettingsSearchFilter(event.currentTarget.value, { immediate: !event.isTrusted });
+      });
+      searchInputEl?.addEventListener('compositionend', (event) => {
+        scheduleSettingsSearchFilter(event.currentTarget.value, { immediate: true });
       });
 
       document.querySelector('#settingsSearchClear')?.addEventListener('click', () => {
         const input = document.querySelector('#settingsSearchInput');
         if (input) {
           input.value = '';
+          cancelPendingSearchFilter();
           filterSettingsByQuery('');
           input.focus();
         }
@@ -705,6 +758,7 @@
           if (tabId) {
             if (searchEl.value) {
               searchEl.value = '';
+              cancelPendingSearchFilter();
               filterSettingsByQuery('');
             }
             selectSettingsTab(tabId);
@@ -721,6 +775,7 @@
           event.preventDefault();
           event.stopImmediatePropagation();
           searchEl.value = '';
+          cancelPendingSearchFilter();
           filterSettingsByQuery('');
           return;
         }

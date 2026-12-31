@@ -10,6 +10,7 @@ window.createDockMotion = function createDockMotion(row) {
   let overflowFrame = null;
   let metrics = [];
   let metricsDirty = true;
+  let cachedRowRect = null;
   let radius = 95;
   let rowSpan = 1;
   let glassInsetTotal = 148;
@@ -143,10 +144,12 @@ window.createDockMotion = function createDockMotion(row) {
       cross: vertical ? cell.offsetWidth : cell.offsetHeight,
       separator: cell.classList.contains('dock-separator') || cell.classList.contains('dock-tray-stack'),
     }));
+    cachedRowRect = row.getBoundingClientRect();
     metricsDirty = false;
   }
   const scheduleResizeSync = () => {
     metricsDirty = true;
+    cachedRowRect = null;
     if (!visible || overflowFrame !== null) return;
     overflowFrame = requestAnimationFrame(() => { overflowFrame = null; syncOverflow(); schedule(); });
   };
@@ -168,7 +171,9 @@ window.createDockMotion = function createDockMotion(row) {
     const dt = Math.min(0.032, elapsed / 1000);
     const stiffness = 240 * speedFactor * speedFactor;
     const damping = 2 * 0.64 * Math.sqrt(stiffness);
-    const rect = row.getBoundingClientRect();
+    const rect = (cachedRowRect && cachedRowRect.width > 0 && cachedRowRect.height > 0)
+      ? cachedRowRect
+      : (cachedRowRect = row.getBoundingClientRect());
     const center = pointer === null ? null : (vertical ? (pointer - rect.top + row.scrollTop) : (pointer - rect.left + row.scrollLeft));
     let total = 0;
     for (let index = 0; index < cells.length; index++) {

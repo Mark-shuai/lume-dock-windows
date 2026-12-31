@@ -499,7 +499,10 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       const rawTrim = search.value.trim();
       const isDirectWeb = activeQuick.actions.some(a => a.id?.startsWith('quick-url') || a.id?.startsWith('quick-search-'));
       if (rawTrim.length >= 2 && !activeQuick.calc && !activeQuick.bookmarkMode && !activeQuick.windowMode && !activeQuick.snippetMode && !activeQuick.usageMode && !activeQuick.sceneMode && !activeQuick.isConverted && !isDirectWeb && window.dockAPI?.searchLocalFiles) {
-        void loadLocalFileQuickItems(rawTrim, 4, true);
+        scheduleLocalFileQuickItems(rawTrim, 4, true, 140);
+      } else {
+        clearTimeout(fileSearchDebounceTimer);
+        fileSearchDebounceTimer = null;
       }
     }
     if (loading && !loaded && !filtered.length) {
@@ -624,7 +627,17 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }
 
   let fileQuerySeq = 0;
+  let fileSearchDebounceTimer = null;
+  function scheduleLocalFileQuickItems(q, limit = 8, appendMode = false, delayMs = 140) {
+    clearTimeout(fileSearchDebounceTimer);
+    fileSearchDebounceTimer = setTimeout(() => {
+      fileSearchDebounceTimer = null;
+      void loadLocalFileQuickItems(q, limit, appendMode);
+    }, delayMs);
+  }
   async function loadLocalFileQuickItems(q, limit = 8, appendMode = false) {
+    clearTimeout(fileSearchDebounceTimer);
+    fileSearchDebounceTimer = null;
     const seq = ++fileQuerySeq;
     if (!window.dockAPI?.searchLocalFiles) return;
     try {

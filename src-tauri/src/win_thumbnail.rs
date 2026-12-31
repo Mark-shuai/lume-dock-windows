@@ -2,6 +2,7 @@
 //! and BGRA-to-JPEG data-URL encoding (zero DLL injection; strict `PW_RENDERFULLCONTENT` only).
 
 use crate::win_windows::executable_key;
+#[cfg(not(windows))]
 use std::collections::HashMap;
 
 fn thumb_exe_basename(norm: &str) -> &str {
@@ -321,6 +322,7 @@ mod platform {
 }
 
 #[cfg(windows)]
+#[allow(unused_imports)]
 pub use platform::{
     capture_window_thumbnail, capture_window_thumbnails_batch, prewarm_window_thumbnail,
 };

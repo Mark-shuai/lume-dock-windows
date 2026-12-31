@@ -378,7 +378,8 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(appJs, /function scheduleRenderDock\b/);
   assert.match(appJs, /function syncDynamicIconsTimer\b/);
   assert.match(appJs, /function syncKeepAwakeTimer\b/);
-  assert.match(appJs, /var topBarTelemetryTimer\s*=/);
+  assert.match(appJs, /topBarCtrl\?\.dispose\?\.\(\)/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'renderer/top-bar-ui.js'), 'utf8'), /clearInterval\(topBarTelemetryTimer\)/);
   assert.match(appJs, /const prefElCache\s*=\s*new Map/);
   assert.match(stylesCss, /\.modules-anchor-bar\b/);
   assert.match(stylesCss, /\.setting-mutual-notice\b/);
@@ -538,8 +539,9 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(appJs, /lastSnapshotsSyncSig/);
   assert.match(appJs, /lastScenesSyncSig/);
   assert.match(appJs, /function pruneIdleWindowDom\b/);
-  assert.match(appJs, /lastTopBarBatteryAt/);
-  assert.match(appJs, /lastTopBarVolumeAt/);
+  const topBarUiJs = fs.readFileSync(path.join(ROOT, 'renderer/top-bar-ui.js'), 'utf8');
+  assert.match(topBarUiJs, /lastTopBarBatteryAt/);
+  assert.match(topBarUiJs, /lastTopBarVolumeAt/);
   assert.match(appJs, /target\.tagName === 'TEXTAREA'/);
   assert.ok(appJs.split('\n').length < 15350, `renderer/app.js should stay slim (<15350 lines) after Route K1 extraction, got ${appJs.split('\n').length}`);
 
@@ -567,5 +569,58 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
       assert.equal(src.includes(banned), false, `${label} must never contain injection API ${banned}`);
     }
+  }
+
+  // 23. Routes L + M + N (v0.35.10): O(1) cross-window raw-string sync short-circuit, zero-reflow hover/islands, debounced launcher file scan, clock DOM cache, preset Undo Toast, search coalesce & slider <mark> gap fix, mini-preview cache & CSS contain, frontend & Rust layout modularization
+  const customIconsJs = fs.readFileSync(path.join(ROOT, 'renderer/custom-icons.js'), 'utf8');
+  const dockIslandsJs = fs.readFileSync(path.join(ROOT, 'renderer/dock-islands.js'), 'utf8');
+  const launcherJs = fs.readFileSync(path.join(ROOT, 'renderer/launcher.js'), 'utf8');
+  assert.match(customIconsJs, /if \(raw === lastRaw\) return false;/);
+  assert.match(appJs, /const mediaFieldChanged = MEDIA_ASSET_FIELDS\.some/);
+  assert.match(appJs, /const rawItems = localStorage\.getItem\(STORAGE_KEY\)/);
+  assert.match(appJs, /const clockDomRefs =/);
+  assert.match(appJs, /let lastClockMinuteKey = ''/);
+  assert.match(dockMotionJs, /let cachedRowRect = null/);
+  assert.match(dockIslandsJs, /const childRects = new Array/);
+  assert.match(launcherJs, /function scheduleLocalFileQuickItems\b/);
+
+  assert.match(appJs, /function restoreVisualSnapshot\b/);
+  assert.match(appJs, /const miniDock = \$pref\('#settingsMiniDock'\)/);
+  assert.match(appJs, /setCssVar\(miniDock, '--mini-radius'/);
+  assert.match(settingsUiJs, /range-label-text/);
+  assert.match(settingsUiJs, /SEARCH_COALESCE_MS\s*=\s*45/);
+  assert.match(settingsUiJs, /function scheduleSettingsSearchFilter\b/);
+  assert.match(settingsUiJs, /addEventListener\('compositionend'/);
+  assert.match(i18nJs, /\.range-label-text/);
+  assert.match(stylesCss, /\.range-row > span > \.range-label-text/);
+  assert.match(stylesCss, /contain:\s*layout style;/);
+
+  const folderStackUiMod = require(path.join(ROOT, 'renderer/folder-stack-ui.js'));
+  const focusHubUiMod = require(path.join(ROOT, 'renderer/focus-hub-ui.js'));
+  const weatherUiMod = require(path.join(ROOT, 'renderer/weather-ui.js'));
+  const topBarUiMod = require(path.join(ROOT, 'renderer/top-bar-ui.js'));
+  assert.equal(folderStackUiMod.isStackCandidate('C:\\Users\\Demo\\Docs'), true);
+  assert.equal(folderStackUiMod.isStackCandidate('C:\\Apps\\demo.exe'), false);
+  assert.equal(folderStackUiMod.formatStackSize(2048), '2.0 KB');
+  assert.equal(folderStackUiMod.stackBadgeLabel({ kind: 'pdf' }), 'PDF');
+  assert.equal(focusHubUiMod.formatPomo(125), '02:05');
+  assert.equal(weatherUiMod.formatWeatherTemp(20, 'c'), '20°C');
+  assert.equal(weatherUiMod.formatWeatherTemp(20, 'f'), '68°F');
+  assert.equal(typeof topBarUiMod.createTopBarUI, 'function');
+  for (const scriptSrc of ['./folder-stack-ui.js', './focus-hub-ui.js', './weather-ui.js', './top-bar-ui.js']) {
+    const pos = html.indexOf(scriptSrc);
+    assert.ok(pos > 0 && pos < appIdx, `index.html must load ${scriptSrc} before app.js`);
+  }
+  assert.ok(appJs.split('\n').length < 14650, `renderer/app.js should stay <14650 lines after Route N1 extraction, got ${appJs.split('\n').length}`);
+
+  const winLayoutRs = fs.readFileSync(path.join(srcDir, 'win_window_layout.rs'), 'utf8');
+  const winMonitorRs = fs.readFileSync(path.join(srcDir, 'win_monitor.rs'), 'utf8');
+  assert.match(libRs, /^mod win_window_layout;/m, 'lib.rs must declare mod win_window_layout');
+  assert.match(winMonitorRs, /pub use crate::win_window_layout::/);
+  assert.ok(winMonitorRs.split('\n').length < 3150, `win_monitor.rs should stay <3150 lines after extracting win_window_layout.rs, got ${winMonitorRs.split('\n').length}`);
+  const winLayoutProd = winLayoutRs.split('#[cfg(test)]')[0];
+  assert.equal(/\.lock\(\)\.unwrap\(\)/.test(winLayoutProd), false, 'win_window_layout.rs must have 0 non-test .lock().unwrap()');
+  for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+    assert.equal(winLayoutRs.includes(banned), false, `win_window_layout.rs must never contain injection API ${banned}`);
   }
 });

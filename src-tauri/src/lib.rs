@@ -37,6 +37,7 @@ mod win_tray_proxy;
 mod win_updater;
 mod win_wallpaper;
 mod win_watchdog;
+mod win_window_layout;
 mod win_windhawk;
 mod win_windows;
 

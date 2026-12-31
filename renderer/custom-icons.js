@@ -32,6 +32,7 @@
   function createStore(storage) {
     let records = [];
     let index = new Map();
+    let lastRaw = undefined;
     const reindex = () => {
       index.clear();
       for (const record of records) for (const key of record.keys) index.set(key, record);
@@ -39,8 +40,12 @@
     const sameRecords = (a, b) => a.length === b.length && a.every((record, i) => record.icon === b[i].icon &&
       record.keys.length === b[i].keys.length && record.keys.every((key, j) => key === b[i].keys[j]));
     function sync() {
+      let raw = null;
+      try { raw = storage.getItem(STORAGE_KEY); } catch { raw = null; }
+      if (raw === lastRaw) return false;
+      lastRaw = raw;
       let incoming;
-      try { incoming = normalize(JSON.parse(storage.getItem(STORAGE_KEY))); } catch { incoming = []; }
+      try { incoming = normalize(JSON.parse(raw)); } catch { incoming = []; }
       if (sameRecords(records, incoming)) return false;
       records = incoming;
       reindex();
@@ -49,8 +54,10 @@
     function persist(next) {
       const normalized = normalize(next);
       if (!sameRecords(normalized, next)) throw new Error('自定义图标空间已满，请先恢复一些默认图标');
-      try { storage.setItem(STORAGE_KEY, JSON.stringify(next)); }
+      const serialized = JSON.stringify(next);
+      try { storage.setItem(STORAGE_KEY, serialized); }
       catch { throw new Error('图标保存失败，本地空间不足或不可用'); }
+      lastRaw = serialized;
       records = next; reindex();
     }
     const matching = item => [...new Set(keysFor(item).map(key => index.get(key)).filter(Boolean))];

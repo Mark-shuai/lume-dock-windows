@@ -3,6 +3,7 @@
 //! `SysListView32` and sends `WM_COMMAND` (`0x7402`), plus a lightweight `WH_MOUSE_LL`
 //! gesture detector that filters out drags, bounce, triple-clicks, and icon hits.
 
+#[cfg(not(windows))]
 use crate::win_desktop::SystemActionResult;
 use serde::Serialize;
 

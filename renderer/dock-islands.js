@@ -118,16 +118,22 @@
 
     const children = [...rowEl.children].filter((el) => el.classList?.contains('dock-item'));
     const groups = partitionDockItems(describeDomChildren(children));
+    // Route L2: Strict Read-Then-Write batch — read every bounding rect ONCE upfront before mutating any pill styles (zero layout thrashing)
     const dockRect = dockEl.getBoundingClientRect();
     const rowRect = rowEl.getBoundingClientRect();
     if (dockRect.width < 10 || dockRect.height < 10) return [];
+    const isScrollable = rowEl.classList.contains('is-scrollable');
+    const childRects = new Array(children.length);
+    const childHovered = new Array(children.length);
 
-    // Compute uniform cross-axis band from visible non-separator icons so every island aligns perfectly
     let bandMinCross = Infinity;
     let bandMaxCross = -Infinity;
-    for (const el of children) {
-      if (el.classList.contains('dock-separator')) continue;
+    for (let i = 0; i < children.length; i++) {
+      const el = children[i];
       const r = el.getBoundingClientRect();
+      childRects[i] = r;
+      childHovered[i] = Boolean(el.matches?.(':hover') || el.querySelector?.(':focus-visible'));
+      if (el.classList.contains('dock-separator')) continue;
       if (r.width <= 0 || r.height <= 0) continue;
       if (vertical) {
         if (r.left < bandMinCross) bandMinCross = r.left;
@@ -139,9 +145,10 @@
     }
     if (!Number.isFinite(bandMinCross)) return [];
 
-    const existingPills = [...layer.children];
+    const xPad = vertical ? Math.max(8, padY) : Math.max(10, padX);
+    const yPad = vertical ? Math.max(10, padX) : Math.max(8, padY);
+    const plans = [];
     const hitRects = [];
-    let pillIdx = 0;
 
     for (const group of groups) {
       let minL = Infinity;
@@ -151,11 +158,9 @@
       let hovered = false;
 
       for (const idx of group.indices) {
-        const el = children[idx];
-        if (!el) continue;
-        if (el.matches?.(':hover') || el.querySelector?.(':focus-visible')) hovered = true;
-        const r = el.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
+        const r = childRects[idx];
+        if (!r || r.width <= 0 || r.height <= 0) continue;
+        if (childHovered[idx]) hovered = true;
         if (r.left < minL) minL = r.left;
         if (r.top < minT) minT = r.top;
         if (r.right > maxR) maxR = r.right;
@@ -163,51 +168,54 @@
       }
       if (!Number.isFinite(minL) || maxR <= minL || maxB <= minT) continue;
 
-      const xPad = vertical ? Math.max(8, padY) : Math.max(10, padX);
-      const yPad = vertical ? Math.max(10, padX) : Math.max(8, padY);
-
       const left = vertical ? (bandMinCross - xPad) : (minL - xPad);
       const right = vertical ? (bandMaxCross + xPad) : (maxR + xPad);
       const top = vertical ? (minT - yPad) : (bandMinCross - yPad);
       const bottom = vertical ? (maxB + yPad) : (bandMaxCross + yPad);
 
-      // Clamp within dock scroll viewport when scrollable
-      const clampedL = rowEl.classList.contains('is-scrollable') && !vertical ? Math.max(rowRect.left, left) : left;
-      const clampedR = rowEl.classList.contains('is-scrollable') && !vertical ? Math.min(rowRect.right, right) : right;
-      const clampedT = rowEl.classList.contains('is-scrollable') && vertical ? Math.max(rowRect.top, top) : top;
-      const clampedB = rowEl.classList.contains('is-scrollable') && vertical ? Math.min(rowRect.bottom, bottom) : bottom;
-
+      const clampedL = isScrollable && !vertical ? Math.max(rowRect.left, left) : left;
+      const clampedR = isScrollable && !vertical ? Math.min(rowRect.right, right) : right;
+      const clampedT = isScrollable && vertical ? Math.max(rowRect.top, top) : top;
+      const clampedB = isScrollable && vertical ? Math.min(rowRect.bottom, bottom) : bottom;
       if (clampedR - clampedL < 8 || clampedB - clampedT < 8) continue;
 
+      plans.push({
+        kind: group.kind,
+        hovered,
+        nextL: clampedL - dockRect.left,
+        nextT: clampedT - dockRect.top,
+        nextW: clampedR - clampedL,
+        nextH: clampedB - clampedT,
+      });
+      hitRects.push({ left: clampedL, top: clampedT, right: clampedR, bottom: clampedB });
+    }
+
+    const existingPills = [...layer.children];
+    for (let pillIdx = 0; pillIdx < plans.length; pillIdx++) {
+      const plan = plans[pillIdx];
       let pill = existingPills[pillIdx];
       if (!pill) {
         pill = document.createElement('div');
         pill.className = 'dock-island-pill';
         layer.appendChild(pill);
       }
-      pill.dataset.islandKind = group.kind;
-      pill.classList.toggle('is-hovered', hovered);
-      const nextL = clampedL - dockRect.left;
-      const nextT = clampedT - dockRect.top;
-      const nextW = clampedR - clampedL;
-      const nextH = clampedB - clampedT;
+      if (pill.dataset.islandKind !== plan.kind) pill.dataset.islandKind = plan.kind;
+      if (pill.classList.contains('is-hovered') !== plan.hovered) pill.classList.toggle('is-hovered', plan.hovered);
       const prev = pill._lumeGeom;
       if (!prev
-        || Math.abs(prev.l - nextL) >= 0.5
-        || Math.abs(prev.t - nextT) >= 0.5
-        || Math.abs(prev.w - nextW) >= 0.5
-        || Math.abs(prev.h - nextH) >= 0.5) {
-        pill.style.left = `${nextL.toFixed(1)}px`;
-        pill.style.top = `${nextT.toFixed(1)}px`;
-        pill.style.width = `${nextW.toFixed(1)}px`;
-        pill.style.height = `${nextH.toFixed(1)}px`;
-        pill._lumeGeom = { l: nextL, t: nextT, w: nextW, h: nextH };
+        || Math.abs(prev.l - plan.nextL) >= 0.5
+        || Math.abs(prev.t - plan.nextT) >= 0.5
+        || Math.abs(prev.w - plan.nextW) >= 0.5
+        || Math.abs(prev.h - plan.nextH) >= 0.5) {
+        pill.style.left = `${plan.nextL.toFixed(1)}px`;
+        pill.style.top = `${plan.nextT.toFixed(1)}px`;
+        pill.style.width = `${plan.nextW.toFixed(1)}px`;
+        pill.style.height = `${plan.nextH.toFixed(1)}px`;
+        pill._lumeGeom = { l: plan.nextL, t: plan.nextT, w: plan.nextW, h: plan.nextH };
       }
-      hitRects.push({ left: clampedL, top: clampedT, right: clampedR, bottom: clampedB });
-      pillIdx++;
     }
 
-    while (layer.children.length > pillIdx) {
+    while (layer.children.length > plans.length) {
       layer.lastElementChild.remove();
     }
 

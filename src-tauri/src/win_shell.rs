@@ -405,10 +405,9 @@ mod platform {
     };
     use windows::Win32::UI::Shell::{
         ILCreateFromPathW, ILFree, SHEmptyRecycleBinW, SHFileOperationW,
-        SHOpenFolderAndSelectItems, SHQueryRecycleBinW, ShellExecuteExW, ShellExecuteW,
-        FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SEE_MASK_NOASYNC,
-        SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHELLEXECUTEINFOW,
-        SHFILEOPSTRUCTW, SHQUERYRBINFO,
+        SHOpenFolderAndSelectItems, SHQueryRecycleBinW, ShellExecuteW, FOF_ALLOWUNDO,
+        FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHERB_NOCONFIRMATION,
+        SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHFILEOPSTRUCTW, SHQUERYRBINFO,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, WM_NULL,

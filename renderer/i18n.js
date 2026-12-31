@@ -808,9 +808,10 @@
     }
 
     for (const [inputId, enPrefix] of EN_RANGE_LABELS) {
-      const span = doc.getElementById(inputId)?.closest?.('.range-row')?.querySelector('span');
+      const span = doc.getElementById(inputId)?.closest?.('.range-row')?.querySelector(':scope > span');
       if (!span) continue;
-      const tn = [...span.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+      const host = span.querySelector(':scope > .range-label-text') || span;
+      const tn = [...host.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
       if (tn) {
         if (span.dataset.i18nZh === undefined) span.dataset.i18nZh = tn.textContent;
         tn.textContent = isEn ? enPrefix : span.dataset.i18nZh;
