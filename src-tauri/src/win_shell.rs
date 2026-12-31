@@ -382,6 +382,7 @@ mod platform {
     use std::ffi::OsStr;
     use std::io::Read as _;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};

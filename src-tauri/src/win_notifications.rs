@@ -134,7 +134,7 @@ mod platform {
         dedup_and_sort_notifications, sanitize_notification_text, GlassNotificationItem,
         NotificationAccessResult, NotificationListResult,
     };
-    use crate::win_shell::winrt_datetime_to_unix_ms;
+    use crate::win_media::winrt_datetime_to_unix_ms;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};

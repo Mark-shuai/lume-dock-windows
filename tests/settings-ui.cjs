@@ -1478,25 +1478,33 @@ app.whenReady().then(async () => {
       };
     });
     const muteRes = await js(`(async () => {
+      clearInterval(windowsTimer);
+      windowsTimer = null;
       const fakeGroup = {
         exeKey: 'demoplayer.exe',
         appName: 'DemoPlayer',
         windows: [{ hwnd: '9001', pid: 4321, title: 'Demo Video - 1080p', active: true, minimized: false, topmost: false, opacity: 100 }],
       };
-      windowPopoverState = { exeKey: 'demoplayer.exe', name: 'DemoPlayer', target: null, launchArgs: '', itemId: null, article: dockRow.querySelector('.dock-item') };
-      windowPopover.hidden = false;
-      renderWindowPopover(fakeGroup);
-      await new Promise(r => setTimeout(r, 120));
-      const btn = windowPopoverList.querySelector('.window-row-mute');
-      const visibleBefore = Boolean(btn && !btn.hidden);
-      const pressedBefore = btn?.getAttribute('aria-pressed');
-      btn?.click();
-      await new Promise(r => setTimeout(r, 80));
-      const pressedAfter = btn?.getAttribute('aria-pressed');
-      const isMutedClass = Boolean(btn?.classList.contains('is-muted'));
-      const stillOpen = !windowPopover.hidden;
-      closeWindowPopover();
-      return { visibleBefore, pressedBefore, pressedAfter, isMutedClass, stillOpen };
+      try {
+        openWindowsByExe.set('demoplayer.exe', fakeGroup);
+        windowPopoverState = { exeKey: 'demoplayer.exe', name: 'DemoPlayer', target: null, launchArgs: '', itemId: null, article: dockRow.querySelector('.dock-item') };
+        windowPopover.hidden = false;
+        renderWindowPopover(fakeGroup);
+        await new Promise(r => setTimeout(r, 120));
+        const btn = windowPopoverList.querySelector('.window-row-mute');
+        const visibleBefore = Boolean(btn && !btn.hidden);
+        const pressedBefore = btn?.getAttribute('aria-pressed');
+        btn?.click();
+        await new Promise(r => setTimeout(r, 80));
+        const pressedAfter = btn?.getAttribute('aria-pressed');
+        const isMutedClass = Boolean(btn?.classList.contains('is-muted'));
+        const stillOpen = !windowPopover.hidden;
+        closeWindowPopover();
+        return { visibleBefore, pressedBefore, pressedAfter, isMutedClass, stillOpen };
+      } finally {
+        openWindowsByExe.delete('demoplayer.exe');
+        syncRunningTimer();
+      }
     })()`);
     assert.equal(muteRes.visibleBefore, true, 'window preview card reveals mute button when matching audio session exists');
     assert.equal(muteRes.pressedBefore, 'false', 'mute button starts unmuted');
