@@ -94,7 +94,7 @@ mod platform {
         out
     }
 
-    unsafe fn is_hwnd_activated(hwnd: HWND, pid: u32, was_iconic: bool) -> bool {
+    pub(crate) unsafe fn is_hwnd_activated(hwnd: HWND, pid: u32, was_iconic: bool) -> bool {
         if !IsWindow(hwnd).as_bool() {
             return false;
         }
@@ -924,6 +924,6 @@ pub use platform::{
 
 #[cfg(windows)]
 pub(crate) use platform::{
-    try_taskbar_uia_toggle_window, try_wake_qq_hotkey, try_wake_tray_silent_uia_only,
-    try_wake_wechat_hotkey,
+    is_hwnd_activated, try_taskbar_uia_toggle_window, try_wake_qq_hotkey,
+    try_wake_tray_silent_uia_only, try_wake_wechat_hotkey,
 };

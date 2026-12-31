@@ -497,8 +497,8 @@ pub(crate) mod platform {
         switch_virtual_desktop,
     };
     use crate::win_taskbar_uia::{
-        try_taskbar_uia_toggle_window, try_wake_qq_hotkey, try_wake_tray_silent_uia_only,
-        try_wake_wechat_hotkey,
+        is_hwnd_activated, try_taskbar_uia_toggle_window, try_wake_qq_hotkey,
+        try_wake_tray_silent_uia_only, try_wake_wechat_hotkey,
     };
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
