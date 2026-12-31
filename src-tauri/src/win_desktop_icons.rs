@@ -93,6 +93,7 @@ mod platform {
         desktop_icons_toggle_message, DesktopBlankDoubleClickState, DesktopIconsToggleEvent,
         PRESENTATION_HID_DESKTOP_ICONS,
     };
+    use crate::win_common::wide_nul;
     use crate::win_desktop::SystemActionResult;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{mpsc, Mutex, OnceLock};
@@ -108,10 +109,6 @@ mod platform {
         MSLLHOOKSTRUCT, SMTO_ABORTIFHUNG, SM_CXDOUBLECLK, SM_CYDOUBLECLK, WH_MOUSE_LL,
         WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT,
     };
-
-    fn wide_nul(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
 
     /// Locates Windows Explorer's active desktop `SHELLDLL_DefView` (under `Progman`, nested
     /// child `WorkerW` on Win11 24H2+, or top-level `WorkerW` when live wallpapers split the

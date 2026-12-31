@@ -107,12 +107,14 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   // 3. Feature 2: Real-Time Dynamic Wallpaper Accent
   const powerRs = fs.readFileSync(path.join(srcDir, 'win_power.rs'), 'utf8');
   const desktopRs = fs.readFileSync(path.join(srcDir, 'win_desktop.rs'), 'utf8');
+  const wallpaperRs = fs.readFileSync(path.join(srcDir, 'win_wallpaper.rs'), 'utf8');
   const appJs = fs.readFileSync(path.join(ROOT, 'renderer/app.js'), 'utf8');
   assert.match(powerRs, /SPI_SETDESKWALLPAPER/);
   assert.match(powerRs, /WM_SETTINGCHANGE/);
   assert.match(powerRs, /pub fn wallpaper_change_epoch\b/);
-  assert.match(desktopRs, /pub fn derive_wallpaper_surface_tint\b/);
-  assert.match(desktopRs, /current_wallpaper_signature/);
+  assert.match(wallpaperRs, /pub fn derive_wallpaper_surface_tint\b/);
+  assert.match(wallpaperRs, /current_wallpaper_signature/);
+  assert.match(desktopRs, /pub use crate::win_wallpaper::/);
   assert.match(appJs, /autoWallpaperAccent:\s*false/);
 
   // 4. Feature 3: Drag-to-Top Drop Notch
@@ -189,9 +191,9 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     overlaysCss,
     /:root\[data-theme="light"\]\[data-wallpaper-tint="1"\]:not\(\[data-dock-shape="islands"\]\):not\(\[data-dock-bg="none"\]\)\s+\.dock::before/,
   );
-  assert.match(desktopRs, /pub fn has_meaningful_frame_pixels\b/);
-  assert.match(desktopRs, /pub fn parse_wallpaper_engine_selected_file\b/);
-  assert.match(desktopRs, /pub fn decode_image_file_rgb_48\b/);
+  assert.match(wallpaperRs, /pub fn has_meaningful_frame_pixels\b/);
+  assert.match(wallpaperRs, /pub fn parse_wallpaper_engine_selected_file\b/);
+  assert.match(wallpaperRs, /pub fn decode_image_file_rgb_48\b/);
 
   // 10. Settings UI declutter & Dock right-click Settings entry guards
   assert.match(appJs, /showSettingsInDock:\s*false/);
@@ -393,5 +395,112 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   for (const [label, src] of [['win_desktop_icons.rs', desktopIconsRs], ['win_audio.rs', audioRs]]) {
     const nonTestPart = src.split('#[cfg(test)]')[0];
     assert.equal(/\.lock\(\)\.unwrap\(\)/.test(nonTestPart), false, `${label} must have 0 non-test .lock().unwrap()`);
+  }
+
+  // 21. Routes F + G + H (v0.35.8): Modified-only filter pill, full English i18n, decluttered apps toolbar + live filter, persistent tab memory, dirty-checked CSS/dataset cache, lazy modal script loader, gated recycle-bin timer, frontend/Rust modularization & cached audio peak meter COM worker
+  assert.equal(schema.resolveControlSettingKey({ id: 'iconSize' }, { iconSize: 64 }), 'iconSize');
+  assert.equal(schema.resolveControlSettingKey({ id: 'hideDockBackgroundToggle' }, { hideDockBackground: false }), 'hideDockBackground');
+  assert.equal(schema.resolveControlSettingKey({ id: 'dockShapeSelect' }, { dockShape: 'pill' }), 'dockShape');
+  assert.equal(schema.isControlModified({ id: 'iconSize' }, { iconSize: 76 }, { iconSize: 64 }), true);
+  assert.equal(schema.isControlModified({ id: 'iconSize' }, { iconSize: 64 }, { iconSize: 64 }), false);
+  assert.equal(
+    schema.countAllModified(
+      { iconSize: 76, hideDockBackground: true, dockShape: 'pill' },
+      { iconSize: 64, hideDockBackground: false, dockShape: 'pill' },
+    ),
+    2,
+    'countAllModified must count cross-tab modified keys without duplicates',
+  );
+
+  const lazyLoader = require(path.join(ROOT, 'renderer/lazy-loader.js'));
+  assert.equal(typeof lazyLoader.lumeLoadScript, 'function', 'lazy-loader.js must export lumeLoadScript');
+  assert.equal(typeof lazyLoader.isScriptQueued, 'function', 'lazy-loader.js must export isScriptQueued');
+
+  const clockMenuMod = require(path.join(ROOT, 'renderer/dock-clock-menu.js'));
+  const mockClockSettings = { dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockFont: 'system', showDockClock: true };
+  let clockPersisted = 0;
+  const clockCtrl = clockMenuMod.createDockClockMenuController({
+    getSettings: () => mockClockSettings,
+    persistPreferences: () => { clockPersisted++; },
+  });
+  assert.equal(clockCtrl.applyDockClockAction('clock-style:time-seconds'), true);
+  assert.equal(mockClockSettings.dockClockStyle, 'time-seconds');
+  assert.equal(clockCtrl.applyDockClockAction('clock-pos:float-right'), true);
+  assert.equal(mockClockSettings.dockClockPosition, 'float-right');
+  assert.equal(clockCtrl.applyDockClockAction('clock-font:mono'), true);
+  assert.equal(mockClockSettings.dockClockFont, 'mono');
+  assert.equal(clockCtrl.applyDockClockAction('hide-dock-clock'), true);
+  assert.equal(mockClockSettings.showDockClock, false);
+  assert.equal(clockPersisted, 4);
+
+  const themeStudioMod = require(path.join(ROOT, 'renderer/theme-studio-ui.js'));
+  assert.equal(typeof themeStudioMod.createThemeStudioUI, 'function', 'theme-studio-ui.js must export createThemeStudioUI');
+  assert.equal(typeof themeStudioMod.COMMUNITY_THEMES_CACHE_KEY, 'string');
+
+  assert.ok(html.includes('id="settingsModifiedFilterBtn"'), 'index.html must include #settingsModifiedFilterBtn');
+  assert.ok(html.includes('id="manageComponentsMenu"'), 'index.html must include #manageComponentsMenu dropdown');
+  assert.ok(html.includes('id="manageImportMenu"'), 'index.html must include #manageImportMenu dropdown');
+  assert.ok(html.includes('id="manageBackupMenu"'), 'index.html must include #manageBackupMenu dropdown');
+  assert.ok(html.includes('id="manageFilterInput"'), 'index.html must include #manageFilterInput');
+  assert.ok(html.includes('./lazy-loader.js'), 'index.html must load ./lazy-loader.js');
+  assert.ok(html.includes('./dock-clock-menu.js'), 'index.html must load ./dock-clock-menu.js');
+  assert.ok(html.includes('./theme-studio-ui.js'), 'index.html must load ./theme-studio-ui.js');
+  assert.equal(html.includes('src="./share-card.js"'), false, 'share-card.js must be lazy-loaded on demand');
+  assert.equal(html.includes('src="./theme-gallery.js"'), false, 'theme-gallery.js must be lazy-loaded on demand');
+  assert.equal(html.includes('src="./welcome-studio.js"'), false, 'welcome-studio.js must be lazy-loaded on demand');
+
+  for (const enSelector of [
+    '#modulesAnchorBar [data-jump-target="dockModulesTitle"]',
+    '#dockModulesTitle',
+    '#dockTrayLayoutSelect option[value="horizontal"]',
+    '#hideBgMutualNotice',
+    '#settingsModifiedFilterLabel',
+    '#resetActiveTabBtn',
+    '#glassConfirmOkBtn',
+    '#manageImportMenuSummary',
+    '#manageFilterInput',
+  ]) {
+    assert.ok(i18nJs.includes(enSelector), `i18n.js must include English translation for ${enSelector}`);
+  }
+  assert.match(settingsUiJs, /localStorage\.setItem\(SETTINGS_TAB_KEY/);
+  assert.match(settingsUiJs, /function setModifiedFilter\b/);
+  assert.match(appJs, /const cssVarCache\s*=\s*new WeakMap/);
+  assert.match(appJs, /function setCssVar\b/);
+  assert.match(appJs, /function setDataset\b/);
+  assert.match(appJs, /var glassPostLayoutFrame\s*=/);
+  assert.match(appJs, /function syncRecycleBinTimer\b/);
+  assert.ok(appJs.split('\n').length < 15750, `renderer/app.js should stay slim (<15750 lines) after Route H extraction, got ${appJs.split('\n').length}`);
+
+  const commonRs = fs.readFileSync(path.join(srcDir, 'win_common.rs'), 'utf8');
+  const lumePackRs = fs.readFileSync(path.join(srcDir, 'win_lume_pack.rs'), 'utf8');
+  const snapRs = fs.readFileSync(path.join(srcDir, 'win_snap.rs'), 'utf8');
+  const thumbRs = fs.readFileSync(path.join(srcDir, 'win_thumbnail.rs'), 'utf8');
+  for (const modName of ['win_common', 'win_lume_pack', 'win_wallpaper', 'win_snap', 'win_thumbnail']) {
+    assert.match(libRs, new RegExp(`^mod ${modName};`, 'm'), `lib.rs must declare mod ${modName}`);
+  }
+  assert.match(commonRs, /pub(?:\(crate\))?\s+struct ComApartmentGuard/);
+  assert.match(audioRs, /PEAK_METER_WORKER/);
+  assert.match(audioRs, /ComApartmentGuard/);
+  assert.match(desktopRs, /pub use crate::win_lume_pack::/);
+  assert.match(winWinRs, /pub use crate::win_snap::/);
+  assert.match(winWinRs, /pub use crate::win_thumbnail::/);
+  assert.match(thumbRs, /pub fn capture_window_thumbnails_batch\b/);
+  assert.match(snapRs, /pub fn snap_window_to_rect\b/);
+  assert.match(lumePackRs, /pub fn build_lume_pack_bytes\b/);
+  assert.match(lumePackRs, /pub fn parse_lume_pack_bytes\b/);
+  assert.ok(desktopRs.split('\n').length < 2800, `win_desktop.rs should stay <2800 lines after splitting wallpaper & lume_pack, got ${desktopRs.split('\n').length}`);
+  assert.ok(winWinRs.split('\n').length < 6200, `win_windows.rs should stay <6200 lines after splitting snap & thumbnail, got ${winWinRs.split('\n').length}`);
+  for (const [label, src] of [
+    ['win_common.rs', commonRs],
+    ['win_lume_pack.rs', lumePackRs],
+    ['win_wallpaper.rs', wallpaperRs],
+    ['win_snap.rs', snapRs],
+    ['win_thumbnail.rs', thumbRs],
+  ]) {
+    const prod = src.split('#[cfg(test)]')[0];
+    assert.equal(/\.lock\(\)\.unwrap\(\)/.test(prod), false, `${label} must have 0 non-test .lock().unwrap()`);
+    for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+      assert.equal(src.includes(banned), false, `${label} must never contain injection API ${banned}`);
+    }
   }
 });

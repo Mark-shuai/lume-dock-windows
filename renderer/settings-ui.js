@@ -66,9 +66,11 @@
       onToggleShowInDock,
     } = deps || {};
 
+    const SETTINGS_TAB_KEY = 'lume-settings-tab-v1';
     let activeSettingsTab = 'appearance';
+    let modifiedFilterActive = false;
     try {
-      const savedTab = sessionStorage.getItem('lume-settings-tab');
+      const savedTab = localStorage.getItem(SETTINGS_TAB_KEY) || sessionStorage.getItem('lume-settings-tab');
       if (VALID_TABS.includes(savedTab)) activeSettingsTab = savedTab;
     } catch {}
 
@@ -97,15 +99,148 @@
       });
     }
 
+    function clearModifiedFilterDom(body) {
+      if (!body) return;
+      body.classList.remove('is-modified-filter');
+      body.querySelectorAll('.is-mod-hidden').forEach((n) => n.classList.remove('is-mod-hidden'));
+      body.querySelectorAll('details[data-mod-opened="1"]').forEach((d) => {
+        d.open = false;
+        delete d.dataset.modOpened;
+      });
+    }
+
+    function updateModifiedFilterBadge() {
+      if (skipBind) return;
+      const btn = document.querySelector('#settingsModifiedFilterBtn');
+      const countEl = document.querySelector('#settingsModifiedFilterCount');
+      const labelEl = document.querySelector('#settingsModifiedFilterLabel');
+      const schema = globalScope.lumeSettingsSchema;
+      if (!btn || !schema) return;
+      const total = schema.countAllModified(getSettings(), defaultSettings);
+      const en = isEn();
+      if (labelEl) labelEl.textContent = en ? 'Modified' : '已修改';
+      if (countEl) countEl.textContent = String(total);
+      btn.hidden = total === 0 && !modifiedFilterActive;
+      btn.classList.toggle('is-active', modifiedFilterActive);
+      btn.setAttribute('aria-pressed', String(modifiedFilterActive));
+      btn.title = en
+        ? `Show only settings changed from factory defaults (${total})`
+        : `仅查看与出厂默认值不同的设置项（共 ${total} 项）`;
+    }
+
+    function applyModifiedFilterDom() {
+      if (skipBind) return;
+      const body = document.querySelector('#settingsTabBody');
+      const emptyEl = document.querySelector('#settingsSearchEmpty');
+      const schema = globalScope.lumeSettingsSchema;
+      if (!body || !schema) return;
+      clearSettingsSearchMarks(body);
+      clearModifiedFilterDom(body);
+      const panes = [...body.querySelectorAll('.settings-tab-pane')];
+      if (!modifiedFilterActive) {
+        body.classList.remove('is-searching');
+        if (emptyEl) {
+          emptyEl.hidden = true;
+          if (emptyEl.dataset.defaultCopy) emptyEl.textContent = emptyEl.dataset.defaultCopy;
+        }
+        panes.forEach((p) => {
+          p.classList.remove('is-search-empty-pane');
+          p.hidden = p.dataset.tabPane !== activeSettingsTab;
+          p.querySelectorAll('.is-search-hidden').forEach((n) => n.classList.remove('is-search-hidden'));
+        });
+        return;
+      }
+      const s = getSettings();
+      body.classList.add('is-searching', 'is-modified-filter');
+      let totalHits = 0;
+      panes.forEach((pane) => {
+        const tabId = pane.dataset.tabPane;
+        if (!schema.TAB_RESET_GROUPS[tabId]) {
+          pane.hidden = true;
+          pane.classList.add('is-search-empty-pane');
+          return;
+        }
+        pane.hidden = false;
+        let paneHits = 0;
+        const blocks = [...pane.querySelectorAll(':scope > .panel-column > .material-section, :scope > .panel-column > .adv-fold, :scope > .panel-column > .profile-section')];
+        blocks.forEach((block) => {
+          const rows = [...block.querySelectorAll('.setting-row, .range-row')];
+          let blockHits = 0;
+          rows.forEach((row) => {
+            const controls = [...row.querySelectorAll('input[id], select[id], textarea[id]')];
+            const hit = controls.some((ctrl) => schema.isControlModified(ctrl, s, defaultSettings));
+            row.classList.toggle('is-mod-hidden', !hit);
+            if (hit) {
+              blockHits++;
+              let parentFold = row.closest('details.adv-fold');
+              while (parentFold) {
+                if (!parentFold.open) {
+                  parentFold.open = true;
+                  parentFold.dataset.modOpened = '1';
+                }
+                parentFold = parentFold.parentElement?.closest('details.adv-fold');
+              }
+            }
+          });
+          block.classList.toggle('is-mod-hidden', blockHits === 0);
+          if (blockHits > 0) {
+            paneHits += blockHits;
+            if (block.tagName === 'DETAILS' && !block.open) {
+              block.open = true;
+              block.dataset.modOpened = '1';
+            }
+          }
+        });
+        pane.classList.toggle('is-search-empty-pane', paneHits === 0);
+        pane.hidden = paneHits === 0;
+        totalHits += paneHits;
+      });
+      if (emptyEl) {
+        if (!emptyEl.dataset.defaultCopy) emptyEl.dataset.defaultCopy = emptyEl.textContent;
+        emptyEl.hidden = totalHits > 0;
+        if (totalHits === 0) {
+          emptyEl.textContent = isEn()
+            ? 'All settings are currently at their factory defaults.'
+            : '当前所有设置项均为出厂默认值。';
+        }
+      }
+    }
+
+    function setModifiedFilter(enabled) {
+      const next = Boolean(enabled);
+      if (next) {
+        const searchEl = document.querySelector('#settingsSearchInput');
+        if (searchEl && searchEl.value) {
+          searchEl.value = '';
+          filterSettingsByQuery('');
+        }
+      }
+      modifiedFilterActive = next;
+      updateModifiedFilterBadge();
+      applyModifiedFilterDom();
+    }
+
+    function refreshModifiedFilter() {
+      updateModifiedFilterBadge();
+      if (modifiedFilterActive) applyModifiedFilterDom();
+    }
+
     function selectSettingsTab(tabId) {
       const valid = VALID_TABS.includes(tabId) ? tabId : 'appearance';
       activeSettingsTab = valid;
-      try { sessionStorage.setItem('lume-settings-tab', valid); } catch {}
+      try { localStorage.setItem(SETTINGS_TAB_KEY, valid); } catch {}
+      if (modifiedFilterActive) {
+        modifiedFilterActive = false;
+        updateModifiedFilterBadge();
+        clearModifiedFilterDom(document.querySelector('#settingsTabBody'));
+        document.querySelector('#settingsTabBody')?.classList.remove('is-searching');
+      }
       if (skipBind) return;
       document.querySelectorAll('#settingsTabBar .settings-tab').forEach((btn) => {
         btn.setAttribute('aria-selected', String(btn.dataset.tab === valid));
       });
       document.querySelectorAll('#settingsTabBody .settings-tab-pane').forEach((pane) => {
+        pane.classList.remove('is-search-empty-pane');
         pane.hidden = pane.dataset.tabPane !== valid;
       });
       onTabChanged?.(valid);
@@ -118,6 +253,12 @@
       const emptyEl = document.querySelector('#settingsSearchEmpty');
       const clearBtn = document.querySelector('#settingsSearchClear');
       const countEl = document.querySelector('#settingsSearchCount');
+      if (q && modifiedFilterActive) {
+        modifiedFilterActive = false;
+        updateModifiedFilterBadge();
+        clearModifiedFilterDom(body);
+      }
+      if (emptyEl && emptyEl.dataset.defaultCopy) emptyEl.textContent = emptyEl.dataset.defaultCopy;
       if (clearBtn) clearBtn.hidden = !q;
       if (!body) return;
       clearSettingsSearchMarks(body);
@@ -298,6 +439,21 @@
         onToggleShowInDock?.(event.currentTarget.checked);
       });
 
+      document.querySelector('#settingsModifiedFilterBtn')?.addEventListener('click', () => {
+        setModifiedFilter(!modifiedFilterActive);
+      });
+
+      // Auto-close Settings toolbar dropdowns when picking an action or clicking outside
+      document.addEventListener('click', (event) => {
+        const openMenus = document.querySelectorAll('#manageToolbar details.toolbar-dropdown[open]');
+        if (!openMenus.length) return;
+        for (const menu of openMenus) {
+          if (!menu.contains(event.target) || event.target.closest('.toolbar-dropdown-menu button')) {
+            menu.open = false;
+          }
+        }
+      });
+
       document.querySelector('#settingsSearchInput')?.addEventListener('input', (event) => {
         filterSettingsByQuery(event.currentTarget.value);
       });
@@ -324,11 +480,26 @@
         }
         if (event.key === 'Escape' && document.activeElement === searchEl && searchEl.value) {
           event.preventDefault();
-          event.stopPropagation();
+          event.stopImmediatePropagation();
           searchEl.value = '';
           filterSettingsByQuery('');
+          return;
+        }
+        if (event.key === 'Escape' && modifiedFilterActive) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setModifiedFilter(false);
+          return;
+        }
+        const openDropdown = event.key === 'Escape' ? document.querySelector('#manageToolbar .toolbar-dropdown[open]') : null;
+        if (openDropdown) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          openDropdown.open = false;
         }
       });
+
+      updateModifiedFilterBadge();
     }
 
     return {
@@ -336,6 +507,9 @@
       selectSettingsTab,
       applySettingsNavLayout,
       filterSettingsByQuery,
+      setModifiedFilter,
+      isModifiedFilterActive: () => modifiedFilterActive,
+      refreshModifiedFilter,
     };
   }
 

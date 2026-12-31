@@ -156,6 +156,44 @@
     return false;
   }
 
+  const CONTROL_ID_KEY_OVERRIDES = Object.freeze({
+    recycleBinToggle: 'showRecycleBin',
+    lyricsToggle: 'lyricsBar',
+    taskbarModeSelect: 'taskbarMode',
+    settingsUpdateMirrorSelect: 'updateMirrorMode',
+    settingsUpdateCustomMirrorInput: 'updateCustomMirror',
+    accentColor: 'accentColor',
+    dockGradStart: 'dockGradStart',
+    dockGradEnd: 'dockGradEnd',
+    dockBorderColorSelect: 'dockBorderColor',
+    labelColorSelect: 'labelColor',
+    indicatorColorSelect: 'indicatorColor',
+    dayStartHourInput: 'dayStartHour',
+    nightStartHourInput: 'nightStartHour',
+  });
+
+  function resolveControlSettingKey(controlEl, defaultSettings) {
+    if (!controlEl || !defaultSettings) return null;
+    const id = controlEl.id;
+    if (!id) return null;
+    const slider = SLIDER_BY_ID.get(id);
+    if (slider && slider.key in defaultSettings) return slider.key;
+    if (id in CONTROL_ID_KEY_OVERRIDES) {
+      const mapped = CONTROL_ID_KEY_OVERRIDES[id];
+      if (mapped in defaultSettings) return mapped;
+    }
+    if (id in defaultSettings) return id;
+    const stripped = id.replace(/(?:Toggle|Select|Input)$/, '');
+    if (stripped && stripped !== id && stripped in defaultSettings) return stripped;
+    return null;
+  }
+
+  function isControlModified(controlEl, currentSettings, defaultSettings) {
+    const key = resolveControlSettingKey(controlEl, defaultSettings);
+    if (!key || !currentSettings || !defaultSettings) return false;
+    return !valuesEqual(currentSettings[key], defaultSettings[key]);
+  }
+
   function countTabModified(currentSettings, defaultSettings, tabId) {
     const group = TAB_RESET_GROUPS[tabId];
     if (!group || !currentSettings || !defaultSettings) return 0;
@@ -167,15 +205,33 @@
     return count;
   }
 
+  function countAllModified(currentSettings, defaultSettings) {
+    if (!currentSettings || !defaultSettings) return 0;
+    const seen = new Set();
+    let count = 0;
+    for (const group of Object.values(TAB_RESET_GROUPS)) {
+      for (const key of group.keys) {
+        if (seen.has(key) || !(key in defaultSettings)) continue;
+        seen.add(key);
+        if (!valuesEqual(currentSettings[key], defaultSettings[key])) count++;
+      }
+    }
+    return count;
+  }
+
   const api = Object.freeze({
     SLIDER_SPECS,
     SLIDER_BY_ID,
     TAB_RESET_GROUPS,
     MODULES_ANCHORS,
     MEDIA_ASSET_KEYS,
+    CONTROL_ID_KEY_OVERRIDES,
     formatSliderValue,
     valuesEqual,
+    resolveControlSettingKey,
+    isControlModified,
     countTabModified,
+    countAllModified,
   });
 
   if (typeof module !== 'undefined' && module.exports) {

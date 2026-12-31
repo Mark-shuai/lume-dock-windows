@@ -56,88 +56,14 @@ pub struct HiddenTrayApp {
     pub pid: Option<u32>,
 }
 
-/// Computes target `(x, y, width, height)` inside a monitor work area for quick snap modes.
-pub fn compute_snap_rect(
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-    mode: &str,
-) -> Option<(i32, i32, i32, i32)> {
-    let w = right - left;
-    let h = bottom - top;
-    if w < 120 || h < 120 {
-        return None;
-    }
-    match mode {
-        "snap-left" => Some((left, top, w / 2, h)),
-        "snap-right" => {
-            let half = w / 2;
-            Some((left + half, top, w - half, h))
-        }
-        "snap-top" => Some((left, top, w, h / 2)),
-        "snap-bottom" => {
-            let half = h / 2;
-            Some((left, top + half, w, h - half))
-        }
-        "snap-tl" => Some((left, top, w / 2, h / 2)),
-        "snap-tr" => {
-            let hw = w / 2;
-            Some((left + hw, top, w - hw, h / 2))
-        }
-        "snap-bl" => {
-            let hh = h / 2;
-            Some((left, top + hh, w / 2, h - hh))
-        }
-        "snap-br" => {
-            let hw = w / 2;
-            let hh = h / 2;
-            Some((left + hw, top + hh, w - hw, h - hh))
-        }
-        "snap-center" => {
-            let cw = ((w as f64) * 0.72).round() as i32;
-            let ch = ((h as f64) * 0.82).round() as i32;
-            let cw = cw.clamp(720.min(w), w);
-            let ch = ch.clamp(500.min(h), h);
-            Some((left + (w - cw) / 2, top + (h - ch) / 2, cw, ch))
-        }
-        _ => None,
-    }
-}
-
-/// Computes non-overlapping tile rectangles `(x, y, width, height)` for 1–4 windows in a work area.
-pub fn compute_tile_rects(
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-    count: usize,
-) -> Vec<(i32, i32, i32, i32)> {
-    let w = right - left;
-    let h = bottom - top;
-    if count == 0 || w < 200 || h < 160 {
-        return Vec::new();
-    }
-    let hw = w / 2;
-    let hh = h / 2;
-    match count {
-        1 => compute_snap_rect(left, top, right, bottom, "snap-center")
-            .into_iter()
-            .collect(),
-        2 => vec![(left, top, hw, h), (left + hw, top, w - hw, h)],
-        3 => vec![
-            (left, top, hw, h),
-            (left + hw, top, w - hw, hh),
-            (left + hw, top + hh, w - hw, h - hh),
-        ],
-        _ => vec![
-            (left, top, hw, hh),
-            (left + hw, top, w - hw, hh),
-            (left, top + hh, hw, h - hh),
-            (left + hw, top + hh, w - hw, h - hh),
-        ],
-    }
-}
+#[cfg(windows)]
+pub use crate::win_snap::{
+    compute_cross_monitor_rect, compute_snap_rect, compute_tile_rects,
+    compute_workspace_layout_rects_with_ratio, snap_window_to_rect,
+};
+#[cfg(windows)]
+pub use crate::win_thumbnail::prewarm_window_thumbnail;
+pub use crate::win_thumbnail::{capture_window_thumbnail, capture_window_thumbnails_batch};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -696,39 +622,6 @@ pub fn is_multi_account_chat_exe(exe_key: &str) -> bool {
             | "lark.exe"
             | "telegram.exe"
     )
-}
-
-/// Identifies heavy GPU / Android emulator / kernel anti-cheat executables where cross-process
-/// `PrintWindow` can stall or deadlock the calling thread for seconds.
-pub fn is_unsafe_thumbnail_target(exe_key: &str) -> bool {
-    let norm = executable_key(exe_key);
-    if norm.is_empty() {
-        return false;
-    }
-    let base = exe_basename(&norm);
-    const UNSAFE_TOKENS: &[&str] = &[
-        "mumu",
-        "nemudisplay",
-        "nemuheadless",
-        "nemuplayer",
-        "leagueclient",
-        "league of legends",
-        "riotclient",
-        "vanguard",
-        "vgtray",
-        "valorant",
-        "bluestacks",
-        "hd-player",
-        "ldplayer",
-        "dnplayer",
-        "nox.exe",
-        "noxvmhandle",
-        "memu",
-        "wegame",
-        "tgp_daemon",
-        "anticheat",
-    ];
-    UNSAFE_TOKENS.iter().any(|t| base.contains(t) || norm.contains(t))
 }
 
 /// Returns true for Windows built-in or third-party single-instance diagnostic/admin tools that
@@ -1680,54 +1573,6 @@ pub fn parse_music_window_title(exe_key: &str, raw_title: &str) -> Option<(Strin
     Some((clean_title(&t, 96), String::new()))
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn compute_thumbnail_size(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> Option<(u32, u32)> {
-    if src_w < 16 || src_h < 16 || max_w < 16 || max_h < 16 {
-        return None;
-    }
-    let sx = max_w as f64 / src_w as f64;
-    let sy = max_h as f64 / src_h as f64;
-    let scale = sx.min(sy).min(1.0);
-    let w = ((src_w as f64 * scale).round() as u32).clamp(16, max_w);
-    let h = ((src_h as f64 * scale).round() as u32).clamp(16, max_h);
-    Some((w, h))
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn encode_bgra_thumbnail_jpeg(width: u32, height: u32, bgra: &[u8]) -> Option<String> {
-    use base64::Engine;
-    use image::codecs::jpeg::JpegEncoder;
-    use image::RgbImage;
-
-    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
-    if bgra.len() < expected || width == 0 || height == 0 {
-        return None;
-    }
-
-    // Reject completely blank/black captures (e.g. DRM or suspended surfaces)
-    let mut non_zero_samples = 0usize;
-    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
-    for (idx, px) in bgra[..expected].chunks_exact(4).enumerate() {
-        let (b, g, r) = (px[0], px[1], px[2]);
-        if (idx & 15) == 0 && (r > 6 || g > 6 || b > 6) {
-            non_zero_samples += 1;
-        }
-        rgb.push(r);
-        rgb.push(g);
-        rgb.push(b);
-    }
-    if non_zero_samples < 4 {
-        return None;
-    }
-
-    let img = RgbImage::from_raw(width, height, rgb)?;
-    let mut encoded = Vec::with_capacity(8192);
-    let mut encoder = JpegEncoder::new_with_quality(&mut encoded, 78);
-    encoder.encode_image(&img).ok()?;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&encoded);
-    Some(format!("data:image/jpeg;base64,{b64}"))
-}
-
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -1800,9 +1645,6 @@ mod platform {
     > = std::sync::OnceLock::new();
     static LNK_APPID_CACHE: std::sync::OnceLock<
         Mutex<HashMap<String, (std::time::Instant, Option<String>)>>,
-    > = std::sync::OnceLock::new();
-    static THUMB_CACHE: std::sync::OnceLock<
-        Mutex<HashMap<String, (std::time::Instant, String)>>,
     > = std::sync::OnceLock::new();
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -4305,227 +4147,6 @@ mod platform {
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
     }
 
-    #[allow(dead_code)]
-    pub fn prewarm_window_thumbnail(hwnd_raw: usize) {
-        if hwnd_raw == 0 {
-            return;
-        }
-        let key = hwnd_raw.to_string();
-        let _ = capture_window_thumbnail(&key, 240, 150);
-    }
-
-    pub fn capture_window_thumbnail(raw_hwnd: &str, max_w: u32, max_h: u32) -> Option<String> {
-        capture_window_thumbnail_with_ttl(raw_hwnd, max_w, max_h, 1500)
-    }
-
-    /// Captures up to 8 window thumbnails in one IPC round-trip for smooth multi-window live
-    /// hover previews (`live = true` uses a 550ms fresh cache TTL while preserving minimized
-    /// cached snapshots and anti-cheat/emulator stall guards).
-    pub fn capture_window_thumbnails_batch(
-        hwnds: &[String],
-        max_w: u32,
-        max_h: u32,
-        live: bool,
-    ) -> HashMap<String, String> {
-        let ttl_ms = if live { 550 } else { 1500 };
-        let mut out = HashMap::new();
-        for raw in hwnds.iter().take(8) {
-            let key = raw.trim();
-            if key.is_empty() || out.contains_key(key) {
-                continue;
-            }
-            if let Some(src) = capture_window_thumbnail_with_ttl(key, max_w, max_h, ttl_ms) {
-                out.insert(key.to_string(), src);
-            }
-        }
-        out
-    }
-
-    pub fn capture_window_thumbnail_with_ttl(
-        raw_hwnd: &str,
-        max_w: u32,
-        max_h: u32,
-        ttl_ms: u64,
-    ) -> Option<String> {
-        use std::ffi::c_void;
-        use windows::Win32::Graphics::Gdi::{
-            CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
-            GetDC, ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO,
-            BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, HGDIOBJ, SRCCOPY,
-        };
-        use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
-        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT};
-
-        let key = raw_hwnd.trim().to_string();
-        if !is_valid_hwnd(&key) {
-            return None;
-        }
-        let cache = THUMB_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        let Some(hwnd) = parse_hwnd(&key) else {
-            if let Ok(mut guard) = cache.lock() {
-                guard.remove(&key);
-            }
-            return None;
-        };
-
-        let is_iconic = unsafe { IsIconic(hwnd).as_bool() };
-        let is_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
-        let ttl = std::time::Duration::from_millis(ttl_ms.clamp(250, 5000));
-        if let Ok(guard) = cache.lock() {
-            if let Some((at, data)) = guard.get(&key) {
-                // For minimized windows, always serve the last captured live snapshot so
-                // hovering a minimized Dock item still shows a crisp window preview.
-                if is_iconic || at.elapsed() < ttl {
-                    return Some(data.clone());
-                }
-            }
-        }
-        if !is_visible || is_iconic {
-            return None;
-        }
-        // Guard against hung windows, Android emulators (MuMu/LDPlayer), and anti-cheat game
-        // clients (LOL/Vanguard) where cross-process PrintWindow stalls the calling thread.
-        let safe_to_print = unsafe {
-            if IsHungAppWindow(hwnd).as_bool() {
-                false
-            } else {
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                let exe = query_process_path(pid);
-                if is_unsafe_thumbnail_target(&exe) {
-                    false
-                } else {
-                    SendMessageTimeoutW(
-                        hwnd,
-                        WM_NULL,
-                        WPARAM(0),
-                        LPARAM(0),
-                        SMTO_ABORTIFHUNG,
-                        90,
-                        None,
-                    )
-                    .0 != 0
-                }
-            }
-        };
-        if !safe_to_print {
-            return None;
-        }
-
-        let pixels_and_dims: Option<(u32, u32, Vec<u8>)> = unsafe {
-            let mut rect = RECT::default();
-            if GetWindowRect(hwnd, &mut rect).is_err() {
-                return None;
-            }
-            let src_w = rect.right - rect.left;
-            let src_h = rect.bottom - rect.top;
-            if src_w < 16 || src_h < 16 || src_w > 16384 || src_h > 16384 {
-                return None;
-            }
-            let (dst_w, dst_h) = compute_thumbnail_size(
-                src_w as u32,
-                src_h as u32,
-                max_w.clamp(64, 360),
-                max_h.clamp(48, 240),
-            )?;
-
-            let screen_dc = GetDC(HWND::default());
-            if screen_dc.is_invalid() {
-                return None;
-            }
-            let src_dc = CreateCompatibleDC(screen_dc);
-            if src_dc.is_invalid() {
-                ReleaseDC(HWND::default(), screen_dc);
-                return None;
-            }
-            let src_bmp = CreateCompatibleBitmap(screen_dc, src_w, src_h);
-            if src_bmp.is_invalid() {
-                let _ = DeleteDC(src_dc);
-                ReleaseDC(HWND::default(), screen_dc);
-                return None;
-            }
-            let old_src = SelectObject(src_dc, HGDIOBJ(src_bmp.0));
-            // Only use PW_RENDERFULLCONTENT (DWM composition capture); NEVER fall back to
-            // PrintWindow(..., 0) which sends blocking cross-process WM_PRINT to foreign UI threads.
-            let printed = PrintWindow(hwnd, src_dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
-
-            let mut captured = None;
-            if printed {
-                let dst_dc = CreateCompatibleDC(screen_dc);
-                if !dst_dc.is_invalid() {
-                    let bmi = BITMAPINFO {
-                        bmiHeader: BITMAPINFOHEADER {
-                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                            biWidth: dst_w as i32,
-                            biHeight: -(dst_h as i32), // top-down DIB
-                            biPlanes: 1,
-                            biBitCount: 32,
-                            biCompression: BI_RGB.0,
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    };
-                    let mut bits: *mut c_void = std::ptr::null_mut();
-                    if let Ok(dst_bmp) =
-                        CreateDIBSection(dst_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
-                    {
-                        if !bits.is_null() {
-                            let old_dst = SelectObject(dst_dc, HGDIOBJ(dst_bmp.0));
-                            let _ = SetStretchBltMode(dst_dc, HALFTONE);
-                            let blt_ok = StretchBlt(
-                                dst_dc,
-                                0,
-                                0,
-                                dst_w as i32,
-                                dst_h as i32,
-                                src_dc,
-                                0,
-                                0,
-                                src_w,
-                                src_h,
-                                SRCCOPY,
-                            )
-                            .as_bool();
-                            if blt_ok {
-                                let len = (dst_w as usize) * (dst_h as usize) * 4;
-                                let slice = std::slice::from_raw_parts(bits as *const u8, len);
-                                captured = Some((dst_w, dst_h, slice.to_vec()));
-                            }
-                            SelectObject(dst_dc, old_dst);
-                        }
-                        let _ = DeleteObject(HGDIOBJ(dst_bmp.0));
-                    }
-                    let _ = DeleteDC(dst_dc);
-                }
-            }
-
-            SelectObject(src_dc, old_src);
-            let _ = DeleteObject(HGDIOBJ(src_bmp.0));
-            let _ = DeleteDC(src_dc);
-            ReleaseDC(HWND::default(), screen_dc);
-            captured
-        };
-
-        let (w, h, bgra) = pixels_and_dims?;
-        let data_url = encode_bgra_thumbnail_jpeg(w, h, &bgra)?;
-        if let Ok(mut guard) = cache.lock() {
-            if guard.len() >= 64 {
-                guard.retain(|k, _| parse_hwnd(k).is_some());
-                if guard.len() >= 64 {
-                    if let Some(oldest_key) = guard
-                        .iter()
-                        .min_by_key(|(_, (at, _))| *at)
-                        .map(|(k, _)| k.clone())
-                    {
-                        guard.remove(&oldest_key);
-                    }
-                }
-            }
-            guard.insert(key, (std::time::Instant::now(), data_url.clone()));
-        }
-        Some(data_url)
-    }
-
     pub fn resolve_lnk_app_id(lnk_path: &str) -> Option<String> {
         const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
             fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
@@ -5051,15 +4672,36 @@ mod platform {
 }
 
 #[cfg(windows)]
+pub(crate) fn parse_hwnd_win(raw: &str) -> Option<windows::Win32::Foundation::HWND> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 24 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let val = trimmed.parse::<usize>().ok()?;
+    if val == 0 {
+        return None;
+    }
+    let hwnd = windows::Win32::Foundation::HWND(val as *mut core::ffi::c_void);
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() } {
+        Some(hwnd)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+pub(crate) use platform::query_process_path;
+
+#[cfg(windows)]
 pub use platform::{
-    activate_window, capture_window_thumbnail, capture_window_thumbnails_batch, close_window,
-    find_music_player_window_track, get_running_targets, is_current_process_elevated,
-    list_hidden_tray_resident_apps, list_hidden_tray_resident_apps_with_snapshot,
-    list_running_process_paths, list_windows, list_windows_with_attention, minimize_other_windows,
-    minimize_window, prewarm_window_thumbnail, query_process_exe_key_for_hwnd, quit_tray_app,
-    quit_tray_app_with_pid, resolve_lnk_app_id, resolve_lnk_details, reveal_hidden_app_window,
-    reveal_hidden_app_window_with_hint, reveal_hidden_app_window_with_hint_and_pid,
-    set_window_opacity, snap_window, tile_windows, toggle_window_topmost,
+    activate_window, close_window, find_music_player_window_track, get_running_targets,
+    is_current_process_elevated, list_hidden_tray_resident_apps,
+    list_hidden_tray_resident_apps_with_snapshot, list_running_process_paths, list_windows,
+    list_windows_with_attention, minimize_other_windows, minimize_window,
+    query_process_exe_key_for_hwnd, quit_tray_app, quit_tray_app_with_pid, resolve_lnk_app_id,
+    resolve_lnk_details, reveal_hidden_app_window, reveal_hidden_app_window_with_hint,
+    reveal_hidden_app_window_with_hint_and_pid, set_window_opacity, snap_window, tile_windows,
+    toggle_window_topmost,
 };
 
 #[cfg(not(windows))]
@@ -5210,25 +4852,6 @@ pub fn resolve_lnk_details(_lnk_path: &str) -> Option<(String, String, String)> 
 #[cfg(not(windows))]
 pub fn resolve_lnk_app_id(_lnk_path: &str) -> Option<String> {
     None
-}
-
-#[cfg(not(windows))]
-#[allow(dead_code)]
-pub fn prewarm_window_thumbnail(_hwnd_raw: usize) {}
-
-#[cfg(not(windows))]
-pub fn capture_window_thumbnail(_raw_hwnd: &str, _max_w: u32, _max_h: u32) -> Option<String> {
-    None
-}
-
-#[cfg(not(windows))]
-pub fn capture_window_thumbnails_batch(
-    _hwnds: &[String],
-    _max_w: u32,
-    _max_h: u32,
-    _live: bool,
-) -> HashMap<String, String> {
-    HashMap::new()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5410,83 +5033,6 @@ pub struct WindowSnapshotItem {
     pub width: i32,
     pub height: i32,
     pub maximized: bool,
-}
-
-/// Computes target `(x, y, width, height)` rectangles for multi-window workspace layouts,
-/// respecting an optional primary split ratio (40–80%) for `code-browse` and `stack-2`.
-pub fn compute_workspace_layout_rects_with_ratio(
-    layout_id: &str,
-    primary_ratio_pct: u8,
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-    count: usize,
-) -> Vec<(i32, i32, i32, i32)> {
-    let w = right - left;
-    let h = bottom - top;
-    if count == 0 || w < 240 || h < 180 {
-        return Vec::new();
-    }
-    let ratio = (primary_ratio_pct.clamp(40, 80) as f64) / 100.0;
-    match layout_id.trim() {
-        "code-browse" => {
-            let main_w = ((w as f64) * ratio).round() as i32;
-            if count == 1 {
-                vec![(left, top, w, h)]
-            } else {
-                vec![(left, top, main_w, h), (left + main_w, top, w - main_w, h)]
-            }
-        }
-        "thirds" => {
-            let n = count.min(3);
-            let mut out = Vec::with_capacity(n);
-            let col_w = w / (n as i32);
-            for i in 0..n {
-                let x = left + col_w * (i as i32);
-                let cw = if i + 1 == n { right - x } else { col_w };
-                out.push((x, top, cw, h));
-            }
-            out
-        }
-        "ultrawide-3" => {
-            let side = ((w as f64) * 0.25).round() as i32;
-            let mid = (w - side * 2).max(240);
-            let slots = [
-                (left + side, top, mid, h),
-                (left, top, side, h),
-                (left + side + mid, top, (w - side - mid).max(160), h),
-            ];
-            slots.into_iter().take(count.min(3)).collect()
-        }
-        "stack-2" => {
-            let top_h = ((h as f64) * ratio).round() as i32;
-            if count == 1 {
-                vec![(left, top, w, h)]
-            } else {
-                vec![(left, top, w, top_h), (left, top + top_h, w, h - top_h)]
-            }
-        }
-        "quad" => compute_tile_rects(left, top, right, bottom, count.min(4)),
-        "focus-center" => {
-            let cw = ((w as f64) * 0.74).round() as i32;
-            let ch = ((h as f64) * 0.86).round() as i32;
-            vec![(left + (w - cw) / 2, top + (h - ch) / 2, cw.max(480.min(w)), ch.max(360.min(h)))]
-        }
-        _ => Vec::new(),
-    }
-}
-
-pub fn compute_workspace_layout_rects(
-    layout_id: &str,
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-    count: usize,
-) -> Vec<(i32, i32, i32, i32)> {
-    let default_ratio = if layout_id.trim() == "stack-2" { 50 } else { 65 };
-    compute_workspace_layout_rects_with_ratio(layout_id, default_ratio, left, top, right, bottom, count)
 }
 
 #[cfg(windows)]
@@ -5774,49 +5320,6 @@ pub fn snap_foreground_window(_mode: &str, _own_pid: u32) -> WindowActionResult 
     }
 }
 
-/// Proportionally maps a window `(x, y, w, h)` from `src_work` into `dst_work` while keeping it
-/// fully visible and usable across mixed-DPI / different-aspect-ratio monitors.
-pub fn compute_cross_monitor_rect(
-    win: (i32, i32, i32, i32),
-    src_work: (i32, i32, i32, i32),
-    dst_work: (i32, i32, i32, i32),
-) -> (i32, i32, i32, i32) {
-    let (wx, wy, ww, wh) = win;
-    let (sx, sy, sw, sh) = (src_work.0, src_work.1, src_work.2.max(320), src_work.3.max(240));
-    let (dx, dy, dw, dh) = (dst_work.0, dst_work.1, dst_work.2.max(320), dst_work.3.max(240));
-    let rx = ((wx - sx) as f64 / sw as f64).clamp(0.0, 0.92);
-    let ry = ((wy - sy) as f64 / sh as f64).clamp(0.0, 0.92);
-    let rw = ((ww as f64) / sw as f64).clamp(0.18, 1.0);
-    let rh = ((wh as f64) / sh as f64).clamp(0.18, 1.0);
-    let nw = ((rw * dw as f64).round() as i32).clamp(240.min(dw), dw);
-    let nh = ((rh * dh as f64).round() as i32).clamp(180.min(dh), dh);
-    let nx = (dx + (rx * dw as f64).round() as i32).clamp(dx, dx + (dw - nw).max(0));
-    let ny = (dy + (ry * dh as f64).round() as i32).clamp(dy, dy + (dh - nh).max(0));
-    (nx, ny, nw, nh)
-}
-
-#[cfg(windows)]
-pub fn snap_window_to_rect(hwnd_val: usize, x: i32, y: i32, w: i32, h: i32) -> bool {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE,
-    };
-    if hwnd_val == 0 || w < 120 || h < 120 {
-        return false;
-    }
-    let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_RESTORE);
-        SetWindowPos(hwnd, HWND::default(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
-    }
-}
-
-#[cfg(not(windows))]
-#[allow(dead_code)]
-pub fn snap_window_to_rect(_hwnd_val: usize, _x: i32, _y: i32, _w: i32, _h: i32) -> bool {
-    false
-}
-
 #[cfg(windows)]
 pub fn move_window_to_adjacent_monitor(hwnd_str: &str, direction: i32) -> WindowActionResult {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
@@ -6076,6 +5579,7 @@ pub fn find_music_player_window_track(_own_pid: u32) -> Option<(String, String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::win_thumbnail::is_unsafe_thumbnail_target;
 
     #[test]
     fn noise_and_hwnd_validators_work_cross_platform() {
@@ -6091,24 +5595,7 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_scaling_and_jpeg_encoding_reject_blank_frames() {
-        assert_eq!(compute_thumbnail_size(1920, 1080, 240, 150), Some((240, 135)));
-        assert_eq!(compute_thumbnail_size(800, 1200, 240, 150), Some((100, 150)));
-        assert_eq!(compute_thumbnail_size(10, 10, 240, 150), None);
-
-        let blank = vec![0u8; 32 * 24 * 4];
-        assert!(encode_bgra_thumbnail_jpeg(32, 24, &blank).is_none());
-
-        let mut colorful = vec![0u8; 32 * 24 * 4];
-        for px in colorful.chunks_exact_mut(4) {
-            px[0] = 220; // B
-            px[1] = 140; // G
-            px[2] = 48;  // R
-            px[3] = 255; // A
-        }
-        let encoded = encode_bgra_thumbnail_jpeg(32, 24, &colorful).expect("valid jpeg");
-        assert!(encoded.starts_with("data:image/jpeg;base64,"));
-        assert!(encoded.len() > 100);
+    fn squirrel_process_start_and_executable_key_normalize_cleanly() {
         assert_eq!(
             executable_key("\\\\?\\C:/Program Files/App/App.exe"),
             "c:\\program files\\app\\app.exe"
@@ -6236,39 +5723,12 @@ mod tests {
     }
 
     #[test]
-    fn compute_snap_rect_splits_and_centers_work_area() {
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-left"), Some((0, 0, 960, 1040)));
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-right"), Some((960, 0, 960, 1040)));
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-top"), Some((0, 0, 1920, 520)));
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-bottom"), Some((0, 520, 1920, 520)));
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-tl"), Some((0, 0, 960, 520)));
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-tr"), Some((960, 0, 960, 520)));
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-bl"), Some((0, 520, 960, 520)));
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1040, "snap-br"), Some((960, 520, 960, 520)));
+    fn opacity_and_qqnt_chromium_class_helpers_stay_accurate() {
         assert_eq!(opacity_percent_to_alpha(100), 255);
         assert_eq!(opacity_percent_to_alpha(50), 128);
         assert_eq!(opacity_percent_to_alpha(10), 77);
         assert!(is_qqnt_chromium_class("Chrome_WidgetWin_1"));
         assert!(!is_qqnt_chromium_class("TXGuiFoundation"));
-        let center = compute_snap_rect(100, 40, 2020, 1080, "snap-center").unwrap();
-        assert_eq!(center.2, 1382);
-        assert_eq!(center.3, 853);
-        assert_eq!(center.0, 100 + (1920 - 1382) / 2);
-        assert_eq!(center.1, 40 + (1040 - 853) / 2);
-        assert_eq!(compute_snap_rect(0, 0, 100, 100, "snap-left"), None);
-        assert_eq!(compute_snap_rect(0, 0, 1920, 1080, "unknown"), None);
-    }
-
-    #[test]
-    fn compute_tile_rects_handles_two_three_and_four_windows() {
-        let two = compute_tile_rects(0, 0, 1920, 1040, 2);
-        assert_eq!(two, vec![(0, 0, 960, 1040), (960, 0, 960, 1040)]);
-        let three = compute_tile_rects(0, 0, 1920, 1040, 3);
-        assert_eq!(three, vec![(0, 0, 960, 1040), (960, 0, 960, 520), (960, 520, 960, 520)]);
-        let four = compute_tile_rects(0, 0, 1920, 1040, 4);
-        assert_eq!(four.len(), 4);
-        assert_eq!(four[3], (960, 520, 960, 520));
-        assert!(compute_tile_rects(0, 0, 100, 100, 2).is_empty());
     }
 
     #[test]
@@ -6453,44 +5913,6 @@ mod tests {
         let self_blocked = kill_process_by_pid(1234, 1234);
         assert!(!self_blocked.ok);
         assert_eq!(self_blocked.action.as_deref(), Some("blocked"));
-    }
-
-    #[test]
-    fn workspace_layout_solver_computes_65_35_thirds_quad_and_focus_rects() {
-        let cb = compute_workspace_layout_rects("code-browse", 0, 0, 2000, 1000, 3);
-        assert_eq!(cb, vec![(0, 0, 1300, 1000), (1300, 0, 700, 1000)]);
-        let thirds = compute_workspace_layout_rects("thirds", 0, 0, 3000, 1200, 4);
-        assert_eq!(thirds.len(), 3);
-        assert_eq!(thirds[0].0, 0);
-        assert_eq!(thirds[2].0 + thirds[2].2, 3000);
-        let quad = compute_workspace_layout_rects("quad", 0, 0, 1920, 1080, 4);
-        assert_eq!(quad.len(), 4);
-        let focus = compute_workspace_layout_rects("focus-center", 0, 0, 1920, 1080, 2);
-        assert_eq!(focus.len(), 1);
-        assert!(focus[0].0 > 0 && focus[0].1 > 0);
-        let uw = compute_workspace_layout_rects("ultrawide-3", 0, 0, 3440, 1440, 3);
-        // Active foreground window takes center 50% stage; wings flank left & right 25%
-        assert_eq!(uw, vec![(860, 0, 1720, 1440), (0, 0, 860, 1440), (2580, 0, 860, 1440)]);
-        let st2 = compute_workspace_layout_rects("stack-2", 0, 0, 1440, 2560, 2);
-        assert_eq!(st2, vec![(0, 0, 1440, 1280), (0, 1280, 1440, 1280)]);
-        assert!(compute_workspace_layout_rects("unknown", 0, 0, 1920, 1080, 2).is_empty());
-    }
-
-    #[test]
-    fn cross_monitor_rect_maps_proportionally_and_clamps_to_target_work_area() {
-        let mapped = compute_cross_monitor_rect(
-            (192, 100, 960, 500),
-            (0, 0, 1920, 1000),
-            (1920, 0, 2560, 1400),
-        );
-        assert_eq!(mapped, (1920 + 256, 140, 1280, 700));
-        let clamped = compute_cross_monitor_rect(
-            (1800, 950, 1920, 1000),
-            (0, 0, 1920, 1000),
-            (-1280, 0, 1280, 720),
-        );
-        assert!(clamped.0 >= -1280 && clamped.0 + clamped.2 <= 0);
-        assert!(clamped.1 >= 0 && clamped.1 + clamped.3 <= 720);
     }
 
     #[test]

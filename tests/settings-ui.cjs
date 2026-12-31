@@ -1645,6 +1645,88 @@ app.whenReady().then(async () => {
     assert.equal(routeCMutualRes.groupDimmed, true, 'enabling hideDockBackground must visually dim #dockSurfaceConfigGroup');
     assert.equal(routeCMutualRes.restoredHidden, true, 'disabling hideDockBackground must hide notice and undim surface controls');
 
+    // Routes F + G (v0.35.8): Modified-only cross-tab filter pill, English i18n coverage, decluttered apps toolbar + live filter, persistent tab memory, lazy script loader
+    stage = 'route-fgh-ux';
+    const routeFModRes = await prefs(`(async () => {
+      const prevSize = settings.iconSize;
+      const sizeEl = document.querySelector('#iconSize');
+      const hideTog = document.querySelector('#hideDockBackgroundToggle');
+      sizeEl.value = '76';
+      sizeEl.dispatchEvent(new Event('input', { bubbles: true }));
+      sizeEl.dispatchEvent(new Event('change', { bubbles: true }));
+      hideTog.checked = true;
+      hideTog.dispatchEvent(new Event('change', { bubbles: true }));
+      const modBtn = document.querySelector('#settingsModifiedFilterBtn');
+      const countText = Number(document.querySelector('#settingsModifiedFilterCount')?.textContent || 0);
+      const visibleBefore = !modBtn.hidden;
+      modBtn.click();
+      const activeClass = Boolean(document.querySelector('#settingsTabBody')?.classList.contains('is-modified-filter'));
+      const pressedAttr = modBtn.getAttribute('aria-pressed');
+      const sizeRowVisible = !sizeEl.closest('.range-row')?.classList.contains('is-mod-hidden');
+      const hideRowVisible = !hideTog.closest('.setting-row')?.classList.contains('is-mod-hidden');
+      const hiddenRowsCount = document.querySelectorAll('#settingsTabBody .is-mod-hidden').length;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const exitedOnEsc = !document.querySelector('#settingsTabBody')?.classList.contains('is-modified-filter');
+      hideTog.checked = false;
+      hideTog.dispatchEvent(new Event('change', { bubbles: true }));
+      sizeEl.value = String(prevSize);
+      sizeEl.dispatchEvent(new Event('input', { bubbles: true }));
+      sizeEl.dispatchEvent(new Event('change', { bubbles: true }));
+      return { countText, visibleBefore, activeClass, pressedAttr, sizeRowVisible, hideRowVisible, hiddenRowsCount, exitedOnEsc };
+    })()`);
+    assert.equal(routeFModRes.visibleBefore, true, 'modified filter pill must be visible when settings differ from defaults');
+    assert.ok(routeFModRes.countText >= 2, `modified filter count must be >=2, got ${routeFModRes.countText}`);
+    assert.equal(routeFModRes.activeClass, true, 'clicking #settingsModifiedFilterBtn must enter .is-modified-filter mode');
+    assert.equal(routeFModRes.pressedAttr, 'true', '#settingsModifiedFilterBtn must expose aria-pressed=true when active');
+    assert.equal(routeFModRes.sizeRowVisible, true, 'modified #iconSize row must remain visible in modified filter mode');
+    assert.equal(routeFModRes.hideRowVisible, true, 'modified #hideDockBackgroundToggle row must remain visible in modified filter mode');
+    assert.ok(routeFModRes.hiddenRowsCount > 10, 'unmodified rows must be hidden in modified filter mode');
+    assert.equal(routeFModRes.exitedOnEsc, true, 'pressing Escape must cleanly exit modified filter mode');
+
+    const routeFI18nAppsRes = await prefs(`(() => {
+      const langSel = document.querySelector('#languageSelect');
+      langSel.value = 'en-US';
+      langSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const enAnchor1 = document.querySelector('#modulesAnchorBar [data-jump-target="dockModulesTitle"]')?.textContent?.trim();
+      const enNotice = document.querySelector('#hideBgMutualNotice')?.textContent?.trim();
+      const enModLabel = document.querySelector('#settingsModifiedFilterLabel')?.textContent?.trim();
+      const enImportMenu = document.querySelector('#manageImportMenuSummary')?.textContent?.trim();
+      const enResetBtn = document.querySelector('#resetActiveTabBtn')?.textContent?.trim();
+      langSel.value = 'zh-CN';
+      langSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+      document.querySelector('#settingsTabBar button[data-tab="apps"]').click();
+      const dropdownCount = document.querySelectorAll('#manageToolbar .toolbar-dropdown').length;
+      const filterInput = document.querySelector('#manageFilterInput');
+      const totalItems = document.querySelectorAll('#manageList .manage-item').length;
+      filterInput.value = '___NO_MATCH_ZZZ___';
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const hiddenAfterFilter = document.querySelectorAll('#manageList .manage-item.is-filter-hidden').length;
+      const countBadge = document.querySelector('#manageFilterCount')?.textContent?.trim() || '';
+      filterInput.value = '';
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+      const hiddenAfterClear = document.querySelectorAll('#manageList .manage-item.is-filter-hidden').length;
+
+      document.querySelector('#settingsTabBar button[data-tab="motion"]').click();
+      const persistedMotionTab = localStorage.getItem('lume-settings-tab-v1');
+      document.querySelector('#settingsTabBar button[data-tab="appearance"]').click();
+      const persistedAppearanceTab = localStorage.getItem('lume-settings-tab-v1');
+      const lazyApiReady = typeof window.lumeLoadScript === 'function' && typeof window.lumeLazyLoader?.isScriptQueued === 'function';
+      return { enAnchor1, enNotice, enModLabel, enImportMenu, enResetBtn, dropdownCount, totalItems, hiddenAfterFilter, countBadge, hiddenAfterClear, persistedMotionTab, persistedAppearanceTab, lazyApiReady };
+    })()`);
+    assert.equal(routeFI18nAppsRes.enAnchor1, 'Tray & Modules', 'modules anchor pill must translate to English');
+    assert.match(routeFI18nAppsRes.enNotice, /Frameless mode is ON/i, 'mutual-exclusion notice must translate to English');
+    assert.equal(routeFI18nAppsRes.enModLabel, 'Modified', 'modified filter pill must translate to English');
+    assert.equal(routeFI18nAppsRes.enImportMenu, 'Import & Icons', 'apps toolbar dropdown must translate to English');
+    assert.match(routeFI18nAppsRes.enResetBtn, /^Reset Tab Defaults/, 'per-tab reset button must translate to English');
+    assert.equal(routeFI18nAppsRes.dropdownCount, 3, '#manageToolbar must organize secondary actions into 3 glass dropdowns');
+    assert.ok(routeFI18nAppsRes.totalItems > 0 && routeFI18nAppsRes.hiddenAfterFilter === routeFI18nAppsRes.totalItems, 'live #manageFilterInput must hide non-matching pinned items');
+    assert.match(routeFI18nAppsRes.countBadge, /^0\s*\/\s*\d+/, '#manageFilterCount must show 0 / N when nothing matches');
+    assert.equal(routeFI18nAppsRes.hiddenAfterClear, 0, 'clearing #manageFilterInput must restore all rows');
+    assert.equal(routeFI18nAppsRes.persistedMotionTab, 'motion', 'switching tabs must persist active tab in localStorage');
+    assert.equal(routeFI18nAppsRes.persistedAppearanceTab, 'appearance', 'restoring appearance tab updates persisted localStorage');
+    assert.equal(routeFI18nAppsRes.lazyApiReady, true, 'lazy-loader API must be available in Settings window');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

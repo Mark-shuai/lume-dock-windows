@@ -565,6 +565,28 @@
     ['#wsSceneLayoutSelect option[value="stack-2"]', '⬓ Top / Bottom'],
     ['#syncTrayIconSizeBtn', 'Match Main Icons'],
     ['#wsSceneLayoutSelect option[value="focus-center"]', '▣ Focus Center'],
+    ['#modulesAnchorBar [data-jump-target="dockModulesTitle"]', 'Tray & Modules'],
+    ['#modulesAnchorBar [data-jump-target="dockLiveWidgetsTitle"]', 'Live Gauges'],
+    ['#modulesAnchorBar [data-jump-target="islandDesktopTitle"]', 'Island & Widgets'],
+    ['#modulesAnchorBar [data-jump-target="statusWidgetsTitle"]', 'Top Bar'],
+    ['#modulesAnchorBar [data-jump-target="launcherStyleTitle"]', 'Launcher'],
+    ['#dockModulesTitle', 'Built-in Dock Modules & Tray'],
+    ['#dockLiveWidgetsTitle', 'Live Dock Gauges'],
+    ['#islandDesktopTitle', 'Dynamic Island, Lyrics & Desktop Widgets'],
+    ['#dockTrayLayoutSelect option[value="horizontal"]', 'Horizontal (Single-Row Pill)'],
+    ['#dockTrayLayoutSelect option[value="vertical"]', 'Vertical (2-Row Stack / List)'],
+    ['#dockTrayLayoutSelect option[value="grid"]', 'Compact Grid (4 Columns)'],
+    ['#hideBgMutualNotice', 'Frameless mode is ON — dock shape, glass material, textures, and borders below are paused.'],
+    ['#settingsModifiedFilterLabel', 'Modified'],
+    ['#resetActiveTabBtn', 'Reset Tab Defaults'],
+    ['#dockBgImageDropZone .drop-zone-pill', 'Drop to Apply Background'],
+    ['#iconDropZone .drop-zone-pill', 'Drop to Replace Icon'],
+    ['#glassConfirmTitle', 'Confirm Action'],
+    ['#glassConfirmCancelBtn', 'Cancel'],
+    ['#glassConfirmOkBtn', 'Confirm'],
+    ['#manageComponentsSummary', '+ Widgets'],
+    ['#manageImportMenuSummary', 'Import & Icons'],
+    ['#manageBackupMenuSummary', 'Backup & Restore'],
   ];
 
   // Setting row labels mapped by control ID for crisp two-line (strong + small) translation
@@ -693,7 +715,8 @@
     ['按工作 / 游戏 / 日常一键切换整套固定应用（右键程序坞也可快速切换）', 'Switch pinned app sets for Work / Gaming / Daily (also via Dock right-click)'],
     ['固定应用', 'Pinned Apps'],
     ['拖动图标调整顺序，或移除不常用的入口', 'Drag items to reorder, group, or remove entries'],
-    ['更改会自动保存在这台电脑上', 'Changes are saved automatically on this PC'],
+    ['更改会自动保存在这台电脑上', 'Auto-saved on this PC'],
+    ['按需开启，左键看实时曲线，右键快捷管理', 'Enable on demand — left-click for live charts, right-click for quick controls'],
     ['顶部状态栏与信息胶囊', 'Top Status Bar & Telemetry Capsules'],
     ['窗口布局工作区与快照', 'Window Layouts & Snapshots'],
     ['桌面极简小组件与悬浮歌词', 'Desktop Widgets & Floating Lyrics'],
@@ -725,6 +748,7 @@
     ['#groupNameInput', 'e.g. Office, Dev Tools, Design'],
     ['#addForm input[name="name"]', 'e.g. Work Folder'],
     ['#addForm input[name="target"]', 'Local path or https:// URL'],
+    ['#manageFilterInput', 'Filter pinned apps by name or path…'],
   ];
 
   let currentLocale = 'zh-CN';
@@ -775,7 +799,7 @@
       const textNode = [...storageNote.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
       if (textNode) {
         if (storageNote.dataset.i18nZh === undefined) storageNote.dataset.i18nZh = textNode.textContent;
-        textNode.textContent = isEn ? 'Changes are saved automatically on this PC' : storageNote.dataset.i18nZh;
+        textNode.textContent = isEn ? 'Auto-saved on this PC' : storageNote.dataset.i18nZh;
       }
     }
 

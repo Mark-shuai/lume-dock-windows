@@ -232,8 +232,11 @@ mod platform {
         normalize_audio_output_devices, AudioMeterSnapshot, AudioOutputDevicesResult,
         AudioSessionItem, AudioSessionsResult, AudioVolumeState,
     };
+    use crate::win_common::{wide_nul, ComApartmentGuard};
     use crate::win_desktop::SystemActionResult;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{mpsc, Mutex, OnceLock};
+    use std::time::Duration;
     use windows::core::{IUnknown, IUnknown_Vtbl, Interface, GUID, HRESULT, PCWSTR};
     use windows::Win32::Foundation::S_OK;
     use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
@@ -242,15 +245,8 @@ mod platform {
         AudioSessionStateExpired, ERole, IAudioSessionControl2, IAudioSessionManager2,
         IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
-        COINIT_APARTMENTTHREADED, STGM_READ,
-    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
-
-    fn wide_nul(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
 
     fn process_exe_name_by_pid(pid: u32) -> String {
         let full = crate::win_desktop::process_exe_path_by_pid(pid);
@@ -261,21 +257,15 @@ mod platform {
     where
         F: FnOnce(&IAudioEndpointVolume) -> Option<T>,
     {
+        let _com = ComApartmentGuard::enter_sta();
         unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let res = (|| -> Option<T> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .ok()?;
-                let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
-                f(&endpoint)
-            })();
-            if com_ok {
-                CoUninitialize();
-            }
-            res
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .ok()?;
+            let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+            f(&endpoint)
         }
     }
 
@@ -324,50 +314,168 @@ mod platform {
     }
 
     static METER_TICK: AtomicU32 = AtomicU32::new(0);
+    static PEAK_METER_WORKER: OnceLock<Mutex<Option<mpsc::Sender<mpsc::Sender<AudioMeterSnapshot>>>>> =
+        OnceLock::new();
 
-    pub fn get_audio_peak_meter() -> AudioMeterSnapshot {
-        let tick = METER_TICK.fetch_add(1, Ordering::Relaxed);
+    fn meter_fallback() -> AudioMeterSnapshot {
+        AudioMeterSnapshot {
+            supported: false,
+            peak: 0.0,
+            bars: [20, 24, 22, 18],
+        }
+    }
+
+    fn sample_cached_meter(meter: &IAudioMeterInformation, tick: u32) -> Option<AudioMeterSnapshot> {
         unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let res = (|| -> Option<AudioMeterSnapshot> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .ok()?;
-                let meter: IAudioMeterInformation = device.Activate(CLSCTX_ALL, None).ok()?;
-                let peak = meter.GetPeakValue().ok()?.clamp(0.0, 1.0);
-                let mut left = peak;
-                let mut right = peak;
-                if let Ok(ch_count) = meter.GetMeteringChannelCount() {
-                    if (2..=16).contains(&ch_count) {
-                        let mut vals = vec![0.0f32; ch_count as usize];
-                        if meter.GetChannelsPeakValues(&mut vals).is_ok() {
-                            left = vals[0];
-                            right = vals[1];
-                        }
+            let peak = meter.GetPeakValue().ok()?.clamp(0.0, 1.0);
+            let mut left = peak;
+            let mut right = peak;
+            if let Ok(ch_count) = meter.GetMeteringChannelCount() {
+                if (2..=16).contains(&ch_count) {
+                    let mut vals = vec![0.0f32; ch_count as usize];
+                    if meter.GetChannelsPeakValues(&mut vals).is_ok() {
+                        left = vals[0];
+                        right = vals[1];
                     }
                 }
-                Some(AudioMeterSnapshot {
-                    supported: true,
-                    peak,
-                    bars: derive_eq_bars(peak, left, right, tick),
-                })
-            })();
-            if com_ok {
-                CoUninitialize();
             }
-            res.unwrap_or(AudioMeterSnapshot {
-                supported: false,
-                peak: 0.0,
-                bars: [20, 24, 22, 18],
+            Some(AudioMeterSnapshot {
+                supported: true,
+                peak,
+                bars: derive_eq_bars(peak, left, right, tick),
             })
         }
     }
 
+    fn spawn_peak_meter_worker() -> mpsc::Sender<mpsc::Sender<AudioMeterSnapshot>> {
+        let (tx, rx) = mpsc::channel::<mpsc::Sender<AudioMeterSnapshot>>();
+        std::thread::spawn(move || {
+            let _com = ComApartmentGuard::enter_sta();
+            let mut enumerator: Option<IMMDeviceEnumerator> = None;
+            let mut cached_device_id = String::new();
+            let mut cached_meter: Option<IAudioMeterInformation> = None;
+            let mut ticks_since_recheck: u32 = 0;
+
+            while let Ok(reply_tx) = rx.recv_timeout(Duration::from_secs(6)) {
+                let tick = METER_TICK.fetch_add(1, Ordering::Relaxed);
+                ticks_since_recheck = ticks_since_recheck.wrapping_add(1);
+
+                // Every ~24 ticks (~3.1s at 130ms polling), check whether the Windows default
+                // playback device changed (e.g. user plugged in headphones) so we rebind cleanly.
+                if cached_meter.is_some() && ticks_since_recheck >= 24 {
+                    ticks_since_recheck = 0;
+                    if let Some(en) = enumerator.as_ref() {
+                        let cur_id = unsafe {
+                            en.GetDefaultAudioEndpoint(eRender, eConsole)
+                                .ok()
+                                .and_then(|d| {
+                                    let pw = d.GetId().ok()?;
+                                    let s = pw.to_string().ok();
+                                    CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
+                                    s
+                                })
+                                .unwrap_or_default()
+                        };
+                        if !cur_id.is_empty() && !cur_id.eq_ignore_ascii_case(&cached_device_id) {
+                            cached_meter = None;
+                        }
+                    }
+                }
+
+                // Fast path: sample already-activated COM meter with zero CoCreateInstance churn.
+                let mut snap = cached_meter
+                    .as_ref()
+                    .and_then(|m| sample_cached_meter(m, tick));
+
+                if snap.is_none() {
+                    cached_meter = None;
+                    if enumerator.is_none() {
+                        enumerator = unsafe {
+                            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
+                        };
+                    }
+                    if let Some(en) = enumerator.as_ref() {
+                        let rebuilt = unsafe {
+                            en.GetDefaultAudioEndpoint(eRender, eConsole)
+                                .ok()
+                                .and_then(|dev| {
+                                    let id = dev
+                                        .GetId()
+                                        .ok()
+                                        .and_then(|pw| {
+                                            let s = pw.to_string().ok();
+                                            CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
+                                            s
+                                        })
+                                        .unwrap_or_default();
+                                    let m: IAudioMeterInformation =
+                                        dev.Activate(CLSCTX_ALL, None).ok()?;
+                                    Some((id, m))
+                                })
+                        };
+                        if let Some((id, m)) = rebuilt {
+                            cached_device_id = id;
+                            ticks_since_recheck = 0;
+                            snap = sample_cached_meter(&m, tick);
+                            cached_meter = Some(m);
+                        } else {
+                            enumerator = None;
+                        }
+                    }
+                }
+
+                let _ = reply_tx.send(snap.unwrap_or_else(meter_fallback));
+            }
+            // Idle >6s: drop cached COM interfaces before RAII ComApartmentGuard uninitializes COM
+            drop(cached_meter);
+            drop(enumerator);
+            if let Some(cell) = PEAK_METER_WORKER.get() {
+                if let Ok(mut g) = cell.lock() {
+                    *g = None;
+                }
+            }
+        });
+        tx
+    }
+
+    /// Reads real-time WASAPI stereo peak levels using an on-demand STA COM worker that reuses
+    /// the activated `IAudioMeterInformation` endpoint across 130ms polls and exits after 6s idle.
+    pub fn get_audio_peak_meter() -> AudioMeterSnapshot {
+        let cell = PEAK_METER_WORKER.get_or_init(|| Mutex::new(None));
+        let tx = {
+            let Ok(mut guard) = cell.lock() else {
+                return meter_fallback();
+            };
+            if let Some(existing) = guard.as_ref() {
+                existing.clone()
+            } else {
+                let fresh = spawn_peak_meter_worker();
+                *guard = Some(fresh.clone());
+                fresh
+            }
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx.send(reply_tx).is_err() {
+            let fresh = spawn_peak_meter_worker();
+            if let Ok(mut guard) = cell.lock() {
+                *guard = Some(fresh.clone());
+            }
+            let (retry_tx, retry_rx) = mpsc::channel();
+            if fresh.send(retry_tx).is_err() {
+                return meter_fallback();
+            }
+            return retry_rx
+                .recv_timeout(Duration::from_millis(220))
+                .unwrap_or_else(|_| meter_fallback());
+        }
+        reply_rx
+            .recv_timeout(Duration::from_millis(220))
+            .unwrap_or_else(|_| meter_fallback())
+    }
+
     pub fn list_audio_sessions() -> AudioSessionsResult {
+        let _com = ComApartmentGuard::enter_sta();
         unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let res = (|| -> Option<AudioSessionsResult> {
                 let enumerator: IMMDeviceEnumerator =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -426,9 +534,6 @@ mod platform {
                     sessions: merge_audio_sessions(raw),
                 })
             })();
-            if com_ok {
-                CoUninitialize();
-            }
             res.unwrap_or(AudioSessionsResult {
                 supported: false,
                 sessions: Vec::new(),
@@ -444,40 +549,39 @@ mod platform {
         if target_pid == 0 {
             return list_audio_sessions();
         }
-        unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let _ = (|| -> Option<()> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .ok()?;
-                let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
-                let list = mgr.GetSessionEnumerator().ok()?;
-                let count = list.GetCount().ok()?.clamp(0, 64);
-                for i in 0..count {
-                    let Ok(ctrl) = list.GetSession(i) else { continue };
-                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
-                    if ctrl2.GetProcessId().ok().unwrap_or(0) != target_pid {
-                        continue;
-                    }
-                    if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
-                        if let Some(p) = percent {
-                            let scalar = (p.min(100) as f32) / 100.0;
-                            let _ = vol.SetMasterVolume(scalar, std::ptr::null());
-                            if p > 0 && muted.is_none() {
-                                let _ = vol.SetMute(false, std::ptr::null());
+        {
+            let _com = ComApartmentGuard::enter_sta();
+            unsafe {
+                let _ = (|| -> Option<()> {
+                    let enumerator: IMMDeviceEnumerator =
+                        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                    let device = enumerator
+                        .GetDefaultAudioEndpoint(eRender, eConsole)
+                        .ok()?;
+                    let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
+                    let list = mgr.GetSessionEnumerator().ok()?;
+                    let count = list.GetCount().ok()?.clamp(0, 64);
+                    for i in 0..count {
+                        let Ok(ctrl) = list.GetSession(i) else { continue };
+                        let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+                        if ctrl2.GetProcessId().ok().unwrap_or(0) != target_pid {
+                            continue;
+                        }
+                        if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                            if let Some(p) = percent {
+                                let scalar = (p.min(100) as f32) / 100.0;
+                                let _ = vol.SetMasterVolume(scalar, std::ptr::null());
+                                if p > 0 && muted.is_none() {
+                                    let _ = vol.SetMute(false, std::ptr::null());
+                                }
+                            }
+                            if let Some(m) = muted {
+                                let _ = vol.SetMute(m, std::ptr::null());
                             }
                         }
-                        if let Some(m) = muted {
-                            let _ = vol.SetMute(m, std::ptr::null());
-                        }
                     }
-                }
-                Some(())
-            })();
-            if com_ok {
-                CoUninitialize();
+                    Some(())
+                })();
             }
         }
         list_audio_sessions()
@@ -488,8 +592,8 @@ mod platform {
             fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
             pid: 14,
         };
+        let _com = ComApartmentGuard::enter_sta();
         unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let result = (|| -> Option<AudioOutputDevicesResult> {
                 let enumerator: IMMDeviceEnumerator =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -535,9 +639,6 @@ mod platform {
                     devices: normalize_audio_output_devices(raw_list),
                 })
             })();
-            if com_ok {
-                CoUninitialize();
-            }
             result.unwrap_or(AudioOutputDevicesResult {
                 supported: false,
                 devices: Vec::new(),
@@ -569,8 +670,8 @@ mod platform {
                 message: Some("无效的音频设备 ID".into()),
             };
         }
+        let _com = ComApartmentGuard::enter_sta();
         unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let switched = (|| -> bool {
                 let Ok(unk): windows::core::Result<IUnknown> =
                     CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
@@ -595,9 +696,6 @@ mod platform {
                 ((*vtbl).base.Release)(raw_pc);
                 hr1.is_ok()
             })();
-            if com_ok {
-                CoUninitialize();
-            }
             if switched {
                 SystemActionResult {
                     ok: true,

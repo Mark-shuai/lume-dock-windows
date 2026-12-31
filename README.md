@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.7`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.8`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.7-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.7-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.8-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.8-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.7）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.8）</strong></summary>
+
+- **`v0.35.8`（设置页已修改筛选与工具栏瘦身、英文界面全补齐、运行时与启动瘦身、前后端深度模块化与音频 COM 复用）**：① **设置页体验四项升级**：顶栏新增跨标签页**「已修改 (N)」筛选胶囊**（一键筛选出全部异于出厂默认值的设置项并自动展开折叠组，同时修复按 `Esc` 清除搜索/筛选/下拉菜单时误关设置窗的问题）；补齐 v0.35.5–v0.35.8 全部英文界面翻译（模块跳转胶囊、模块卡片标题、托盘排布选项、互斥提示条、玻璃确认弹窗与工具栏菜单），并将设置窗内 Toast 抬升至底栏上方防止遮挡底栏按钮；「应用与场景」页顶部 16 个平铺按钮整合为「高频主按钮 + 3 个玻璃下拉菜单（`+ 快捷组件` / `导入与换肤` / `备份与恢复`）」并在列表上方新增实时搜索筛选栏；设置页分页改为 `localStorage` 跨次记忆；② **运行时渲染与启动瘦身**：`applyDockPreferences()` 与 `applyGlassSettings()` 引入 `WeakMap` 脏值缓存跳过无效 CSS 变量与 `dataset` 覆写，拖动滑块时合并单帧 rAF 布局同步；新增 `renderer/lazy-loader.js` 按需懒加载重型弹窗脚本（`share-card.js`、`theme-gallery.js`、`welcome-studio.js`）；回收站轮询按需门控并去重；③ **前后端深度拆分与音频 COM 复用**：前端从 `app.js` 拆出 `renderer/dock-clock-menu.js` 与 `renderer/theme-studio-ui.js`（净减 413 行）；Rust 后端新增共享 `win_common.rs`（UTF-16 助手与 RAII `ComApartmentGuard`），将 `win_audio.rs` 音频峰值表升级为按需常驻 STA COM 线程复用音频端点（空闲 6s 自动退出释放），并将 `win_desktop.rs`（`-2,095` 行）与 `win_windows.rs`（`-578` 行）拆分为 `win_wallpaper.rs`、`win_lume_pack.rs`、`win_snap.rs` 与 `win_thumbnail.rs`（保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
 - **`v0.35.7`（设置页易用性、存储渲染瘦身与前后端架构模块化全面升级）**：① **设置页体验四项打磨**：为「模块与启动台」页顶部新增 5 组快捷锚点跳转栏（点击平滑滚动并柔和光晕高亮，搜索时自动收起）；全量 51 个滑块支持**修改小圆点提示 + 双击一键恢复默认值**，并在设置底栏新增**「恢复本页默认 (N)」**按钮（统一液态玻璃确认弹窗 + 5.2 秒可撤回 Toast，不动固定应用与自定义图标）；开启「隐藏底座背景」时自动展示主题色互斥说明并平滑置灰暂不生效的底座外观选项；同时通过 DOM 缓存、脏值短路与签名记忆化大幅加速 `syncPreferenceControls()` 跨窗口同步；② **运行与存储轻量化**：将底座背景图与自定义音效等大体积 Base64 资源拆离至独立键 `lume-dock-media-assets-v1`（自动兼容旧配置无感迁移），热设置 JSON 体积从最高 ~1 MB 骤降至 ~4 KB；`renderDock()` 新增终态 HTML 签名短路与 `requestAnimationFrame` 同帧合批；全部 3 处常驻匿名定时器升级为按需启停并在退窗时统一清理；③ **前后端代码模块化瘦身**：前端抽离 `renderer/settings-schema.js` 与 `renderer/settings-ui.js`（`app.js` 净减 261 行，主 Dock 窗跳过无用绑定）；Rust 后端从 `win_desktop.rs` 拆分独立子模块 `win_desktop_icons.rs` 与 `win_audio.rs`（`win_desktop.rs` 净减 1,198 行，保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
