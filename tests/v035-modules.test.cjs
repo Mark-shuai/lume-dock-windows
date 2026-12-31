@@ -634,4 +634,72 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(html, /Win11 22H2–26H2 XAML/);
   assert.match(i18nJs, /#taskbarXamlNotice/);
   assert.match(appJs, /setPrefHidden\('#taskbarXamlNotice'/);
+
+  // 25. Routes O + P + Q + R (v0.35.12): Win11 26H2 top-taskbar & TranslucentTB anti-flicker & Mica Alt, O(1) hit-rects & drag-throttle & SVG memoization, modified-filter anti-jump & scroll restore & search tab-jump pills, frontend + Rust modularization
+  const winBackdropRs = fs.readFileSync(path.join(srcDir, 'win_backdrop.rs'), 'utf8');
+  assert.match(winTaskbarRs, /pub fn detect_taskbar_edge\b/);
+  assert.match(winTaskbarRs, /pub fn primary_taskbar_edge\b/);
+  assert.match(winTaskbarRs, /pub taskbar_edge:\s*String/);
+  assert.match(winTaskbarRs, /!platform::is_win11_xaml_taskbar\(\)/);
+  assert.match(winMonitorRs, /primary_disp\s*\n\s*\.work_phys/);
+  assert.match(winBackdropRs, /"mica-alt"/);
+  assert.match(winBackdropRs, /DWMSBT_TABBEDWINDOW/);
+  assert.match(html, /value="mica-alt"/);
+  assert.match(html, /id="topBarDualNotice"/);
+  assert.match(html, /id="topBarHideNativeTaskbarBtn"/);
+  assert.match(i18nJs, /#topBarDualNoticeText/);
+  assert.match(i18nJs, /#topBarHideNativeTaskbarBtn/);
+  assert.match(appJs, /function syncTopBarDualNotice\b/);
+
+  assert.match(appJs, /const hitRectDomCache = new Map/);
+  assert.match(appJs, /function getHitRectEl\b/);
+  assert.match(appJs, /let deferredDragUiSync = false/);
+  assert.match(appJs, /let cachedPresetButtons = null/);
+  assert.match(appJs, /var lastDynamicItemsSig = ''/);
+  assert.match(settingsUiJs, /function getModFilterRefs\b/);
+  assert.match(iconsJs, /function memoizeSvgUrl\b/);
+  // Verify SVG memoization returns identical cached strings
+  const vm = require('node:vm');
+  const iconSandbox = { window: {}, globalThis: {} };
+  vm.runInNewContext(iconsJs, iconSandbox);
+  assert.equal(iconSandbox.window.dockIcons.dropShelfDataUrl(3, true), iconSandbox.window.dockIcons.dropShelfDataUrl(3, true));
+  assert.equal(iconSandbox.window.dockIcons.startMenuDataUrl(true, '#0A84FF'), iconSandbox.window.dockIcons.startMenuDataUrl(true, '#0A84FF'));
+  assert.equal(iconSandbox.window.dockIcons.removableDriveIconDataUrl('E:'), iconSandbox.window.dockIcons.removableDriveIconDataUrl('E:'));
+
+  assert.match(settingsUiJs, /function captureNormalScrollState\b/);
+  assert.match(settingsUiJs, /function restoreNormalScrollState\b/);
+  assert.match(settingsUiJs, /function attachSearchTabJumpPill\b/);
+  assert.match(settingsUiJs, /function refreshModifiedFilter\(\)\s*\{\s*(?:\/\/[^\n]*\n\s*)*updateModifiedFilterBadge\(\);\s*\}/);
+  assert.match(stylesCss, /\.search-tab-jump-pill\b/);
+  assert.match(stylesCss, /#topBarDualNotice\b/);
+
+  const groupUiMod = require(path.join(ROOT, 'renderer/group-ui.js'));
+  const dynamicIslandUiMod = require(path.join(ROOT, 'renderer/dynamic-island-ui.js'));
+  assert.equal(typeof groupUiMod.createGroupUI, 'function');
+  assert.equal(typeof dynamicIslandUiMod.createDynamicIslandUI, 'function');
+  for (const scriptSrc of ['./group-ui.js', './dynamic-island-ui.js']) {
+    const pos = html.indexOf(scriptSrc);
+    assert.ok(pos > 0 && pos < appIdx, `index.html must load ${scriptSrc} before app.js`);
+  }
+  assert.ok(appJs.split('\n').length < 13900, `renderer/app.js should stay <13900 lines after Route R1 extraction, got ${appJs.split('\n').length}`);
+
+  const cmdConfigIoRs = fs.readFileSync(path.join(srcDir, 'cmd_config_io.rs'), 'utf8');
+  const winTaskbarUiaRs = fs.readFileSync(path.join(srcDir, 'win_taskbar_uia.rs'), 'utf8');
+  assert.match(libRs, /^mod cmd_config_io;/m, 'lib.rs must declare mod cmd_config_io');
+  assert.match(libRs, /^mod win_taskbar_uia;/m, 'lib.rs must declare mod win_taskbar_uia');
+  assert.match(libRs, /cmd_config_io::cmd_export_diagnostics/);
+  assert.match(winWinRs, /crate::win_taskbar_uia::/);
+  assert.ok(winWinRs.split('\n').length < 4200, `win_windows.rs should stay <4200 lines after Route R2 extraction, got ${winWinRs.split('\n').length}`);
+  assert.ok(libRs.split('\n').length < 3400, `lib.rs should stay <3400 lines after Route R2 extraction, got ${libRs.split('\n').length}`);
+  for (const [label, src] of [
+    ['cmd_config_io.rs', cmdConfigIoRs],
+    ['win_taskbar_uia.rs', winTaskbarUiaRs],
+  ]) {
+    const prod = src.split('#[cfg(test)]')[0];
+    assert.equal(/\.lock\(\)\.unwrap\(\)/.test(prod), false, `${label} must have 0 non-test .lock().unwrap()`);
+    for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+      assert.equal(src.includes(banned), false, `${label} must never contain injection API ${banned}`);
+    }
+  }
+  assert.equal(/#\[tauri::command\]\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+/.test(cmdConfigIoRs), false, 'cmd_config_io.rs must have 0 synchronous #[tauri::command]');
 });

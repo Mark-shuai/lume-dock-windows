@@ -70,7 +70,7 @@
       zh: '外观与皮肤',
       en: 'Appearance & Skin',
       keys: [
-        'theme', 'accentColor', 'autoWallpaperAccent', 'hideDockBackground', 'dockShape',
+        'theme', 'nativeBackdrop', 'accentColor', 'autoWallpaperAccent', 'hideDockBackground', 'dockShape',
         'glassStyle', 'glassTexture', 'dockGradStart', 'dockGradEnd', 'dockGradAngle',
         'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow',
         'dockBgImage', 'dockBgImageFit', 'dockBgImageOpacity', 'dockBorderWidth',

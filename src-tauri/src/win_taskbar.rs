@@ -57,6 +57,35 @@ pub struct WorkAreaRect {
     pub bottom: i32,
 }
 
+/// Identifies which monitor edge (`"top"`, `"bottom"`, `"left"`, or `"right"`) a taskbar
+/// occupies, defaulting to `"bottom"` for collapsed/hidden (`0x0`) rectangles.
+pub fn detect_taskbar_edge(monitor: WorkAreaRect, taskbar: WorkAreaRect) -> &'static str {
+    let tb_w = taskbar.right - taskbar.left;
+    let tb_h = taskbar.bottom - taskbar.top;
+    let mon_w = (monitor.right - monitor.left).max(1);
+    let mon_h = (monitor.bottom - monitor.top).max(1);
+    if tb_w <= 0 || tb_h <= 0 || (tb_w < 64 && tb_h < 64) {
+        return "bottom";
+    }
+    if tb_w >= tb_h {
+        let top_dist = (taskbar.top - monitor.top).abs();
+        let bottom_dist = (monitor.bottom - taskbar.bottom).abs();
+        if top_dist <= bottom_dist && taskbar.bottom <= monitor.top + mon_h / 3 {
+            "top"
+        } else {
+            "bottom"
+        }
+    } else {
+        let left_dist = (taskbar.left - monitor.left).abs();
+        let right_dist = (monitor.right - taskbar.right).abs();
+        if left_dist <= right_dist && taskbar.right <= monitor.left + mon_w / 3 {
+            "left"
+        } else {
+            "right"
+        }
+    }
+}
+
 /// Computes the expanded monitor work area when a taskbar sitting along one edge of `monitor`
 /// is hidden, without disturbing any unrelated appbars docked on other edges.
 /// Returns `None` if the taskbar's edge is already released.
@@ -302,6 +331,7 @@ pub struct TaskbarStatus {
     pub system_auto_hide: bool,
     pub mode: String,
     pub xaml_taskbar: bool,
+    pub taskbar_edge: String,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -498,7 +528,7 @@ pub fn plan_mode_transition(
 mod platform {
     use super::{
         compute_expanded_work_area_with_top_reserve, compute_top_bar_reserved_work_area,
-        compute_top_bar_restored_work_area, normalize_taskbar_appearance,
+        compute_top_bar_restored_work_area, detect_taskbar_edge, normalize_taskbar_appearance,
         should_nudge_maximized_window, taskbar_accent_policy_params, TopBarReserveRecord,
         WorkAreaExpandGuard, WorkAreaRect, TOPBAR_RESERVE_LOCK, WORK_AREA_GUARD,
     };
@@ -1188,6 +1218,45 @@ mod platform {
         }
     }
 
+    /// Detects which edge (`"top"`, `"bottom"`, `"left"`, `"right"`) the primary Windows taskbar
+    /// (`Shell_TrayWnd`) is currently docked to (supports Win11 26H2 native top/side taskbars).
+    pub fn primary_taskbar_edge() -> &'static str {
+        with_per_monitor_dpi(|| unsafe {
+            let Some(tray) = shell_tray_hwnd() else {
+                return "bottom";
+            };
+            let mut tb_rc = RECT::default();
+            if GetWindowRect(tray, &mut tb_rc).is_err() {
+                return "bottom";
+            }
+            let hmon = MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST);
+            if hmon.0.is_null() {
+                return "bottom";
+            }
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                return "bottom";
+            }
+            detect_taskbar_edge(
+                WorkAreaRect {
+                    left: mi.rcMonitor.left,
+                    top: mi.rcMonitor.top,
+                    right: mi.rcMonitor.right,
+                    bottom: mi.rcMonitor.bottom,
+                },
+                WorkAreaRect {
+                    left: tb_rc.left,
+                    top: tb_rc.top,
+                    right: tb_rc.right,
+                    bottom: tb_rc.bottom,
+                },
+            )
+        })
+    }
+
     pub fn apply_taskbar_appearance(raw_mode: &str, dark: bool) -> bool {
         let Some(set_wca) = resolve_set_window_composition_attribute() else {
             return false;
@@ -1252,6 +1321,9 @@ mod platform {
     pub fn is_win11_xaml_taskbar() -> bool {
         false
     }
+    pub fn primary_taskbar_edge() -> &'static str {
+        "bottom"
+    }
     #[allow(dead_code)]
     pub fn apply_taskbar_appearance(_mode: &str, _dark: bool) -> bool {
         false
@@ -1266,11 +1338,13 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             system_auto_hide: false,
             mode: "off".into(),
             xaml_taskbar: false,
+            taskbar_edge: "bottom".into(),
             ok: true,
             message: Some("仅在 Windows 环境下支持任务栏联动".into()),
         };
     }
     let xaml_taskbar = platform::is_win11_xaml_taskbar();
+    let taskbar_edge = platform::primary_taskbar_edge().to_string();
     let rec = RESTORE_LOCK
         .lock()
         .ok()
@@ -1290,6 +1364,7 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             system_auto_hide,
             mode,
             xaml_taskbar,
+            taskbar_edge,
             ok: true,
             message: None,
         },
@@ -1299,6 +1374,7 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             system_auto_hide: false,
             mode,
             xaml_taskbar,
+            taskbar_edge,
             ok: false,
             message: Some(msg),
         },
@@ -1317,6 +1393,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
     }
     let mode = normalize_taskbar_mode(raw_mode);
     let xaml_taskbar = platform::is_win11_xaml_taskbar();
+    let taskbar_edge = platform::primary_taskbar_edge().to_string();
     let desired_hide = mode != "off";
     let system_now = match platform::query_auto_hide() {
         Ok(v) => v,
@@ -1327,6 +1404,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                 system_auto_hide: false,
                 mode: "off".into(),
                 xaml_taskbar,
+                taskbar_edge,
                 ok: false,
                 message: Some(msg),
             };
@@ -1368,6 +1446,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                     "off".into()
                 },
                 xaml_taskbar,
+                taskbar_edge,
                 ok: false,
                 message: Some(msg),
             };
@@ -1396,6 +1475,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                     system_auto_hide: verified,
                     mode: "full-hide".into(),
                     xaml_taskbar,
+                    taskbar_edge,
                     ok: false,
                     message: Some(
                         "当前系统不支持顶部/侧边任务栏自动隐藏，已保持彻底隐藏模式".into(),
@@ -1412,6 +1492,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                 system_auto_hide: verified,
                 mode: "off".into(),
                 xaml_taskbar,
+                taskbar_edge,
                 ok: false,
                 message: Some(
                     "Windows 任务栏未响应自动隐藏指令（可能受第三方任务栏工具或系统策略限制）"
@@ -1442,6 +1523,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
         system_auto_hide: after,
         mode: mode.to_string(),
         xaml_taskbar,
+        taskbar_edge,
         ok: true,
         message: None,
     }
@@ -1545,6 +1627,21 @@ pub fn set_taskbar_appearance(raw_mode: &str, dark: bool) -> TaskbarAppearanceRe
         };
     }
     let xaml_taskbar = platform::is_win11_xaml_taskbar();
+    if xaml_taskbar {
+        // On Win11 22H2–26H2 XAML taskbars, external `SetWindowCompositionAttribute` cannot
+        // pierce `Rectangle#BackgroundFill` and would fight third-party TranslucentTB every
+        // 600ms. Clear enforcement and avoid writing WCA entirely while keeping the UI notice.
+        if let Ok(mut guard) = TASKBAR_APPEARANCE_LOCK.lock() {
+            *guard = None;
+        }
+        return TaskbarAppearanceResult {
+            supported: true,
+            mode: mode.to_string(),
+            xaml_taskbar: true,
+            ok: true,
+            message: taskbar_appearance_compat_note(true, mode),
+        };
+    }
     if let Ok(mut guard) = TASKBAR_APPEARANCE_LOCK.lock() {
         if mode == "default" {
             *guard = None;
@@ -1569,7 +1666,8 @@ pub fn set_taskbar_appearance(raw_mode: &str, dark: bool) -> TaskbarAppearanceRe
 }
 
 /// Periodically re-applies the active taskbar material when Explorer resets it (e.g. after Start
-/// menu close or window maximize). No-op when mode is `"default"`.
+/// menu close or window maximize). No-op when mode is `"default"` or on Win11 XAML taskbars
+/// (so we never fight or flicker TranslucentTB every 600ms).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn enforce_taskbar_appearance_if_needed() {
     if !cfg!(windows) {
@@ -1580,7 +1678,7 @@ pub fn enforce_taskbar_appearance_if_needed() {
         .ok()
         .and_then(|g| g.clone());
     if let Some((mode, dark)) = active {
-        if mode != "default" {
+        if mode != "default" && !platform::is_win11_xaml_taskbar() {
             let _ = platform::apply_taskbar_appearance(&mode, dark);
         }
     }
@@ -1594,7 +1692,7 @@ pub fn restore_if_taken_over(app_data_dir: &Path) {
         return;
     }
     if let Ok(mut appearance) = TASKBAR_APPEARANCE_LOCK.lock() {
-        if appearance.take().is_some() {
+        if appearance.take().is_some() && !platform::is_win11_xaml_taskbar() {
             let _ = platform::apply_taskbar_appearance("default", true);
         }
     }
@@ -1855,5 +1953,31 @@ mod tests {
             assert!(is_full_hide_suspended());
         }
         assert!(!is_full_hide_suspended());
+    }
+
+    #[test]
+    fn detect_taskbar_edge_identifies_all_four_edges_and_rejects_collapsed() {
+        let mon = WorkAreaRect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert_eq!(
+            detect_taskbar_edge(mon, WorkAreaRect { left: 0, top: 1032, right: 1920, bottom: 1080 }),
+            "bottom"
+        );
+        assert_eq!(
+            detect_taskbar_edge(mon, WorkAreaRect { left: 0, top: 0, right: 1920, bottom: 48 }),
+            "top"
+        );
+        assert_eq!(
+            detect_taskbar_edge(mon, WorkAreaRect { left: 0, top: 0, right: 64, bottom: 1080 }),
+            "left"
+        );
+        assert_eq!(
+            detect_taskbar_edge(mon, WorkAreaRect { left: 1856, top: 0, right: 1920, bottom: 1080 }),
+            "right"
+        );
+        // Collapsed 0x0 hidden taskbar falls back safely to "bottom".
+        assert_eq!(
+            detect_taskbar_edge(mon, WorkAreaRect { left: 0, top: 0, right: 0, bottom: 0 }),
+            "bottom"
+        );
     }
 }

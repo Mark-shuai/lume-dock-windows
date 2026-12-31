@@ -95,44 +95,64 @@
     return svgDataUrl(svg);
   }
 
+  const SVG_DATA_URL_CACHE_LIMIT = 32;
+  const dropShelfUrlCache = new Map();
+  const startMenuUrlCache = new Map();
+  const removableDriveUrlCache = new Map();
+  function memoizeSvgUrl(cache, key, builder) {
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const val = builder();
+    if (cache.size >= SVG_DATA_URL_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, val);
+    return val;
+  }
+
   function dropShelfDataUrl(count = 0, dark = true) {
     const n = Math.max(0, Math.min(99, Math.floor(Number(count) || 0)));
-    const bg1 = n > 0 ? '#38bdf8' : (dark ? '#334155' : '#e2e8f0');
-    const bg2 = n > 0 ? '#6366f1' : (dark ? '#1e293b' : '#cbd5e1');
-    const trayFill = n > 0 ? '#ffffff' : (dark ? '#e2e8f0' : '#334155');
-    const badge = n > 0
-      ? `<circle cx="96" cy="32" r="18" fill="#f43f5e" stroke="#ffffff" stroke-width="3"/><text x="96" y="38" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="18" font-weight="800" fill="#fff">${n}</text>`
-      : '';
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
-      <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#sg)"/>
-      <rect x="8.8" y="8.8" width="110.4" height="110.4" rx="27.2" fill="none" stroke="#ffffff38" stroke-width="1.6"/>
-      <path d="M32 66 H46 L52 78 H76 L82 66 H96 V88 C96 93.5 91.5 98 86 98 H42 C36.5 98 32 93.5 32 88 Z" fill="${trayFill}" opacity="0.95"/>
-      <path d="M64 30 V62 M50 49 L64 63 L78 49" fill="none" stroke="${trayFill}" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-      ${badge}
-    </svg>`;
-    return svgDataUrl(svg);
+    return memoizeSvgUrl(dropShelfUrlCache, `${n}|${dark ? 1 : 0}`, () => {
+      const bg1 = n > 0 ? '#38bdf8' : (dark ? '#334155' : '#e2e8f0');
+      const bg2 = n > 0 ? '#6366f1' : (dark ? '#1e293b' : '#cbd5e1');
+      const trayFill = n > 0 ? '#ffffff' : (dark ? '#e2e8f0' : '#334155');
+      const badge = n > 0
+        ? `<circle cx="96" cy="32" r="18" fill="#f43f5e" stroke="#ffffff" stroke-width="3"/><text x="96" y="38" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="18" font-weight="800" fill="#fff">${n}</text>`
+        : '';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+        <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+        <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#sg)"/>
+        <rect x="8.8" y="8.8" width="110.4" height="110.4" rx="27.2" fill="none" stroke="#ffffff38" stroke-width="1.6"/>
+        <path d="M32 66 H46 L52 78 H76 L82 66 H96 V88 C96 93.5 91.5 98 86 98 H42 C36.5 98 32 93.5 32 88 Z" fill="${trayFill}" opacity="0.95"/>
+        <path d="M64 30 V62 M50 49 L64 63 L78 49" fill="none" stroke="${trayFill}" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+        ${badge}
+      </svg>`;
+      return svgDataUrl(svg);
+    });
   }
 
   function startMenuDataUrl(dark = true, accent = '#0A84FF') {
     const c1 = accent && /^#[a-f\d]{6}$/i.test(accent) ? accent : '#0A84FF';
-    const c2 = dark ? '#1d4ed8' : '#38bdf8';
-    const tile = '#ffffff';
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-      <defs>
-        <linearGradient id="smg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="${c1}"/>
-          <stop offset="100%" stop-color="${c2}"/>
-        </linearGradient>
-      </defs>
-      <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#smg)"/>
-      <rect x="9" y="9" width="110" height="110" rx="27" fill="none" stroke="#ffffff55" stroke-width="2"/>
-      <rect x="33" y="33" width="27" height="27" rx="6" fill="${tile}" opacity="0.96"/>
-      <rect x="68" y="33" width="27" height="27" rx="6" fill="${tile}" opacity="0.86"/>
-      <rect x="33" y="68" width="27" height="27" rx="6" fill="${tile}" opacity="0.86"/>
-      <rect x="68" y="68" width="27" height="27" rx="6" fill="${tile}" opacity="0.74"/>
-    </svg>`;
-    return svgDataUrl(svg);
+    return memoizeSvgUrl(startMenuUrlCache, `${dark ? 1 : 0}|${c1.toLowerCase()}`, () => {
+      const c2 = dark ? '#1d4ed8' : '#38bdf8';
+      const tile = '#ffffff';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+        <defs>
+          <linearGradient id="smg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="${c1}"/>
+            <stop offset="100%" stop-color="${c2}"/>
+          </linearGradient>
+        </defs>
+        <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#smg)"/>
+        <rect x="9" y="9" width="110" height="110" rx="27" fill="none" stroke="#ffffff55" stroke-width="2"/>
+        <rect x="33" y="33" width="27" height="27" rx="6" fill="${tile}" opacity="0.96"/>
+        <rect x="68" y="33" width="27" height="27" rx="6" fill="${tile}" opacity="0.86"/>
+        <rect x="33" y="68" width="27" height="27" rx="6" fill="${tile}" opacity="0.86"/>
+        <rect x="68" y="68" width="27" height="27" rx="6" fill="${tile}" opacity="0.74"/>
+      </svg>`;
+      return svgDataUrl(svg);
+    });
   }
 
   const SYSTEM_ACTION_CATALOG = [
@@ -270,20 +290,22 @@
 
   function removableDriveIconDataUrl(letter = 'U:') {
     const clean = String(letter || 'U:').toUpperCase().replace(/[^A-Z0-9:]/g, '').slice(0, 2) || 'U:';
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-      <defs>
-        <linearGradient id="dbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f1f5f9"/><stop offset="100%" stop-color="#cbd5e1"/></linearGradient>
-        <linearGradient id="dbody" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/></linearGradient>
-      </defs>
-      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#dbg)" stroke="#0f172a22" stroke-width="2"/>
-      <rect x="34" y="20" width="60" height="22" rx="6" fill="#94a3b8" stroke="#475569" stroke-width="2"/>
-      <rect x="46" y="27" width="10" height="8" rx="2" fill="#334155"/>
-      <rect x="72" y="27" width="10" height="8" rx="2" fill="#334155"/>
-      <rect x="24" y="38" width="80" height="68" rx="14" fill="url(#dbody)" stroke="#ffffff26" stroke-width="2"/>
-      <circle cx="88" cy="54" r="4.5" fill="#38bdf8"/>
-      <text x="64" y="84" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="28" font-weight="800" fill="#f8fafc" letter-spacing="0.5">${clean}</text>
-    </svg>`;
-    return svgDataUrl(svg);
+    return memoizeSvgUrl(removableDriveUrlCache, clean, () => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+        <defs>
+          <linearGradient id="dbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f1f5f9"/><stop offset="100%" stop-color="#cbd5e1"/></linearGradient>
+          <linearGradient id="dbody" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/></linearGradient>
+        </defs>
+        <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#dbg)" stroke="#0f172a22" stroke-width="2"/>
+        <rect x="34" y="20" width="60" height="22" rx="6" fill="#94a3b8" stroke="#475569" stroke-width="2"/>
+        <rect x="46" y="27" width="10" height="8" rx="2" fill="#334155"/>
+        <rect x="72" y="27" width="10" height="8" rx="2" fill="#334155"/>
+        <rect x="24" y="38" width="80" height="68" rx="14" fill="url(#dbody)" stroke="#ffffff26" stroke-width="2"/>
+        <circle cx="88" cy="54" r="4.5" fill="#38bdf8"/>
+        <text x="64" y="84" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="28" font-weight="800" fill="#f8fafc" letter-spacing="0.5">${clean}</text>
+      </svg>`;
+      return svgDataUrl(svg);
+    });
   }
 
   const GROUP_COVER_CATALOG = [

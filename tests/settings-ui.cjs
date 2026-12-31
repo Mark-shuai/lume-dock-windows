@@ -1843,6 +1843,107 @@ app.whenReady().then(async () => {
     assert.ok(xamlNoticeRes.toastText.includes('XAML') && xamlNoticeRes.toastText.includes('TranslucentTB'), 'selecting Clear on Win11 XAML must show honest compatibility Toast');
     assert.equal(xamlNoticeRes.hiddenOnClassic, true, '#taskbarXamlNotice must stay hidden on Win10 / classic Win32 taskbars');
 
+    stage = 'route-opqr-ux';
+    const opqrRes = await prefs(`(async () => {
+      // O4: Mica Alt backdrop option exists & normalizes cleanly
+      const bdSel = document.querySelector('#nativeBackdropSelect');
+      const hasMicaAltOpt = Boolean(bdSel?.querySelector('option[value="mica-alt"]'));
+      const prevBackdrop = settings.nativeBackdrop;
+      if (bdSel) {
+        bdSel.value = 'mica-alt';
+        bdSel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const backdropApplied = settings.nativeBackdrop === 'mica-alt';
+      if (bdSel) {
+        bdSel.value = prevBackdrop || 'auto';
+        bdSel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      // O3: Top-edge native taskbar + Lume Top Bar shows #topBarDualNotice
+      const prevTopBar = settings.topBar;
+      const prevTaskbarMode = settings.taskbarMode;
+      const mockTopApi = {
+        taskbarStatus: async () => ({ supported: true, managed: false, systemAutoHide: false, mode: 'off', xamlTaskbar: true, taskbarEdge: 'top', ok: true }),
+      };
+      const mockBottomApi = {
+        taskbarStatus: async () => ({ supported: true, managed: false, systemAutoHide: false, mode: 'off', xamlTaskbar: false, taskbarEdge: 'bottom', ok: true }),
+      };
+      settings.topBar = true;
+      settings.taskbarMode = 'off';
+      await loadTaskbarStatus(mockTopApi);
+      const dualVisibleOnTop = document.querySelector('#topBarDualNotice')?.hidden === false;
+      settings.taskbarMode = 'full-hide';
+      syncTopBarDualNotice();
+      const dualHiddenOnFullHide = document.querySelector('#topBarDualNotice')?.hidden === true;
+      settings.topBar = prevTopBar;
+      settings.taskbarMode = prevTaskbarMode;
+      await loadTaskbarStatus(mockBottomApi);
+
+      // Q1: Modified filter keeps row visible in place when toggled back to default
+      document.querySelector('#settingsTabBar button[data-tab="appearance"]').click();
+      const hideTog = document.querySelector('#hideDockBackgroundToggle');
+      const hideRow = hideTog.closest('.setting-row');
+      hideTog.checked = true;
+      hideTog.dispatchEvent(new Event('change', { bubbles: true }));
+      const modBtn = document.querySelector('#settingsModifiedFilterBtn');
+      modBtn.click();
+      const countBeforeReset = Number(document.querySelector('#settingsModifiedFilterCount')?.textContent || '0');
+      hideTog.checked = false;
+      hideTog.dispatchEvent(new Event('change', { bubbles: true }));
+      const stayedVisibleInModFilter = !hideRow.classList.contains('is-mod-hidden');
+      const dotClearedInModFilter = !hideRow.classList.contains('is-modified');
+      const countAfterReset = Number(document.querySelector('#settingsModifiedFilterCount')?.textContent || '0');
+      modBtn.click();
+
+      // Q2: Scroll position is captured before search and restored on clear
+      document.querySelector('#settingsTabBar button[data-tab="modules"]').click();
+      const modCol = document.querySelector('.settings-tab-pane[data-tab-pane="modules"] > .panel-column');
+      const canScroll = Boolean(modCol && modCol.scrollHeight > modCol.clientHeight + 40);
+      if (canScroll) modCol.scrollTop = 140;
+      const scrollBeforeSearch = modCol ? modCol.scrollTop : 0;
+      const searchEl = document.querySelector('#settingsSearchInput');
+      searchEl.value = '任务栏';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const jumpPillsCount = document.querySelectorAll('#settingsTabBody .search-tab-jump-pill').length;
+      const posJumpPill = document.querySelector('#settingsTabBody .search-tab-jump-pill[data-jump-tab="position"]');
+      const hasPosJumpPill = Boolean(posJumpPill);
+      searchEl.value = '';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const scrollAfterClear = modCol ? modCol.scrollTop : 0;
+
+      // Q3: Clicking a search tab-jump pill clears search, switches tab & removes pills
+      searchEl.value = '任务栏';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#settingsTabBody .search-tab-jump-pill[data-jump-tab="position"]')?.click();
+      const tabAfterJump = document.querySelector('#settingsTabBar .settings-tab[aria-selected="true"]')?.dataset?.tab;
+      const searchClearedAfterJump = searchEl.value === '';
+      const pillsClearedAfterJump = document.querySelectorAll('#settingsTabBody .search-tab-jump-pill').length === 0;
+
+      // R1: Group & Dynamic Island modules loaded
+      const r1Loaded = Boolean(window.lumeGroupUI?.createGroupUI && window.lumeDynamicIslandUI?.createDynamicIslandUI);
+      return {
+        hasMicaAltOpt, backdropApplied, dualVisibleOnTop, dualHiddenOnFullHide,
+        stayedVisibleInModFilter, dotClearedInModFilter, countDecremented: countAfterReset < countBeforeReset,
+        canScroll, scrollBeforeSearch, scrollAfterClear,
+        jumpPillsCount, hasPosJumpPill, tabAfterJump, searchClearedAfterJump, pillsClearedAfterJump, r1Loaded,
+      };
+    })()`);
+    assert.equal(opqrRes.hasMicaAltOpt, true, '#nativeBackdropSelect must include mica-alt option');
+    assert.equal(opqrRes.backdropApplied, true, 'selecting mica-alt must persist on settings.nativeBackdrop');
+    assert.equal(opqrRes.dualVisibleOnTop, true, '#topBarDualNotice must show when nativeTaskbarEdge=top & topBar=true & taskbarMode=off');
+    assert.equal(opqrRes.dualHiddenOnFullHide, true, '#topBarDualNotice must hide once taskbarMode becomes full-hide');
+    assert.equal(opqrRes.stayedVisibleInModFilter, true, 'Q1: resetting a control inside Modified Filter must NOT immediately hide the row out from under the pointer');
+    assert.equal(opqrRes.dotClearedInModFilter, true, 'Q1: resetting a control inside Modified Filter must still clear its .is-modified dot');
+    assert.equal(opqrRes.countDecremented, true, 'Q1: resetting a control inside Modified Filter must decrement the Modified badge count');
+    if (opqrRes.canScroll) {
+      assert.ok(opqrRes.scrollAfterClear >= Math.max(40, opqrRes.scrollBeforeSearch - 8), `Q2: clearing search must restore previous column scrollTop (before=${opqrRes.scrollBeforeSearch}, after=${opqrRes.scrollAfterClear})`);
+    }
+    assert.ok(opqrRes.jumpPillsCount >= 1 && opqrRes.hasPosJumpPill, 'Q3: cross-tab search must render clickable .search-tab-jump-pill badges on matched cards');
+    assert.equal(opqrRes.tabAfterJump, 'position', 'Q3: clicking position jump pill must switch active tab to position');
+    assert.equal(opqrRes.searchClearedAfterJump, true, 'Q3: clicking jump pill must clear search query');
+    assert.equal(opqrRes.pillsClearedAfterJump, true, 'Q3: clicking jump pill must remove temporary .search-tab-jump-pill buttons');
+    assert.equal(opqrRes.r1Loaded, true, 'R1: extracted group-ui.js & dynamic-island-ui.js controllers must be loaded');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

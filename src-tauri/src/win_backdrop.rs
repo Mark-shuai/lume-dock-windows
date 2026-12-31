@@ -4,6 +4,7 @@ pub fn normalize_backdrop(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
         "none" => "none",
         "acrylic" => "acrylic",
+        "mica-alt" | "tabbed" => "mica-alt",
         _ => "mica",
     }
 }
@@ -12,9 +13,9 @@ pub fn normalize_backdrop(raw: &str) -> &'static str {
 pub fn apply_settings_backdrop(win: &WebviewWindow, backdrop: &str, dark: bool) -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMWCP_ROUND,
+        DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
 
     let Ok(raw_hwnd) = win.hwnd() else {
@@ -27,6 +28,7 @@ pub fn apply_settings_backdrop(win: &WebviewWindow, backdrop: &str, dark: bool) 
     let sbt: i32 = match kind {
         "none" => DWMSBT_NONE.0,
         "acrylic" => DWMSBT_TRANSIENTWINDOW.0,
+        "mica-alt" => DWMSBT_TABBEDWINDOW.0,
         _ => DWMSBT_MAINWINDOW.0,
     };
 
@@ -66,6 +68,8 @@ mod tests {
     #[test]
     fn normalize_backdrop_accepts_known_modes_only() {
         assert_eq!(normalize_backdrop("mica"), "mica");
+        assert_eq!(normalize_backdrop("mica-alt"), "mica-alt");
+        assert_eq!(normalize_backdrop("TABBED"), "mica-alt");
         assert_eq!(normalize_backdrop("ACRYLIC"), "acrylic");
         assert_eq!(normalize_backdrop("none"), "none");
         assert_eq!(normalize_backdrop("invalid"), "mica");

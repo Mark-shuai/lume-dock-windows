@@ -174,7 +174,7 @@ test('v0.30.0 theme-gallery normalizes and filters online community LUME1 themes
 function readAllRustCommandSources() {
   const fs = require('node:fs');
   const path = require('node:path');
-  const files = ['lib.rs', 'cmd_glass_ui.rs', 'cmd_productivity.rs', 'cmd_system_tools.rs'];
+  const files = ['lib.rs', 'cmd_config_io.rs', 'cmd_glass_ui.rs', 'cmd_productivity.rs', 'cmd_system_tools.rs'];
   return files
     .map((f) => path.join(__dirname, '../src-tauri/src', f))
     .filter((p) => fs.existsSync(p))

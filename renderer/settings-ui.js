@@ -90,7 +90,7 @@
       : null;
     const targets = block.querySelectorAll('strong, small, .section-title, .section-description, .range-row > span, summary > span, .preset-card > span:not(.preset-swatch)');
     for (const el of targets) {
-      if (el.closest('select, option, input, textarea, pre, code, .range-row-actions, .is-search-hidden')) continue;
+      if (el.closest('select, option, input, textarea, pre, code, .range-row-actions, .is-search-hidden, .search-tab-jump-pill')) continue;
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       const textNodes = [];
       let node;
@@ -175,6 +175,7 @@
     const SETTINGS_TAB_KEY = 'lume-settings-tab-v1';
     let activeSettingsTab = 'appearance';
     let modifiedFilterActive = false;
+    let savedTabScrollState = null;
     try {
       const savedTab = localStorage.getItem(SETTINGS_TAB_KEY) || sessionStorage.getItem('lume-settings-tab');
       if (VALID_TABS.includes(savedTab)) activeSettingsTab = savedTab;
@@ -182,6 +183,76 @@
 
     function isEn() {
       return typeof activeLocale === 'function' && activeLocale() === 'en-US';
+    }
+
+    function captureNormalScrollState(body) {
+      if (!body || body.classList.contains('is-searching') || savedTabScrollState) return;
+      const pane = body.querySelector(`.settings-tab-pane[data-tab-pane="${activeSettingsTab}"]`);
+      const colScrollTops = pane
+        ? [...pane.querySelectorAll(':scope > .panel-column')].map((col) => col.scrollTop || 0)
+        : [];
+      savedTabScrollState = {
+        tabId: activeSettingsTab,
+        bodyScrollTop: body.scrollTop || 0,
+        colScrollTops,
+      };
+    }
+
+    function restoreNormalScrollState(body, { skipRestore = false } = {}) {
+      const saved = savedTabScrollState;
+      savedTabScrollState = null;
+      if (skipRestore || !saved || !body || saved.tabId !== activeSettingsTab) return;
+      const apply = () => {
+        if (!body || body.classList.contains('is-searching')) return;
+        const pane = body.querySelector(`.settings-tab-pane[data-tab-pane="${saved.tabId}"]`);
+        if (!pane || pane.hidden) return;
+        if (saved.bodyScrollTop > 0) body.scrollTop = saved.bodyScrollTop;
+        const cols = pane.querySelectorAll(':scope > .panel-column');
+        saved.colScrollTops.forEach((top, idx) => {
+          if (cols[idx] && top > 0) cols[idx].scrollTop = top;
+        });
+      };
+      apply();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+    }
+
+    function clearSearchTabJumpPills(root) {
+      if (!root) return;
+      root.querySelectorAll('.search-tab-jump-pill').forEach((el) => el.remove());
+    }
+
+    function getTabDisplayLabel(tabId) {
+      const span = document.querySelector(`#settingsTabBar .settings-tab[data-tab="${tabId}"] > span`);
+      const text = span?.textContent?.trim();
+      if (text) return text;
+      const en = isEn();
+      const fallback = {
+        appearance: en ? 'Appearance' : '外观与皮肤',
+        icons: en ? 'Icons & Labels' : '图标与标签',
+        motion: en ? 'Motion & Sound' : '动效与音效',
+        position: en ? 'Position & Behavior' : '位置与行为',
+        modules: en ? 'Modules & Launcher' : '模块与启动台',
+        apps: en ? 'Apps & Scenes' : '应用与场景',
+      };
+      return fallback[tabId] || tabId;
+    }
+
+    function attachSearchTabJumpPill(block, tabId) {
+      if (!block || !tabId) return;
+      const heading = block.querySelector(':scope > .section-heading, :scope > summary');
+      if (!heading || heading.querySelector(':scope > .search-tab-jump-pill')) return;
+      const label = getTabDisplayLabel(tabId);
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'search-tab-jump-pill';
+      pill.dataset.jumpTab = tabId;
+      pill.textContent = label;
+      const tip = isEn() ? `Jump to “${label}” tab` : `跳转到「${label}」页签查看上下文`;
+      pill.title = tip;
+      pill.setAttribute('aria-label', tip);
+      const anchorBefore = heading.querySelector(':scope > .heading-actions, :scope > .adv-badge');
+      if (anchorBefore) heading.insertBefore(pill, anchorBefore);
+      else heading.appendChild(pill);
     }
 
     function applySettingsNavLayout() {
@@ -215,23 +286,37 @@
       });
     }
 
-    function updateModifiedFilterBadge() {
-      if (skipBind) return;
+    let modFilterRefs = null;
+    function getModFilterRefs() {
+      if (modFilterRefs && modFilterRefs.btn?.isConnected) return modFilterRefs;
       const btn = document.querySelector('#settingsModifiedFilterBtn');
       const countEl = document.querySelector('#settingsModifiedFilterCount');
       const labelEl = document.querySelector('#settingsModifiedFilterLabel');
+      modFilterRefs = btn ? { btn, countEl, labelEl } : null;
+      return modFilterRefs;
+    }
+
+    function updateModifiedFilterBadge() {
+      if (skipBind) return;
+      const refs = getModFilterRefs();
       const schema = globalScope.lumeSettingsSchema;
-      if (!btn || !schema) return;
+      if (!refs || !schema) return;
+      const { btn, countEl, labelEl } = refs;
       const total = schema.countAllModified(getSettings(), defaultSettings);
       const en = isEn();
-      if (labelEl) labelEl.textContent = en ? 'Modified' : '已修改';
-      if (countEl) countEl.textContent = String(total);
-      btn.hidden = total === 0 && !modifiedFilterActive;
-      btn.classList.toggle('is-active', modifiedFilterActive);
-      btn.setAttribute('aria-pressed', String(modifiedFilterActive));
-      btn.title = en
+      const nextLabel = en ? 'Modified' : '已修改';
+      const nextCount = String(total);
+      if (labelEl && labelEl.textContent !== nextLabel) labelEl.textContent = nextLabel;
+      if (countEl && countEl.textContent !== nextCount) countEl.textContent = nextCount;
+      const nextHidden = total === 0 && !modifiedFilterActive;
+      if (btn.hidden !== nextHidden) btn.hidden = nextHidden;
+      if (btn.classList.contains('is-active') !== modifiedFilterActive) btn.classList.toggle('is-active', modifiedFilterActive);
+      const nextPressed = String(modifiedFilterActive);
+      if (btn.getAttribute('aria-pressed') !== nextPressed) btn.setAttribute('aria-pressed', nextPressed);
+      const nextTitle = en
         ? `Show only settings changed from factory defaults (${total})`
         : `仅查看与出厂默认值不同的设置项（共 ${total} 项）`;
+      if (btn.title !== nextTitle) btn.title = nextTitle;
     }
 
     function applyModifiedFilterDom() {
@@ -240,6 +325,7 @@
       const emptyEl = document.querySelector('#settingsSearchEmpty');
       const schema = globalScope.lumeSettingsSchema;
       if (!body || !schema) return;
+      clearSearchTabJumpPills(body);
       clearSettingsSearchMarks(body);
       clearModifiedFilterDom(body);
       const panes = [...body.querySelectorAll('.settings-tab-pane')];
@@ -254,8 +340,10 @@
           p.hidden = p.dataset.tabPane !== activeSettingsTab;
           p.querySelectorAll('.is-search-hidden').forEach((n) => n.classList.remove('is-search-hidden'));
         });
+        restoreNormalScrollState(body);
         return;
       }
+      captureNormalScrollState(body);
       const s = getSettings();
       body.classList.add('is-searching', 'is-modified-filter');
       let totalHits = 0;
@@ -295,6 +383,7 @@
               block.open = true;
               block.dataset.modOpened = '1';
             }
+            attachSearchTabJumpPill(block, tabId);
           }
         });
         pane.classList.toggle('is-search-empty-pane', paneHits === 0);
@@ -318,7 +407,7 @@
         const searchEl = document.querySelector('#settingsSearchInput');
         if (searchEl && searchEl.value) {
           searchEl.value = '';
-          filterSettingsByQuery('');
+          filterSettingsByQuery('', { preserveScrollState: true });
         }
       }
       modifiedFilterActive = next;
@@ -327,19 +416,25 @@
     }
 
     function refreshModifiedFilter() {
+      // Keep rows visible in-place while the user drags/resets controls inside Modified view;
+      // only update the badge count so items never vanish out from under the cursor mid-edit.
       updateModifiedFilterBadge();
-      if (modifiedFilterActive) applyModifiedFilterDom();
     }
 
     function selectSettingsTab(tabId) {
       const valid = VALID_TABS.includes(tabId) ? tabId : 'appearance';
+      if (savedTabScrollState && savedTabScrollState.tabId !== valid) {
+        savedTabScrollState = null;
+      }
       activeSettingsTab = valid;
       try { localStorage.setItem(SETTINGS_TAB_KEY, valid); } catch {}
       if (modifiedFilterActive) {
         modifiedFilterActive = false;
         updateModifiedFilterBadge();
-        clearModifiedFilterDom(document.querySelector('#settingsTabBody'));
-        document.querySelector('#settingsTabBody')?.classList.remove('is-searching');
+        const body = document.querySelector('#settingsTabBody');
+        clearSearchTabJumpPills(body);
+        clearModifiedFilterDom(body);
+        body?.classList.remove('is-searching');
       }
       if (skipBind) return;
       document.querySelectorAll('#settingsTabBar .settings-tab').forEach((btn) => {
@@ -386,7 +481,7 @@
       return chunks.join(' ').toLowerCase();
     }
 
-    function filterSettingsByQuery(raw) {
+    function filterSettingsByQuery(raw, { preserveScrollState = false, skipScrollRestore = false } = {}) {
       if (skipBind) return;
       const q = String(raw || '').trim().toLowerCase();
       const body = document.querySelector('#settingsTabBody');
@@ -401,6 +496,7 @@
       if (emptyEl && emptyEl.dataset.defaultCopy) emptyEl.textContent = emptyEl.dataset.defaultCopy;
       if (clearBtn) clearBtn.hidden = !q;
       if (!body) return;
+      clearSearchTabJumpPills(body);
       clearSettingsSearchMarks(body);
       const panes = [...body.querySelectorAll('.settings-tab-pane')];
       if (!q) {
@@ -416,8 +512,10 @@
             delete d.dataset.searchOpened;
           });
         });
+        if (!preserveScrollState) restoreNormalScrollState(body, { skipRestore: skipScrollRestore });
         return;
       }
+      captureNormalScrollState(body);
       const terms = expandQueryTerms(q);
       const isAsciiPinyin = /^[a-z]{2,32}$/.test(q) && Boolean(globalScope.launcherSearch?.prepareQuery);
       const preparedPinyin = isAsciiPinyin ? globalScope.launcherSearch.prepareQuery(q) : null;
@@ -483,6 +581,7 @@
               }
             });
             highlightSettingsSearchMatches(block, terms, isAsciiPinyin ? q : '');
+            attachSearchTabJumpPill(block, pane.dataset.tabPane);
           }
         });
         pane.classList.toggle('is-search-empty-pane', paneHits === 0);
@@ -689,6 +788,39 @@
 
       document.querySelector('#settingsModifiedFilterBtn')?.addEventListener('click', () => {
         setModifiedFilter(!modifiedFilterActive);
+      });
+
+      // Cross-tab search / modified-filter category jump badge -> clear filter, switch tab & scroll to card
+      document.querySelector('#settingsTabBody')?.addEventListener('click', (event) => {
+        const pill = event.target.closest('.search-tab-jump-pill[data-jump-tab]');
+        if (!pill) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const targetTab = pill.dataset.jumpTab;
+        const targetBlock = pill.closest('.material-section, .adv-fold, .profile-section');
+        savedTabScrollState = null;
+        const searchEl = document.querySelector('#settingsSearchInput');
+        if (searchEl && searchEl.value) searchEl.value = '';
+        cancelPendingSearchFilter();
+        if (modifiedFilterActive) {
+          modifiedFilterActive = false;
+          updateModifiedFilterBadge();
+          clearModifiedFilterDom(document.querySelector('#settingsTabBody'));
+        }
+        filterSettingsByQuery('', { skipScrollRestore: true });
+        selectSettingsTab(targetTab);
+        if (targetBlock) {
+          if (targetBlock.tagName === 'DETAILS') targetBlock.open = true;
+          const jumpFocus = () => {
+            targetBlock.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            targetBlock.classList.remove('section-jump-flash');
+            void targetBlock.offsetWidth;
+            targetBlock.classList.add('section-jump-flash');
+            setTimeout(() => targetBlock.classList.remove('section-jump-flash'), 950);
+          };
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(jumpFocus);
+          else jumpFocus();
+        }
       });
 
       // Auto-close Settings toolbar dropdowns when picking an action or clicking outside

@@ -2764,12 +2764,18 @@ pub fn spawn_background_monitor(
                     if let Some(primary_disp) =
                         displays.iter().find(|d| d.primary).or_else(|| displays.first())
                     {
-                        let mon_phys = primary_disp.bounds_phys.unwrap_or(primary_disp.bounds);
+                        // Anchor Drop Notch to `work_phys` so on Win11 26H2 with a native Top
+                        // Taskbar (`work_phys.y ≈ 48`) dragging files upward activates right below
+                        // `Shell_TrayWnd` instead of colliding with the OS top taskbar band.
+                        let notch_bounds = primary_disp
+                            .work_phys
+                            .or(primary_disp.bounds_phys)
+                            .unwrap_or(primary_disp.work_area);
                         let pt = cursor_phys.map(|(x, y)| Point { x, y });
                         if let Some(active) = drop_notch_detector.update(
                             pt,
                             lbutton,
-                            mon_phys,
+                            notch_bounds,
                             primary_disp.scale_factor,
                         ) {
                             providers.record_sample(crate::providers::ProviderKind::DropNotch);
@@ -3039,5 +3045,21 @@ mod tests {
         assert_eq!(det.update(Some(Point { x: 980, y: 60 }), true, mon, 1.0), None);
         // Dropping (lbutton up) releases cleanly.
         assert_eq!(det.update(Some(Point { x: 980, y: 60 }), false, mon, 1.0), Some(false));
+    }
+
+    #[test]
+    fn top_notch_drag_detector_adapts_to_win11_26h2_native_top_taskbar_work_area() {
+        // Win11 26H2 with a 48px native top taskbar shifts work_phys.y from 0 to 48.
+        let work_with_top_tb = Rect { x: 0, y: 48, width: 1920, height: 1032 };
+        let mut det = TopNotchDragDetector::default();
+        // Clicking inside the native top taskbar (y=20) or right under it (y=60) must NOT arm.
+        assert_eq!(det.update(Some(Point { x: 960, y: 20 }), true, work_with_top_tb, 1.0), None);
+        assert_eq!(det.update(Some(Point { x: 960, y: 60 }), true, work_with_top_tb, 1.0), None);
+        assert_eq!(det.update(Some(Point { x: 960, y: 60 }), false, work_with_top_tb, 1.0), None);
+        // Starting drag in desktop area (y=300) arms; dragging just below top taskbar (y=56 <= 64) activates!
+        assert_eq!(det.update(Some(Point { x: 960, y: 300 }), true, work_with_top_tb, 1.0), None);
+        assert_eq!(det.update(Some(Point { x: 960, y: 56 }), true, work_with_top_tb, 1.0), Some(true));
+        // Releasing closes cleanly.
+        assert_eq!(det.update(Some(Point { x: 960, y: 56 }), false, work_with_top_tb, 1.0), Some(false));
     }
 }

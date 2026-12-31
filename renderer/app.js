@@ -310,7 +310,7 @@ function normalizeSettings(value) {
   result.taskbarAppearance = ['default', 'acrylic', 'blur', 'clear'].includes(source.taskbarAppearance)
     ? source.taskbarAppearance
     : 'default';
-  result.nativeBackdrop = ['mica', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
+  result.nativeBackdrop = ['mica', 'mica-alt', 'acrylic', 'none'].includes(source.nativeBackdrop) ? source.nativeBackdrop : defaultSettings.nativeBackdrop;
   result.folderStackView = ['grid', 'list', 'fan'].includes(source.folderStackView) ? source.folderStackView : 'grid';
   result.settingsNavLayout = ['vertical', 'horizontal'].includes(source.settingsNavLayout) ? source.settingsNavLayout : 'vertical';
   const rawDisplayMode = typeof source.displayMode === 'string' ? source.displayMode.trim() : '';
@@ -798,6 +798,21 @@ let windowThumbGeneration = 0;
 const windowThumbCache = new Map();
 let hitRectsFrame = null;
 let lastHitRectsKey = '';
+const hitRectDomCache = new Map();
+function getHitRectEl(selector) {
+  const cached = hitRectDomCache.get(selector);
+  if (cached && cached.isConnected) return cached;
+  const el = document.querySelector(selector);
+  if (el) hitRectDomCache.set(selector, el);
+  else hitRectDomCache.delete(selector);
+  return el;
+}
+const HIT_RECT_POPOVER_SELECTORS = [
+  '#dockScrollPrev', '#dockScrollNext', '#windowPopover', '#groupPopover',
+  '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover',
+  '#focusHubPopover', '#eyedropperPopover', '#weatherPopover', '#dropShelfPopover',
+  '#activeAppMenuPopover', '#clipboardPopover', '#glassStartMenuPopover', '#dynamicIslandHud',
+];
 function reportHitRectsNow() {
   hitRectsFrame = null;
   if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || !window.dockAPI?.setHitRects) return;
@@ -810,17 +825,54 @@ function reportHitRectsNow() {
     const height = Math.max(0, Math.ceil(bottom * scale) - y);
     if (width > 0 && height > 0) rects.push({ x, y, width, height });
   };
-  const rowEl = document.querySelector('#dockRow');
+  const rowEl = getHitRectEl('#dockRow');
   if (rowEl) {
     const rowBox = rowEl.getBoundingClientRect();
     let minL = Infinity, minT = Infinity, maxR = -Infinity, maxB = -Infinity;
-    for (const child of rowEl.querySelectorAll('.dock-item')) {
-      const r = child.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
+    const expandBounds = (r) => {
+      if (!r || r.width <= 0 || r.height <= 0) return false;
       if (r.left < minL) minL = r.left;
       if (r.top < minT) minT = r.top;
       if (r.right > maxR) maxR = r.right;
       if (r.bottom > maxB) maxB = r.bottom;
+      return true;
+    };
+    // O(1) endpoint measurement on linear flex #dockRow: avoids 25-35 per-item reflows per frame.
+    const children = rowEl.children;
+    let firstEl = null;
+    let lastEl = null;
+    let firstNonSepEl = null;
+    for (let i = 0; i < children.length; i++) {
+      const el = children[i];
+      if (!el.classList?.contains('dock-item')) continue;
+      if (!firstEl && expandBounds(el.getBoundingClientRect())) {
+        firstEl = el;
+        if (!el.classList.contains('dock-separator')) {
+          firstNonSepEl = el;
+          break;
+        }
+      } else if (firstEl && !firstNonSepEl && !el.classList.contains('dock-separator')) {
+        if (expandBounds(el.getBoundingClientRect())) {
+          firstNonSepEl = el;
+          break;
+        }
+      }
+    }
+    for (let i = children.length - 1; i >= 0; i--) {
+      const el = children[i];
+      if (el === firstEl) break;
+      if (!el.classList?.contains('dock-item')) continue;
+      if (expandBounds(el.getBoundingClientRect())) {
+        lastEl = el;
+        break;
+      }
+    }
+    if (lastEl && lastEl.classList.contains('dock-separator') && !firstNonSepEl) {
+      for (let i = children.length - 2; i >= 0; i--) {
+        const el = children[i];
+        if (!el.classList?.contains('dock-item') || el.classList.contains('dock-separator')) continue;
+        if (expandBounds(el.getBoundingClientRect())) break;
+      }
     }
     if (Number.isFinite(minL) && maxR > minL && maxB > minT) {
       const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
@@ -834,7 +886,7 @@ function reportHitRectsNow() {
       pushRect(clipL, clipT, clipR, clipB);
     }
   }
-  const statusEl = document.querySelector('#dockStatus');
+  const statusEl = getHitRectEl('#dockStatus');
   if (statusEl && !statusEl.hidden) {
     const sr = statusEl.getBoundingClientRect();
     if (sr.width > 4 && sr.height > 4) {
@@ -847,20 +899,20 @@ function reportHitRectsNow() {
       pushRect(wr.left - 4, wr.top - 4, wr.right + 4, wr.bottom + 4);
     }
   }
-  const dispBanner = document.querySelector('#displaySnapshotBanner');
+  const dispBanner = getHitRectEl('#displaySnapshotBanner');
   if (dispBanner && !dispBanner.hidden) {
     const dr = dispBanner.getBoundingClientRect();
     if (dr.width > 4 && dr.height > 4) pushRect(dr.left - 4, dr.top - 4, dr.right + 4, dr.bottom + 4);
   }
-  const floatClockEl = document.querySelector('#dockFloatClock');
+  const floatClockEl = getHitRectEl('#dockFloatClock');
   if (floatClockEl && !floatClockEl.hidden) {
     const fr = floatClockEl.getBoundingClientRect();
     if (fr.width > 4 && fr.height > 4) {
       pushRect(fr.left - 4, fr.top - 4, fr.right + 4, fr.bottom + 4);
     }
   }
-  for (const scrollId of ['#dockScrollPrev', '#dockScrollNext', '#windowPopover', '#groupPopover', '#trayProxyPopover', '#calendarPopover', '#volumePopover', '#perfPopover', '#focusHubPopover', '#eyedropperPopover', '#weatherPopover', '#dropShelfPopover', '#activeAppMenuPopover', '#clipboardPopover', '#glassStartMenuPopover', '#dynamicIslandHud']) {
-    const btn = document.querySelector(scrollId);
+  for (let i = 0; i < HIT_RECT_POPOVER_SELECTORS.length; i++) {
+    const btn = getHitRectEl(HIT_RECT_POPOVER_SELECTORS[i]);
     if (btn && !btn.hidden) {
       const br = btn.getBoundingClientRect();
       if (br.width > 0 && br.height > 0) {
@@ -868,16 +920,16 @@ function reportHitRectsNow() {
       }
     }
   }
-  const altTabEl = document.querySelector('#altTabOverlay');
+  const altTabEl = getHitRectEl('#altTabOverlay');
   if (altTabEl && !altTabEl.hidden) {
     pushRect(0, 0, window.innerWidth || 1280, window.innerHeight || 720);
   }
-  const flyricsEl = document.querySelector('#floatingLyricsBar');
+  const flyricsEl = getHitRectEl('#floatingLyricsBar');
   if (flyricsEl && !flyricsEl.hidden && !flyricsEl.classList.contains('is-locked')) {
     const lr = flyricsEl.getBoundingClientRect();
     if (lr.width > 4 && lr.height > 4) pushRect(lr.left, lr.top, lr.right, lr.bottom);
   }
-  const dwLayer = document.querySelector('#desktopWidgetsLayer');
+  const dwLayer = getHitRectEl('#desktopWidgetsLayer');
   if (dwLayer && !dwLayer.hidden && !dwLayer.classList.contains('is-widgets-locked')) {
     for (const card of dwLayer.querySelectorAll('.dwidget-card')) {
       if (card.hidden) continue;
@@ -1247,7 +1299,27 @@ function commitPreferencesNow() {
   if (!updates.length) return true;
   return writeSharedState(updates);
 }
+let continuousTrustedInputDepth = 0;
+let deferredDragUiSync = false;
+let deferredDragUiTimer = null;
+function scheduleDeferredDragUiSync() {
+  deferredDragUiSync = true;
+  if (deferredDragUiTimer) clearTimeout(deferredDragUiTimer);
+  deferredDragUiTimer = setTimeout(() => {
+    deferredDragUiTimer = null;
+    flushDeferredDragUiSync();
+  }, 140);
+}
+function flushDeferredDragUiSync() {
+  if (deferredDragUiTimer) { clearTimeout(deferredDragUiTimer); deferredDragUiTimer = null; }
+  if (!deferredDragUiSync) return;
+  deferredDragUiSync = false;
+  syncPresetButtons({ force: true });
+  syncSliderModifiedIndicators({ force: true });
+  updateResetActiveTabButton({ force: true });
+}
 function flushPendingPreferences() {
+  flushDeferredDragUiSync();
   if (!persistPending && !persistCoalesceTimer) return;
   commitPreferencesNow();
 }
@@ -1274,11 +1346,15 @@ window.addEventListener('input', (event) => {
     || (target.tagName === 'INPUT' && (target.type === 'range' || target.type === 'color' || target.type === 'text' || target.type === 'search'));
   if (isContinuous) {
     continuousInputDepth++;
-    queueMicrotask(() => { continuousInputDepth = Math.max(0, continuousInputDepth - 1); });
+    if (event.isTrusted) continuousTrustedInputDepth++;
+    queueMicrotask(() => {
+      continuousInputDepth = Math.max(0, continuousInputDepth - 1);
+      if (event.isTrusted) continuousTrustedInputDepth = Math.max(0, continuousTrustedInputDepth - 1);
+    });
   }
 }, true);
-window.addEventListener('click', () => { continuousInputDepth = 0; }, true);
-window.addEventListener('change', () => { continuousInputDepth = 0; }, true);
+window.addEventListener('click', () => { continuousInputDepth = 0; continuousTrustedInputDepth = 0; }, true);
+window.addEventListener('change', () => { continuousInputDepth = 0; continuousTrustedInputDepth = 0; }, true);
 window.addEventListener('blur', flushPendingPreferences, true);
 window.addEventListener('pointerup', flushPendingPreferences, { passive: true });
 window.addEventListener('change', flushPendingPreferences);
@@ -1578,14 +1654,24 @@ const APPEARANCE_PRESETS = {
 };
 const PRESET_KEYS = ['theme', 'glassStyle', 'glassTexture', 'hideDockBackground', 'iconReflection', 'accentColor', 'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow'];
 const PRESET_EXTRAS = { dockShape: 'pill', dockBorderWidth: 1, dockBorderColor: 'auto', iconColorize: 'none', separatorStyle: 'line', indicatorStyle: 'dot' };
-function syncPresetButtons() {
-  document.querySelectorAll('[data-preset]').forEach(button => {
+let cachedPresetButtons = null;
+function syncPresetButtons({ force = false } = {}) {
+  if (!force && continuousTrustedInputDepth > 0) {
+    scheduleDeferredDragUiSync();
+    return;
+  }
+  if (!cachedPresetButtons || (cachedPresetButtons.length && !cachedPresetButtons[0]?.isConnected)) {
+    cachedPresetButtons = [...document.querySelectorAll('[data-preset]')];
+  }
+  for (let i = 0; i < cachedPresetButtons.length; i++) {
+    const button = cachedPresetButtons[i];
     const preset = APPEARANCE_PRESETS[button.dataset.preset];
     const active = Boolean(preset)
       && PRESET_KEYS.every(key => settings[key] === preset[key])
       && Object.entries(PRESET_EXTRAS).every(([k, defVal]) => (settings[k] ?? defVal) === (preset[k] ?? defVal));
-    button.setAttribute('aria-pressed', String(active));
-  });
+    const nextPressed = String(active);
+    if (button.getAttribute('aria-pressed') !== nextPressed) button.setAttribute('aria-pressed', nextPressed);
+  }
 }
 function applyAppearancePreset(id, { silent = false, skipPersist = false } = {}) {
   const preset = APPEARANCE_PRESETS[id];
@@ -2085,9 +2171,13 @@ let lastSnapshotsSyncSig = '';
 let lastScenesSyncSig = '';
 let cachedModControlRows = null;
 
-function syncSliderModifiedIndicators() {
+function syncSliderModifiedIndicators({ force = false } = {}) {
   const schema = window.lumeSettingsSchema;
   if (!schema || settingsPanel?.dataset?.pruned === '1') return;
+  if (!force && continuousTrustedInputDepth > 0) {
+    scheduleDeferredDragUiSync();
+    return;
+  }
   const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
   for (const spec of schema.SLIDER_SPECS) {
     const input = $pref(`#${spec.id}`);
@@ -2129,7 +2219,11 @@ function syncSliderModifiedIndicators() {
   }
 }
 
-function updateResetActiveTabButton() {
+function updateResetActiveTabButton({ force = false } = {}) {
+  if (!force && continuousTrustedInputDepth > 0) {
+    scheduleDeferredDragUiSync();
+    return;
+  }
   if (typeof settingsUICtrl !== 'undefined') settingsUICtrl?.refreshModifiedFilter?.();
   const btn = $pref('#resetActiveTabBtn');
   const schema = window.lumeSettingsSchema;
@@ -2246,6 +2340,7 @@ function syncPreferenceControls({ forceHeavy = false } = {}) {
   setPrefHidden('#topBarStyleRow', !settings.topBar);
   setPrefHidden('#topBarTransparentRow', !settings.topBar);
   setPrefHidden('#topBarAllDisplaysRow', !settings.topBar);
+  syncTopBarDualNotice();
   setPrefHidden('#liveWindowPreviewRow', windowPreviewMode() === 'off');
   const effHoverNow = settings.hoverEffect || (settings.magnify ? 'magnify' : 'none');
   setPrefHidden('#waveMotionControls', effHoverNow !== 'magnify' && effHoverNow !== 'magnify-bounce');
@@ -3571,6 +3666,8 @@ languageSelect?.addEventListener('change', () => {
 nativeBackdropSelect?.addEventListener('change', () => {
   settings.nativeBackdrop = normalizeSettings({ ...settings, nativeBackdrop: nativeBackdropSelect.value }).nativeBackdrop;
   applyNativeBackdrop();
+  syncSliderModifiedIndicators();
+  updateResetActiveTabButton();
   persistPreferences();
 });
 displayModeSelect?.addEventListener('change', () => {
@@ -4170,13 +4267,13 @@ sysMonitorStatus?.addEventListener('click', () => void togglePerfFlyout());
 
 const WEATHER_CACHE_KEY = 'lume-dock-weather-cache-v1';
 var folderStackCtrl = null;
+var groupCtrl = null;
+var dynamicIslandCtrl = null;
 var focusHubCtrl = null;
 var weatherCtrl = null;
 var topBarCtrl = null;
 
 var widgetClockTimer = null;
-var audioMeterTimer = null;
-var audioMeterPending = false;
 function syncSystemInfoTimers() {
   clearInterval(timeTimer);
   clearInterval(batteryTimer);
@@ -4223,7 +4320,7 @@ window.addEventListener('beforeunload', () => {
   clearInterval(dayNightTimer);
   clearInterval(sysMonitorTimer);
   clearInterval(lyricsTimer);
-  clearInterval(audioMeterTimer);
+  dynamicIslandCtrl?.dispose?.();
 });
 let lastVolumeWheelAt = 0;
 function handleVolumeWheel(event) {
@@ -4252,441 +4349,47 @@ document.querySelector('#wifiStatus')?.addEventListener('click', () => void wind
 document.querySelector('#bluetoothStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:bluetooth'));
 document.querySelector('#displayStatus')?.addEventListener('click', () => void window.dockAPI?.openTarget?.('ms-settings:display'));
 
-// === v0.28.0 / v0.29.0: Dynamic Island HUD 2.0 (Expandable Card, WASAPI Audio Beat EQ, Floating Lyrics) ===
-let dynamicIslandTimer = null;
-let dynamicIslandHover = false;
-let islandExpanded = false;
+// === v0.28.0 / v0.29.0: Dynamic Island HUD 2.0 (delegated to dynamic-island-ui.js) ===
 let lastIslandMediaKey = '';
-let lastIslandVolKey = '';
-
-function paintIslandVolumeControls() {
-  const slider = document.querySelector('#islandVolSlider');
-  const valEl = document.querySelector('#islandVolVal');
-  const muteBtn = document.querySelector('#islandMuteBtn');
-  const pct = Math.max(0, Math.min(100, Math.round(Number(currentVolumeState?.percent) || 50)));
-  const muted = Boolean(currentVolumeState?.muted) || pct === 0;
-  if (slider && document.activeElement !== slider) slider.value = String(pct);
-  if (valEl) valEl.textContent = muted ? '静音' : `${pct}%`;
-  if (muteBtn) muteBtn.textContent = muted ? '🔇' : (pct < 45 ? '🔉' : '🔊');
-}
-
-function setIslandExpanded(expanded) {
-  const hud = document.querySelector('#dynamicIslandHud');
-  const drawer = document.querySelector('#islandExpandedDrawer');
-  islandExpanded = Boolean(expanded) && Boolean(hud && !hud.hidden);
-  if (hud) hud.classList.toggle('is-expanded', islandExpanded);
-  if (drawer) drawer.hidden = !islandExpanded;
-  if (islandExpanded) {
-    clearTimeout(dynamicIslandTimer);
-    dynamicIslandTimer = null;
-    paintIslandVolumeControls();
-    if (typeof refreshSystemVolumeUI === 'function') void refreshSystemVolumeUI();
-    if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
-      void window.dockAPI?.setTopBarHeight?.(184);
-    }
-  } else if (hud && !hud.hidden) {
-    if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
-      void window.dockAPI?.setTopBarHeight?.(110);
-    }
-    clearTimeout(dynamicIslandTimer);
-    dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 2200);
-  }
-  scheduleReportHitRects();
-}
-
-function clearAudioReactiveVars() {
-  const hud = document.querySelector('#dynamicIslandHud');
-  if (hud) {
-    hud.classList.remove('is-audio-reactive');
-    for (let i = 1; i <= 4; i++) hud.style.removeProperty(`--eq${i}`);
-  }
-  document.querySelectorAll('.dock-item.is-media-spinning').forEach(el => {
-    el.style.setProperty('--media-beat', '0');
-  });
-  if (dock) {
-    dock.classList.remove('is-aurora-playing');
-    dock.style.removeProperty('--dock-aurora-level');
-    dock.style.removeProperty('--dock-aurora-bass');
-    dock.style.removeProperty('--dock-aurora-mid');
-    dock.style.removeProperty('--dock-aurora-high');
-  }
-}
-
-async function pollAudioMeterTick() {
-  if (audioMeterPending || !window.dockAPI?.getAudioMeter) return;
-  audioMeterPending = true;
-  try {
-    const snap = await window.dockAPI.getAudioMeter();
-    if (!snap?.supported || !Array.isArray(snap.bars) || snap.bars.length < 4) return;
-    const hud = document.querySelector('#dynamicIslandHud');
-    if (hud && !hud.hidden && hud.classList.contains('is-media-playing') && settings.audioReactiveIsland !== false) {
-      hud.classList.add('is-audio-reactive');
-      for (let i = 0; i < 4; i++) {
-        const pct = Math.max(16, Math.min(100, Math.round(Number(snap.bars[i]) || 20)));
-        hud.style.setProperty(`--eq${i + 1}`, `${pct}%`);
-      }
-    }
-    const beat = Math.max(0, Math.min(1, Number(snap.peak) || 0));
-    if (settings.audioReactiveIsland !== false) {
-      document.querySelectorAll('.dock-item.is-media-spinning').forEach(el => {
-        el.style.setProperty('--media-beat', beat.toFixed(3));
-      });
-    }
-    if (dock && !isSettingsWindow && !isTopBarWindow && settings.audioReactiveDock === true) {
-      const playing = Boolean(window.lumeMediaPlaying) || beat > 0.02;
-      dock.classList.toggle('is-aurora-playing', playing);
-      if (playing) {
-        dock.style.setProperty('--dock-aurora-level', beat.toFixed(3));
-        dock.style.setProperty('--dock-aurora-bass', (Math.max(0, Math.min(100, Number(snap.bars[0]) || 0)) / 100).toFixed(3));
-        dock.style.setProperty('--dock-aurora-mid', (Math.max(0, Math.min(100, Number(snap.bars[1]) || 0)) / 100).toFixed(3));
-        dock.style.setProperty('--dock-aurora-high', (Math.max(0, Math.min(100, Number(snap.bars[3]) || 0)) / 100).toFixed(3));
-      }
-    }
-  } catch {}
-  finally { audioMeterPending = false; }
-}
-
-function syncAudioMeterTimer() {
-  clearInterval(audioMeterTimer);
-  audioMeterTimer = null;
-  const hud = document.querySelector('#dynamicIslandHud');
-  const hudPlaying = Boolean(hud && !hud.hidden && hud.classList.contains('is-media-playing'));
-  const dockVinylSpinning = Boolean(!isSettingsWindow && !isTopBarWindow && document.querySelector('.dock-item.is-media-spinning'));
-  const dockAuroraActive = Boolean(!isSettingsWindow && !isTopBarWindow && settings.audioReactiveDock === true && Boolean(window.lumeMediaPlaying));
-  const islandActive = settings.audioReactiveIsland !== false && (hudPlaying || (Boolean(window.lumeMediaPlaying) && dockVinylSpinning));
-  const shouldPoll = !isSettingsWindow
-    && isForegroundActive()
-    && typeof window.dockAPI?.getAudioMeter === 'function'
-    && (islandActive || dockAuroraActive);
-  if (!shouldPoll) {
-    clearAudioReactiveVars();
-    return;
-  }
-  void pollAudioMeterTick();
-  audioMeterTimer = setInterval(() => void pollAudioMeterTick(), 130);
-}
-
-let activeSyncedLrcEntries = [];
-let lastSyncedLrcTrackKey = '';
-let syncedLrcTicker = null;
-
-function getCurrentSyncedLyricPair() {
-  if (!mediaState?.active || !activeSyncedLrcEntries.length || !window.lumeLrcSync) {
-    return { current: '', next: '' };
-  }
-  const posMs = window.lumeLrcSync.estimatePositionMs(mediaState);
-  return window.lumeLrcSync.findActiveLine(activeSyncedLrcEntries, posMs);
-}
-
-async function syncLyricsForCurrentTrack({ force = false } = {}) {
-  if (!mediaState?.active || !window.lumeLrcSync) {
-    activeSyncedLrcEntries = [];
-    lastSyncedLrcTrackKey = '';
-    syncSyncedLrcTicker();
-    return;
-  }
-  const key = window.lumeLrcSync.trackCacheKey(mediaState.title, mediaState.artist);
-  if (!force && key === lastSyncedLrcTrackKey) return;
-  lastSyncedLrcTrackKey = key;
-  const cached = !force ? window.lumeLrcSync.readCachedLyrics(mediaState.title, mediaState.artist) : null;
-  if (cached) {
-    activeSyncedLrcEntries = window.lumeLrcSync.parseLrc(cached.syncedLyrics || '');
-    renderFloatingLyrics();
-    syncSyncedLrcTicker();
-    return;
-  }
-  if (!window.dockAPI?.fetchSyncedLyrics || (!settings.localLyricsDir && !settings.onlineLyricsEnabled)) {
-    activeSyncedLrcEntries = [];
-    syncSyncedLrcTicker();
-    return;
-  }
-  const durSec = Number(mediaState.durationMs) > 0 ? Math.round(Number(mediaState.durationMs) / 1000) : null;
-  const res = await window.dockAPI.fetchSyncedLyrics(
-    mediaState.title || '',
-    mediaState.artist || '',
-    durSec,
-    settings.localLyricsDir || '',
-    Boolean(settings.onlineLyricsEnabled),
-  ).catch(() => null);
-  if (lastSyncedLrcTrackKey !== key) return;
-  if (res?.ok && res.syncedLyrics) {
-    window.lumeLrcSync.writeCachedLyrics(mediaState.title, mediaState.artist, res);
-    activeSyncedLrcEntries = window.lumeLrcSync.parseLrc(res.syncedLyrics);
-  } else {
-    activeSyncedLrcEntries = [];
-  }
-  renderFloatingLyrics();
-  desktopWidgetsCtrl?.renderMedia?.();
-  syncSyncedLrcTicker();
-}
-
-function syncSyncedLrcTicker() {
-  clearInterval(syncedLrcTicker);
-  syncedLrcTicker = null;
-  const needsTick = !isSettingsWindow && !isSnapZonesWindow
-    && isForegroundActive()
-    && Boolean(mediaState?.active && mediaState.status === 'Playing')
-    && (activeSyncedLrcEntries.length > 0 || (settings.desktopWidgets && settings.desktopWidgetMedia));
-  if (!needsTick) return;
-  syncedLrcTicker = setInterval(() => {
-    if (!isForegroundActive() || !mediaState?.active || mediaState.status !== 'Playing') {
-      clearInterval(syncedLrcTicker);
-      syncedLrcTicker = null;
-      return;
-    }
-    if (settings.floatingLyrics) renderFloatingLyrics();
-    if (settings.desktopWidgets && settings.desktopWidgetMedia) desktopWidgetsCtrl?.renderMedia?.();
-    const hud = document.querySelector('#dynamicIslandHud');
-    const subEl = document.querySelector('#islandSub');
-    if (hud && !hud.hidden && hud.classList.contains('is-media-playing') && subEl && activeSyncedLrcEntries.length) {
-      const pair = getCurrentSyncedLyricPair();
-      if (pair.current && subEl.textContent !== pair.current) subEl.textContent = pair.current;
-    }
-  }, 250);
-}
-
-function renderFloatingLyrics() {
-  const bar = document.querySelector('#floatingLyricsBar');
-  if (!bar) return;
-  const visible = Boolean(!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settings.floatingLyrics && !settings.presentationMode);
-  bar.hidden = !visible;
-  if (!visible) {
-    scheduleReportHitRects();
-    return;
-  }
-  const textEl = document.querySelector('#floatingLyricsText');
-  const nextEl = document.querySelector('#floatingLyricsNext');
-  const lockBtn = document.querySelector('#floatingLyricsLockBtn');
-  const lines = lyricsLines();
-  const isEn = activeLocale() === 'en-US';
-  const synced = getCurrentSyncedLyricPair();
-  let display = '';
-  let nextDisplay = '';
-  if (synced.current) {
-    display = synced.current;
-    nextDisplay = synced.next || '';
-  } else if (settings.lyricsBar && lines.length) {
-    display = lines[lyricsIndex % lines.length];
-  } else if (mediaState?.active && (mediaState.title || mediaState.artist)) {
-    display = [mediaState.title, mediaState.artist].filter(Boolean).join(' · ');
-  } else if (lines.length) {
-    display = lines[lyricsIndex % lines.length];
-  } else {
-    display = isEn ? 'Waiting for playback or custom lyrics…' : '等待播放或自定义歌词…';
-  }
-  if (textEl) textEl.textContent = display;
-  if (nextEl) {
-    nextEl.textContent = nextDisplay;
-    nextEl.hidden = !nextDisplay;
-  }
-  const locked = settings.floatingLyricsLocked === true;
-  bar.classList.toggle('is-locked', locked);
-  if (Number.isFinite(settings.floatingLyricsX) && Number.isFinite(settings.floatingLyricsY)) {
-    const maxX = Math.max(8, (window.innerWidth || 1280) - Math.max(120, bar.offsetWidth || 220) - 8);
-    const maxY = Math.max(8, (window.innerHeight || 720) - Math.max(36, bar.offsetHeight || 44) - 8);
-    bar.classList.add('is-custom-pos');
-    bar.style.left = `${Math.max(8, Math.min(maxX, settings.floatingLyricsX))}px`;
-    bar.style.top = `${Math.max(8, Math.min(maxY, settings.floatingLyricsY))}px`;
-  } else {
-    bar.classList.remove('is-custom-pos');
-    bar.style.removeProperty('left');
-    bar.style.removeProperty('top');
-  }
-  if (lockBtn) {
-    lockBtn.textContent = locked ? '🔒' : '🔓';
-    lockBtn.title = locked ? '已锁定鼠标穿透（可在设置取消锁定）' : '锁定/解锁鼠标穿透';
-  }
-  scheduleReportHitRects();
-}
-
-document.querySelector('#floatingLyricsLockBtn')?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  settings.floatingLyricsLocked = !settings.floatingLyricsLocked;
-  persistPreferences();
-  renderFloatingLyrics();
-  showToast(settings.floatingLyricsLocked ? '悬浮歌词已锁定并启用鼠标穿透（可在设置关闭再开启解锁）' : '已解锁悬浮歌词');
-});
-document.querySelector('#floatingLyricsCloseBtn')?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  settings.floatingLyrics = false;
-  settings.floatingLyricsLocked = false;
-  syncPreferenceControls();
-  persistPreferences();
-  renderFloatingLyrics();
-  if (!isSettingsWindow && !isMirrorDock) void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
-});
-(() => {
-  const bar = document.querySelector('#floatingLyricsBar');
-  if (!bar) return;
-  let drag = null;
-  bar.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0 || settings.floatingLyricsLocked || ev.target.closest('button')) return;
-    const rect = bar.getBoundingClientRect();
-    drag = { sx: ev.clientX, sy: ev.clientY, ox: rect.left, oy: rect.top, moved: false };
-    bar.setPointerCapture?.(ev.pointerId);
-  });
-  bar.addEventListener('pointermove', (ev) => {
-    if (!drag) return;
-    const dx = ev.clientX - drag.sx;
-    const dy = ev.clientY - drag.sy;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-    if (!drag.moved) {
-      drag.moved = true;
-      bar.classList.add('is-custom-pos', 'is-dragging');
-    }
-    const maxX = Math.max(8, (window.innerWidth || 1280) - bar.offsetWidth - 8);
-    const maxY = Math.max(8, (window.innerHeight || 720) - bar.offsetHeight - 8);
-    bar.style.left = `${Math.max(8, Math.min(maxX, Math.round(drag.ox + dx)))}px`;
-    bar.style.top = `${Math.max(8, Math.min(maxY, Math.round(drag.oy + dy)))}px`;
-  });
-  const endDrag = () => {
-    if (!drag) return;
-    const moved = drag.moved;
-    drag = null;
-    bar.classList.remove('is-dragging');
-    if (!moved) return;
-    const r = bar.getBoundingClientRect();
-    settings.floatingLyricsX = Math.max(8, Math.round(r.left));
-    settings.floatingLyricsY = Math.max(8, Math.round(r.top));
-    persistPreferences();
-    scheduleReportHitRects();
-  };
-  bar.addEventListener('pointerup', endDrag);
-  bar.addEventListener('pointercancel', endDrag);
-  bar.addEventListener('dblclick', (ev) => {
-    if (ev.target.closest('button') || settings.floatingLyricsLocked) return;
-    settings.floatingLyricsX = null;
-    settings.floatingLyricsY = null;
-    persistPreferences();
-    renderFloatingLyrics();
-    showToast('悬浮歌词已恢复居中默认位置');
-  });
-})();
-
-function hideDynamicIsland({ immediate = false } = {}) {
-  clearTimeout(dynamicIslandTimer);
-  dynamicIslandTimer = null;
-  if (immediate && typeof v034Ctrl !== 'undefined' && v034Ctrl?.dismissHub) {
-    v034Ctrl.dismissHub();
-  }
-  const hud = document.querySelector('#dynamicIslandHud');
-  if (!hud || hud.hidden) return;
-  if (!immediate && hud.dataset.hubManaged === '1') return;
-  if (!immediate && (dynamicIslandHover || islandExpanded)) {
-    if (!islandExpanded) dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 1500);
-    return;
-  }
-  islandExpanded = false;
-  const drawer = document.querySelector('#islandExpandedDrawer');
-  if (drawer) drawer.hidden = true;
-  hud.hidden = true;
-  hud.dataset.hubManaged = '0';
-  hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive', 'is-rich-card', 'is-otp-card');
-  const actionsRow = document.querySelector('#islandQuickActions');
-  if (actionsRow) { actionsRow.hidden = true; actionsRow.replaceChildren(); }
-  const otpPill = document.querySelector('#islandOtpBadge');
-  if (otpPill) { otpPill.hidden = true; otpPill.textContent = ''; }
-  if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
-    void window.dockAPI?.setTopBarHeight?.(32);
-  } else if (!isTopBarWindow && window.__TAURI__ && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden) && !hasOpenStatusFlyout()) {
-    void window.dockAPI?.setPopoverOpen?.(false);
-  }
-  syncAudioMeterTimer();
-  scheduleReportHitRects();
-}
-
-function showDynamicIsland({ mode = 'info', title = '', sub = '', cover = '', glyph = '✦', playing = false, percent = null, durationMs = 3200 } = {}) {
-  if (isSettingsWindow || !settings.dynamicIsland || settings.presentationMode === true) return;
-  if (!isTopBarWindow && settings.topBar) return; // When standalone Top Bar is active, Top Bar owns the Dynamic Island
-  if (typeof v034Ctrl !== 'undefined' && v034Ctrl?.isHubHoldingIsland?.()) return; // Higher-priority OTP / Fly-in card holds the Island
-  const hud = document.querySelector('#dynamicIslandHud');
-  if (!hud) return;
-  hud.dataset.hubManaged = '0';
-  hud.classList.remove('is-rich-card', 'is-otp-card');
-  const actionsRow = document.querySelector('#islandQuickActions');
-  if (actionsRow) { actionsRow.hidden = true; actionsRow.replaceChildren(); }
-  const otpPill = document.querySelector('#islandOtpBadge');
-  if (otpPill) { otpPill.hidden = true; otpPill.textContent = ''; }
-  const img = document.querySelector('#islandArtImg');
-  const gl = document.querySelector('#islandGlyph');
-  const titleEl = document.querySelector('#islandTitle');
-  const subEl = document.querySelector('#islandSub');
-  const meter = document.querySelector('#islandMeter');
-  const fill = document.querySelector('#islandMeterFill');
-  const eq = document.querySelector('#islandEq');
-  const ctrls = document.querySelector('#islandMediaControls');
-  const playBtn = document.querySelector('#islandPlayBtn');
-  if (titleEl) titleEl.textContent = title || '';
-  if (subEl) { subEl.textContent = sub || ''; subEl.hidden = !sub; }
-  if (img && gl) {
-    if (cover && /^data:image\//i.test(cover)) {
-      img.src = cover;
-      img.hidden = false;
-      gl.hidden = true;
-    } else {
-      img.hidden = true;
-      gl.hidden = false;
-      gl.textContent = glyph || '✦';
-    }
-  }
-  if (meter && fill) {
-    const hasPct = Number.isFinite(percent);
-    meter.hidden = !hasPct;
-    if (hasPct) fill.style.width = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
-  }
-  if (eq) eq.hidden = mode !== 'media';
-  if (ctrls) ctrls.hidden = mode !== 'media';
-  if (playBtn) playBtn.textContent = playing ? '❚❚' : '▶';
-  hud.classList.toggle('is-media-playing', mode === 'media' && Boolean(playing));
-  hud.hidden = false;
-  if (islandExpanded) paintIslandVolumeControls();
-  if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
-    void window.dockAPI?.setTopBarHeight?.(islandExpanded ? 184 : 110);
-  } else if (!isTopBarWindow && window.__TAURI__ && !launcher.isOpen() && !settingsPanel.classList.contains('is-open')) {
-    void window.dockAPI?.setPopoverOpen?.(true);
-  }
-  syncAudioMeterTimer();
-  scheduleReportHitRects();
-  clearTimeout(dynamicIslandTimer);
-  if (!islandExpanded) {
-    dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), Math.max(1200, durationMs));
-  }
-}
-
-document.querySelector('#dynamicIslandHud')?.addEventListener('pointerenter', () => { dynamicIslandHover = true; clearTimeout(dynamicIslandTimer); });
-document.querySelector('#dynamicIslandHud')?.addEventListener('pointerleave', () => {
-  dynamicIslandHover = false;
-  if (islandExpanded) return;
-  clearTimeout(dynamicIslandTimer);
-  dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 1800);
-});
-document.querySelector('#dynamicIslandHud')?.addEventListener('click', (event) => {
-  if (event.target.closest('button, input')) return;
-  setIslandExpanded(!islandExpanded);
-});
-document.querySelector('#islandCollapseBtn')?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  setIslandExpanded(false);
-});
-document.querySelector('#islandVolSlider')?.addEventListener('input', (event) => {
-  const val = Math.max(0, Math.min(100, Math.round(Number(event.currentTarget.value) || 0)));
-  const out = document.querySelector('#islandVolVal');
-  if (out) out.textContent = val === 0 ? '静音' : `${val}%`;
-  void window.dockAPI?.setSystemVolume?.(val, val === 0).then(v => { if (v?.supported) paintVolumeUI(v); }).catch(() => null);
-});
-document.querySelector('#islandMuteBtn')?.addEventListener('click', async (event) => {
-  event.stopPropagation();
-  const nextMuted = !currentVolumeState.muted;
-  if (window.dockAPI?.setSystemVolume) {
-    const v = await window.dockAPI.setSystemVolume(null, nextMuted).catch(() => null);
-    if (v?.supported) paintVolumeUI(v);
-  } else if (window.dockAPI?.adjustVolume) {
-    await Promise.resolve(window.dockAPI.adjustVolume(0, true)).then(() => void refreshSystemVolumeUI());
-  }
-});
-document.querySelector('#islandPrevBtn')?.addEventListener('click', (e) => { e.stopPropagation(); void window.dockAPI?.controlMedia?.('previous'); });
-document.querySelector('#islandPlayBtn')?.addEventListener('click', (e) => { e.stopPropagation(); void window.dockAPI?.controlMedia?.('play-pause'); });
-document.querySelector('#islandNextBtn')?.addEventListener('click', (e) => { e.stopPropagation(); void window.dockAPI?.controlMedia?.('next'); });
+dynamicIslandCtrl = window.lumeDynamicIslandUI?.createDynamicIslandUI?.({
+  dock,
+  settingsPanel,
+  folderStackPanel: document.querySelector('#folderStackPanel'),
+  groupPopover: document.querySelector('#groupPopover'),
+  isSettingsWindow,
+  isTopBarWindow,
+  isWidgetsWindow,
+  isSnapZonesWindow,
+  isMirrorDock,
+  getSettings: () => settings,
+  getMediaState: () => mediaState,
+  getCurrentVolumeState: () => currentVolumeState,
+  getLyricsIndex: () => lyricsIndex,
+  getV034Ctrl: () => (typeof v034Ctrl !== 'undefined' ? v034Ctrl : null),
+  getDesktopWidgetsCtrl: () => (typeof desktopWidgetsCtrl !== 'undefined' ? desktopWidgetsCtrl : null),
+  getLauncher: () => launcher,
+  isForegroundActive,
+  activeLocale,
+  lyricsLines,
+  hasOpenStatusFlyout: () => (typeof hasOpenStatusFlyout === 'function' ? hasOpenStatusFlyout() : false),
+  refreshSystemVolumeUI: () => (typeof refreshSystemVolumeUI === 'function' ? refreshSystemVolumeUI() : undefined),
+  paintVolumeUI: (v) => (typeof paintVolumeUI === 'function' ? paintVolumeUI(v) : undefined),
+  scheduleReportHitRects,
+  persistPreferences,
+  syncPreferenceControls,
+  showToast,
+  needsMediaPolling,
+}) || null;
+function paintIslandVolumeControls() { dynamicIslandCtrl?.paintIslandVolumeControls?.(); }
+function setIslandExpanded(expanded) { dynamicIslandCtrl?.setIslandExpanded?.(expanded); }
+function clearAudioReactiveVars() { dynamicIslandCtrl?.clearAudioReactiveVars?.(); }
+function syncAudioMeterTimer() { dynamicIslandCtrl?.syncAudioMeterTimer?.(); }
+function getCurrentSyncedLyricPair() { return dynamicIslandCtrl?.getCurrentSyncedLyricPair?.() || { current: '', next: '' }; }
+function syncLyricsForCurrentTrack(opts) { return dynamicIslandCtrl?.syncLyricsForCurrentTrack?.(opts); }
+function syncSyncedLrcTicker() { dynamicIslandCtrl?.syncSyncedLrcTicker?.(); }
+function renderFloatingLyrics() { dynamicIslandCtrl?.renderFloatingLyrics?.(); }
+function hideDynamicIsland(opts) { dynamicIslandCtrl?.hideDynamicIsland?.(opts); }
+function showDynamicIsland(opts) { dynamicIslandCtrl?.showDynamicIsland?.(opts); }
 
 function renderMediaBar() {
   const playing = Boolean(mediaState?.active && mediaState.status === 'Playing');
@@ -8403,702 +8106,95 @@ function applyFolderStackView() { folderStackCtrl?.applyFolderStackView?.(); }
 function closeFolderStack(opts) { folderStackCtrl?.closeFolderStack?.(opts); }
 function openFolderStack(item, initialResult) { folderStackCtrl?.openFolderStack?.(item, initialResult); }
 
-// Virtual App Group Popover & Management
+// Virtual App Group Popover & Management (delegated to group-ui.js)
 const groupPopover = document.querySelector('#groupPopover');
-const groupPopoverTitle = document.querySelector('#groupPopoverTitle');
-const groupPopoverCount = document.querySelector('#groupPopoverCount');
-const groupPopoverGrid = document.querySelector('#groupPopoverGrid');
-const groupPopoverEmpty = document.querySelector('#groupPopoverEmpty');
-
-function makeGroupMember(entry) {
-  if (!entry) return null;
-  const target = safeTarget(entry.target);
-  const name = boundedString(entry.name || targetName(target), 40);
-  if (!target || !name) return null;
-  const draft = {
-    id: boundedString(entry.id, 120) || `group-child-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-    name,
-    target,
-    glyph: boundedString(entry.glyph || name, 4),
-    color: allowedColors.has(entry.color) ? entry.color : 'blue',
-    pinned: true,
-  };
-  if (entry.iconVersion === 2 && typeof entry.icon === 'string' && entry.icon.length <= 128 * 1024 && /^data:image\/png;base64,[a-z\d+/=]+$/i.test(entry.icon)) {
-    draft.icon = entry.icon;
-    draft.iconVersion = 2;
-  }
-  if (typeof entry.collectedFrom === 'string' && safeTarget(entry.collectedFrom)) draft.collectedFrom = safeTarget(entry.collectedFrom);
-  const cleanArgs = sanitizeLaunchArgs(entry.launchArgs);
-  if (cleanArgs) draft.launchArgs = cleanArgs;
-  return draft;
-}
-
-function groupMemberCandidates() {
-  const byKey = new Map();
-  const add = (entry, meta = {}) => {
-    const draft = makeGroupMember(entry);
-    if (!draft) return;
-    const key = targetKey(draft.target);
-    if (hiddenTargets.has(key)) return;
-    if (byKey.has(key)) {
-      if (meta.pinned) byKey.get(key).pinned = true;
-      return;
-    }
-    byKey.set(key, { ...draft, key, pinned: meta.pinned ?? hasPinnedTarget(draft.target), kind: meta.kind === 'apps' || entry.kind === 'apps' ? 'apps' : 'shortcuts' });
-  };
-  let entries = [];
-  try { entries = launcher?.getEntries?.() || []; } catch {}
-  for (const entry of entries) if (!entry.hidden) add(entry, { kind: entry.kind });
-  for (const entry of flattenPinnedApps(items)) add(entry, { pinned: true });
-  for (const entry of libraryItems) add(entry);
-  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-}
-
-function hydrateGroupMemberIcons() {
-  if (!groupMemberList || powerPaused || !window.dockAPI?.getIcon) return;
-  const listRect = groupMemberList.getBoundingClientRect();
-  if (!listRect.height) return;
-  const byKey = new Map((groupDialogState.members || []).map(member => [member.key, member]));
-  for (const row of groupMemberList.querySelectorAll('.group-member:not([data-icon-requested])')) {
-    const rect = row.getBoundingClientRect();
-    if (rect.bottom < listRect.top - 48 || rect.top > listRect.bottom + 48) continue;
-    row.dataset.iconRequested = '1';
-    const member = byKey.get(row.dataset.key);
-    if (!member || window.dockIcons.preferred(member) || dockIconCache.has(member.key)) continue;
-    void window.dockAPI.getIcon(member.target).then((icon) => {
-      if (!icon) return;
-      rememberDockIcon(member.target, icon);
-      const img = groupMemberList.querySelector(`.group-member[data-key="${CSS.escape(member.key)}"] .group-member-art img`);
-      if (img) img.src = icon;
-    }).catch(() => {});
-  }
-}
-
-function renderGroupMemberList() {
-  if (!groupMemberList) return;
-  const state = groupDialogState;
-  const query = (groupMemberSearch?.value || '').trim().toLowerCase();
-  const list = (state.members || []).filter((member) => !query || member.name.toLowerCase().includes(query) || member.target.toLowerCase().includes(query));
-  if (groupSelectedCount) groupSelectedCount.textContent = `已选 ${state.selected.size} 个`;
-  if (groupMemberEmpty) {
-    groupMemberEmpty.hidden = list.length > 0;
-    groupMemberEmpty.textContent = state.members.length ? '没有匹配的应用或快捷方式' : '暂无可加入分组的应用或快捷方式，可先到启动台刷新列表';
-  }
-  groupMemberList.innerHTML = list.map((member) => {
-    const selected = state.selected.has(member.key);
-    const icon = window.dockIcons.preferred(member) || dockIconCache.get(member.key) || window.dockIcons.fallback(member);
-    const tag = member.pinned ? '已固定' : member.kind === 'apps' ? '应用' : '快捷方式';
-    return `<label class="group-member${selected ? ' is-selected' : ''}" data-key="${escapeHtml(member.key)}"><input type="checkbox" ${selected ? 'checked' : ''} /><span class="group-member-art"><img src="${escapeHtml(icon)}" alt="" draggable="false" /></span><span class="group-member-name" title="${escapeHtml(member.name)}">${escapeHtml(member.name)}</span><span class="group-member-tag">${tag}</span></label>`;
-  }).join('');
-  hydrateGroupMemberIcons();
-}
-
-function openGroupDialog({ mode = 'create', groupId = null, initialItemId = null } = {}) {
-  if (!groupDialog) return;
-  const existing = groupId ? items.find(entry => entry.id === groupId && entry.type === 'group') : null;
-  if (mode === 'rename' && !existing) return;
-  const selected = new Map();
-  if (existing) {
-    for (const child of existing.children || []) {
-      const draft = makeGroupMember(child);
-      if (draft) selected.set(targetKey(draft.target), draft);
-    }
-  }
-  const sourceItem = !existing && initialItemId ? flattenPinnedApps(items).find(entry => entry.id === initialItemId) || null : null;
-  if (sourceItem) {
-    const draft = makeGroupMember(sourceItem);
-    if (draft) selected.set(targetKey(draft.target), draft);
-  }
-  const members = groupMemberCandidates();
-  const known = new Set(members.map(member => member.key));
-  for (const [key, draft] of selected) {
-    if (known.has(key)) continue;
-    members.push({ ...draft, key, pinned: false, kind: 'apps' });
-    known.add(key);
-  }
-  members.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-  groupDialogState = { mode, groupId, initialItemId, selected, members, coverIcon: existing?.coverIcon || '' };
-  groupDialogTitle.textContent = mode === 'rename' ? '编辑应用分组' : initialItemId ? '新建分组并移入' : '新建应用分组';
-  groupNameInput.value = mode === 'rename' && existing ? existing.name : '';
-  groupError.textContent = '';
-  if (groupMemberSearch) groupMemberSearch.value = '';
-  if (!isSettingsWindow && !launcher.isOpen() && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden)) {
-    window.dockAPI?.setHeight?.(560);
-  }
-  groupDialog.showModal();
-  renderGroupDialogCoverPicker();
-  renderGroupMemberList();
-  groupNameInput.focus();
-  if (mode === 'rename') groupNameInput.select();
-}
-
-const groupDialogCoverGrid = document.querySelector('#groupDialogCoverGrid');
-function renderGroupDialogCoverPicker() {
-  if (!groupDialogCoverGrid) return;
-  const catalog = window.dockIcons?.GROUP_COVER_CATALOG || [];
-  const active = groupDialogState.coverIcon || '';
-  const collageBtn = `<button class="cover-preset-btn${active === '' ? ' is-active' : ''}" type="button" data-cover-id="" role="radio" aria-checked="${active === ''}" title="2×2 应用拼贴"><span class="cover-preset-collage" aria-hidden="true"><span></span><span></span><span></span><span></span></span><small>拼贴</small></button>`;
-  const presetBtns = catalog.map((entry) => {
-    const url = window.dockIcons.groupCoverDataUrl(entry.id);
-    return `<button class="cover-preset-btn${active === entry.id ? ' is-active' : ''}" type="button" data-cover-id="${entry.id}" role="radio" aria-checked="${active === entry.id}" title="${entry.name}"><img src="${url}" alt="" draggable="false" /><small>${entry.name}</small></button>`;
-  }).join('');
-  groupDialogCoverGrid.innerHTML = collageBtn + presetBtns;
-}
-groupDialogCoverGrid?.addEventListener('click', (event) => {
-  const btn = event.target.closest('.cover-preset-btn[data-cover-id]');
-  if (!btn) return;
-  groupDialogState.coverIcon = btn.dataset.coverId || '';
-  renderGroupDialogCoverPicker();
-});
-
-groupDialog?.addEventListener('close', () => {
-  groupDialogState = { mode: 'create', groupId: null, initialItemId: null, selected: new Map(), members: [], coverIcon: '' };
-  if (!isSettingsWindow && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden)) {
-    window.dockAPI?.setHeight?.(collapsedHeight());
-  }
-});
-groupMemberSearch?.addEventListener('input', () => renderGroupMemberList());
-groupMemberList?.addEventListener('scroll', () => hydrateGroupMemberIcons(), { passive: true });
-groupMemberList?.addEventListener('change', (event) => {
-  const input = event.target.closest('input[type="checkbox"]');
-  const row = input?.closest('.group-member');
-  if (!row) return;
-  const key = row.dataset.key;
-  const member = (groupDialogState.members || []).find(entry => entry.key === key);
-  if (!member) return;
-  if (input.checked) {
-    if (!groupDialogState.selected.has(key) && groupDialogState.selected.size >= GROUP_MEMBER_LIMIT) {
-      input.checked = false;
-      groupError.textContent = `每个分组最多容纳 ${GROUP_MEMBER_LIMIT} 个应用`;
-      showToast(`每个分组最多容纳 ${GROUP_MEMBER_LIMIT} 个应用`);
-      return;
-    }
-    groupDialogState.selected.set(key, makeGroupMember(member));
-  } else {
-    groupDialogState.selected.delete(key);
-  }
-  groupError.textContent = '';
-  row.classList.toggle('is-selected', input.checked);
-  if (groupSelectedCount) groupSelectedCount.textContent = `已选 ${groupDialogState.selected.size} 个`;
-});
-
-function finalizeGroupMembers(drafts, excludeGroupId = null) {
-  const keys = new Set(drafts.map(draft => targetKey(draft.target)).filter(Boolean));
-  const usedIds = new Set();
-  for (const entry of items) {
-    if (entry.id === excludeGroupId) continue;
-    if (entry.type === 'group') {
-      for (const child of entry.children || []) if (!keys.has(targetKey(child.target))) usedIds.add(child.id);
-    } else if (entry.type !== 'separator' && !keys.has(targetKey(entry.target))) {
-      usedIds.add(entry.id);
-    }
-  }
-  const children = [];
-  const seenTargets = new Set();
-  for (const draft of drafts) {
-    const member = makeGroupMember(draft);
-    if (!member) continue;
-    const key = targetKey(member.target);
-    if (seenTargets.has(key)) continue;
-    seenTargets.add(key);
-    let id = boundedString(member.id, 120);
-    if (!id || usedIds.has(id)) id = `group-child-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-    usedIds.add(id);
-    children.push({ ...member, id });
-    if (children.length >= GROUP_MEMBER_LIMIT) break;
-  }
-  return { keys: seenTargets, children };
-}
-
-function detachGroupMemberTargets(nextItems, keys, exceptGroupId = null) {
-  return nextItems
-    .filter(entry => entry.type === 'separator' || entry.type === 'group' || !keys.has(targetKey(entry.target)))
-    .map(entry => {
-      if (entry.type !== 'group') return entry;
-      if (exceptGroupId && entry.id === exceptGroupId) return entry;
-      const children = (entry.children || []).filter(child => !keys.has(targetKey(child.target)));
-      return children.length === (entry.children || []).length ? entry : { ...entry, children };
-    });
-}
-
-function setGroupCoverIcon(groupId, coverIcon = '') {
-  const cleanCover = typeof coverIcon === 'string' && /^preset:[a-z]{2,16}$/.test(coverIcon) ? coverIcon : '';
-  const target = items.find(entry => entry.id === groupId && entry.type === 'group');
-  if (!target) return false;
-  const updated = { ...target };
-  if (cleanCover) updated.coverIcon = cleanCover;
-  else delete updated.coverIcon;
-  const nextItems = items.map(entry => entry.id === groupId ? updated : entry);
-  if (!commitItems(nextItems)) return false;
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
-  return true;
-}
-
-function createGroup(name, initialItemId = null, members = null, coverIcon = '') {
-  const cleanName = boundedString(name, 24);
-  if (!cleanName) return null;
-  const cleanCover = typeof coverIcon === 'string' && /^preset:[a-z]{2,16}$/.test(coverIcon) ? coverIcon : '';
-  const sourceItem = initialItemId ? flattenPinnedApps(items).find(entry => entry.id === initialItemId) || null : null;
-  const groupId = `group-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  const draftMap = new Map();
-  const pushDraft = (entry) => {
-    const draft = makeGroupMember(entry);
-    if (!draft) return;
-    const key = targetKey(draft.target);
-    if (!draftMap.has(key)) draftMap.set(key, draft);
-  };
-  if (sourceItem) pushDraft(sourceItem);
-  if (members !== null) for (const member of members) pushDraft(member);
-  const { keys, children } = finalizeGroupMembers([...draftMap.values()], groupId);
-  const newGroup = { id: groupId, type: 'group', name: cleanName, children, ...(cleanCover ? { coverIcon: cleanCover } : {}) };
-  const sourceTopLevel = Boolean(sourceItem) && items.some(entry => entry.id === sourceItem.id && entry.type !== 'group' && entry.type !== 'separator');
-  if (!sourceTopLevel && items.length >= 500) { showToast('最多可保存 500 个入口'); return null; }
-  let nextItems = sourceTopLevel ? items.map(entry => entry.id === sourceItem.id ? newGroup : entry) : [...items, newGroup];
-  nextItems = detachGroupMemberTargets(nextItems, keys, groupId);
-  if (!commitItems(nextItems)) return null;
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
-  showToast(sourceItem && children.length <= 1 ? `已创建分组“${cleanName}”并移入 ${sourceItem.name}` : children.length ? `已创建分组“${cleanName}”，包含 ${children.length} 个成员` : `已创建分组“${cleanName}”`);
-  return newGroup;
-}
-
-function renameGroup(groupId, nextName, members = null, coverIcon = undefined) {
-  const cleanName = boundedString(nextName, 24);
-  if (!cleanName) return false;
-  const target = items.find(entry => entry.id === groupId && entry.type === 'group');
-  if (!target) return false;
-  let updated = { ...target, name: cleanName };
-  if (coverIcon !== undefined) {
-    const cleanCover = typeof coverIcon === 'string' && /^preset:[a-z]{2,16}$/.test(coverIcon) ? coverIcon : '';
-    if (cleanCover) {
-      updated.coverIcon = cleanCover;
-      if (customIconStore.get(target)) { try { customIconStore.set(target, null); } catch {} }
-    } else {
-      delete updated.coverIcon;
-    }
-  }
-  let keys = null;
-  if (members !== null) {
-    const drafts = [];
-    const seen = new Set();
-    for (const member of members) {
-      const draft = makeGroupMember(member);
-      if (!draft) continue;
-      const key = targetKey(draft.target);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      drafts.push(draft);
-    }
-    const finalized = finalizeGroupMembers(drafts, groupId);
-    keys = finalized.keys;
-    updated = { ...updated, children: finalized.children };
-  }
-  let nextItems = items.map(entry => entry.id === groupId ? updated : entry);
-  if (keys) nextItems = detachGroupMemberTargets(nextItems, keys, groupId);
-  if (!commitItems(nextItems)) return false;
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
-  showToast(members !== null ? `分组“${cleanName}”已更新，共 ${(updated.children || []).length} 个成员` : `分组已重命名为“${cleanName}”`);
-  return true;
-}
-
-function moveItemToGroup(itemId, groupId) {
-  const source = items.find(entry => entry.id === itemId && entry.type !== 'separator' && entry.type !== 'group');
-  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
-  if (!source || !group) return false;
-  if ((group.children || []).length >= 32) { showToast('每个分组最多容纳 32 个应用'); return false; }
-  const nextItems = items
-    .filter(entry => entry.id !== source.id)
-    .map(entry => entry.id === groupId ? { ...entry, children: [...(entry.children || []), { ...source }] } : entry);
-  if (!commitItems(nextItems)) return false;
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
-  pulseDockItem(groupId);
-  showToast(`已将 ${source.name} 移入分组“${group.name}”`);
-  return true;
-}
-
-function ejectFromGroup(groupId, childId) {
-  const idx = items.findIndex(entry => entry.id === groupId && entry.type === 'group');
-  if (idx < 0) return false;
-  const group = items[idx];
-  const child = (group.children || []).find(entry => entry.id === childId);
-  if (!child) return false;
-  const updatedGroup = { ...group, children: group.children.filter(entry => entry.id !== childId) };
-  const nextItems = [...items.slice(0, idx), updatedGroup, { ...child }, ...items.slice(idx + 1)];
-  if (!commitItems(nextItems)) return false;
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
-  showToast(`已将 ${child.name} 移出到程序坞`);
-  return true;
-}
-
-function ungroupItem(groupId) {
-  const idx = items.findIndex(entry => entry.id === groupId && entry.type === 'group');
-  if (idx < 0) return false;
-  const group = items[idx];
-  const restored = Array.isArray(group.children) ? group.children.map(c => ({ ...c })) : [];
-  const nextItems = [...items.slice(0, idx), ...restored, ...items.slice(idx + 1)];
-  if (groupPopoverState?.groupId === groupId) closeGroupPopover();
-  if (!commitItems(nextItems)) return false;
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  showToast(restored.length ? `已解散分组“${group.name}”，${restored.length} 个应用已放回程序坞` : `已解散空分组“${group.name}”`);
-  return true;
-}
-
-function refreshGroupPopoverRunning() {
-  if (!groupPopover || groupPopover.hidden || !groupPopoverState) return;
-  const group = items.find(entry => entry.id === groupPopoverState.groupId && entry.type === 'group');
-  if (!group) return;
-  const byId = new Map((group.children || []).map(c => [c.id, c]));
-  groupPopoverGrid?.querySelectorAll('.group-app-card[data-child-id]').forEach(card => {
-    const child = byId.get(card.dataset.childId);
-    if (!child) return;
-    const wg = matchItemWindows(child);
-    const running = settings.runningIndicators && ((child.target && runningTargets.has(targetKey(child.target))) || Boolean(wg?.windows?.length));
-    card.classList.toggle('is-running', Boolean(running));
-  });
-}
-
-let draggingGroupChildId = null;
-
-function reorderGroupChild(groupId, fromChildId, toChildId) {
-  if (!groupId || !fromChildId || !toChildId || fromChildId === toChildId) return false;
-  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
-  if (!group || !Array.isArray(group.children)) return false;
-  const fromIdx = group.children.findIndex(c => c.id === fromChildId);
-  const toIdx = group.children.findIndex(c => c.id === toChildId);
-  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return false;
-  const nextChildren = [...group.children];
-  const [moved] = nextChildren.splice(fromIdx, 1);
-  nextChildren.splice(toIdx, 0, moved);
-  const nextItems = items.map(entry => entry.id === groupId ? { ...entry, children: nextChildren } : entry);
-  if (!commitItems(nextItems)) return false;
-  renderDock();
-  if (groupPopoverState?.groupId === groupId) renderGroupPopover();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  return true;
-}
-
-function renderGroupPopover() {
-  if (!groupPopover || !groupPopoverState) return;
-  const group = items.find(entry => entry.id === groupPopoverState.groupId && entry.type === 'group');
-  if (!group) { closeGroupPopover(); return; }
-  const children = Array.isArray(group.children) ? group.children : [];
-  groupPopoverTitle.textContent = group.name;
-  groupPopoverCount.textContent = `${children.length} 个应用`;
-  groupPopoverGrid.replaceChildren();
-  groupPopoverEmpty.hidden = children.length > 0;
-  const generation = iconRequestGeneration;
-  const frag = document.createDocumentFragment();
-  for (const child of children) {
-    const card = document.createElement('div');
-    const wg = matchItemWindows(child);
-    const running = settings.runningIndicators && ((child.target && runningTargets.has(targetKey(child.target))) || Boolean(wg?.windows?.length));
-    card.className = `group-app-card${running ? ' is-running' : ''}`;
-    card.setAttribute('role', 'listitem');
-    card.dataset.childId = child.id;
-    card.draggable = true;
-    card.addEventListener('dragstart', (event) => {
-      draggingGroupChildId = child.id;
-      card.classList.add('is-dragging');
-      if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = 'move';
-        try { event.dataTransfer.setData('text/lume-group-child', child.id); } catch {}
-      }
-    });
-    card.addEventListener('dragend', () => {
-      draggingGroupChildId = null;
-      card.classList.remove('is-dragging');
-      groupPopoverGrid?.querySelectorAll('.group-app-card.is-drop-target').forEach(el => el.classList.remove('is-drop-target'));
-    });
-    card.addEventListener('dragover', (event) => {
-      if (!draggingGroupChildId || draggingGroupChildId === child.id) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      card.classList.add('is-drop-target');
-    });
-    card.addEventListener('dragleave', () => {
-      if (draggingGroupChildId) card.classList.remove('is-drop-target');
-    });
-    card.addEventListener('drop', (event) => {
-      if (!draggingGroupChildId || draggingGroupChildId === child.id) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const fromId = draggingGroupChildId;
-      draggingGroupChildId = null;
-      card.classList.remove('is-drop-target');
-      reorderGroupChild(group.id, fromId, child.id);
-    });
-    const mainBtn = document.createElement('button');
-    mainBtn.type = 'button';
-    mainBtn.className = 'group-app-main';
-    mainBtn.title = child.name;
-    const iconBox = document.createElement('span');
-    iconBox.className = 'group-app-icon';
-    iconBox.style.cssText = stylesFor(child);
-    iconBox.innerHTML = iconContent(child);
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'group-app-name';
-    nameSpan.textContent = child.name;
-    mainBtn.append(iconBox, nameSpan);
-    const ejectBtn = document.createElement('button');
-    ejectBtn.type = 'button';
-    ejectBtn.className = 'group-app-eject';
-    ejectBtn.textContent = '↗';
-    ejectBtn.title = '移出到主程序坞';
-    ejectBtn.setAttribute('aria-label', `将 ${child.name} 移出到程序坞`);
-    card.append(mainBtn, ejectBtn);
-    frag.appendChild(card);
-
-    if (child.target && !window.dockIcons.preferred(child) && !dockIconCache.has(targetKey(child.target)) && window.dockAPI?.getIcon && !powerPaused) {
-      window.dockAPI.getIcon(child.target).then(icon => {
-        if (generation !== iconRequestGeneration || powerPaused || !icon) return;
-        rememberDockIcon(child.target, icon);
-        if (!iconBox.isConnected || customIconStore.get(child)) return;
-        iconBox.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
-      }).catch(() => {});
-    }
-  }
-  groupPopoverGrid.appendChild(frag);
-}
-
-let groupHoverOpenTimer = null;
-let groupHoverCloseTimer = null;
-
-function clearGroupHoverTimers() {
-  clearTimeout(groupHoverOpenTimer);
-  clearTimeout(groupHoverCloseTimer);
-  groupHoverOpenTimer = null;
-  groupHoverCloseTimer = null;
-}
-
-function applyGroupPopoverMode(groupId) {
-  if (!groupPopover) return;
-  const isSubdock = settings.groupExpandMode === 'subdock';
-  groupPopover.classList.toggle('is-subdock', isSubdock);
-  const modeBtn = document.querySelector('#groupPopoverModeToggle');
-  if (modeBtn) {
-    modeBtn.textContent = isSubdock ? '网格' : '子坞条';
-    modeBtn.title = isSubdock ? '切换回经典网格卡片视图' : '切换为悬浮迷你子坞条 (Sub-Dock)';
-  }
-  const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
-  if (isSubdock && !vertical && groupId && dockRow && dockShell) {
-    const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`);
-    const shellRect = dockShell.getBoundingClientRect();
-    const artRect = article?.getBoundingClientRect?.();
-    if (shellRect.width > 0 && artRect && artRect.width > 0) {
-      const centerX = artRect.left - shellRect.left + artRect.width / 2;
-      const halfPad = Math.min(200, Math.max(132, shellRect.width * 0.22));
-      const clampedX = Math.max(halfPad, Math.min(Math.max(halfPad, shellRect.width - halfPad), Math.round(centerX)));
-      groupPopover.style.setProperty('--subdock-x', `${clampedX}px`);
-    } else {
-      groupPopover.style.removeProperty('--subdock-x');
-    }
-  } else {
-    groupPopover.style.removeProperty('--subdock-x');
-  }
-}
-
-function openGroupPopover(groupId, { fromHover = false } = {}) {
-  if (!groupPopover) return;
-  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
-  if (!group) return;
-  clearGroupHoverTimers();
-  closeWindowPopover();
-  closeFolderStack({ restoreHeight: false });
-  launcher.close(false);
-  groupPopoverState = { groupId, fromHover: Boolean(fromHover) };
-  applyGroupPopoverMode(groupId);
-  groupPopover.classList.add('is-preparing');
-  groupPopover.hidden = false;
-  renderGroupPopover();
-  revealAfterDockResize(groupPopover, () => Boolean(groupPopoverState) && !groupPopover.hidden);
-  requestAnimationFrame(() => { if (groupPopoverState?.groupId === groupId) applyGroupPopoverMode(groupId); });
-}
-
-function closeGroupPopover({ restoreHeight = true } = {}) {
-  clearGroupHoverTimers();
-  if (!groupPopover || groupPopover.hidden) return;
-  floatingRevealSeq++;
-  groupPopoverState = null;
-  groupPopover.classList.remove('is-preparing', 'is-subdock');
-  groupPopover.style.removeProperty('--subdock-x');
-  groupPopover.hidden = true;
-  groupPopoverGrid?.replaceChildren();
-  if (restoreHeight && !isSettingsWindow && !launcher.isOpen() && !settingsPanel.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden)) {
-    window.dockAPI?.setHeight?.(collapsedHeight());
-  }
-}
-
-dockRow?.addEventListener('pointerover', (event) => {
-  if (!settings.groupHoverOpen || isSettingsWindow || isTopBarWindow || contextMenuPending || draggingDockId) return;
-  if (launcher.isOpen() || settingsPanel.classList.contains('is-open') || groupDialog?.open || addDialog?.open) return;
-  const groupArt = event.target.closest?.('.dock-group-item[data-id]');
-  if (!groupArt) return;
-  clearTimeout(groupHoverCloseTimer);
-  const gid = groupArt.dataset.id;
-  if (groupPopoverState?.groupId === gid && !groupPopover?.hidden) return;
-  clearTimeout(groupHoverOpenTimer);
-  groupHoverOpenTimer = setTimeout(() => {
-    if (!settings.groupHoverOpen || contextMenuPending || draggingDockId) return;
-    if (groupArt.isConnected && groupArt.matches(':hover')) openGroupPopover(gid, { fromHover: true });
-  }, 240);
-});
-dockRow?.addEventListener('pointerout', (event) => {
-  const fromGroup = event.target.closest?.('.dock-group-item[data-id]');
-  if (!fromGroup) return;
-  const related = event.relatedTarget;
-  if (related && (fromGroup.contains(related) || groupPopover?.contains(related))) return;
-  clearTimeout(groupHoverOpenTimer);
-  if (groupPopoverState?.fromHover && !groupPopover?.hidden) {
-    clearTimeout(groupHoverCloseTimer);
-    groupHoverCloseTimer = setTimeout(() => {
-      if (groupPopoverState?.fromHover && !groupPopover?.matches(':hover') && !dockRow?.querySelector(`.dock-group-item[data-id="${CSS.escape(groupPopoverState.groupId)}"]:hover`)) {
-        closeGroupPopover();
-      }
-    }, 300);
-  }
-});
-groupPopover?.addEventListener('pointerenter', () => { clearTimeout(groupHoverCloseTimer); });
-groupPopover?.addEventListener('pointerleave', (event) => {
-  if (!groupPopoverState?.fromHover || groupPopover.hidden) return;
-  const related = event.relatedTarget;
-  const gid = groupPopoverState.groupId;
-  const anchor = gid ? dockRow?.querySelector(`.dock-group-item[data-id="${CSS.escape(gid)}"]`) : null;
-  if (related && anchor?.contains(related)) return;
-  clearTimeout(groupHoverCloseTimer);
-  groupHoverCloseTimer = setTimeout(() => {
-    if (groupPopoverState?.fromHover && !groupPopover?.matches(':hover')) closeGroupPopover();
-  }, 300);
-});
-
-async function launchGroupChild(groupId, childId, { forceNew = false } = {}) {
-  const group = items.find(entry => entry.id === groupId && entry.type === 'group');
-  const child = group?.children?.find(entry => entry.id === childId);
-  if (!child?.target) return;
-  if (!window.dockAPI?.openTarget) { showToast('请在桌面应用中打开快捷方式'); return; }
-  if (!forceNew && settings.windowFocusOnClick && window.dockAPI?.windowAction) {
-    const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`);
-    const winGroup = await resolveLiveItemWindows(child);
-    if (winGroup?.windows?.length) {
-      closeGroupPopover();
-      await focusOrToggleWindows(winGroup.windows, { article, targetForFallback: child.target, launchArgs: child.launchArgs || '' });
-      return;
-    }
-    if (await tryRevealHiddenApp(child, { article })) {
-      closeGroupPopover();
-      return;
-    }
-  }
-  closeGroupPopover();
-  try {
-    const result = child.launchArgs
-      ? await window.dockAPI.openTarget(child.target, child.launchArgs)
-      : await window.dockAPI.openTarget(child.target);
-    if (!result?.ok) showToast(result?.message || '暂时无法打开这个位置');
-    else { pulseDockItem(groupId); recordRecent(child); setTimeout(() => void refreshOpenWindows(), 450); }
-  } catch { showToast('暂时无法打开这个位置，请重试'); }
-}
-
-groupPopoverGrid?.addEventListener('click', (event) => {
-  if (!groupPopoverState) return;
-  const card = event.target.closest('.group-app-card[data-child-id]');
-  if (!card) return;
-  if (event.target.closest('.group-app-eject')) {
-    ejectFromGroup(groupPopoverState.groupId, card.dataset.childId);
-    return;
-  }
-  void launchGroupChild(groupPopoverState.groupId, card.dataset.childId, { forceNew: event.shiftKey });
-});
-groupPopoverGrid?.addEventListener('auxclick', (event) => {
-  if (event.button !== 1 || !groupPopoverState) return;
-  const card = event.target.closest('.group-app-card[data-child-id]');
-  if (!card) return;
-  event.preventDefault();
-  void launchGroupChild(groupPopoverState.groupId, card.dataset.childId, { forceNew: true });
-});
-groupPopover?.addEventListener('dragenter', (event) => {
-  if (draggingGroupChildId || ![...event.dataTransfer?.types || []].includes('Files')) return;
-  event.preventDefault();
-  applyDropVisual(resolveDropIntent(event.target));
-});
-groupPopover?.addEventListener('dragover', (event) => {
-  if (draggingGroupChildId || ![...event.dataTransfer?.types || []].includes('Files')) return;
-  event.preventDefault();
-  const intent = resolveDropIntent(event.target);
-  if (event.dataTransfer) event.dataTransfer.dropEffect = intent.dropEffect;
-  applyDropVisual(intent);
-});
-groupPopover?.addEventListener('dragleave', (event) => {
-  if (draggingGroupChildId) return;
-  if (event.relatedTarget && groupPopover.contains(event.relatedTarget)) return;
-  resetDropHint();
-});
-groupPopover?.addEventListener('drop', async (event) => {
-  if (draggingGroupChildId) return;
-  const hasFiles = [...event.dataTransfer?.types || []].includes('Files');
-  const paths = hasFiles ? [...(event.dataTransfer?.files || [])].map((file) => window.dockAPI?.getPathForFile?.(file) || file.path || '').filter(Boolean) : [];
-  if (!hasFiles) { resetDropHint(); return; }
-  event.preventDefault();
-  event.stopPropagation();
-  await handleExternalFileDrop(event.target, paths);
-});
-document.querySelector('#groupPopoverModeToggle')?.addEventListener('click', () => {
-  if (!groupPopoverState) return;
-  settings.groupExpandMode = settings.groupExpandMode === 'subdock' ? 'grid' : 'subdock';
-  persistPreferences();
-  syncPreferenceControls();
-  applyDockPreferences();
-  applyGroupPopoverMode(groupPopoverState.groupId);
-  showToast(settings.groupExpandMode === 'subdock' ? '已切换为子坞条 (Sub-Dock) 模式' : '已切换为网格弹窗模式');
-});
-document.querySelector('#groupPopoverCover')?.addEventListener('click', () => {
-  if (!groupPopoverState) return;
-  const group = items.find(entry => entry.id === groupPopoverState.groupId && entry.type === 'group');
-  if (!group) return;
-  closeGroupPopover({ restoreHeight: false });
-  void iconEditor.open(group);
-});
-document.querySelector('#groupPopoverAdd')?.addEventListener('click', () => {
-  if (!groupPopoverState) return;
-  openAddDialog(groupPopoverState.groupId);
-});
-document.querySelector('#groupPopoverRename')?.addEventListener('click', () => {
-  if (!groupPopoverState) return;
-  openGroupDialog({ mode: 'rename', groupId: groupPopoverState.groupId });
-});
-document.querySelector('#groupPopoverUngroup')?.addEventListener('click', () => {
-  if (!groupPopoverState) return;
-  ungroupItem(groupPopoverState.groupId);
-});
-document.querySelector('#groupPopoverClose')?.addEventListener('click', () => closeGroupPopover());
-document.addEventListener('pointerdown', (event) => {
-  if (!groupPopover || groupPopover.hidden) return;
-  if (event.target.closest('#groupPopover') || event.target.closest('.dock') || groupDialog?.open || addDialog?.open) return;
-  closeGroupPopover();
-});
-document.querySelector('#addGroupButton')?.addEventListener('click', () => openGroupDialog({ mode: 'create' }));
-groupForm?.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const name = boundedString(groupNameInput.value, 24);
-  if (!name) { groupError.textContent = '请输入分组名称'; return; }
-  const members = [...groupDialogState.selected.values()];
-  const coverIcon = groupDialogState.coverIcon || '';
-  if (groupDialogState.mode === 'rename' && groupDialogState.groupId) {
-    if (renameGroup(groupDialogState.groupId, name, members, coverIcon)) groupDialog.close();
-    return;
-  }
-  if (createGroup(name, groupDialogState.initialItemId, members, coverIcon)) groupDialog.close();
-});
+groupCtrl = window.lumeGroupUI?.createGroupUI?.({
+  groupPopover,
+  groupPopoverTitle: document.querySelector('#groupPopoverTitle'),
+  groupPopoverCount: document.querySelector('#groupPopoverCount'),
+  groupPopoverGrid: document.querySelector('#groupPopoverGrid'),
+  groupPopoverEmpty: document.querySelector('#groupPopoverEmpty'),
+  groupDialog,
+  groupForm,
+  groupDialogTitle,
+  groupNameInput,
+  groupError,
+  groupSelectedCount,
+  groupMemberSearch,
+  groupMemberList,
+  groupMemberEmpty,
+  groupDialogCoverGrid: document.querySelector('#groupDialogCoverGrid'),
+  dockRow,
+  dockShell,
+  settingsPanel,
+  folderStackPanel,
+  addDialog,
+  GROUP_MEMBER_LIMIT,
+  allowedColors,
+  isSettingsWindow,
+  isTopBarWindow,
+  getSettings: () => settings,
+  getItems: () => items,
+  getLibraryItems: () => libraryItems,
+  getHiddenTargets: () => hiddenTargets,
+  getRunningTargets: () => runningTargets,
+  getDockIconCache: () => dockIconCache,
+  getCustomIconStore: () => customIconStore,
+  getIconRequestGeneration: () => iconRequestGeneration,
+  isPowerPaused: () => powerPaused,
+  isContextMenuPending: () => contextMenuPending,
+  getDraggingDockId: () => draggingDockId,
+  getLauncher: () => launcher,
+  getIconEditor: () => iconEditor,
+  onPopoverStateChange: (next) => { groupPopoverState = next; },
+  bumpFloatingRevealSeq: () => { floatingRevealSeq++; },
+  safeTarget,
+  boundedString,
+  targetName,
+  targetKey,
+  sanitizeLaunchArgs,
+  hasPinnedTarget,
+  flattenPinnedApps,
+  rememberDockIcon,
+  escapeHtml,
+  commitItems,
+  renderDock,
+  renderManageList,
+  showToast,
+  pulseDockItem,
+  matchItemWindows,
+  stylesFor,
+  iconContent,
+  closeWindowPopover,
+  closeFolderStack,
+  revealAfterDockResize,
+  collapsedHeight,
+  resolveLiveItemWindows,
+  focusOrToggleWindows,
+  tryRevealHiddenApp,
+  recordRecent,
+  refreshOpenWindows,
+  applyDropVisual,
+  resolveDropIntent,
+  resetDropHint,
+  handleExternalFileDrop,
+  persistPreferences,
+  syncPreferenceControls,
+  applyDockPreferences,
+  openAddDialog,
+}) || null;
+function openGroupDialog(opts) { groupCtrl?.openGroupDialog?.(opts); }
+function setGroupCoverIcon(groupId, coverIcon) { return Boolean(groupCtrl?.setGroupCoverIcon?.(groupId, coverIcon)); }
+function createGroup(name, initialItemId, members, coverIcon) { return groupCtrl?.createGroup?.(name, initialItemId, members, coverIcon) || null; }
+function renameGroup(groupId, nextName, members, coverIcon) { return Boolean(groupCtrl?.renameGroup?.(groupId, nextName, members, coverIcon)); }
+function moveItemToGroup(itemId, groupId) { return Boolean(groupCtrl?.moveItemToGroup?.(itemId, groupId)); }
+function ejectFromGroup(groupId, childId) { return Boolean(groupCtrl?.ejectFromGroup?.(groupId, childId)); }
+function ungroupItem(groupId) { return Boolean(groupCtrl?.ungroupItem?.(groupId)); }
+function refreshGroupPopoverRunning() { groupCtrl?.refreshGroupPopoverRunning?.(); }
+function renderGroupPopover() { groupCtrl?.renderGroupPopover?.(); }
+function applyGroupPopoverMode(groupId) { groupCtrl?.applyGroupPopoverMode?.(groupId); }
+function openGroupPopover(groupId, opts) { groupCtrl?.openGroupPopover?.(groupId, opts); }
+function closeGroupPopover(opts) { groupCtrl?.closeGroupPopover?.(opts); }
 
 async function openItem(id, { direct = false, forceNew = false } = {}) {
   const item = items.find((candidate) => candidate.id === id);
@@ -12044,6 +11140,14 @@ async function runHealthCheckWizard() {
 }
 document.querySelector('#runHealthCheckBtn')?.addEventListener('click', () => void runHealthCheckWizard());
 document.querySelector('#healthRecheckBtn')?.addEventListener('click', () => void runHealthCheckWizard());
+let nativeTaskbarEdge = 'bottom';
+function syncTopBarDualNotice() {
+  const showDual = nativeTaskbarEdge === 'top' && settings.topBar === true && (settings.taskbarMode || 'off') === 'off';
+  setPrefHidden('#topBarDualNotice', !showDual);
+}
+document.querySelector('#topBarHideNativeTaskbarBtn')?.addEventListener('click', () => {
+  void applyTaskbarModePreference('full-hide');
+});
 async function loadTaskbarStatus(api = window.dockAPI) {
   if (!taskbarModeSelect && !taskbarAppearanceSelect) return;
   if (!api?.taskbarStatus) {
@@ -12055,6 +11159,9 @@ async function loadTaskbarStatus(api = window.dockAPI) {
   }
   try {
     const st = await api.taskbarStatus();
+    if (typeof st?.taskbarEdge === 'string' && ['top', 'bottom', 'left', 'right'].includes(st.taskbarEdge)) {
+      nativeTaskbarEdge = st.taskbarEdge;
+    }
     if (taskbarModeSelect) {
       taskbarModeSelect.disabled = !st?.supported;
       taskbarModeSelect.value = settings.taskbarMode || 'off';
@@ -12070,6 +11177,7 @@ async function loadTaskbarStatus(api = window.dockAPI) {
       taskbarAppearanceHint.textContent = '仅在 Windows 环境下支持原生任务栏亚克力材质';
     }
     setPrefHidden('#taskbarXamlNotice', !st?.xamlTaskbar);
+    syncTopBarDualNotice();
   } catch {
     if (taskbarModeSelect) taskbarModeSelect.disabled = false;
     if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = false;
@@ -12138,6 +11246,7 @@ async function applyTaskbarModePreference(desiredMode) {
   settings.taskbarMode = nextMode;
   settings.hideTaskbar = nextMode !== 'off';
   if (taskbarModeSelect) taskbarModeSelect.value = nextMode;
+  syncTopBarDualNotice();
   persistPreferences();
   if (nextMode !== 'off') dismissWelcomeTaskbarTip();
   const applyFn = window.dockAPI?.setTaskbarMode
@@ -12167,6 +11276,7 @@ async function applyTaskbarModePreference(desiredMode) {
     showToast('切换系统任务栏模式失败');
   } finally {
     if (taskbarModeSelect) taskbarModeSelect.disabled = false;
+    syncTopBarDualNotice();
   }
 }
 taskbarModeSelect?.addEventListener('change', () => void applyTaskbarModePreference(taskbarModeSelect.value));
@@ -13042,12 +12152,33 @@ function refreshDynamicIconsInDock() {
 }
 var dynamicIconsTimer = null;
 var dynamicIconsTimerMs = 0;
+var lastDynamicItemsSig = '';
+var lastDynamicIconKindResult = { hasClock: false, hasCalendar: false };
 function syncDynamicIconsTimer() {
   if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
   const active = isForegroundActive() && !gameModeActive && settings.dynamicIcons !== false;
-  const hasClock = active && items.some(i => window.dockIcons?.dynamicKindFor?.(i) === 'clock');
-  const hasCalendar = active && !hasClock && items.some(i => window.dockIcons?.dynamicKindFor?.(i) === 'calendar');
-  const desiredMs = hasClock ? 1000 : (hasCalendar ? 60_000 : 0);
+  let desiredMs = 0;
+  if (active) {
+    let sig = `${items.length}`;
+    for (let idx = 0; idx < items.length; idx++) {
+      sig += `|${items[idx].id || ''}:${items[idx].target || ''}`;
+    }
+    if (sig !== lastDynamicItemsSig) {
+      lastDynamicItemsSig = sig;
+      let hasClock = false;
+      let hasCalendar = false;
+      const kindFn = window.dockIcons?.dynamicKindFor;
+      if (typeof kindFn === 'function') {
+        for (let idx = 0; idx < items.length; idx++) {
+          const kind = kindFn(items[idx]);
+          if (kind === 'clock') { hasClock = true; break; }
+          if (kind === 'calendar') hasCalendar = true;
+        }
+      }
+      lastDynamicIconKindResult = { hasClock, hasCalendar };
+    }
+    desiredMs = lastDynamicIconKindResult.hasClock ? 1000 : (lastDynamicIconKindResult.hasCalendar ? 60_000 : 0);
+  }
   if (desiredMs === dynamicIconsTimerMs && (desiredMs === 0 ? dynamicIconsTimer === null : dynamicIconsTimer !== null)) return;
   clearInterval(dynamicIconsTimer);
   dynamicIconsTimer = null;
@@ -13586,7 +12717,7 @@ function paintVolumeUI(vol) {
     soundStatusEl.textContent = currentVolumeState.muted ? '🔇 静音' : `${icon} ${currentVolumeState.percent}%`;
   }
   if (typeof updateDockWidgetVisuals === 'function') updateDockWidgetVisuals();
-  if (islandExpanded) paintIslandVolumeControls();
+  if (dynamicIslandCtrl?.isExpanded?.()) paintIslandVolumeControls();
   if (currentVolumeState.supported) {
     const nextVolKey = `${currentVolumeState.muted ? 1 : 0}:${currentVolumeState.percent}`;
     if (lastIslandVolumeKey !== null && nextVolKey !== lastIslandVolumeKey) {
@@ -14527,4 +13658,4 @@ function pruneIdleWindowDom() {
 }
 pruneIdleWindowDom();
 
-window.addEventListener('beforeunload', () => { flushPendingPreferences(); clearTimeout(sharedStateTimer); clearTimeout(drivesDirtyTimer); clearInterval(perfFlyoutTimer); clearInterval(audioMeterTimer); clearInterval(syncedLrcTicker); clearInterval(dynamicIconsTimer); clearInterval(keepAwakeTimer); focusHubCtrl?.dispose?.(); weatherCtrl?.dispose?.(); topBarCtrl?.dispose?.(); });
+window.addEventListener('beforeunload', () => { flushPendingPreferences(); clearTimeout(sharedStateTimer); clearTimeout(drivesDirtyTimer); clearInterval(perfFlyoutTimer); clearInterval(dynamicIconsTimer); clearInterval(keepAwakeTimer); dynamicIslandCtrl?.dispose?.(); groupCtrl?.dispose?.(); focusHubCtrl?.dispose?.(); weatherCtrl?.dispose?.(); topBarCtrl?.dispose?.(); });

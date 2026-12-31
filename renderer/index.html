@@ -862,9 +862,10 @@
                   </select>
                 </label>
                 <label class="setting-row theme-setting">
-                  <span><strong>设置窗口原生材质</strong><small>Win11 云母（Mica）或亚克力背景</small></span>
+                  <span><strong>设置窗口原生材质</strong><small>Win11 云母（Mica / Mica Alt）或亚克力背景</small></span>
                   <select id="nativeBackdropSelect" aria-label="设置窗口原生材质">
                     <option value="mica">云母 (Mica)</option>
+                    <option value="mica-alt">深色云母 (Mica Alt)</option>
                     <option value="acrylic">亚克力 (Acrylic)</option>
                     <option value="none">纯色不透明</option>
                   </select>
@@ -1702,7 +1703,7 @@
                   </div>
                   <div class="setting-row privilege-setting-row" id="watchdogStatusRow">
                     <span>
-                      <strong class="privilege-title-row">任务栏崩溃守护与安全试玩（--try） <span class="privilege-badge" id="watchdogStatusBadge" data-state="standby">按需自动守护</span></strong>
+                      <strong class="privilege-title-row"><span>任务栏崩溃守护与安全试玩（--try）</span><span class="privilege-badge" id="watchdogStatusBadge" data-state="standby">按需自动守护</span></strong>
                       <small id="watchdogStatusHint">开启任务栏联动隐藏/透明或顶栏时自动启动独立守护进程，异常退出自动还原任务栏</small>
                     </span>
                   </div>
@@ -1973,6 +1974,7 @@
                   <p class="section-title" id="statusWidgetsTitle">顶部状态栏与信息胶囊</p>
                 </div>
                 <label class="setting-row"><span><strong>启用独立顶部极简状态栏</strong><small>屏幕顶部显示 macOS 风格状态栏，全屏自动隐藏</small></span><input class="switch" id="topBarToggle" type="checkbox" /></label>
+                <div class="setting-mutual-notice" id="topBarDualNotice" role="status" hidden><span id="topBarDualNoticeText">检测到 Windows 原生任务栏当前位于屏幕顶部，同时开启顶部状态栏会出现双层顶栏。</span><button class="text-button" id="topBarHideNativeTaskbarBtn" type="button">一键隐藏原生任务栏</button></div>
                 <label class="setting-row theme-setting" id="topBarStyleRow" hidden>
                   <span><strong>顶部状态栏形态</strong><small>贴边通栏或悬浮圆角分段胶囊</small></span>
                   <select id="topBarStyleSelect" aria-label="顶部状态栏形态">
@@ -2605,6 +2607,8 @@
     <script src="./workspace-scenes-ui.js"></script>
     <script src="./snap-zones-ui.js"></script>
     <script src="./folder-stack-ui.js"></script>
+    <script src="./group-ui.js"></script>
+    <script src="./dynamic-island-ui.js"></script>
     <script src="./focus-hub-ui.js"></script>
     <script src="./weather-ui.js"></script>
     <script src="./top-bar-ui.js"></script>
