@@ -301,6 +301,7 @@ pub struct TaskbarStatus {
     pub managed: bool,
     pub system_auto_hide: bool,
     pub mode: String,
+    pub xaml_taskbar: bool,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -311,6 +312,7 @@ pub struct TaskbarStatus {
 pub struct TaskbarAppearanceResult {
     pub supported: bool,
     pub mode: String,
+    pub xaml_taskbar: bool,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -345,6 +347,20 @@ pub fn taskbar_accent_policy_params(mode: &str, dark: bool) -> (u32, u32, u32) {
         "clear" => (2, 2, 0x01000000),
         // ACCENT_DISABLED (0): restore native Windows taskbar surface
         _ => (0, 0, 0),
+    }
+}
+
+/// Returns an honest compatibility notice when a non-default material is requested on a
+/// Windows 11 22H2–26H2 XAML taskbar, where `Rectangle#BackgroundFill` paints over external
+/// zero-injection `SetWindowCompositionAttribute` calls.
+pub fn taskbar_appearance_compat_note(xaml_taskbar: bool, mode: &str) -> Option<String> {
+    if xaml_taskbar && normalize_taskbar_appearance(mode) != "default" {
+        Some(
+            "检测到当前为 Win11 新版 XAML 任务栏，系统会覆盖外部零注入透明接口（并非 Bug）；建议搭配微软商店开源工具 TranslucentTB，或隐藏原生任务栏并启用 Lume 透明顶部状态栏"
+                .into(),
+        )
+    } else {
+        None
     }
 }
 
@@ -1148,6 +1164,30 @@ mod platform {
         })
     }
 
+    /// Detects whether the active Windows taskbar is a Win11 22H2–26H2 XAML Island taskbar
+    /// (`Windows.UI.Composition.DesktopWindowContentBridge` inside `Shell_TrayWnd`), where the
+    /// XAML `Rectangle#BackgroundFill` brush paints over external `SetWindowCompositionAttribute`.
+    pub fn is_win11_xaml_taskbar() -> bool {
+        let Some(tray) = shell_tray_hwnd() else {
+            return false;
+        };
+        let bridge_cls: Vec<u16> = "Windows.UI.Composition.DesktopWindowContentBridge"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        unsafe {
+            match FindWindowExW(
+                tray,
+                HWND::default(),
+                PCWSTR(bridge_cls.as_ptr()),
+                PCWSTR::null(),
+            ) {
+                Ok(child) => !child.0.is_null(),
+                Err(_) => false,
+            }
+        }
+    }
+
     pub fn apply_taskbar_appearance(raw_mode: &str, dark: bool) -> bool {
         let Some(set_wca) = resolve_set_window_composition_attribute() else {
             return false;
@@ -1209,6 +1249,9 @@ mod platform {
     pub fn enforce_full_hide(_saved_originals: &mut Vec<WorkAreaRect>) -> bool {
         false
     }
+    pub fn is_win11_xaml_taskbar() -> bool {
+        false
+    }
     #[allow(dead_code)]
     pub fn apply_taskbar_appearance(_mode: &str, _dark: bool) -> bool {
         false
@@ -1222,10 +1265,12 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             managed: false,
             system_auto_hide: false,
             mode: "off".into(),
+            xaml_taskbar: false,
             ok: true,
             message: Some("仅在 Windows 环境下支持任务栏联动".into()),
         };
     }
+    let xaml_taskbar = platform::is_win11_xaml_taskbar();
     let rec = RESTORE_LOCK
         .lock()
         .ok()
@@ -1244,6 +1289,7 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             managed,
             system_auto_hide,
             mode,
+            xaml_taskbar,
             ok: true,
             message: None,
         },
@@ -1252,6 +1298,7 @@ pub fn get_status(app_data_dir: &Path) -> TaskbarStatus {
             managed,
             system_auto_hide: false,
             mode,
+            xaml_taskbar,
             ok: false,
             message: Some(msg),
         },
@@ -1269,6 +1316,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
         return get_status(app_data_dir);
     }
     let mode = normalize_taskbar_mode(raw_mode);
+    let xaml_taskbar = platform::is_win11_xaml_taskbar();
     let desired_hide = mode != "off";
     let system_now = match platform::query_auto_hide() {
         Ok(v) => v,
@@ -1278,6 +1326,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                 managed: false,
                 system_auto_hide: false,
                 mode: "off".into(),
+                xaml_taskbar,
                 ok: false,
                 message: Some(msg),
             };
@@ -1318,6 +1367,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                 } else {
                     "off".into()
                 },
+                xaml_taskbar,
                 ok: false,
                 message: Some(msg),
             };
@@ -1345,6 +1395,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                     managed: true,
                     system_auto_hide: verified,
                     mode: "full-hide".into(),
+                    xaml_taskbar,
                     ok: false,
                     message: Some(
                         "当前系统不支持顶部/侧边任务栏自动隐藏，已保持彻底隐藏模式".into(),
@@ -1360,6 +1411,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
                 managed: guard.as_ref().map(|s| s.taken_over).unwrap_or(false),
                 system_auto_hide: verified,
                 mode: "off".into(),
+                xaml_taskbar,
                 ok: false,
                 message: Some(
                     "Windows 任务栏未响应自动隐藏指令（可能受第三方任务栏工具或系统策略限制）"
@@ -1389,6 +1441,7 @@ pub fn set_taskbar_mode(app_data_dir: &Path, raw_mode: &str) -> TaskbarStatus {
         managed: next_state.as_ref().map(|s| s.taken_over).unwrap_or(false),
         system_auto_hide: after,
         mode: mode.to_string(),
+        xaml_taskbar,
         ok: true,
         message: None,
     }
@@ -1486,10 +1539,12 @@ pub fn set_taskbar_appearance(raw_mode: &str, dark: bool) -> TaskbarAppearanceRe
         return TaskbarAppearanceResult {
             supported: false,
             mode: mode.to_string(),
+            xaml_taskbar: false,
             ok: true,
             message: Some("仅在 Windows 环境下支持原生任务栏材质调节".into()),
         };
     }
+    let xaml_taskbar = platform::is_win11_xaml_taskbar();
     if let Ok(mut guard) = TASKBAR_APPEARANCE_LOCK.lock() {
         if mode == "default" {
             *guard = None;
@@ -1498,15 +1553,18 @@ pub fn set_taskbar_appearance(raw_mode: &str, dark: bool) -> TaskbarAppearanceRe
         }
     }
     let applied = platform::apply_taskbar_appearance(mode, dark);
+    let ok = applied || mode == "default";
+    let message = if !ok {
+        Some("未能更新系统任务栏材质（可能任务栏当前处于彻底隐藏状态）".into())
+    } else {
+        taskbar_appearance_compat_note(xaml_taskbar, mode)
+    };
     TaskbarAppearanceResult {
         supported: true,
         mode: mode.to_string(),
-        ok: applied || mode == "default",
-        message: if applied || mode == "default" {
-            None
-        } else {
-            Some("未能更新系统任务栏材质（可能任务栏当前处于彻底隐藏状态）".into())
-        },
+        xaml_taskbar,
+        ok,
+        message,
     }
 }
 
@@ -1750,6 +1808,11 @@ mod tests {
         let (st_clr, _, col_clr) = taskbar_accent_policy_params("clear", true);
         assert_eq!(st_clr, 2);
         assert_eq!(col_clr, 0x01000000);
+
+        assert!(taskbar_appearance_compat_note(false, "clear").is_none());
+        assert!(taskbar_appearance_compat_note(true, "default").is_none());
+        let xaml_note = taskbar_appearance_compat_note(true, "clear").expect("xaml note");
+        assert!(xaml_note.contains("XAML") && xaml_note.contains("TranslucentTB"));
     }
 
     #[test]

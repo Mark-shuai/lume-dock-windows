@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.10`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.11`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.10-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.10-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.11-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.11-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.10）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.11）</strong></summary>
+
+- **`v0.35.11`（Windows 11 22H2–26H2 新版 XAML 原生任务栏透明接口自动探测与诚实说明）**：在 Rust 后端 `win_taskbar.rs` 新增 `is_win11_xaml_taskbar()`（零注入检测 `Shell_TrayWnd` 内的 `Windows.UI.Composition.DesktopWindowContentBridge` 子窗）并随状态/操作接口返回 `xamlTaskbar` 标志；在设置页「位置与行为 → Windows 原生任务栏材质」明确注明仅 Win10 / 经典 Win32 任务栏支持零注入材质，在 Win11 22H2–26H2 XAML 任务栏环境自动展示清晰的兼容性提示条与 Toast 说明（不再静默误报“已开启全透明”），并引导用户搭配微软商店开源工具 TranslucentTB 或启用 Lume Dock 自带的「彻底隐藏任务栏 + 透明顶部状态栏」，同步完整支持中英双语（保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
 - **`v0.35.10`（核心运行时零回流与跨窗 O(1) 短路、外观预设 5.2 秒一键撤销、搜索防抖与滑块无缝高亮、前后端再拆出 5 大模块并实现 Windows MSVC 零编译警告）**：① **核心运行时流畅度再提速**：为 `syncSharedState()`、`commitPreferencesNow()`、`writeSharedState()` 与 `customIconStore.sync()` 增加 O(1) 原始串比对短路和媒体字段脏检查，拖动滑块时跳过未变更应用库/场景配置/大体积底图的反复解析，并仅在主题真正变化时调用 `applyTheme()`；悬停放大引擎 `dock-motion.js` 缓存 `cachedRowRect` 消除每帧 `getBoundingClientRect()` 强制同步布局，分段浮岛 `dock-islands.js` 升级为单趟「先读后写」批处理零布局抖动；启动台本地文件扫描增加 `140ms` 防抖（同时保持内存应用过滤零延迟同步响应），每秒时钟滴答改用 `clockDomRefs` 缓存与分钟级脏值短路；② **设置页体验与 120Hz 滚动打磨**：为全部内置外观预设与收藏主题接入 5.2 秒磨砂玻璃**一键撤销 Toast**（`restoreVisualSnapshot`），放手试肤零顾虑；设置搜索对真实键入接入 `45ms` 合并防抖与中文 IME `compositionend` 适配（清空保持 `0ms` 即时响应），并通过 `.range-label-text` 彻底消除滑块行 `<mark>` 高亮（如 `背景[模糊]`、`[托盘]任务图标大小`）的 flex 拆分缝隙；迷你 Dock 预览升级 `$pref` + `setCssVar` 脏值缓存，设置卡片与折叠组启用 `contain: layout style` 重排隔离（不加 `paint` 确保弹窗与聚焦环零裁切）；③ **前后端持续模块化 + Windows 零警告**：前端从 `app.js` 再拆出 `folder-stack-ui.js`、`focus-hub-ui.js`、`weather-ui.js` 与 `top-bar-ui.js`（净减 `808` 行，降至 `14,509` 行）；Rust 后端从 `win_monitor.rs` 拆出 `win_window_layout.rs`（净减 `907` 行，降至 `3,043` 行）统一负责多窗口物理边界与浮层同步，并清零 8 个 Rust 模块的 Windows MSVC 冗余导入与不可达代码警告（保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 

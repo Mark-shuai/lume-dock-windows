@@ -1495,7 +1495,7 @@
                   </select>
                 </label>
                 <label class="setting-row theme-setting" id="taskbarAppearanceRow">
-                  <span><strong>Windows 原生任务栏材质</strong><small id="taskbarAppearanceHint">零注入设置亚克力、模糊或极简全透明（退出自动恢复）</small></span>
+                  <span><strong>Windows 原生任务栏材质</strong><small id="taskbarAppearanceHint">仅支持 Win10 / 经典 Win32 任务栏；Win11 22H2–26H2 XAML 任务栏会覆盖零注入接口（建议搭配 TranslucentTB 或 Lume 透明顶栏）</small></span>
                   <select id="taskbarAppearanceSelect" aria-label="Windows 原生任务栏材质">
                     <option value="default">系统默认（不干预）</option>
                     <option value="acrylic">亚克力磨砂（Acrylic）</option>
@@ -1503,6 +1503,7 @@
                     <option value="clear">极简全透明（Clear）</option>
                   </select>
                 </label>
+                <div class="setting-mutual-notice" id="taskbarXamlNotice" role="status" hidden>检测到当前为 Windows 11 新版 XAML 任务栏：系统会在最上层覆盖外部零注入的透明 / 模糊 / 亚克力材质接口，因此此项无明显变化并非 Bug。如需原生任务栏透明，推荐搭配微软商店开源工具 TranslucentTB；或将上方任务栏设为「彻底隐藏」并开启 Lume 透明顶部状态栏。</div>
                 <label class="setting-row theme-setting">
                   <span><strong>避让 / 全屏排除名单</strong><small>填不触发避让的桌宠进程名或标题（逗号分隔）</small></span>
                   <input class="text-input dodge-exclude-input" id="dodgeExcludeAppsInput" type="text" placeholder="如：CharaRoom.exe, 桌面伙伴" />

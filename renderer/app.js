@@ -12044,9 +12044,9 @@ async function runHealthCheckWizard() {
 }
 document.querySelector('#runHealthCheckBtn')?.addEventListener('click', () => void runHealthCheckWizard());
 document.querySelector('#healthRecheckBtn')?.addEventListener('click', () => void runHealthCheckWizard());
-async function loadTaskbarStatus() {
+async function loadTaskbarStatus(api = window.dockAPI) {
   if (!taskbarModeSelect && !taskbarAppearanceSelect) return;
-  if (!window.dockAPI?.taskbarStatus) {
+  if (!api?.taskbarStatus) {
     if (taskbarModeSelect) taskbarModeSelect.disabled = true;
     if (hideTaskbarHint) hideTaskbarHint.textContent = '仅在 Windows Tauri 精简版中支持系统任务栏联动';
     if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = true;
@@ -12054,7 +12054,7 @@ async function loadTaskbarStatus() {
     return;
   }
   try {
-    const st = await window.dockAPI.taskbarStatus();
+    const st = await api.taskbarStatus();
     if (taskbarModeSelect) {
       taskbarModeSelect.disabled = !st?.supported;
       taskbarModeSelect.value = settings.taskbarMode || 'off';
@@ -12063,41 +12063,62 @@ async function loadTaskbarStatus() {
       hideTaskbarHint.textContent = st?.message || '仅在 Windows 环境下支持系统任务栏联动';
     }
     if (taskbarAppearanceSelect) {
-      taskbarAppearanceSelect.disabled = !st?.supported || typeof window.dockAPI?.setTaskbarAppearance !== 'function';
+      taskbarAppearanceSelect.disabled = !st?.supported || typeof api?.setTaskbarAppearance !== 'function';
       taskbarAppearanceSelect.value = settings.taskbarAppearance || 'default';
     }
     if (taskbarAppearanceHint && !st?.supported) {
       taskbarAppearanceHint.textContent = '仅在 Windows 环境下支持原生任务栏亚克力材质';
     }
+    setPrefHidden('#taskbarXamlNotice', !st?.xamlTaskbar);
   } catch {
     if (taskbarModeSelect) taskbarModeSelect.disabled = false;
     if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = false;
   }
 }
-async function applyTaskbarAppearancePreference(desiredMode) {
+async function applyTaskbarAppearancePreference(desiredMode, api = window.dockAPI) {
   const prevMode = settings.taskbarAppearance || 'default';
   const nextMode = ['default', 'acrylic', 'blur', 'clear'].includes(desiredMode) ? desiredMode : 'default';
   settings.taskbarAppearance = nextMode;
   if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = nextMode;
   persistPreferences();
-  if (typeof window.dockAPI?.setTaskbarAppearance !== 'function') return;
+  if (typeof api?.setTaskbarAppearance !== 'function') return;
   if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = true;
   try {
     const dark = document.documentElement.dataset.theme !== 'light';
-    const res = await window.dockAPI.setTaskbarAppearance(nextMode, dark);
+    const res = await api.setTaskbarAppearance(nextMode, dark);
+    if (typeof res?.xamlTaskbar === 'boolean') {
+      setPrefHidden('#taskbarXamlNotice', !res.xamlTaskbar);
+    }
     if (!res?.ok) {
       settings.taskbarAppearance = prevMode;
       if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = prevMode;
       persistPreferences();
       showToast(res?.message || '设置原生任务栏材质失败');
     } else if (res.supported) {
-      const labels = {
-        default: '已恢复 Windows 原生任务栏默认材质',
-        acrylic: '已为 Windows 任务栏开启亚克力磨砂（退出软件自动恢复）',
-        blur: '已为 Windows 任务栏开启柔和高斯模糊（退出软件自动恢复）',
-        clear: '已为 Windows 任务栏开启极简全透明（退出软件自动恢复）',
-      };
-      showToast(labels[nextMode] || labels.default);
+      const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
+      if (res.xamlTaskbar && nextMode !== 'default') {
+        showToast(
+          isEn
+            ? 'Win11 XAML taskbar overrides zero-injection transparency (not a bug) — pair with TranslucentTB or Lume Transparent Top Bar'
+            : (res.message || '当前 Win11 XAML 任务栏会覆盖零注入透明接口（并非 Bug），建议搭配 TranslucentTB 或 Lume 透明顶栏'),
+          { durationMs: 5000 },
+        );
+      } else {
+        const labels = isEn
+          ? {
+            default: 'Restored default Windows native taskbar material',
+            acrylic: 'Applied Acrylic frost to Windows native taskbar (auto-restores on exit)',
+            blur: 'Applied Soft Blur to Windows native taskbar (auto-restores on exit)',
+            clear: 'Applied Minimal Clear to Windows native taskbar (auto-restores on exit)',
+          }
+          : {
+            default: '已恢复 Windows 原生任务栏默认材质',
+            acrylic: '已为 Windows 任务栏开启亚克力磨砂（退出软件自动恢复）',
+            blur: '已为 Windows 任务栏开启柔和高斯模糊（退出软件自动恢复）',
+            clear: '已为 Windows 任务栏开启极简全透明（退出软件自动恢复）',
+          };
+        showToast(labels[nextMode] || labels.default);
+      }
     }
   } catch {
     settings.taskbarAppearance = prevMode;

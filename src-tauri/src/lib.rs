@@ -3013,6 +3013,7 @@ async fn cmd_taskbar_status(app: AppHandle) -> win_taskbar::TaskbarStatus {
             managed: false,
             system_auto_hide: false,
             mode: "off".into(),
+            xaml_taskbar: false,
             ok: false,
             message: Some("读取任务栏状态超时".into()),
         })

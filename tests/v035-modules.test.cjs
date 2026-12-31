@@ -623,4 +623,15 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
     assert.equal(winLayoutRs.includes(banned), false, `win_window_layout.rs must never contain injection API ${banned}`);
   }
+
+  // 24. Win11 22H2–26H2 XAML taskbar compatibility detection & honest notice (v0.35.11)
+  const winTaskbarRs = fs.readFileSync(path.join(srcDir, 'win_taskbar.rs'), 'utf8');
+  assert.match(winTaskbarRs, /pub fn is_win11_xaml_taskbar\b/);
+  assert.match(winTaskbarRs, /DesktopWindowContentBridge/);
+  assert.match(winTaskbarRs, /pub xaml_taskbar:\s*bool/);
+  assert.match(winTaskbarRs, /pub fn taskbar_appearance_compat_note\b/);
+  assert.match(html, /id="taskbarXamlNotice"/);
+  assert.match(html, /Win11 22H2–26H2 XAML/);
+  assert.match(i18nJs, /#taskbarXamlNotice/);
+  assert.match(appJs, /setPrefHidden\('#taskbarXamlNotice'/);
 });

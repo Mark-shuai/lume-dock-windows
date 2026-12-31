@@ -1815,6 +1815,34 @@ app.whenReady().then(async () => {
     assert.equal(routeLmnRes.leftoverRangeWraps, 0, 'clearing search must unwrap all temporary .range-label-text spans');
     assert.equal(routeLmnRes.n1Loaded, true, 'extracted N1 UI controllers (folder-stack, focus-hub, weather, top-bar) must be loaded');
 
+    stage = 'win11-xaml-taskbar-notice';
+    const xamlNoticeRes = await prefs(`(async () => {
+      const notice = document.querySelector('#taskbarXamlNotice');
+      const hintText = document.querySelector('#taskbarAppearanceHint')?.textContent || '';
+      const hiddenBefore = Boolean(notice?.hidden);
+      const mockXamlApi = {
+        taskbarStatus: async () => ({ supported: true, managed: false, systemAutoHide: false, mode: 'off', xamlTaskbar: true, ok: true }),
+        setTaskbarAppearance: async (mode) => ({ supported: true, mode, xamlTaskbar: true, ok: true, message: '检测到当前为 Win11 新版 XAML 任务栏，系统会覆盖外部零注入透明接口（并非 Bug）；建议搭配微软商店开源工具 TranslucentTB，或隐藏原生任务栏并启用 Lume 透明顶部状态栏' }),
+      };
+      const mockClassicApi = {
+        taskbarStatus: async () => ({ supported: true, managed: false, systemAutoHide: false, mode: 'off', xamlTaskbar: false, ok: true }),
+        setTaskbarAppearance: async (mode) => ({ supported: true, mode, xamlTaskbar: false, ok: true }),
+      };
+      await loadTaskbarStatus(mockXamlApi);
+      const visibleOnXaml = notice && notice.hidden === false;
+      await applyTaskbarAppearancePreference('clear', mockXamlApi);
+      const toastText = document.querySelector('#toast')?.textContent || '';
+      await applyTaskbarAppearancePreference('default', mockClassicApi);
+      await loadTaskbarStatus(mockClassicApi);
+      const hiddenOnClassic = Boolean(notice?.hidden);
+      return { hiddenBefore, hintText, visibleOnXaml, toastText, hiddenOnClassic };
+    })()`);
+    assert.equal(xamlNoticeRes.hiddenBefore, true, '#taskbarXamlNotice must start hidden when xamlTaskbar is false');
+    assert.ok(xamlNoticeRes.hintText.includes('Win11') && xamlNoticeRes.hintText.includes('TranslucentTB'), 'taskbar appearance hint must explain Win11 XAML limitation');
+    assert.equal(xamlNoticeRes.visibleOnXaml, true, '#taskbarXamlNotice must become visible when Rust reports xamlTaskbar: true');
+    assert.ok(xamlNoticeRes.toastText.includes('XAML') && xamlNoticeRes.toastText.includes('TranslucentTB'), 'selecting Clear on Win11 XAML must show honest compatibility Toast');
+    assert.equal(xamlNoticeRes.hiddenOnClassic, true, '#taskbarXamlNotice must stay hidden on Win10 / classic Win32 taskbars');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
