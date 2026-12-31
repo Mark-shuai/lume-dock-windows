@@ -1507,7 +1507,7 @@ app.whenReady().then(async () => {
     assert.equal(mockMuteCalls[0].pid, 4321);
     assert.equal(mockMuteCalls[0].muted, true);
 
-    // #9: Drag-and-drop PNG image onto #dockBgImageDropZone applies background image immediately
+    // #9 + Route D5: Drag-and-drop PNG image onto #dockBgImageDropZone stores heavy Base64 in dedicated media-assets key while keeping hot settings JSON slim
     const bgDropRes = await prefs(`(async () => {
       const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
       const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
@@ -1518,14 +1518,22 @@ app.whenReady().then(async () => {
       zone.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
       const highlighted = zone.classList.contains('is-drop-ready');
       zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      await new Promise(r => setTimeout(r, 120));
+      await new Promise(r => setTimeout(r, 140));
       const applied = Boolean(settings.dockBgImage && settings.dockBgImage.startsWith('data:image/'));
+      const hotSaved = JSON.parse(localStorage.getItem('lume-dock-settings-v1') || '{}');
+      const mediaSaved = JSON.parse(localStorage.getItem('lume-dock-media-assets-v1') || '{}');
+      const slimHot = !('dockBgImage' in hotSaved);
+      const storedInMedia = typeof mediaSaved.dockBgImage === 'string' && mediaSaved.dockBgImage.startsWith('data:image/');
       document.querySelector('#dockBgImageClearBtn')?.click();
-      return { highlighted, applied, cleared: settings.dockBgImage === '' };
+      await new Promise(r => setTimeout(r, 80));
+      const mediaAfterClear = JSON.parse(localStorage.getItem('lume-dock-media-assets-v1') || '{}');
+      return { highlighted, applied, slimHot, storedInMedia, cleared: settings.dockBgImage === '' && !mediaAfterClear.dockBgImage };
     })()`);
     assert.equal(bgDropRes.highlighted, true, 'dragging image over #dockBgImageDropZone highlights .is-drop-ready');
     assert.equal(bgDropRes.applied, true, 'dropping PNG onto #dockBgImageDropZone applies dockBgImage');
-    assert.equal(bgDropRes.cleared, true, 'clearing dockBgImage restores clean state');
+    assert.equal(bgDropRes.slimHot, true, 'heavy dockBgImage Base64 must be stripped out of hot lume-dock-settings-v1 key');
+    assert.equal(bgDropRes.storedInMedia, true, 'heavy dockBgImage Base64 must be stored in dedicated lume-dock-media-assets-v1 key');
+    assert.equal(bgDropRes.cleared, true, 'clearing dockBgImage restores clean state in memory and media storage');
 
     // #9b: Drag-and-drop PNG image onto #iconDialog replaces custom icon immediately
     const iconDropRes = await prefs(`(async () => {
@@ -1550,6 +1558,92 @@ app.whenReady().then(async () => {
     assert.equal(iconDropRes.highlighted, true, 'dragging image over #iconDialog highlights #iconDropZone');
     assert.equal(iconDropRes.stored, true, 'dropping PNG onto #iconDialog stores custom icon');
     assert.equal(iconDropRes.restored, true, 'resetting custom icon cleans up test fixture');
+
+    // Route C (v0.35.7): Modules anchor bar, slider modified dot + dblclick reset, per-tab reset with Undo, and hideDockBackground mutual-exclusion dimming
+    stage = 'route-c-ux';
+    const routeCAnchorRes = await prefs(`(() => {
+      document.querySelector('#settingsTabBar button[data-tab="modules"]').click();
+      const bar = document.querySelector('#modulesAnchorBar');
+      const btns = bar ? [...bar.querySelectorAll('.modules-anchor-btn')] : [];
+      const jumpBtn = bar?.querySelector('[data-jump-target="launcherStyleTitle"]');
+      jumpBtn?.click();
+      const targetSec = document.querySelector('#launcherStyleTitle')?.closest('.material-section');
+      return {
+        btnCount: btns.length,
+        activeMarked: Boolean(jumpBtn?.classList.contains('is-active')),
+        sectionFlashed: Boolean(targetSec?.classList.contains('section-jump-flash')),
+      };
+    })()`);
+    assert.equal(routeCAnchorRes.btnCount, 5, 'modules anchor bar must render 5 quick-jump pills');
+    assert.equal(routeCAnchorRes.activeMarked, true, 'clicking modules anchor marks pill active');
+    assert.equal(routeCAnchorRes.sectionFlashed, true, 'clicking modules anchor flashes destination section');
+
+    const routeCSliderRes = await prefs(`(async () => {
+      document.querySelector('#settingsTabBar button[data-tab="icons"]').click();
+      const prevIconSize = settings.iconSize;
+      const sizeEl = document.querySelector('#iconSize');
+      const gapEl = document.querySelector('#iconGap');
+      sizeEl.value = '76';
+      sizeEl.dispatchEvent(new Event('input', { bubbles: true }));
+      sizeEl.dispatchEvent(new Event('change', { bubbles: true }));
+      gapEl.value = '18';
+      gapEl.dispatchEvent(new Event('input', { bubbles: true }));
+      gapEl.dispatchEvent(new Event('change', { bubbles: true }));
+      const sizeMod = Boolean(sizeEl.closest('.range-row')?.classList.contains('is-modified'));
+      const gapMod = Boolean(gapEl.closest('.range-row')?.classList.contains('is-modified'));
+      const resetBtn = document.querySelector('#resetActiveTabBtn');
+      const btnHasModified = Boolean(resetBtn?.classList.contains('has-modified'));
+      const btnTextBefore = resetBtn?.textContent || '';
+      // Double-click #iconGap row resets only iconGap back to default
+      gapEl.closest('.range-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const gapAfterDbl = settings.iconGap;
+      const gapModAfterDbl = Boolean(gapEl.closest('.range-row')?.classList.contains('is-modified'));
+      // Click per-tab Reset button -> confirm glass modal -> resets iconSize -> click Undo toast restores 76
+      resetBtn.click();
+      await new Promise(r => setTimeout(r, 40));
+      const confirmOpen = Boolean(document.querySelector('#glassConfirmDialog')?.open);
+      document.querySelector('#glassConfirmOkBtn')?.click();
+      await new Promise(r => setTimeout(r, 80));
+      const sizeAfterTabReset = settings.iconSize;
+      const undoBtn = document.querySelector('#toast.show.has-action .toast-action');
+      const hasUndo = Boolean(undoBtn);
+      undoBtn?.click();
+      await new Promise(r => setTimeout(r, 60));
+      const sizeAfterUndo = settings.iconSize;
+      // Restore expected iconSize=48 for subsequent reopen/reload assertions
+      sizeEl.value = String(prevIconSize);
+      sizeEl.dispatchEvent(new Event('input', { bubbles: true }));
+      sizeEl.dispatchEvent(new Event('change', { bubbles: true }));
+      return { sizeMod, gapMod, btnHasModified, btnTextBefore, gapAfterDbl, gapModAfterDbl, confirmOpen, sizeAfterTabReset, hasUndo, sizeAfterUndo, restoredSize: settings.iconSize };
+    })()`);
+    assert.equal(routeCSliderRes.sizeMod, true, 'modified #iconSize slider must show .is-modified dot');
+    assert.equal(routeCSliderRes.gapMod, true, 'modified #iconGap slider must show .is-modified dot');
+    assert.equal(routeCSliderRes.btnHasModified, true, '#resetActiveTabBtn must highlight .has-modified when tab settings differ from default');
+    assert.match(routeCSliderRes.btnTextBefore, /\(\d+\)/, '#resetActiveTabBtn must show modified count badge');
+    assert.equal(routeCSliderRes.gapAfterDbl, 4, 'double-clicking #iconGap range-row must reset it to default 4');
+    assert.equal(routeCSliderRes.gapModAfterDbl, false, 'reset #iconGap must clear .is-modified');
+    assert.equal(routeCSliderRes.confirmOpen, true, 'clicking #resetActiveTabBtn must open unified #glassConfirmDialog');
+    assert.equal(routeCSliderRes.sizeAfterTabReset, 64, 'confirming per-tab reset must restore default iconSize=64');
+    assert.equal(routeCSliderRes.hasUndo, true, 'per-tab reset must provide Undo toast action');
+    assert.equal(routeCSliderRes.sizeAfterUndo, 76, 'clicking Undo toast must restore prior iconSize=76');
+    assert.equal(routeCSliderRes.restoredSize, 48, 'fixture iconSize=48 restored cleanly');
+
+    const routeCMutualRes = await prefs(`(() => {
+      document.querySelector('#settingsTabBar button[data-tab="appearance"]').click();
+      const tog = document.querySelector('#hideDockBackgroundToggle');
+      const notice = document.querySelector('#hideBgMutualNotice');
+      const group = document.querySelector('#dockSurfaceConfigGroup');
+      tog.checked = true;
+      tog.dispatchEvent(new Event('change', { bubbles: true }));
+      const noticeShown = !notice.hidden;
+      const groupDimmed = group.classList.contains('is-dimmed');
+      tog.checked = false;
+      tog.dispatchEvent(new Event('change', { bubbles: true }));
+      return { noticeShown, groupDimmed, restoredHidden: notice.hidden && !group.classList.contains('is-dimmed') };
+    })()`);
+    assert.equal(routeCMutualRes.noticeShown, true, 'enabling hideDockBackground must reveal #hideBgMutualNotice banner');
+    assert.equal(routeCMutualRes.groupDimmed, true, 'enabling hideDockBackground must visually dim #dockSurfaceConfigGroup');
+    assert.equal(routeCMutualRes.restoredHidden, true, 'disabling hideDockBackground must hide notice and undim surface controls');
 
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);

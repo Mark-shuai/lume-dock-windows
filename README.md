@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.6`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.7`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.6-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.6-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.7-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.7-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.6）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.7）</strong></summary>
+
+- **`v0.35.7`（设置页易用性、存储渲染瘦身与前后端架构模块化全面升级）**：① **设置页体验四项打磨**：为「模块与启动台」页顶部新增 5 组快捷锚点跳转栏（点击平滑滚动并柔和光晕高亮，搜索时自动收起）；全量 51 个滑块支持**修改小圆点提示 + 双击一键恢复默认值**，并在设置底栏新增**「恢复本页默认 (N)」**按钮（统一液态玻璃确认弹窗 + 5.2 秒可撤回 Toast，不动固定应用与自定义图标）；开启「隐藏底座背景」时自动展示主题色互斥说明并平滑置灰暂不生效的底座外观选项；同时通过 DOM 缓存、脏值短路与签名记忆化大幅加速 `syncPreferenceControls()` 跨窗口同步；② **运行与存储轻量化**：将底座背景图与自定义音效等大体积 Base64 资源拆离至独立键 `lume-dock-media-assets-v1`（自动兼容旧配置无感迁移），热设置 JSON 体积从最高 ~1 MB 骤降至 ~4 KB；`renderDock()` 新增终态 HTML 签名短路与 `requestAnimationFrame` 同帧合批；全部 3 处常驻匿名定时器升级为按需启停并在退窗时统一清理；③ **前后端代码模块化瘦身**：前端抽离 `renderer/settings-schema.js` 与 `renderer/settings-ui.js`（`app.js` 净减 261 行，主 Dock 窗跳过无用绑定）；Rust 后端从 `win_desktop.rs` 拆分独立子模块 `win_desktop_icons.rs` 与 `win_audio.rs`（`win_desktop.rs` 净减 1,198 行，保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
 - **`v0.35.6`（高频实用交互四项升级：Dock 图标垂直拖出移除带撤销、双击桌面空白处显隐桌面图标与演示护盾联动、窗口预览卡单应用一键静音、拖图直换背景图与自定义图标）**：① **Dock 图标垂直拖出即移除（带 5 秒原位撤销）**：将固定图标垂直拖离程序坞（底/顶/左/右四向自适应 `>= 68px`）即显示红调毛玻璃提示胶囊与图标红晕，松手移出并在底部弹出 5.2 秒带可点击「撤销」按钮的毛玻璃 Toast，一键还原到原索引位置（`Esc`/拉回零误删）；② **双击桌面空白处显隐桌面图标 + 演示护盾模式自动隐藏桌面图标**（均默认关闭、100% 零 DLL 注入）：按需启停轻量低级鼠标双击检测（自动过滤拖拽/抖动/三击与选中桌面图标，仅双击桌面空白区触发 `SHELLDLL_DefView` 切换），同时支持开启演示/录屏护盾时自动藏起桌面图标、退出护盾或软件时自动无损恢复；③ **悬停窗口实时缩略图卡片单应用一键静音**：在独立实时预览窗（`preview.html`）与内置窗口浮层的关闭 `×` 按钮左侧为有音频会话的应用显示单应用静音喇叭（PID 优先 + 进程名兜底兼容浏览器多进程音频），点击秒静音/取消静音且不关闭预览卡；④ **拖拽图片直换底座背景图与自定义图标**：在「外观 → 高级皮肤定制 → 自定义底座背景图片」与自定义图标弹窗新增虚线高亮拖放区，同步支持 HTML5 文件拖放与 Tauri 原生文件拖放路径解码，拖入 PNG/JPG/WebP/ICO 松手即刻生效，并顺手修正图标弹窗蓝底主按钮白字对比度。
 

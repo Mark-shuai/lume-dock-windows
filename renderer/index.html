@@ -953,46 +953,49 @@
                   <span><strong>隐藏底座背景（无背景浮空）</strong><small>隐藏毛玻璃底座与边框，仅保留图标悬浮</small></span>
                   <input class="switch" id="hideDockBackgroundToggle" type="checkbox" />
                 </label>
-                <label class="setting-row theme-setting">
-                  <span><strong>底座形态结构</strong><small>胶囊、分段浮岛、贴边条或 3D 台面</small></span>
-                  <select id="dockShapeSelect" aria-label="底座形态结构">
-                    <option value="pill">悬浮胶囊（默认）</option>
-                    <option value="islands">分段玻璃浮岛</option>
-                    <option value="bar">贴边长条（底边平贴）</option>
-                    <option value="shelf-3d">3D 透视玻璃托盘</option>
-                  </select>
-                </label>
-                <label class="setting-row theme-setting">
-                  <span><strong>玻璃底座材质风格</strong><small>经典毛玻璃、Win11 亚克力或液态折光</small></span>
-                  <select id="glassStyleSelect" aria-label="玻璃底座材质风格">
-                    <option value="classic">经典毛玻璃</option>
-                    <option value="acrylic">Win11 亚克力磨砂</option>
-                    <option value="liquid">液态折射玻璃</option>
-                  </select>
-                </label>
-                <label class="setting-row theme-setting">
-                  <span><strong>底座渐变与纹理槽</strong><small>叠加极光、霓虹、纸感或双色渐变</small></span>
-                  <select id="glassTextureSelect" aria-label="底座渐变与纹理槽">
-                    <option value="none">原生纯色磨砂</option>
-                    <option value="aurora">极光流彩</option>
-                    <option value="sunset">落日微霞</option>
-                    <option value="ocean">深海冰蓝</option>
-                    <option value="cyber">赛博霓虹纹</option>
-                    <option value="paper">暖白纸感纹</option>
-                    <option value="custom">自定义双色渐变</option>
-                  </select>
-                </label>
-                <div class="grad-picker-row" id="customGradRow" hidden>
-                  <label>起色 <input id="dockGradStart" type="color" value="#38bdf8" aria-label="渐变起始颜色" /></label>
-                  <label>终色 <input id="dockGradEnd" type="color" value="#a855f7" aria-label="渐变结束颜色" /></label>
-                  <label>角度 <output id="dockGradAngleValue">135°</output><input id="dockGradAngle" type="range" min="0" max="360" step="5" value="135" aria-label="渐变角度" /></label>
-                </div>
-                <div class="glass-slider-group" id="glassSliderGroup">
-                  <label class="range-row"><span>圆角 <output id="glassRadiusValue">22px</output></span><input id="glassRadius" type="range" min="0" max="44" step="1" /></label>
-                  <label class="range-row"><span>透明度 <output id="glassOpacityValue">35%</output></span><input id="glassOpacity" type="range" min="0" max="85" step="1" /></label>
-                  <label class="range-row"><span>模糊 <output id="glassBlurValue">28px</output></span><input id="glassBlur" type="range" min="0" max="48" step="1" /></label>
-                  <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
-                  <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
+                <div class="setting-mutual-notice" id="hideBgMutualNotice" role="status" hidden>已开启无背景浮空，以下底座形态、玻璃材质、渐变纹理与底图描边暂不生效</div>
+                <div class="dock-surface-config-group" id="dockSurfaceConfigGroup">
+                  <label class="setting-row theme-setting">
+                    <span><strong>底座形态结构</strong><small>胶囊、分段浮岛、贴边条或 3D 台面</small></span>
+                    <select id="dockShapeSelect" aria-label="底座形态结构">
+                      <option value="pill">悬浮胶囊（默认）</option>
+                      <option value="islands">分段玻璃浮岛</option>
+                      <option value="bar">贴边长条（底边平贴）</option>
+                      <option value="shelf-3d">3D 透视玻璃托盘</option>
+                    </select>
+                  </label>
+                  <label class="setting-row theme-setting">
+                    <span><strong>玻璃底座材质风格</strong><small>经典毛玻璃、Win11 亚克力或液态折光</small></span>
+                    <select id="glassStyleSelect" aria-label="玻璃底座材质风格">
+                      <option value="classic">经典毛玻璃</option>
+                      <option value="acrylic">Win11 亚克力磨砂</option>
+                      <option value="liquid">液态折射玻璃</option>
+                    </select>
+                  </label>
+                  <label class="setting-row theme-setting">
+                    <span><strong>底座渐变与纹理槽</strong><small>叠加极光、霓虹、纸感或双色渐变</small></span>
+                    <select id="glassTextureSelect" aria-label="底座渐变与纹理槽">
+                      <option value="none">原生纯色磨砂</option>
+                      <option value="aurora">极光流彩</option>
+                      <option value="sunset">落日微霞</option>
+                      <option value="ocean">深海冰蓝</option>
+                      <option value="cyber">赛博霓虹纹</option>
+                      <option value="paper">暖白纸感纹</option>
+                      <option value="custom">自定义双色渐变</option>
+                    </select>
+                  </label>
+                  <div class="grad-picker-row" id="customGradRow" hidden>
+                    <label>起色 <input id="dockGradStart" type="color" value="#38bdf8" aria-label="渐变起始颜色" /></label>
+                    <label>终色 <input id="dockGradEnd" type="color" value="#a855f7" aria-label="渐变结束颜色" /></label>
+                    <label>角度 <output id="dockGradAngleValue">135°</output><input id="dockGradAngle" type="range" min="0" max="360" step="5" value="135" aria-label="渐变角度" /></label>
+                  </div>
+                  <div class="glass-slider-group" id="glassSliderGroup">
+                    <label class="range-row"><span>圆角 <output id="glassRadiusValue">22px</output></span><input id="glassRadius" type="range" min="0" max="44" step="1" /></label>
+                    <label class="range-row"><span>透明度 <output id="glassOpacityValue">35%</output></span><input id="glassOpacity" type="range" min="0" max="85" step="1" /></label>
+                    <label class="range-row"><span>模糊 <output id="glassBlurValue">28px</output></span><input id="glassBlur" type="range" min="0" max="48" step="1" /></label>
+                    <label class="range-row"><span>高光 <output id="glassHighlightValue">65%</output></span><input id="glassHighlight" type="range" min="0" max="100" step="1" /></label>
+                    <label class="range-row"><span>阴影 <output id="glassShadowValue">24%</output></span><input id="glassShadow" type="range" min="0" max="60" step="1" /></label>
+                  </div>
                 </div>
               </div>
               <details class="adv-fold" id="skinAdvancedFold">
@@ -1727,6 +1730,13 @@
 
           <!-- TAB 5: 模块与启动台 -->
           <div class="settings-tab-pane" data-tab-pane="modules" role="tabpanel" hidden>
+            <nav class="modules-anchor-bar" id="modulesAnchorBar" aria-label="模块快捷跳转">
+              <button class="modules-anchor-btn is-active" type="button" data-jump-target="dockModulesTitle">托盘与模块</button>
+              <button class="modules-anchor-btn" type="button" data-jump-target="dockLiveWidgetsTitle">实时仪表盘</button>
+              <button class="modules-anchor-btn" type="button" data-jump-target="islandDesktopTitle">灵动岛与小组件</button>
+              <button class="modules-anchor-btn" type="button" data-jump-target="statusWidgetsTitle">顶部状态栏</button>
+              <button class="modules-anchor-btn" type="button" data-jump-target="launcherStyleTitle">全部应用启动台</button>
+            </nav>
             <div class="panel-column">
               <div class="material-section" aria-labelledby="dockModulesTitle">
                 <div class="section-heading">
@@ -2193,6 +2203,7 @@
         <div class="panel-bottom">
           <span class="storage-note"><span class="saved-dot"></span>更改会自动保存在这台电脑上</span>
           <div class="panel-bottom-actions">
+            <button class="text-button reset-tab-btn" id="resetActiveTabBtn" type="button" title="将当前设置分类的所有开关与滑块恢复出厂默认（支持 5 秒撤销）" hidden>恢复本页默认</button>
             <button class="text-button sponsor-trigger" id="sponsorButton" type="button" title="Lume Dock 源码公开且个人免费使用，如果对你有帮助欢迎请作者喝杯咖啡">支持作者</button>
             <button class="text-button" id="migrateLegacyButton" type="button" title="从本机旧版 Electron Lume Dock 自动导入固定应用、外观与自定义图标" hidden>从旧版迁移</button>
             <button class="text-button" id="checkUpdateButton" type="button" title="仅点击时向 GitHub 查询最新版本，不后台联网">检查更新</button>
@@ -2566,6 +2577,8 @@
     <script src="./v034-controller.js"></script>
     <script src="./v035-controller.js"></script>
     <script src="./i18n.js"></script>
+    <script src="./settings-schema.js"></script>
+    <script src="./settings-ui.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

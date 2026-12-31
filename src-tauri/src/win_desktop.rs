@@ -7,13 +7,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioVolumeState {
-    pub supported: bool,
-    pub percent: u8,
-    pub muted: bool,
-}
+pub use crate::win_audio::{
+    get_audio_peak_meter, get_system_volume, list_audio_output_devices, list_audio_sessions,
+    set_app_audio_volume, set_default_audio_output_device, set_system_volume, AudioMeterSnapshot,
+    AudioOutputDevice, AudioOutputDevicesResult, AudioSessionsResult, AudioVolumeState,
+};
+pub use crate::win_desktop_icons::{
+    get_desktop_icons_visible, restore_desktop_icons_on_exit, set_desktop_dblclick_toggle_enabled,
+    set_desktop_icons_visible, stop_desktop_dblclick_hook,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,21 +45,6 @@ pub struct SystemActionResult {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-}
-
-pub fn desktop_icons_toggle_message(
-    visible_before: Option<bool>,
-    visible_after: Option<bool>,
-) -> String {
-    match visible_after {
-        Some(false) => "已隐藏桌面图标，尽情欣赏壁纸".into(),
-        Some(true) => "已恢复显示桌面图标".into(),
-        None => match visible_before {
-            Some(true) => "已隐藏桌面图标，尽情欣赏壁纸".into(),
-            Some(false) => "已恢复显示桌面图标".into(),
-            None => "已切换桌面图标显示状态".into(),
-        },
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -128,90 +115,6 @@ pub struct ScheduledShutdownResult {
     pub minutes: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DesktopIconsToggleEvent {
-    pub ok: bool,
-    pub visible: Option<bool>,
-    pub message: String,
-}
-
-/// Pure state machine for zero-injection blank-desktop double-click detection.
-/// Rejects drags (>8px between button down & up), contact bounce (<25ms),
-/// distant taps (>max_dist_px), and rapid triple-clicks (<350ms cooldown).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct DesktopBlankDoubleClickState {
-    down_pos: Option<(i32, i32)>,
-    last_up: Option<(i32, i32, u64)>,
-    last_trigger_ms: u64,
-}
-
-impl DesktopBlankDoubleClickState {
-    pub fn record_down(&mut self, x: i32, y: i32) {
-        self.down_pos = Some((x, y));
-    }
-
-    pub fn record_up(
-        &mut self,
-        x: i32,
-        y: i32,
-        now_ms: u64,
-        max_interval_ms: u64,
-        max_dist_px: i32,
-    ) -> Option<(i32, i32)> {
-        if let Some((dx, dy)) = self.down_pos.take() {
-            if (x - dx).abs() > 8 || (y - dy).abs() > 8 {
-                self.last_up = None;
-                return None;
-            }
-        }
-        if self.last_trigger_ms > 0 && now_ms.saturating_sub(self.last_trigger_ms) < 350 {
-            self.last_up = None;
-            return None;
-        }
-        let max_d = max_dist_px.max(4);
-        let max_dt = max_interval_ms.clamp(200, 900);
-        if let Some((px, py, pt)) = self.last_up {
-            let dt = now_ms.saturating_sub(pt);
-            if (25..=max_dt).contains(&dt) && (x - px).abs() <= max_d && (y - py).abs() <= max_d {
-                self.last_up = None;
-                self.last_trigger_ms = now_ms;
-                return Some((x, y));
-            }
-        }
-        self.last_up = Some((x, y, now_ms));
-        None
-    }
-}
-
-static PRESENTATION_HID_DESKTOP_ICONS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-pub fn restore_desktop_icons_on_exit() {
-    if PRESENTATION_HID_DESKTOP_ICONS.swap(false, std::sync::atomic::Ordering::SeqCst) {
-        let _ = set_desktop_icons_visible(true, false);
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioSessionItem {
-    pub pid: u32,
-    pub name: String,
-    pub exe_name: String,
-    pub percent: u8,
-    pub muted: bool,
-    pub active: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioSessionsResult {
-    pub supported: bool,
-    pub sessions: Vec<AudioSessionItem>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -376,99 +279,6 @@ pub fn parse_open_meteo_forecast(
         updated_at: updated_at.to_string(),
         message: None,
     })
-}
-
-pub fn friendly_audio_app_name(display_name: &str, exe_name: &str) -> String {
-    let trimmed_disp = display_name.trim();
-    if !trimmed_disp.is_empty()
-        && !trimmed_disp.starts_with('@')
-        && !trimmed_disp.contains("\\System32\\")
-        && !trimmed_disp.contains("%SystemRoot%")
-    {
-        return trimmed_disp.chars().take(36).collect();
-    }
-    let stem = exe_name
-        .trim()
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or("")
-        .strip_suffix(".exe")
-        .or_else(|| {
-            exe_name
-                .trim()
-                .rsplit(['\\', '/'])
-                .next()
-                .unwrap_or("")
-                .strip_suffix(".EXE")
-        })
-        .unwrap_or(exe_name.trim());
-    let lower = stem.to_ascii_lowercase();
-    let known = match lower.as_str() {
-        "chrome" => Some("Chrome"),
-        "msedge" => Some("Edge"),
-        "firefox" => Some("Firefox"),
-        "brave" => Some("Brave"),
-        "cloudmusic" => Some("网易云音乐"),
-        "qqmusic" => Some("QQ 音乐"),
-        "kugou" => Some("酷狗音乐"),
-        "spotify" => Some("Spotify"),
-        "wechat" | "weixin" => Some("微信"),
-        "qq" => Some("QQ"),
-        "discord" => Some("Discord"),
-        "telegram" => Some("Telegram"),
-        "vlc" => Some("VLC"),
-        "potplayermini64" | "potplayermini" => Some("PotPlayer"),
-        "obs64" | "obs32" => Some("OBS Studio"),
-        "steamwebhelper" | "steam" => Some("Steam"),
-        "bilibili" => Some("哔哩哔哩"),
-        "code" => Some("VS Code"),
-        _ => None,
-    };
-    if let Some(label) = known {
-        return label.to_string();
-    }
-    if stem.is_empty() {
-        return "未知应用".to_string();
-    }
-    let mut chars = stem.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-        None => "未知应用".to_string(),
-    }
-}
-
-pub fn merge_audio_sessions(raw: Vec<AudioSessionItem>) -> Vec<AudioSessionItem> {
-    let mut by_pid: std::collections::HashMap<u32, AudioSessionItem> =
-        std::collections::HashMap::new();
-    for item in raw {
-        if item.pid == 0 {
-            continue;
-        }
-        match by_pid.get_mut(&item.pid) {
-            Some(existing) => {
-                if item.active && !existing.active {
-                    existing.active = true;
-                    existing.percent = item.percent;
-                    existing.muted = item.muted;
-                }
-                if existing.name == "未知应用" && item.name != "未知应用" {
-                    existing.name = item.name;
-                }
-            }
-            None => {
-                by_pid.insert(item.pid, item);
-            }
-        }
-    }
-    let mut out: Vec<AudioSessionItem> = by_pid.into_values().collect();
-    out.sort_by(|a, b| {
-        b.active
-            .cmp(&a.active)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.pid.cmp(&b.pid))
-    });
-    out.truncate(12);
-    out
 }
 
 pub fn normalize_drive_letter(input: &str) -> Option<char> {
@@ -1303,36 +1113,7 @@ pub fn pack_files_to_zip(paths: &[String], dest_dir: &Path) -> PackZipResult {
     }
 }
 
-// === v0.29.0: Real WASAPI Audio Peak Meter, Native Power Plan Switcher & .lumepack Full Theme Bundle ===
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioMeterSnapshot {
-    pub supported: bool,
-    pub peak: f32,
-    pub bars: [u8; 4],
-}
-
-/// Converts a `[0.0..1.0]` WASAPI audio peak and stereo L/R balance into 4 lively equalizer bar
-/// heights (`18..=100`) so the Dynamic Island and spinning vinyl Dock icon pulse to real audio beats.
-pub fn derive_eq_bars(peak: f32, left: f32, right: f32, tick: u32) -> [u8; 4] {
-    let p = peak.clamp(0.0, 1.0);
-    if p < 0.004 {
-        return [18, 22, 20, 16];
-    }
-    let l = left.clamp(0.0, 1.0).max(p * 0.72);
-    let r = right.clamp(0.0, 1.0).max(p * 0.72);
-    let phase = (tick % 8) as f32 * 0.785398;
-    let w0 = (0.78 + 0.22 * phase.sin().abs()) * l;
-    let w1 = (0.88 + 0.12 * (phase + 1.1).sin().abs()) * p;
-    let w2 = (0.86 + 0.14 * (phase + 2.2).sin().abs()) * ((l + r) * 0.5).max(p * 0.85);
-    let w3 = (0.76 + 0.24 * (phase + 3.1).sin().abs()) * r;
-    let to_pct = |v: f32| -> u8 {
-        let boosted = v.powf(0.62);
-        (18.0 + boosted * 82.0).round().clamp(18.0, 100.0) as u8
-    };
-    [to_pct(w0), to_pct(w1), to_pct(w2), to_pct(w3)]
-}
+// === v0.29.0: Native Power Plan Switcher & .lumepack Full Theme Bundle ===
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2150,22 +1931,18 @@ pub fn derive_wallpaper_surface_tint(accent_hex: &str) -> Option<String> {
 mod platform {
     use super::{
         brightness_percent_to_raw, brightness_raw_to_percent, colorref_to_rgb_hex,
-        decode_image_file_rgb_48, derive_eq_bars, derive_wallpaper_surface_tint,
-        encode_favicon_bytes_to_data_url, extract_display_brightness_percent,
-        extract_wallpaper_palette_from_rgb, format_drive_usage, friendly_audio_app_name,
+        decode_image_file_rgb_48, derive_wallpaper_surface_tint, encode_favicon_bytes_to_data_url,
+        extract_display_brightness_percent, extract_wallpaper_palette_from_rgb, format_drive_usage,
         has_meaningful_frame_pixels, is_ignored_desktop_child, is_known_live_wallpaper_exe,
-        merge_audio_sessions, normalize_drive_letter, normalize_power_plan_id,
-        parse_lively_wallpaper_info_path, parse_open_meteo_forecast, parse_open_meteo_geocode,
-        parse_public_favicon_origin, parse_wallpaper_engine_selected_file, percent_encode_query,
-        resolve_preview_image_near_file, AudioMeterSnapshot, AudioSessionItem, AudioSessionsResult,
-        AudioVolumeState, CursorPixelSample, DisplayBrightnessState, EjectDriveResult,
-        FaviconFetchResult, PowerPlanState, RemovableDriveItem, RemovableDrivesResult,
-        ScheduledShutdownResult, SystemActionResult, SystemThemeState, WallpaperAccentResult,
-        WeatherSnapshot,
+        normalize_drive_letter, normalize_power_plan_id, parse_lively_wallpaper_info_path,
+        parse_open_meteo_forecast, parse_open_meteo_geocode, parse_public_favicon_origin,
+        parse_wallpaper_engine_selected_file, percent_encode_query, resolve_preview_image_near_file,
+        CursorPixelSample, DisplayBrightnessState, EjectDriveResult, FaviconFetchResult,
+        PowerPlanState, RemovableDriveItem, RemovableDrivesResult, ScheduledShutdownResult,
+        SystemActionResult, SystemThemeState, WallpaperAccentResult, WeatherSnapshot,
     };
     use std::os::windows::process::CommandExt;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use windows::core::{IUnknown, IUnknown_Vtbl, Interface, BSTR, GUID, HRESULT, HSTRING, PCWSTR, PWSTR, VARIANT};
+    use windows::core::{IUnknown, Interface, BSTR, GUID, HSTRING, PCWSTR, PWSTR, VARIANT};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_Get_Parent, CM_Request_Device_EjectW, SetupDiDestroyDeviceInfoList,
         SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
@@ -2179,19 +1956,13 @@ mod platform {
     };
     use windows::Win32::Foundation::{
         CloseHandle, LocalFree, BOOL, BOOLEAN, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, HWND,
-        LPARAM, POINT, RECT, S_OK, WPARAM,
+        LPARAM, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
         EnumDisplayMonitors, GetDC, GetPixel, ReleaseDC, SelectObject, SetStretchBltMode,
         StretchBlt, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, HDC, HGDIOBJ,
         HMONITOR, SRCCOPY,
-    };
-    use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
-    use windows::Win32::Media::Audio::{
-        eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateActive,
-        AudioSessionStateExpired, ERole, IAudioSessionControl2, IAudioSessionManager2,
-        IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
@@ -2206,11 +1977,9 @@ mod platform {
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoTaskMemFree, CoUninitialize,
-        CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, EOAC_NONE,
-        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, STGM_READ,
+        CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
     };
-    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
     use windows::Win32::System::IO::DeviceIoControl;
     use windows::Win32::System::Ioctl::{
         FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, GUID_DEVINTERFACE_DISK,
@@ -2255,112 +2024,6 @@ mod platform {
 
     fn wide_nul(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
-    }
-
-    fn with_endpoint<F, T>(f: F) -> Option<T>
-    where
-        F: FnOnce(&IAudioEndpointVolume) -> Option<T>,
-    {
-        unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let res = (|| -> Option<T> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .ok()?;
-                let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
-                f(&endpoint)
-            })();
-            if com_ok {
-                CoUninitialize();
-            }
-            res
-        }
-    }
-
-    pub fn get_system_volume() -> AudioVolumeState {
-        with_endpoint(|ep| unsafe {
-            let scalar = ep.GetMasterVolumeLevelScalar().ok()?;
-            let muted = ep.GetMute().ok().map(|b| b.as_bool()).unwrap_or(false);
-            Some(AudioVolumeState {
-                supported: true,
-                percent: (scalar.clamp(0.0, 1.0) * 100.0).round() as u8,
-                muted,
-            })
-        })
-        .unwrap_or(AudioVolumeState {
-            supported: false,
-            percent: 50,
-            muted: false,
-        })
-    }
-
-    pub fn set_system_volume(percent: Option<u8>, muted: Option<bool>) -> AudioVolumeState {
-        with_endpoint(|ep| unsafe {
-            if let Some(p) = percent {
-                let scalar = (p.min(100) as f32) / 100.0;
-                let _ = ep.SetMasterVolumeLevelScalar(scalar, std::ptr::null());
-                if p > 0 && muted.is_none() {
-                    let _ = ep.SetMute(false, std::ptr::null());
-                }
-            }
-            if let Some(m) = muted {
-                let _ = ep.SetMute(m, std::ptr::null());
-            }
-            let scalar = ep.GetMasterVolumeLevelScalar().ok().unwrap_or(0.5);
-            let now_muted = ep.GetMute().ok().map(|b| b.as_bool()).unwrap_or(false);
-            Some(AudioVolumeState {
-                supported: true,
-                percent: (scalar.clamp(0.0, 1.0) * 100.0).round() as u8,
-                muted: now_muted,
-            })
-        })
-        .unwrap_or(AudioVolumeState {
-            supported: false,
-            percent: percent.unwrap_or(50).min(100),
-            muted: muted.unwrap_or(false),
-        })
-    }
-
-    static METER_TICK: AtomicU32 = AtomicU32::new(0);
-
-    pub fn get_audio_peak_meter() -> AudioMeterSnapshot {
-        let tick = METER_TICK.fetch_add(1, Ordering::Relaxed);
-        unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let res = (|| -> Option<AudioMeterSnapshot> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-                let meter: IAudioMeterInformation = device.Activate(CLSCTX_ALL, None).ok()?;
-                let peak = meter.GetPeakValue().ok()?.clamp(0.0, 1.0);
-                let mut left = peak;
-                let mut right = peak;
-                if let Ok(ch_count) = meter.GetMeteringChannelCount() {
-                    if (2..=16).contains(&ch_count) {
-                        let mut vals = vec![0.0f32; ch_count as usize];
-                        if meter.GetChannelsPeakValues(&mut vals).is_ok() {
-                            left = vals[0];
-                            right = vals[1];
-                        }
-                    }
-                }
-                Some(AudioMeterSnapshot {
-                    supported: true,
-                    peak,
-                    bars: derive_eq_bars(peak, left, right, tick),
-                })
-            })();
-            if com_ok {
-                CoUninitialize();
-            }
-            res.unwrap_or(AudioMeterSnapshot {
-                supported: false,
-                peak: 0.0,
-                bars: [20, 24, 22, 18],
-            })
-        }
     }
 
     const GUID_BALANCED: GUID = GUID {
@@ -3005,378 +2668,6 @@ mod platform {
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) > 0 }
     }
 
-    /// Locates Windows Explorer's active desktop `SHELLDLL_DefView` (under `Progman`, nested
-    /// child `WorkerW` on Win11 24H2+, or top-level `WorkerW` when live wallpapers split the
-    /// desktop hierarchy) and its `SysListView32` desktop icon list child. Zero DLL injection.
-    fn find_desktop_defview_and_listview() -> Option<(HWND, Option<HWND>)> {
-        let defview_cls = wide_nul("SHELLDLL_DefView");
-        let listview_cls = wide_nul("SysListView32");
-        let progman_cls = wide_nul("Progman");
-        let workerw_cls = wide_nul("WorkerW");
-
-        let mut defview: Option<HWND> = None;
-        if let Ok(progman) = unsafe { FindWindowW(PCWSTR(progman_cls.as_ptr()), PCWSTR::null()) } {
-            if !progman.0.is_null() {
-                if let Ok(h) = unsafe {
-                    FindWindowExW(
-                        progman,
-                        HWND::default(),
-                        PCWSTR(defview_cls.as_ptr()),
-                        PCWSTR::null(),
-                    )
-                } {
-                    if !h.0.is_null() {
-                        defview = Some(h);
-                    }
-                }
-                // Win11 24H2+ may nest a child WorkerW inside Progman.
-                if defview.is_none() {
-                    let mut after = HWND::default();
-                    for _ in 0..16 {
-                        let child_w = match unsafe {
-                            FindWindowExW(
-                                progman,
-                                after,
-                                PCWSTR(workerw_cls.as_ptr()),
-                                PCWSTR::null(),
-                            )
-                        } {
-                            Ok(h) if !h.0.is_null() => h,
-                            _ => break,
-                        };
-                        if let Ok(h) = unsafe {
-                            FindWindowExW(
-                                child_w,
-                                HWND::default(),
-                                PCWSTR(defview_cls.as_ptr()),
-                                PCWSTR::null(),
-                            )
-                        } {
-                            if !h.0.is_null() {
-                                defview = Some(h);
-                                break;
-                            }
-                        }
-                        after = child_w;
-                    }
-                }
-            }
-        }
-        if defview.is_none() {
-            struct DefViewCtx {
-                defview_cls: Vec<u16>,
-                found: Option<HWND>,
-            }
-            unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-                let ctx = &mut *(lparam.0 as *mut DefViewCtx);
-                if let Ok(h) = FindWindowExW(
-                    hwnd,
-                    HWND::default(),
-                    PCWSTR(ctx.defview_cls.as_ptr()),
-                    PCWSTR::null(),
-                ) {
-                    if !h.0.is_null() {
-                        ctx.found = Some(h);
-                        return BOOL(0);
-                    }
-                }
-                BOOL(1)
-            }
-            let mut ctx = DefViewCtx {
-                defview_cls,
-                found: None,
-            };
-            unsafe {
-                let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut DefViewCtx as isize));
-            }
-            defview = ctx.found;
-        }
-        let dv = defview?;
-        let lv = unsafe {
-            FindWindowExW(
-                dv,
-                HWND::default(),
-                PCWSTR(listview_cls.as_ptr()),
-                PCWSTR::null(),
-            )
-            .ok()
-            .filter(|h| !h.0.is_null())
-        };
-        Some((dv, lv))
-    }
-
-    pub fn get_desktop_icons_visible() -> Option<bool> {
-        let (_defview, listview) = find_desktop_defview_and_listview()?;
-        listview.map(|lv| unsafe { IsWindowVisible(lv).as_bool() })
-    }
-
-    pub fn set_desktop_icons_visible(visible: bool, from_presentation: bool) -> SystemActionResult {
-        if let Some(cur) = get_desktop_icons_visible() {
-            if cur == visible {
-                if !from_presentation || visible {
-                    super::PRESENTATION_HID_DESKTOP_ICONS
-                        .store(false, std::sync::atomic::Ordering::SeqCst);
-                }
-                return SystemActionResult {
-                    ok: true,
-                    message: Some(if visible {
-                        "桌面图标当前已显示".into()
-                    } else {
-                        "桌面图标当前已隐藏".into()
-                    }),
-                };
-            }
-        }
-        let res = toggle_desktop_icons();
-        if res.ok && from_presentation {
-            super::PRESENTATION_HID_DESKTOP_ICONS
-                .store(!visible, std::sync::atomic::Ordering::SeqCst);
-        } else if res.ok && visible {
-            super::PRESENTATION_HID_DESKTOP_ICONS
-                .store(false, std::sync::atomic::Ordering::SeqCst);
-        }
-        res
-    }
-
-    fn is_point_on_blank_desktop(x: i32, y: i32) -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{GetParent, WindowFromPoint};
-        const LVM_GETSELECTEDCOUNT: u32 = 0x1032;
-        let Some((defview, listview)) = find_desktop_defview_and_listview() else {
-            return false;
-        };
-        let hit = unsafe { WindowFromPoint(POINT { x, y }) };
-        if hit.0.is_null() {
-            return false;
-        }
-        let lv_visible = listview.map_or(false, |lv| unsafe { IsWindowVisible(lv).as_bool() });
-        let on_desktop_surface = hit == defview
-            || listview.map_or(false, |lv| hit == lv)
-            || (!lv_visible && unsafe { GetParent(defview).ok() == Some(hit) });
-        if !on_desktop_surface {
-            return false;
-        }
-        if let Some(lv) = listview {
-            if lv_visible {
-                let mut selected_count: usize = 0;
-                let ok = unsafe {
-                    SendMessageTimeoutW(
-                        lv,
-                        LVM_GETSELECTEDCOUNT,
-                        WPARAM(0),
-                        LPARAM(0),
-                        SMTO_ABORTIFHUNG,
-                        80,
-                        Some(&mut selected_count),
-                    )
-                    .0 != 0
-                };
-                if !ok || selected_count > 0 {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
-    #[derive(Clone, Copy)]
-    enum DesktopClickMsg {
-        Down(i32, i32),
-        Up(i32, i32, u64),
-    }
-
-    static DESKTOP_HOOK_TID: AtomicU32 = AtomicU32::new(0);
-    static DESKTOP_CLICK_TX: std::sync::OnceLock<
-        std::sync::Mutex<Option<std::sync::mpsc::Sender<DesktopClickMsg>>>,
-    > = std::sync::OnceLock::new();
-    static DESKTOP_HOOK_START: std::sync::OnceLock<std::time::Instant> =
-        std::sync::OnceLock::new();
-
-    pub fn stop_desktop_dblclick_hook() {
-        use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
-        let tid = DESKTOP_HOOK_TID.swap(0, Ordering::SeqCst);
-        if tid != 0 {
-            unsafe {
-                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
-            }
-        }
-        if let Some(cell) = DESKTOP_CLICK_TX.get() {
-            if let Ok(mut g) = cell.lock() {
-                *g = None;
-            }
-        }
-    }
-
-    pub fn set_desktop_dblclick_toggle_enabled(app: &tauri::AppHandle, enabled: bool) -> bool {
-        use std::sync::Mutex;
-        use tauri::Emitter;
-        use windows::Win32::Foundation::{HINSTANCE, LRESULT};
-        use windows::Win32::System::Threading::GetCurrentThreadId;
-        use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
-            UnhookWindowsHookEx, HHOOK, MSG, MSLLHOOKSTRUCT, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-            WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        };
-
-        unsafe extern "system" fn ll_desktop_mouse_proc(
-            code: i32,
-            wparam: WPARAM,
-            lparam: LPARAM,
-        ) -> LRESULT {
-            if code >= 0 {
-                let msg = wparam.0 as u32;
-                if msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP {
-                    let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-                    // Ignore injected/synthetic clicks (LLMHF_INJECTED = 0x1)
-                    if (ms.flags & 0x0000_0001) == 0 {
-                        if let Some(cell) = DESKTOP_CLICK_TX.get() {
-                            if let Ok(guard) = cell.try_lock() {
-                                if let Some(tx) = guard.as_ref() {
-                                    let ev = if msg == WM_LBUTTONDOWN {
-                                        DesktopClickMsg::Down(ms.pt.x, ms.pt.y)
-                                    } else {
-                                        let t0 = DESKTOP_HOOK_START
-                                            .get_or_init(std::time::Instant::now);
-                                        DesktopClickMsg::Up(
-                                            ms.pt.x,
-                                            ms.pt.y,
-                                            t0.elapsed().as_millis() as u64,
-                                        )
-                                    };
-                                    let _ = tx.send(ev);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            CallNextHookEx(HHOOK::default(), code, wparam, lparam)
-        }
-
-        if !enabled {
-            stop_desktop_dblclick_hook();
-            return true;
-        }
-
-        if DESKTOP_HOOK_TID.load(Ordering::SeqCst) != 0 {
-            return true;
-        }
-        let _ = DESKTOP_HOOK_START.get_or_init(std::time::Instant::now);
-        let (tx, rx) = std::sync::mpsc::channel::<DesktopClickMsg>();
-        let cell = DESKTOP_CLICK_TX.get_or_init(|| Mutex::new(None));
-        if let Ok(mut g) = cell.lock() {
-            *g = Some(tx);
-        }
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
-
-        std::thread::spawn(move || unsafe {
-            let tid = GetCurrentThreadId();
-            DESKTOP_HOOK_TID.store(tid, Ordering::SeqCst);
-            let hook = SetWindowsHookExW(
-                WH_MOUSE_LL,
-                Some(ll_desktop_mouse_proc),
-                HINSTANCE::default(),
-                0,
-            );
-            let Ok(hhk) = hook else {
-                DESKTOP_HOOK_TID.store(0, Ordering::SeqCst);
-                let _ = ready_tx.send(false);
-                return;
-            };
-            let _ = ready_tx.send(true);
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            let _ = UnhookWindowsHookEx(hhk);
-            DESKTOP_HOOK_TID.store(0, Ordering::SeqCst);
-        });
-
-        let ok = ready_rx
-            .recv_timeout(std::time::Duration::from_millis(800))
-            .unwrap_or(false);
-        if ok {
-            let app_clone = app.clone();
-            std::thread::spawn(move || {
-                let mut detector = super::DesktopBlankDoubleClickState::default();
-                while let Ok(ev) = rx.recv() {
-                    match ev {
-                        DesktopClickMsg::Down(x, y) => detector.record_down(x, y),
-                        DesktopClickMsg::Up(x, y, now_ms) => {
-                            let dbl_ms = unsafe { GetDoubleClickTime() } as u64;
-                            let max_dist = unsafe {
-                                GetSystemMetrics(SM_CXDOUBLECLK)
-                                    .max(GetSystemMetrics(SM_CYDOUBLECLK))
-                                    .max(8)
-                            };
-                            if let Some((tx_x, tx_y)) =
-                                detector.record_up(x, y, now_ms, dbl_ms.clamp(250, 700), max_dist)
-                            {
-                                if is_point_on_blank_desktop(tx_x, tx_y) {
-                                    let res = toggle_desktop_icons();
-                                    let visible = get_desktop_icons_visible();
-                                    let _ = app_clone.emit(
-                                        "dock:desktop-icons-toggled",
-                                        super::DesktopIconsToggleEvent {
-                                            ok: res.ok,
-                                            visible,
-                                            message: res
-                                                .message
-                                                .unwrap_or_else(|| "已切换桌面图标显示状态".into()),
-                                        },
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        } else if let Ok(mut g) = cell.lock() {
-            *g = None;
-        }
-        ok
-    }
-
-    fn toggle_desktop_icons() -> SystemActionResult {
-        const WM_COMMAND_MSG: u32 = 0x0111;
-        const DESKTOP_TOGGLE_ICONS_CMD: usize = 0x7402;
-        let Some((defview, listview)) = find_desktop_defview_and_listview() else {
-            return SystemActionResult {
-                ok: false,
-                message: Some("未找到 Windows 桌面图标视图，请稍后重试".into()),
-            };
-        };
-        let visible_before = listview.map(|lv| unsafe { IsWindowVisible(lv).as_bool() });
-        let mut cmd_res: usize = 0;
-        let sent = unsafe {
-            SendMessageTimeoutW(
-                defview,
-                WM_COMMAND_MSG,
-                WPARAM(DESKTOP_TOGGLE_ICONS_CMD),
-                LPARAM(0),
-                SMTO_ABORTIFHUNG,
-                500,
-                Some(&mut cmd_res),
-            )
-            .0 != 0
-        };
-        if !sent {
-            return SystemActionResult {
-                ok: false,
-                message: Some("切换桌面图标显隐超时，请稍后重试".into()),
-            };
-        }
-        let visible_after = listview.map(|lv| unsafe { IsWindowVisible(lv).as_bool() });
-        SystemActionResult {
-            ok: true,
-            message: Some(super::desktop_icons_toggle_message(
-                visible_before,
-                visible_after,
-            )),
-        }
-    }
-
     pub fn run_system_action(action_id: &str) -> SystemActionResult {
         match action_id {
             "lock" => {
@@ -3400,7 +2691,7 @@ mod platform {
                     message: if ok { None } else { Some("无法切换显示桌面".into()) },
                 }
             }
-            "toggle-desktop-icons" => toggle_desktop_icons(),
+            "toggle-desktop-icons" => crate::win_desktop_icons::toggle_desktop_icons(),
             "task-view" => {
                 let ok = crate::win_windows::open_task_view();
                 SystemActionResult {
@@ -3409,8 +2700,8 @@ mod platform {
                 }
             }
             "toggle-mute" => {
-                let cur = get_system_volume();
-                let next = set_system_volume(None, Some(!cur.muted));
+                let cur = crate::win_audio::get_system_volume();
+                let next = crate::win_audio::set_system_volume(None, Some(!cur.muted));
                 SystemActionResult {
                     ok: next.supported,
                     message: if next.supported {
@@ -3894,7 +3185,7 @@ mod platform {
         }
     }
 
-    fn process_exe_path_by_pid(pid: u32) -> String {
+    pub(crate) fn process_exe_path_by_pid(pid: u32) -> String {
         if pid == 0 {
             return String::new();
         }
@@ -3917,129 +3208,6 @@ mod platform {
             }
             String::from_utf16_lossy(&buf[..len as usize])
         }
-    }
-
-    fn process_exe_name_by_pid(pid: u32) -> String {
-        let full = process_exe_path_by_pid(pid);
-        full.rsplit(['\\', '/']).next().unwrap_or("").to_string()
-    }
-
-    pub fn list_audio_sessions() -> AudioSessionsResult {
-        unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let res = (|| -> Option<AudioSessionsResult> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .ok()?;
-                let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
-                let list = mgr.GetSessionEnumerator().ok()?;
-                let count = list.GetCount().ok()?.clamp(0, 64);
-                let own_pid = std::process::id();
-                let mut raw = Vec::new();
-                for i in 0..count {
-                    let Ok(ctrl) = list.GetSession(i) else { continue };
-                    let state = ctrl.GetState().ok();
-                    if state == Some(AudioSessionStateExpired) {
-                        continue;
-                    }
-                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
-                    if ctrl2.IsSystemSoundsSession() == S_OK {
-                        continue;
-                    }
-                    let pid = ctrl2.GetProcessId().ok().unwrap_or(0);
-                    if pid == 0 || pid == own_pid {
-                        continue;
-                    }
-                    let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
-                    let scalar = vol.GetMasterVolume().ok().unwrap_or(1.0);
-                    let muted = vol.GetMute().ok().map(|b| b.as_bool()).unwrap_or(false);
-                    let disp = match ctrl.GetDisplayName() {
-                        Ok(pw) => {
-                            let s = if pw.0.is_null() {
-                                String::new()
-                            } else {
-                                pw.to_string().unwrap_or_default()
-                            };
-                            if !pw.0.is_null() {
-                                CoTaskMemFree(Some(pw.0 as *const std::ffi::c_void));
-                            }
-                            s
-                        }
-                        Err(_) => String::new(),
-                    };
-                    let exe_name = process_exe_name_by_pid(pid);
-                    let name = friendly_audio_app_name(&disp, &exe_name);
-                    raw.push(AudioSessionItem {
-                        pid,
-                        name,
-                        exe_name,
-                        percent: (scalar.clamp(0.0, 1.0) * 100.0).round() as u8,
-                        muted,
-                        active: state == Some(AudioSessionStateActive),
-                    });
-                }
-                Some(AudioSessionsResult {
-                    supported: true,
-                    sessions: merge_audio_sessions(raw),
-                })
-            })();
-            if com_ok {
-                CoUninitialize();
-            }
-            res.unwrap_or(AudioSessionsResult {
-                supported: false,
-                sessions: Vec::new(),
-            })
-        }
-    }
-
-    pub fn set_app_audio_volume(
-        target_pid: u32,
-        percent: Option<u8>,
-        muted: Option<bool>,
-    ) -> AudioSessionsResult {
-        if target_pid == 0 {
-            return list_audio_sessions();
-        }
-        unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let _ = (|| -> Option<()> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .ok()?;
-                let mgr: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None).ok()?;
-                let list = mgr.GetSessionEnumerator().ok()?;
-                let count = list.GetCount().ok()?.clamp(0, 64);
-                for i in 0..count {
-                    let Ok(ctrl) = list.GetSession(i) else { continue };
-                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
-                    if ctrl2.GetProcessId().ok().unwrap_or(0) != target_pid {
-                        continue;
-                    }
-                    if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
-                        if let Some(p) = percent {
-                            let scalar = (p.min(100) as f32) / 100.0;
-                            let _ = vol.SetMasterVolume(scalar, std::ptr::null());
-                            if p > 0 && muted.is_none() {
-                                let _ = vol.SetMute(false, std::ptr::null());
-                            }
-                        }
-                        if let Some(m) = muted {
-                            let _ = vol.SetMute(m, std::ptr::null());
-                        }
-                    }
-                }
-                Some(())
-            })();
-            if com_ok {
-                CoUninitialize();
-            }
-        }
-        list_audio_sessions()
     }
 
     pub fn list_removable_drives() -> RemovableDrivesResult {
@@ -4716,135 +3884,6 @@ mod platform {
             message: Some("未在 LRCLIB 找到匹配的同步歌词".into()),
         }
     }
-
-    pub fn list_audio_output_devices() -> super::AudioOutputDevicesResult {
-        const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
-            fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
-            pid: 14,
-        };
-        unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let result = (|| -> Option<super::AudioOutputDevicesResult> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let default_id = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .ok()
-                    .and_then(|d| {
-                        let pw = d.GetId().ok()?;
-                        let s = pw.to_string().ok();
-                        CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
-                        s
-                    })
-                    .unwrap_or_default();
-                let collection = enumerator
-                    .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
-                    .ok()?;
-                let count = collection.GetCount().unwrap_or(0).min(24);
-                let mut raw_list = Vec::with_capacity(count as usize);
-                for i in 0..count {
-                    let Ok(dev) = collection.Item(i) else { continue };
-                    let Ok(pw) = dev.GetId() else { continue };
-                    let id = pw.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(pw.0 as *const core::ffi::c_void));
-                    if id.trim().is_empty() {
-                        continue;
-                    }
-                    let friendly = dev
-                        .OpenPropertyStore(STGM_READ)
-                        .ok()
-                        .and_then(|store| store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME).ok())
-                        .map(|pv| pv.to_string())
-                        .unwrap_or_default();
-                    let name = if friendly.trim().is_empty() {
-                        format!("音频输出设备 {}", i + 1)
-                    } else {
-                        friendly.trim().to_string()
-                    };
-                    let active = !default_id.is_empty() && id.eq_ignore_ascii_case(&default_id);
-                    raw_list.push((id, name, active));
-                }
-                Some(super::AudioOutputDevicesResult {
-                    supported: true,
-                    devices: super::normalize_audio_output_devices(raw_list),
-                })
-            })();
-            if com_ok {
-                CoUninitialize();
-            }
-            result.unwrap_or(super::AudioOutputDevicesResult {
-                supported: false,
-                devices: Vec::new(),
-            })
-        }
-    }
-
-    pub fn set_default_audio_output_device(device_id: &str) -> SystemActionResult {
-        const CLSID_POLICY_CONFIG: GUID =
-            GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
-        const IID_IPOLICY_CONFIG: GUID =
-            GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
-
-        #[repr(C)]
-        struct PolicyConfigVtbl {
-            base: IUnknown_Vtbl,
-            _pad: [*const core::ffi::c_void; 10],
-            set_default_endpoint: unsafe extern "system" fn(
-                this: *mut core::ffi::c_void,
-                wsz_device_id: PCWSTR,
-                role: ERole,
-            ) -> HRESULT,
-        }
-
-        let clean_id = device_id.trim();
-        if clean_id.is_empty() || clean_id.len() > 260 || clean_id.chars().any(|c| c.is_control()) {
-            return SystemActionResult {
-                ok: false,
-                message: Some("无效的音频设备 ID".into()),
-            };
-        }
-        unsafe {
-            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-            let switched = (|| -> bool {
-                let Ok(unk): windows::core::Result<IUnknown> =
-                    CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
-                else {
-                    return false;
-                };
-                let mut raw_pc: *mut core::ffi::c_void = core::ptr::null_mut();
-                let qi = (unk.vtable().QueryInterface)(
-                    unk.as_raw(),
-                    &IID_IPOLICY_CONFIG,
-                    &mut raw_pc,
-                );
-                if qi.is_err() || raw_pc.is_null() {
-                    return false;
-                }
-                let vtbl = *(raw_pc as *const *const PolicyConfigVtbl);
-                let wid = wide_nul(clean_id);
-                let p = PCWSTR(wid.as_ptr());
-                let hr1 = ((*vtbl).set_default_endpoint)(raw_pc, p, eConsole);
-                let _ = ((*vtbl).set_default_endpoint)(raw_pc, p, eMultimedia);
-                let _ = ((*vtbl).set_default_endpoint)(raw_pc, p, eCommunications);
-                ((*vtbl).base.Release)(raw_pc);
-                hr1.is_ok()
-            })();
-            if com_ok {
-                CoUninitialize();
-            }
-            if switched {
-                SystemActionResult {
-                    ok: true,
-                    message: Some("已切换默认音频输出设备".into()),
-                }
-            } else {
-                SystemActionResult {
-                    ok: false,
-                    message: Some("切换音频输出设备失败，请确认设备已连接".into()),
-                }
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5122,79 +4161,16 @@ pub fn fetch_synced_lyrics(
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioOutputDevice {
-    pub id: String,
-    pub name: String,
-    pub active: bool,
-    pub kind: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioOutputDevicesResult {
-    pub supported: bool,
-    pub devices: Vec<AudioOutputDevice>,
-}
-
-pub fn classify_audio_device_kind(name: &str) -> &'static str {
-    let low = name.to_ascii_lowercase();
-    if low.contains("headphone")
-        || low.contains("headset")
-        || low.contains("earphone")
-        || low.contains("airpod")
-        || low.contains("buds")
-        || low.contains("蓝牙")
-        || name.contains("耳机")
-        || name.contains("耳麦")
-    {
-        "headphones"
-    } else if low.contains("hdmi")
-        || low.contains("displayport")
-        || low.contains("monitor")
-        || name.contains("显示器")
-    {
-        "monitor"
-    } else {
-        "speaker"
-    }
-}
-
-pub fn normalize_audio_output_devices(
-    raw: Vec<(String, String, bool)>,
-) -> Vec<AudioOutputDevice> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for (id, name, active) in raw {
-        let cid = id.trim().to_string();
-        let cname: String = name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(96).collect();
-        if cid.is_empty() || cname.is_empty() || !seen.insert(cid.to_ascii_lowercase()) {
-            continue;
-        }
-        let kind = classify_audio_device_kind(&cname).to_string();
-        out.push(AudioOutputDevice {
-            id: cid,
-            name: cname,
-            active,
-            kind,
-        });
-    }
-    out.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
-    out.truncate(16);
-    out
-}
+#[cfg(windows)]
+pub(crate) use platform::process_exe_path_by_pid;
 
 #[cfg(windows)]
 pub use platform::{
     current_wallpaper_signature, eject_removable_drive, extract_wallpaper_accent,
-    fetch_community_themes, fetch_weather, fetch_website_favicon, get_audio_peak_meter,
-    get_desktop_icons_visible, get_display_brightness, get_power_plan, get_system_theme,
-    get_system_volume, list_audio_output_devices, list_audio_sessions, list_removable_drives,
-    run_system_action, sample_cursor_pixel, schedule_system_shutdown, set_app_audio_volume,
-    set_default_audio_output_device, set_desktop_dblclick_toggle_enabled,
-    set_desktop_icons_visible, set_display_brightness, set_power_plan, set_system_theme,
-    set_system_volume, stop_desktop_dblclick_hook,
+    fetch_community_themes, fetch_weather, fetch_website_favicon, get_display_brightness,
+    get_power_plan, get_system_theme, list_removable_drives, run_system_action,
+    sample_cursor_pixel, schedule_system_shutdown, set_display_brightness, set_power_plan,
+    set_system_theme,
 };
 
 #[cfg(not(windows))]
@@ -5203,15 +4179,6 @@ pub fn fetch_community_themes() -> CommunityThemesResult {
         ok: false,
         items: Vec::new(),
         message: Some("社区主题在线拉取仅在 Windows 客户端可用".into()),
-    }
-}
-
-#[cfg(not(windows))]
-pub fn get_audio_peak_meter() -> AudioMeterSnapshot {
-    AudioMeterSnapshot {
-        supported: false,
-        peak: 0.0,
-        bars: [18, 22, 20, 16],
     }
 }
 
@@ -5238,24 +4205,6 @@ pub fn set_power_plan(plan: &str) -> PowerPlanState {
         }
         .into(),
         message: Some("电源计划切换仅支持 Windows".into()),
-    }
-}
-
-#[cfg(not(windows))]
-pub fn get_system_volume() -> AudioVolumeState {
-    AudioVolumeState {
-        supported: false,
-        percent: 50,
-        muted: false,
-    }
-}
-
-#[cfg(not(windows))]
-pub fn set_system_volume(percent: Option<u8>, muted: Option<bool>) -> AudioVolumeState {
-    AudioVolumeState {
-        supported: false,
-        percent: percent.unwrap_or(50).min(100),
-        muted: muted.unwrap_or(false),
     }
 }
 
@@ -5292,27 +4241,6 @@ pub fn extract_wallpaper_accent() -> WallpaperAccentResult {
 pub fn current_wallpaper_signature() -> Option<String> {
     None
 }
-
-#[cfg(not(windows))]
-pub fn get_desktop_icons_visible() -> Option<bool> {
-    None
-}
-
-#[cfg(not(windows))]
-pub fn set_desktop_icons_visible(_visible: bool, _from_presentation: bool) -> SystemActionResult {
-    SystemActionResult {
-        ok: false,
-        message: Some("桌面图标显隐仅支持 Windows".into()),
-    }
-}
-
-#[cfg(not(windows))]
-pub fn set_desktop_dblclick_toggle_enabled(_app: &tauri::AppHandle, _enabled: bool) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-pub fn stop_desktop_dblclick_hook() {}
 
 #[cfg(not(windows))]
 pub fn run_system_action(action_id: &str) -> SystemActionResult {
@@ -5381,42 +4309,6 @@ pub fn schedule_system_shutdown(minutes: Option<u32>) -> ScheduledShutdownResult
         active: false,
         minutes: mins,
         message: Some("定时关机仅支持 Windows".into()),
-    }
-}
-
-#[cfg(not(windows))]
-pub fn list_audio_sessions() -> AudioSessionsResult {
-    AudioSessionsResult {
-        supported: false,
-        sessions: Vec::new(),
-    }
-}
-
-#[cfg(not(windows))]
-pub fn set_app_audio_volume(
-    _target_pid: u32,
-    _percent: Option<u8>,
-    _muted: Option<bool>,
-) -> AudioSessionsResult {
-    AudioSessionsResult {
-        supported: false,
-        sessions: Vec::new(),
-    }
-}
-
-#[cfg(not(windows))]
-pub fn list_audio_output_devices() -> AudioOutputDevicesResult {
-    AudioOutputDevicesResult {
-        supported: false,
-        devices: Vec::new(),
-    }
-}
-
-#[cfg(not(windows))]
-pub fn set_default_audio_output_device(_device_id: &str) -> SystemActionResult {
-    SystemActionResult {
-        ok: false,
-        message: Some("切换音频输出设备仅支持 Windows".into()),
     }
 }
 
@@ -5562,25 +4454,6 @@ mod tests {
     }
 
     #[test]
-    fn audio_session_naming_and_merging_prioritizes_active_sessions() {
-        assert_eq!(friendly_audio_app_name("@%SystemRoot%\\System32\\AudioSrv.Dll,-202", "cloudmusic.exe"), "网易云音乐");
-        assert_eq!(friendly_audio_app_name("Custom Player", "foo.exe"), "Custom Player");
-        assert_eq!(friendly_audio_app_name("", "myplayer.exe"), "Myplayer");
-
-        let merged = merge_audio_sessions(vec![
-            AudioSessionItem { pid: 101, name: "Edge".into(), exe_name: "msedge.exe".into(), percent: 40, muted: false, active: false },
-            AudioSessionItem { pid: 101, name: "Edge".into(), exe_name: "msedge.exe".into(), percent: 75, muted: false, active: true },
-            AudioSessionItem { pid: 202, name: "网易云音乐".into(), exe_name: "cloudmusic.exe".into(), percent: 55, muted: true, active: false },
-            AudioSessionItem { pid: 0, name: "Invalid".into(), exe_name: "".into(), percent: 100, muted: false, active: true },
-        ]);
-        assert_eq!(merged.len(), 2);
-        assert_eq!(merged[0].pid, 101);
-        assert!(merged[0].active);
-        assert_eq!(merged[0].percent, 75);
-        assert_eq!(merged[1].pid, 202);
-    }
-
-    #[test]
     fn removable_drive_normalization_and_usage_formatting_stay_safe() {
         assert_eq!(normalize_drive_letter("e"), Some('E'));
         assert_eq!(normalize_drive_letter("F:\\"), Some('F'));
@@ -5668,11 +4541,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_meter_bars_and_lume_pack_bundle_roundtrip_work() {
-        let quiet = derive_eq_bars(0.0, 0.0, 0.0, 0);
-        assert!(quiet.iter().all(|&b| b <= 25));
-        let loud = derive_eq_bars(0.92, 0.85, 0.95, 3);
-        assert!(loud.iter().all(|&b| b >= 65 && b <= 100));
+    fn lume_pack_bundle_roundtrip_and_power_plan_work() {
         assert_eq!(normalize_power_plan_id("高性能"), Some("high"));
         assert_eq!(normalize_power_plan_id("saver"), Some("saver"));
         assert_eq!(normalize_power_plan_id("unknown"), None);
@@ -5744,20 +4613,6 @@ mod tests {
         let parsed = parse_lrclib_response(&arr_json).unwrap();
         assert!(parsed.ok && parsed.source == "lrclib");
         assert!(parsed.synced_lyrics.unwrap().contains("Hello synced"));
-    }
-
-    #[test]
-    fn audio_output_devices_normalizer_deduplicates_classifies_and_prioritizes_active() {
-        let list = normalize_audio_output_devices(vec![
-            ("{id-2}".into(), "扬声器 (Realtek Audio)".into(), false),
-            ("{id-1}".into(), "耳机 (Sony WH-1000XM5)".into(), true),
-            ("{ID-1}".into(), "Duplicate".into(), false),
-            ("{id-3}".into(), "LG UltraGear (NVIDIA HDMI)".into(), false),
-        ]);
-        assert_eq!(list.len(), 3);
-        assert!(list[0].active && list[0].kind == "headphones");
-        assert!(list.iter().any(|d| d.kind == "monitor"));
-        assert!(list.iter().any(|d| d.kind == "speaker"));
     }
 
     #[test]
@@ -5856,58 +4711,5 @@ mod tests {
             .expect("must resolve preview.jpg from project.json");
         assert_eq!(resolved, prev);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn desktop_icons_toggle_action_and_status_copy_stay_accurate() {
-        assert_eq!(
-            desktop_icons_toggle_message(Some(true), Some(false)),
-            "已隐藏桌面图标，尽情欣赏壁纸"
-        );
-        assert_eq!(
-            desktop_icons_toggle_message(Some(false), Some(true)),
-            "已恢复显示桌面图标"
-        );
-        assert_eq!(
-            desktop_icons_toggle_message(None, None),
-            "已切换桌面图标显示状态"
-        );
-        #[cfg(not(windows))]
-        {
-            let res = run_system_action("toggle-desktop-icons");
-            assert!(!res.ok);
-            assert_eq!(
-                res.message.as_deref(),
-                Some("该系统快捷指令仅支持 Windows")
-            );
-        }
-    }
-
-    #[test]
-    fn blank_desktop_double_click_state_rejects_drags_bounce_and_triple_clicks() {
-        let mut st = DesktopBlankDoubleClickState::default();
-        // Normal double-click within 450ms & 6px triggers once
-        st.record_down(500, 400);
-        assert_eq!(st.record_up(501, 401, 1000, 480, 8), None);
-        st.record_down(502, 402);
-        assert_eq!(st.record_up(503, 402, 1220, 480, 8), Some((503, 402)));
-        // Immediate 3rd click within 350ms cooldown must NOT re-trigger
-        st.record_down(503, 402);
-        assert_eq!(st.record_up(503, 402, 1400, 480, 8), None);
-        // Drag (>8px between down & up) must clear state and never trigger
-        st.record_down(600, 600);
-        assert_eq!(st.record_up(600, 600, 2000, 480, 8), None);
-        st.record_down(600, 600);
-        assert_eq!(st.record_up(640, 600, 2180, 480, 8), None);
-        // Distant 2nd click (>max_dist_px) must NOT trigger
-        st.record_down(100, 100);
-        assert_eq!(st.record_up(100, 100, 3000, 480, 8), None);
-        st.record_down(160, 100);
-        assert_eq!(st.record_up(160, 100, 3180, 480, 8), None);
-        // Too-slow 2nd click (>480ms) must NOT trigger
-        st.record_down(200, 200);
-        assert_eq!(st.record_up(200, 200, 4000, 480, 8), None);
-        st.record_down(200, 200);
-        assert_eq!(st.record_up(200, 200, 4600, 480, 8), None);
     }
 }

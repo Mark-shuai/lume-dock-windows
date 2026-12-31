@@ -1443,6 +1443,7 @@ mark.settings-search-mark { background: color-mix(in oklch, var(--primary) 34%, 
 .settings-panel .settings-tab-body::-webkit-scrollbar-track { background: transparent; }
 .settings-panel .settings-tab-body::-webkit-scrollbar-thumb { background: color-mix(in oklch, var(--ink) 16%, transparent); border-radius: 999px; }
 .settings-tab-pane { display: grid; grid-template-columns: minmax(0, .96fr) minmax(0, 1.04fr); gap: 22px; height: 100%; min-height: 0; }
+.settings-tab-pane[data-tab-pane="modules"] { grid-template-rows: auto minmax(0, 1fr); row-gap: 10px; }
 .settings-tab-pane[hidden] { display: none !important; }
 .settings-tab-pane.is-single-col { grid-template-columns: minmax(0, 1fr); }
 .settings-tab-pane > .panel-column { overflow-y: auto; overflow-x: hidden; min-height: 0; padding-right: 6px; padding-bottom: 12px; }
@@ -1450,9 +1451,33 @@ mark.settings-search-mark { background: color-mix(in oklch, var(--primary) 34%, 
 .settings-tab-pane > .panel-column::-webkit-scrollbar-track { background: transparent; }
 .settings-tab-pane > .panel-column::-webkit-scrollbar-thumb { background: color-mix(in oklch, var(--ink) 16%, transparent); border-radius: 999px; }
 
+/* Route C: Modules quick-jump anchor bar, mutual-exclusion notice, slider modified dot & per-tab reset */
+.modules-anchor-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 4px 6px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in oklch, var(--ink) 4%, transparent); }
+.modules-anchor-bar::-webkit-scrollbar { display: none; }
+.settings-tab-body.is-searching .modules-anchor-bar { display: none; }
+.modules-anchor-btn { flex: none; height: 26px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; transition: background .13s ease, color .13s ease, border-color .13s ease; }
+.modules-anchor-btn:hover { color: var(--ink); background: color-mix(in oklch, var(--ink) 7%, transparent); }
+.modules-anchor-btn.is-active { background: color-mix(in srgb, var(--primary) 16%, transparent); border-color: color-mix(in srgb, var(--primary) 42%, transparent); color: var(--ink); }
+:root[data-theme="light"] .modules-anchor-btn.is-active { background: #ffffff; color: var(--primary); border-color: color-mix(in srgb, var(--primary) 34%, rgb(0 0 0 / .08)); box-shadow: 0 1px 4px rgb(0 0 0 / .06); }
+.material-section.section-jump-flash { animation: section-jump-flash 900ms cubic-bezier(.16, 1, .3, 1); border-radius: 10px; }
+@keyframes section-jump-flash {
+  0% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 72%, transparent); background: color-mix(in srgb, var(--primary) 10%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; background: transparent; }
+}
+.setting-mutual-notice { margin: 4px 10px 6px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--primary) 36%, transparent); border-radius: 9px; background: color-mix(in srgb, var(--primary) 11%, transparent); color: var(--ink); font-size: 11.5px; line-height: 1.45; }
+.setting-mutual-notice[hidden] { display: none; }
+.dock-surface-config-group.is-dimmed, #skinAdvancedFold.is-dimmed { opacity: .48; transition: opacity .15s ease; }
+.range-row > span { cursor: pointer; }
+.range-row.is-modified > span output { position: relative; padding-left: 10px; color: var(--ink); font-weight: 700; }
+.range-row.is-modified > span output::before { content: ""; position: absolute; left: 0; top: 50%; width: 5px; height: 5px; border-radius: 999px; background: var(--primary); transform: translateY(-50%); box-shadow: 0 0 6px color-mix(in srgb, var(--primary) 70%, transparent); }
+.reset-tab-btn.has-modified { color: var(--primary); font-weight: 600; }
+.reset-tab-btn[hidden] { display: none; }
+
 @container settings-content (max-width: 750px) {
   .settings-panel .settings-tab-body { overflow-y: auto; padding-right: 6px; }
   .settings-tab-pane { grid-template-columns: minmax(0, 1fr); gap: 14px; height: auto; overflow: visible; padding-bottom: 14px; }
+  .settings-tab-pane[data-tab-pane="modules"] { grid-template-rows: auto; }
+  .modules-anchor-bar { position: sticky; top: 0; z-index: 4; backdrop-filter: blur(14px); background: color-mix(in srgb, var(--surface-strong) 86%, transparent); }
   .settings-tab-pane > .panel-column { overflow: visible; padding-right: 0; padding-bottom: 0; }
   .settings-panel .theme-setting select { width: 226px; }
 }

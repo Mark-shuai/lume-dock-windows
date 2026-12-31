@@ -270,8 +270,10 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.equal(/(?<!\[data-icon-hover-bg="on"\])\[data-glass-style="(?:liquid|acrylic)"\][^\n{]*\.dock-icon:hover/.test(stylesCss), false, 'liquid/acrylic icon hover rounded backdrop must be gated behind data-icon-hover-bg="on"');
 
   // 17. System action: Toggle Desktop Icons (zero-injection Explorer SHELLDLL_DefView WM_COMMAND 0x7402)
+  const desktopIconsRs = fs.readFileSync(path.join(srcDir, 'win_desktop_icons.rs'), 'utf8');
+  const audioRs = fs.readFileSync(path.join(srcDir, 'win_audio.rs'), 'utf8');
   assert.match(desktopRs, /"toggle-desktop-icons"/, 'win_desktop.rs must implement toggle-desktop-icons system action');
-  assert.match(desktopRs, /0x7402/, 'win_desktop.rs must toggle Explorer desktop icons via official WM_COMMAND 0x7402');
+  assert.match(desktopIconsRs, /0x7402/, 'win_desktop_icons.rs must toggle Explorer desktop icons via official WM_COMMAND 0x7402');
   const iconsJs = fs.readFileSync(path.join(ROOT, 'renderer/icons.js'), 'utf8');
   assert.match(iconsJs, /'toggle-desktop-icons'/, 'icons.js must define toggle-desktop-icons catalog item & vector SVG');
   assert.ok(html.includes('value="toggle-desktop-icons"'), 'Settings system action picker must include toggle-desktop-icons');
@@ -286,7 +288,8 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(appJs, /const PERSIST_COALESCE_MS\s*=/);
   assert.match(appJs, /function flushPendingPreferences\b/);
   assert.match(appJs, /settingsPanel\.dataset\.pruned\s*=\s*'1'/);
-  assert.match(appJs, /function highlightSettingsSearchMatches\b/);
+  const settingsUiJs = fs.readFileSync(path.join(ROOT, 'renderer/settings-ui.js'), 'utf8');
+  assert.match(settingsUiJs, /function highlightSettingsSearchMatches\b/);
   assert.ok(html.includes('id="glassConfirmDialog"'), 'index.html must include unified #glassConfirmDialog');
   assert.ok(html.includes('id="settingsSearchClear"'), 'index.html must include #settingsSearchClear button');
   assert.match(overlaysCss, /\.glass-confirm-dialog\b/);
@@ -315,11 +318,13 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(previewHtml, /\.win-mute\b/);
   assert.match(previewPageJs, /cmd_list_audio_sessions/);
   assert.match(previewPageJs, /cmd_set_app_audio_volume/);
-  assert.match(desktopRs, /pub struct DesktopBlankDoubleClickState/);
-  assert.match(desktopRs, /pub fn set_desktop_dblclick_toggle_enabled/);
-  assert.match(desktopRs, /pub fn restore_desktop_icons_on_exit/);
-  for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
-    assert.equal(desktopRs.includes(banned), false, `win_desktop.rs must never contain injection API ${banned}`);
+  assert.match(desktopIconsRs, /pub struct DesktopBlankDoubleClickState/);
+  assert.match(desktopIconsRs, /pub fn set_desktop_dblclick_toggle_enabled/);
+  assert.match(desktopIconsRs, /pub fn restore_desktop_icons_on_exit/);
+  for (const [label, src] of [['win_desktop.rs', desktopRs], ['win_desktop_icons.rs', desktopIconsRs], ['win_audio.rs', audioRs]]) {
+    for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+      assert.equal(src.includes(banned), false, `${label} must never contain injection API ${banned}`);
+    }
   }
   const iconsRs = fs.readFileSync(path.join(srcDir, 'win_icons.rs'), 'utf8');
   assert.match(iconsRs, /pub fn load_image_data_url_file/);
@@ -328,4 +333,65 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(sysToolsRs, /pub async fn cmd_set_desktop_icons_visible/);
   assert.match(bridgeJs, /loadCustomIconFromPath/);
   assert.match(bridgeJs, /setDesktopDblClickToggle/);
+
+  // 20. Routes C + D + E (v0.35.7): Settings schema/UI modularization, slider dblclick reset & tab reset, modules anchor bar, mutual exclusion dimming, split media-asset storage, renderDock short-circuit, managed timers, Rust win_desktop split
+  const schema = require(path.join(ROOT, 'renderer/settings-schema.js'));
+  assert.ok(Array.isArray(schema.SLIDER_SPECS) && schema.SLIDER_SPECS.length >= 50, 'SLIDER_SPECS must cover all >=50 persisted Settings sliders');
+  const seenSliderIds = new Set();
+  for (const spec of schema.SLIDER_SPECS) {
+    assert.ok(!seenSliderIds.has(spec.id), `duplicate slider spec id: ${spec.id}`);
+    seenSliderIds.add(spec.id);
+    assert.ok(html.includes(`id="${spec.id}"`), `index.html missing slider #${spec.id} referenced in settings-schema.js`);
+  }
+  for (const tabKey of ['appearance', 'icons', 'motion', 'position', 'modules']) {
+    const grp = schema.TAB_RESET_GROUPS[tabKey];
+    assert.ok(grp && Array.isArray(grp.keys) && grp.keys.length > 0, `TAB_RESET_GROUPS.${tabKey} must list resettable keys`);
+  }
+  assert.equal(schema.MODULES_ANCHORS.length, 5, 'MODULES_ANCHORS must define 5 quick-jump sections');
+  for (const anchor of schema.MODULES_ANCHORS) {
+    assert.ok(html.includes(`id="${anchor.targetId}"`), `index.html missing modules anchor target #${anchor.targetId}`);
+  }
+  assert.equal(schema.formatSliderValue(schema.SLIDER_BY_ID.get('iconSize'), 64), '64px');
+  assert.equal(schema.formatSliderValue(schema.SLIDER_BY_ID.get('magnifyScale'), 138), '1.38×');
+  assert.equal(schema.countTabModified({ iconSize: 72, iconGap: 10 }, { iconSize: 64, iconGap: 10 }, 'icons'), 1);
+  assert.deepEqual(schema.MEDIA_ASSET_KEYS, ['dockBgImage', 'customClickSoundData', 'customHoverSoundData']);
+
+  const schemaIdx = html.indexOf('./settings-schema.js');
+  const uiIdx = html.indexOf('./settings-ui.js');
+  const appIdx = html.indexOf('./app.js');
+  assert.ok(schemaIdx > 0 && uiIdx > schemaIdx && appIdx > uiIdx, 'index.html must load settings-schema.js -> settings-ui.js -> app.js in order');
+  assert.ok(html.includes('id="modulesAnchorBar"'), 'index.html must include #modulesAnchorBar');
+  assert.ok(html.includes('id="hideBgMutualNotice"'), 'index.html must include #hideBgMutualNotice');
+  assert.ok(html.includes('id="dockSurfaceConfigGroup"'), 'index.html must include #dockSurfaceConfigGroup');
+  assert.ok(html.includes('id="resetActiveTabBtn"'), 'index.html must include #resetActiveTabBtn');
+
+  assert.match(settingsUiJs, /function createSettingsUIController\b/);
+  assert.match(settingsUiJs, /skipBind/);
+  assert.match(appJs, /const MEDIA_ASSETS_KEY\s*=\s*'lume-dock-media-assets-v1'/);
+  assert.match(appJs, /function stripMediaAssets\b/);
+  assert.match(appJs, /function readMergedSettingsFromStorage\b/);
+  assert.match(appJs, /var lastRenderedDockMarkup\s*=/);
+  assert.match(appJs, /function scheduleRenderDock\b/);
+  assert.match(appJs, /function syncDynamicIconsTimer\b/);
+  assert.match(appJs, /function syncKeepAwakeTimer\b/);
+  assert.match(appJs, /var topBarTelemetryTimer\s*=/);
+  assert.match(appJs, /const prefElCache\s*=\s*new Map/);
+  assert.match(stylesCss, /\.modules-anchor-bar\b/);
+  assert.match(stylesCss, /\.setting-mutual-notice\b/);
+  assert.match(stylesCss, /\.dock-surface-config-group\.is-dimmed\b/);
+  assert.match(stylesCss, /\.range-row\.is-modified\b/);
+  assert.match(stylesCss, /\.reset-tab-btn\.has-modified\b/);
+
+  assert.match(libRs, /^mod win_audio;/m);
+  assert.match(libRs, /^mod win_desktop_icons;/m);
+  assert.match(desktopRs, /pub use crate::win_audio::\{/);
+  assert.match(desktopRs, /pub use crate::win_desktop_icons::\{/);
+  assert.ok(desktopRs.split('\n').length < 4800, `win_desktop.rs should stay slim (<4800 lines) after splitting submodules, got ${desktopRs.split('\n').length}`);
+  assert.match(audioRs, /pub fn get_system_volume\b/);
+  assert.match(audioRs, /pub fn list_audio_sessions\b/);
+  assert.match(audioRs, /pub fn list_audio_output_devices\b/);
+  for (const [label, src] of [['win_desktop_icons.rs', desktopIconsRs], ['win_audio.rs', audioRs]]) {
+    const nonTestPart = src.split('#[cfg(test)]')[0];
+    assert.equal(/\.lock\(\)\.unwrap\(\)/.test(nonTestPart), false, `${label} must have 0 non-test .lock().unwrap()`);
+  }
 });

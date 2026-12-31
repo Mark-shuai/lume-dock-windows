@@ -1,5 +1,31 @@
 const STORAGE_KEY = 'lume-dock-items-v1';
 const SETTINGS_KEY = 'lume-dock-settings-v1';
+const MEDIA_ASSETS_KEY = 'lume-dock-media-assets-v1';
+const MEDIA_ASSET_FIELDS = ['dockBgImage', 'customClickSoundData', 'customHoverSoundData'];
+function extractMediaAssets(obj) {
+  const src = obj && typeof obj === 'object' ? obj : {};
+  return {
+    dockBgImage: typeof src.dockBgImage === 'string' ? src.dockBgImage : '',
+    customClickSoundData: typeof src.customClickSoundData === 'string' ? src.customClickSoundData : '',
+    customHoverSoundData: typeof src.customHoverSoundData === 'string' ? src.customHoverSoundData : '',
+  };
+}
+function stripMediaAssets(obj) {
+  const clone = { ...(obj || {}) };
+  for (const field of MEDIA_ASSET_FIELDS) delete clone[field];
+  return clone;
+}
+function readMergedSettingsFromStorage() {
+  const base = readJSON(SETTINGS_KEY, defaultSettings);
+  const safeBase = base && typeof base === 'object' && !Array.isArray(base) ? { ...base } : { ...defaultSettings };
+  const assets = readJSON(MEDIA_ASSETS_KEY, null);
+  if (assets && typeof assets === 'object' && !Array.isArray(assets)) {
+    for (const field of MEDIA_ASSET_FIELDS) {
+      if (field in assets) safeBase[field] = assets[field];
+    }
+  }
+  return safeBase;
+}
 const DISMISSED_KEY = 'lume-dock-dismissed-v1';
 const HIDDEN_KEY = 'lume-dock-hidden-v1';
 const RECENT_KEY = 'lume-dock-recent-v1';
@@ -500,7 +526,7 @@ function mergeItemChanges(base, current, desired) {
 }
 
 let items = normalizeItems(readJSON(STORAGE_KEY, defaults), defaults, true);
-let settings = normalizeSettings(readJSON(SETTINGS_KEY, defaultSettings));
+let settings = normalizeSettings(readMergedSettingsFromStorage());
 const storedDismissedTargets = readJSON(DISMISSED_KEY, []);
 let dismissedTargets = new Set(Array.isArray(storedDismissedTargets) ? storedDismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500) : []);
 const storedHiddenTargets = readJSON(HIDDEN_KEY, []);
@@ -546,7 +572,9 @@ let profileState = normalizeProfiles(readJSON(PROFILES_KEY, null), items);
 let savedThemes = normalizeSavedThemes(readJSON(SAVED_THEMES_KEY, []));
 let savedSettings = { ...settings };
 const savedState = new Map([
-  [STORAGE_KEY, JSON.stringify(items)], [SETTINGS_KEY, JSON.stringify(settings)],
+  [STORAGE_KEY, JSON.stringify(items)],
+  [SETTINGS_KEY, JSON.stringify(stripMediaAssets(settings))],
+  [MEDIA_ASSETS_KEY, JSON.stringify(extractMediaAssets(settings))],
   [DISMISSED_KEY, JSON.stringify([...dismissedTargets].slice(0, 500))], [HIDDEN_KEY, JSON.stringify([...hiddenTargets].slice(0, 500))], [RECENT_KEY, JSON.stringify(recentItems)],
   [LIBRARY_KEY, JSON.stringify(libraryItems)],
   [PROFILES_KEY, JSON.stringify(profileState)],
@@ -1193,9 +1221,13 @@ function commitPreferencesNow() {
   lastPersistCommitAt = performance.now();
   lastPersistCommitWallMs = Date.now();
   if (typeof v035Ctrl !== 'undefined') void v035Ctrl?.syncProviderDemand?.();
-  const nextJson = JSON.stringify(settings);
-  if (savedState.get(SETTINGS_KEY) === nextJson) return true;
-  return writeSharedState([[SETTINGS_KEY, nextJson]]);
+  const nextSlimJson = JSON.stringify(stripMediaAssets(settings));
+  const nextAssetsJson = JSON.stringify(extractMediaAssets(settings));
+  const updates = [];
+  if (savedState.get(SETTINGS_KEY) !== nextSlimJson) updates.push([SETTINGS_KEY, nextSlimJson]);
+  if (savedState.get(MEDIA_ASSETS_KEY) !== nextAssetsJson) updates.push([MEDIA_ASSETS_KEY, nextAssetsJson]);
+  if (!updates.length) return true;
+  return writeSharedState(updates);
 }
 function flushPendingPreferences() {
   if (!persistPending && !persistCoalesceTimer) return;
@@ -1905,41 +1937,120 @@ function updateLauncherGridSummary() {
     ? `Screen ${preview.aspectLabel} · ${preview.cols}×${preview.rows} grid (${preview.pageSize}/page) · Icon ${preview.scalePct}%`
     : `当前屏幕 ${preview.aspectLabel} · ${settings.launcherGridMode === 'auto' ? '自动' : '自定义'} ${preview.cols}×${preview.rows} 网格（每页 ${preview.pageSize} 个）`;
 }
-function syncPreferenceControls() {
+const prefElCache = new Map();
+function $pref(sel) {
+  let el = prefElCache.get(sel);
+  if (el && el.isConnected) return el;
+  el = document.querySelector(sel);
+  if (el) prefElCache.set(sel, el);
+  else prefElCache.delete(sel);
+  return el;
+}
+function setPrefVal(sel, val) {
+  const el = $pref(sel);
+  const str = String(val ?? '');
+  if (el && el.value !== str) el.value = str;
+}
+function setPrefText(sel, text) {
+  const el = $pref(sel);
+  const str = String(text ?? '');
+  if (el && el.textContent !== str) el.textContent = str;
+}
+function setPrefChecked(sel, checked) {
+  const el = $pref(sel);
+  const bool = Boolean(checked);
+  if (el && el.checked !== bool) el.checked = bool;
+}
+function setPrefHidden(sel, hidden) {
+  const el = $pref(sel);
+  const bool = Boolean(hidden);
+  if (el && el.hidden !== bool) el.hidden = bool;
+}
+
+let lastDayNightSelectSig = '';
+let lastSavedThemesSyncSig = '';
+let lastMiniPreviewSyncSig = '';
+let lastTrayAppsSyncSig = '';
+
+function syncSliderModifiedIndicators() {
+  const schema = window.lumeSettingsSchema;
+  if (!schema || settingsPanel?.dataset?.pruned === '1') return;
+  const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
+  for (const spec of schema.SLIDER_SPECS) {
+    const input = $pref(`#${spec.id}`);
+    if (!input) continue;
+    const row = input.closest('.range-row');
+    if (!row) continue;
+    const defVal = defaultSettings[spec.key];
+    const curVal = settings[spec.key];
+    const modified = defVal !== undefined && !schema.valuesEqual(Number(curVal), Number(defVal));
+    if (row.classList.contains('is-modified') !== modified) row.classList.toggle('is-modified', modified);
+    if (!row.dataset.dblResetTipBound && defVal !== undefined) {
+      const defLabel = schema.formatSliderValue(spec, defVal);
+      row.title = isEn ? `Double-click to reset to default (${defLabel})` : `双击滑块或数值恢复默认（${defLabel}）`;
+      row.dataset.dblResetTipBound = '1';
+    }
+  }
+}
+
+function updateResetActiveTabButton() {
+  const btn = $pref('#resetActiveTabBtn');
+  const schema = window.lumeSettingsSchema;
+  if (!btn || !schema) return;
+  const tabId = typeof settingsUICtrl !== 'undefined' && settingsUICtrl?.getActiveTab ? settingsUICtrl.getActiveTab() : 'appearance';
+  const group = schema.TAB_RESET_GROUPS[tabId];
+  if (!group) {
+    btn.hidden = true;
+    return;
+  }
+  btn.hidden = false;
+  const modCount = schema.countTabModified(settings, defaultSettings, tabId);
+  const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
+  const baseLabel = isEn ? 'Reset Tab Defaults' : '恢复本页默认';
+  const nextLabel = modCount > 0 ? `${baseLabel} (${modCount})` : baseLabel;
+  if (btn.textContent !== nextLabel) btn.textContent = nextLabel;
+  btn.classList.toggle('has-modified', modCount > 0);
+}
+
+function syncPreferenceControls({ forceHeavy = false } = {}) {
   if (settingsPanel?.dataset?.pruned === '1') return;
   for (const [id, unit] of [['iconSize', 'px'], ['dockTrayIconSize', 'px'], ['iconGap', 'px'], ['iconCornerRadius', '%'], ['iconShadow', '%'], ['iconSaturation', '%'], ['iconBrightness', '%'], ['reflectionOpacity', '%'], ['reflectionHeight', '%'], ['reflectionGap', 'px'], ['labelFontSize', 'px'], ['labelBgOpacity', '%'], ['indicatorSize', 'px'], ['dockBorderWidth', 'px'], ['dockPaddingX', 'px'], ['dockPaddingY', 'px'], ['dockBgImageOpacity', '%'], ['dockWidth', '%'], ['dockBottomGap', 'px'], ['dockOffsetX', 'px'], ['dockOffsetY', 'px'], ['magnifyRange', '%'], ['hoverSpeed', '%'], ['hoverLift', 'px'], ['dockClockRadius', 'px'], ['dockClockWidth', 'px'], ['dockClockHeight', 'px'], ['dockClockFontSize', 'px'], ['dockClockOpacity', '%'], ['dockClockGap', 'px'], ['dockClockOffsetY', 'px'], ['floatingLyricsSize', 'px'], ['floatingLyricsOpacity', '%'], ['desktopWidgetScale', '%'], ['desktopWidgetOpacity', '%'], ['snapZonesRatio', '%'], ['launcherWidth', '%'], ['launcherHeight', 'px'], ['launcherOpacity', '%'], ['launcherBlur', 'px'], ['launcherIconScale', '%'], ['launcherGridCols', '列'], ['launcherGridRows', '行']]) {
-    const input = document.querySelector(`#${id}`);
-    const out = document.querySelector(`#${id}Value`);
-    if (input) input.value = settings[id];
-    if (out) out.textContent = `${settings[id]}${unit}`;
+    setPrefVal(`#${id}`, settings[id]);
+    setPrefText(`#${id}Value`, `${settings[id]}${unit}`);
   }
-  const setVal = (sel, val) => { const el = document.querySelector(sel); if (el) el.value = val; };
+  const setVal = setPrefVal;
   setVal('#dockShapeSelect', settings.dockShape || 'pill');
   setVal('#separatorStyleSelect', settings.separatorStyle || 'line');
   setVal('#dockBgImageFitSelect', settings.dockBgImageFit || 'cover');
   const hasBgImg = Boolean(settings.dockBgImage);
-  const bgImgOpts = document.querySelector('#dockBgImageOptions');
-  const bgImgClr = document.querySelector('#dockBgImageClearBtn');
-  const bgImgHint = document.querySelector('#dockBgImageHint');
-  if (bgImgOpts) bgImgOpts.hidden = !hasBgImg;
-  if (bgImgClr) bgImgClr.hidden = !hasBgImg;
-  if (bgImgHint) bgImgHint.textContent = hasBgImg ? '已加载自定义底座背景图（实时生效，点击清除可恢复玻璃底）' : '上传本地 PNG / JPG / WebP 皮肤贴图（自动压缩本地保存）';
+  setPrefHidden('#dockBgImageOptions', !hasBgImg);
+  setPrefHidden('#dockBgImageClearBtn', !hasBgImg);
+  setPrefText('#dockBgImageHint', hasBgImg ? '已加载自定义底座背景图（实时生效，点击清除可恢复玻璃底）' : '上传或直接拖入 PNG / JPG / WebP 贴图（自动压缩本地保存）');
+  const hideBg = settings.hideDockBackground === true;
+  setPrefHidden('#hideBgMutualNotice', !hideBg);
+  $pref('#dockSurfaceConfigGroup')?.classList.toggle('is-dimmed', hideBg);
+  $pref('#skinAdvancedFold')?.classList.toggle('is-dimmed', hideBg);
   const syncColorMode = (val, modeSel, pickerSel, kws, fallbackHex) => {
-    const modeEl = document.querySelector(modeSel);
-    const pickerEl = document.querySelector(pickerSel);
+    const modeEl = $pref(modeSel);
+    const pickerEl = $pref(pickerSel);
     const isKw = kws.includes(String(val || '').toLowerCase());
-    if (modeEl) modeEl.value = isKw ? String(val).toLowerCase() : 'custom';
+    if (modeEl) {
+      const nextMode = isKw ? String(val).toLowerCase() : 'custom';
+      if (modeEl.value !== nextMode) modeEl.value = nextMode;
+    }
     if (pickerEl) {
-      pickerEl.hidden = isKw;
-      if (!isKw && /^#[a-f\d]{6}$/i.test(String(val))) pickerEl.value = String(val);
-      else if (isKw && !pickerEl.value) pickerEl.value = fallbackHex;
+      if (pickerEl.hidden !== isKw) pickerEl.hidden = isKw;
+      if (!isKw && /^#[a-f\d]{6}$/i.test(String(val))) {
+        if (pickerEl.value !== String(val)) pickerEl.value = String(val);
+      } else if (isKw && !pickerEl.value) {
+        pickerEl.value = fallbackHex;
+      }
     }
   };
   syncColorMode(settings.dockBorderColor || 'auto', '#dockBorderColorMode', '#dockBorderColorPicker', ['auto', 'accent'], '#38bdf8');
   syncColorMode(settings.labelColor || 'auto', '#labelColorMode', '#labelColorPicker', ['auto'], '#ffffff');
   syncColorMode(settings.indicatorColor || 'accent', '#indicatorColorMode', '#indicatorColorPicker', ['accent'], '#38bdf8');
-  const iconCornerRow = document.querySelector('#iconCornerRadiusRow');
-  if (iconCornerRow) iconCornerRow.hidden = settings.iconShape !== 'custom';
+  setPrefHidden('#iconCornerRadiusRow', settings.iconShape !== 'custom');
   setVal('#iconColorizeSelect', settings.iconColorize || 'none');
   setVal('#labelModeSelect', settings.labelMode || 'hover');
   setVal('#indicatorStyleSelect', settings.indicatorStyle || 'dot');
@@ -1949,52 +2060,41 @@ function syncPreferenceControls() {
   setVal('#dockAlignSelect', settings.dockAlign || 'center');
   setVal('#dockZOrderSelect', settings.dockZOrder || 'topmost');
   const syncCustomAudioUi = (kind, soundVal, dataVal) => {
-    const row = document.querySelector(`#custom${kind}SoundRow`);
-    const hint = document.querySelector(`#custom${kind}SoundHint`);
-    const testBtn = document.querySelector(`#custom${kind}SoundTestBtn`);
-    const clrBtn = document.querySelector(`#custom${kind}SoundClearBtn`);
     const hasData = Boolean(dataVal);
-    if (row) row.hidden = soundVal !== 'custom';
-    if (testBtn) testBtn.hidden = !hasData;
-    if (clrBtn) clrBtn.hidden = !hasData;
-    if (hint) hint.textContent = hasData ? `已导入自定义音频（约 ${Math.max(1, Math.round(dataVal.length * 0.75 / 1024))} KB）` : '未导入音频（支持 .wav / .mp3 / .ogg，≤256KB）';
+    setPrefHidden(`#custom${kind}SoundRow`, soundVal !== 'custom');
+    setPrefHidden(`#custom${kind}SoundTestBtn`, !hasData);
+    setPrefHidden(`#custom${kind}SoundClearBtn`, !hasData);
+    setPrefText(`#custom${kind}SoundHint`, hasData ? `已导入自定义音频（约 ${Math.max(1, Math.round(dataVal.length * 0.75 / 1024))} KB）` : '未导入音频（支持 .wav / .mp3 / .ogg，≤256KB）');
   };
   syncCustomAudioUi('Click', settings.clickSound, settings.customClickSoundData);
   syncCustomAudioUi('Hover', settings.hoverSound, settings.customHoverSoundData);
-  const launcherModeSelect = document.querySelector('#launcherModeSelect');
-  const launcherDensitySelect = document.querySelector('#launcherDensitySelect');
-  const launcherGridModeSelect = document.querySelector('#launcherGridModeSelect');
-  const customGridRows = document.querySelector('#launcherCustomGridRows');
-  const panelSizeRows = document.querySelector('#launcherPanelSizeRows');
-  if (launcherModeSelect) launcherModeSelect.value = settings.launcherMode || 'panel';
-  if (launcherDensitySelect) launcherDensitySelect.value = settings.launcherDensity || 'standard';
-  if (launcherGridModeSelect) launcherGridModeSelect.value = settings.launcherGridMode || 'auto';
-  if (customGridRows) customGridRows.hidden = settings.launcherGridMode !== 'custom' || settings.launcherDensity === 'list';
-  if (panelSizeRows) panelSizeRows.classList.toggle('is-dimmed', settings.launcherMode === 'fullscreen');
-  updateLauncherGridSummary();
-  const magInput = document.querySelector('#magnifyScale');
-  const magOut = document.querySelector('#magnifyScaleValue');
-  if (magInput) magInput.value = settings.magnifyScale;
-  if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
-  document.querySelector('#accentColor').value = settings.accentColor;
-  document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
+  setVal('#launcherModeSelect', settings.launcherMode || 'panel');
+  setVal('#launcherDensitySelect', settings.launcherDensity || 'standard');
+  setVal('#launcherGridModeSelect', settings.launcherGridMode || 'auto');
+  setPrefHidden('#launcherCustomGridRows', settings.launcherGridMode !== 'custom' || settings.launcherDensity === 'list');
+  $pref('#launcherPanelSizeRows')?.classList.toggle('is-dimmed', settings.launcherMode === 'fullscreen');
+  const curTab = typeof settingsUICtrl !== 'undefined' && settingsUICtrl?.getActiveTab ? settingsUICtrl.getActiveTab() : null;
+  if (forceHeavy || !curTab || curTab === 'modules') updateLauncherGridSummary();
+  setPrefVal('#magnifyScale', settings.magnifyScale);
+  setPrefText('#magnifyScaleValue', `${(settings.magnifyScale / 100).toFixed(2)}×`);
+  setPrefVal('#accentColor', settings.accentColor);
+  document.querySelectorAll('[data-accent]').forEach(button => {
+    const pressed = String(button.dataset.accent === settings.accentColor);
+    if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
+  });
   for (const key of ['autoExpandDock', 'dodgeWindow', 'showSettingsInDock', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'autoWallpaperAccent', 'liveWindowPreview', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconHoverBg', 'iconReflection', 'hoverSpring', 'topBar', 'topBarTransparent', 'topBarAllDisplays', 'glassNotifications', 'glassStartMenu', 'glassAltTab', 'windhawkStartMenuSync', 'windhawkNotifCenterSync', 'dynamicIsland', 'screenshotFlyin', 'downloadFlyin', 'otpCapture', 'dropNotch', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'presentationHideDesktopIcons', 'desktopDblClickToggleIcons', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
-    const el = document.querySelector(`#${key}Toggle`);
-    if (el) el.checked = settings[key];
+    setPrefChecked(`#${key}Toggle`, settings[key]);
   }
   setVal('#windhawkGlassPresetSelect', settings.windhawkGlassPreset || 'follow-dock');
   if (typeof syncUpdateMirrorControls === 'function') syncUpdateMirrorControls();
-  if (typeof refreshWindhawkPreview === 'function') refreshWindhawkPreview();
-  const glassNotifActionsRow = document.querySelector('#glassNotifActionsRow');
-  if (glassNotifActionsRow) glassNotifActionsRow.hidden = settings.glassNotifications !== true;
-  const glassStartActionsRow = document.querySelector('#glassStartActionsRow');
-  if (glassStartActionsRow) glassStartActionsRow.hidden = settings.glassStartMenu !== true;
-  const glassAltTabActionsRow = document.querySelector('#glassAltTabActionsRow');
-  if (glassAltTabActionsRow) glassAltTabActionsRow.hidden = settings.glassAltTab !== true;
-  const transparentTaskbarToggle = document.querySelector('#transparentTaskbarToggle');
-  if (transparentTaskbarToggle) transparentTaskbarToggle.checked = settings.taskbarAppearance === 'clear';
-  const dockWidthRow = document.querySelector('#dockWidthRow');
-  if (dockWidthRow) dockWidthRow.classList.toggle('is-dimmed', settings.autoExpandDock !== false);
+  if ((forceHeavy || !curTab || curTab === 'appearance') && typeof refreshWindhawkPreview === 'function') {
+    refreshWindhawkPreview();
+  }
+  setPrefHidden('#glassNotifActionsRow', settings.glassNotifications !== true);
+  setPrefHidden('#glassStartActionsRow', settings.glassStartMenu !== true);
+  setPrefHidden('#glassAltTabActionsRow', settings.glassAltTab !== true);
+  setPrefChecked('#transparentTaskbarToggle', settings.taskbarAppearance === 'clear');
+  $pref('#dockWidthRow')?.classList.toggle('is-dimmed', settings.autoExpandDock !== false);
   setVal('#desktopWidgetSkinSelect', settings.desktopWidgetSkin || 'glass');
   const lrcDirHint = document.querySelector('#localLyricsDirHint');
   const lrcDirClr = document.querySelector('#clearLyricsDirBtn');
@@ -2048,43 +2148,47 @@ function syncPreferenceControls() {
   setVal('#dayNightModeSelect', settings.dayNightMode || 'system');
   setVal('#dayStartHourSelect', String(settings.dayStartHour ?? 7));
   setVal('#nightStartHourSelect', String(settings.nightStartHour ?? 19));
-  populateDayNightThemeSelects();
-  renderSavedThemes();
-  updateMiniDockPreview();
-  const dockWidgetStyleSelect = document.querySelector('#dockWidgetStyleSelect');
-  if (dockWidgetStyleSelect) dockWidgetStyleSelect.value = settings.dockWidgetStyle || 'ring';
-  const groupExpandModeSelect = document.querySelector('#groupExpandModeSelect');
-  if (groupExpandModeSelect) groupExpandModeSelect.value = settings.groupExpandMode || 'grid';
-  const subDockSizeInput = document.querySelector('#subDockIconSize');
-  const subDockSizeOut = document.querySelector('#subDockIconSizeValue');
-  const subDockSizeRow = document.querySelector('#subDockIconSizeRow');
-  if (subDockSizeInput) subDockSizeInput.value = settings.subDockIconSize || 48;
-  if (subDockSizeOut) subDockSizeOut.textContent = `${settings.subDockIconSize || 48}px`;
-  if (subDockSizeRow) subDockSizeRow.hidden = settings.groupExpandMode !== 'subdock';
-  const dockTrayModeSelect = document.querySelector('#dockTrayModeSelect');
+  const savedThemesSig = `${savedThemes.map(t => `${t.id}:${t.name}`).join('|')}|${settings.dayThemeId}|${settings.nightThemeId}`;
+  if (forceHeavy || savedThemesSig !== lastDayNightSelectSig) {
+    lastDayNightSelectSig = savedThemesSig;
+    populateDayNightThemeSelects();
+  }
+  if (forceHeavy || savedThemesSig !== lastSavedThemesSyncSig) {
+    lastSavedThemesSyncSig = savedThemesSig;
+    renderSavedThemes();
+  }
+  const miniPreviewSig = `${settings.theme}|${settings.glassStyle}|${settings.glassTexture}|${settings.dockShape}|${settings.hideDockBackground}|${settings.iconReflection}|${settings.accentColor}|${settings.glassRadius}|${settings.glassOpacity}|${settings.dockBorderWidth}|${settings.dockBorderColor}|${settings.iconShape}|${settings.iconCornerRadius}|${settings.iconColorize}|${settings.separatorStyle}|${settings.indicatorStyle}|${settings.dockGradStart}|${settings.dockGradEnd}|${settings.dockGradAngle}`;
+  if (forceHeavy || miniPreviewSig !== lastMiniPreviewSyncSig) {
+    lastMiniPreviewSyncSig = miniPreviewSig;
+    updateMiniDockPreview();
+  }
+  setVal('#dockWidgetStyleSelect', settings.dockWidgetStyle || 'ring');
+  setVal('#groupExpandModeSelect', settings.groupExpandMode || 'grid');
+  setPrefVal('#subDockIconSize', settings.subDockIconSize || 48);
+  setPrefText('#subDockIconSizeValue', `${settings.subDockIconSize || 48}px`);
+  setPrefHidden('#subDockIconSizeRow', settings.groupExpandMode !== 'subdock');
   const currentTrayMode = settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded');
-  if (dockTrayModeSelect) dockTrayModeSelect.value = currentTrayMode;
-  const dockTrayLayoutRow = document.querySelector('#dockTrayLayoutRow');
-  const dockTrayLayoutSelect = document.querySelector('#dockTrayLayoutSelect');
-  if (dockTrayLayoutSelect) dockTrayLayoutSelect.value = settings.dockTrayLayout || 'horizontal';
-  if (dockTrayLayoutRow) dockTrayLayoutRow.hidden = currentTrayMode === 'off';
-  const dockTrayIconSizeRow = document.querySelector('#dockTrayIconSizeRow');
-  const dockTrayIconSizeInput = document.querySelector('#dockTrayIconSize');
-  const dockTrayIconSizeOut = document.querySelector('#dockTrayIconSizeValue');
+  setVal('#dockTrayModeSelect', currentTrayMode);
+  setVal('#dockTrayLayoutSelect', settings.dockTrayLayout || 'horizontal');
+  setPrefHidden('#dockTrayLayoutRow', currentTrayMode === 'off');
+  const dockTrayIconSizeInput = $pref('#dockTrayIconSize');
   const trayMaxPx = Math.max(56, Math.min(128, Number(settings.iconSize) || 64));
+  const shownSz = Math.min(trayMaxPx, Math.max(24, Number(settings.dockTrayIconSize) || 36));
   if (dockTrayIconSizeInput) {
-    dockTrayIconSizeInput.max = String(trayMaxPx);
-    dockTrayIconSizeInput.value = String(Math.min(trayMaxPx, Math.max(24, Number(settings.dockTrayIconSize) || 36)));
+    if (dockTrayIconSizeInput.max !== String(trayMaxPx)) dockTrayIconSizeInput.max = String(trayMaxPx);
+    if (dockTrayIconSizeInput.value !== String(shownSz)) dockTrayIconSizeInput.value = String(shownSz);
   }
-  if (dockTrayIconSizeOut) {
-    const shownSz = Math.min(trayMaxPx, Math.max(24, Number(settings.dockTrayIconSize) || 36));
-    dockTrayIconSizeOut.textContent = shownSz >= (Number(settings.iconSize) || 64) ? `${shownSz}px（同主图标）` : `${shownSz}px`;
+  setPrefText('#dockTrayIconSizeValue', shownSz >= (Number(settings.iconSize) || 64) ? `${shownSz}px（同主图标）` : `${shownSz}px`);
+  setPrefHidden('#dockTrayIconSizeRow', currentTrayMode === 'off');
+  setPrefHidden('#settingsTrayAppsFold', currentTrayMode === 'off');
+  if (typeof applySettingsNavLayout === 'function') applySettingsNavLayout();
+  const trayAppsSig = `${currentTrayMode}|${(settings.pinnedTrayApps || []).join(',')}|${(settings.hiddenTrayApps || []).join(',')}|${dockTrayItems.length}`;
+  if (forceHeavy || ((!curTab || curTab === 'modules') && trayAppsSig !== lastTrayAppsSyncSig)) {
+    lastTrayAppsSyncSig = trayAppsSig;
+    renderSettingsTrayAppsList();
   }
-  if (dockTrayIconSizeRow) dockTrayIconSizeRow.hidden = currentTrayMode === 'off';
-  const settingsTrayFold = document.querySelector('#settingsTrayAppsFold');
-  if (settingsTrayFold) settingsTrayFold.hidden = currentTrayMode === 'off';
-  applySettingsNavLayout();
-  renderSettingsTrayAppsList();
+  syncSliderModifiedIndicators();
+  updateResetActiveTabButton();
   const trayBadgeRow = document.querySelector('#trayCountBadgeRow');
   const trayBadgeToggle = document.querySelector('#showTrayCountBadgeToggle');
   if (trayBadgeRow) trayBadgeRow.hidden = currentTrayMode !== 'collapsed';
@@ -3242,6 +3346,8 @@ glassControls.forEach(([id, outputId, unit]) => {
     output.textContent = `${input.value}${unit}`;
     applyGlassSettings();
     syncPresetButtons();
+    syncSliderModifiedIndicators();
+    updateResetActiveTabButton();
     persistPreferences();
   });
 });
@@ -4543,10 +4649,19 @@ function writeSharedState(updates, { replaceItems = false } = {}) {
       // Only persist fields this renderer actually edited since its last sync.
       if (!replaceItems && savedState.get(key) === value) continue;
       if (key === SETTINGS_KEY) {
-        const merged = normalizeSettings(readJSON(SETTINGS_KEY, defaultSettings));
+        const merged = normalizeSettings(readMergedSettingsFromStorage());
         for (const name of Object.keys(settings)) if (settings[name] !== savedSettings[name]) merged[name] = settings[name];
         settings = merged;
-        value = JSON.stringify(settings);
+        value = JSON.stringify(stripMediaAssets(settings));
+      }
+      if (key === MEDIA_ASSETS_KEY) {
+        const currentAssets = extractMediaAssets(readMergedSettingsFromStorage());
+        for (const field of MEDIA_ASSET_FIELDS) {
+          if (settings[field] !== savedSettings[field]) currentAssets[field] = settings[field];
+        }
+        const validated = normalizeSettings({ ...settings, ...currentAssets });
+        for (const field of MEDIA_ASSET_FIELDS) settings[field] = validated[field];
+        value = JSON.stringify(extractMediaAssets(settings));
       }
       if (key === STORAGE_KEY) {
         if (replaceItems) {
@@ -4626,7 +4741,9 @@ function save({ replaceItems = false } = {}) {
   if (items.length > 500) { showToast('程序坞最多容纳 500 个入口，请先移除一些入口'); return false; }
   syncActiveProfileItems();
   const result = writeSharedState([
-    [STORAGE_KEY, JSON.stringify(items)], [SETTINGS_KEY, JSON.stringify(settings)],
+    [STORAGE_KEY, JSON.stringify(items)],
+    [SETTINGS_KEY, JSON.stringify(stripMediaAssets(settings))],
+    [MEDIA_ASSETS_KEY, JSON.stringify(extractMediaAssets(settings))],
     [DISMISSED_KEY, JSON.stringify([...dismissedTargets].slice(0, 500))],
     [HIDDEN_KEY, JSON.stringify([...hiddenTargets].slice(0, 500))],
     [RECENT_KEY, JSON.stringify(recentItems.slice(0, 20))],
@@ -6055,25 +6172,42 @@ function renderDock() {
     <button class="dock-icon" style="${stylesFor(item)}" type="button" aria-label="${escapeHtml(item.type === 'group' ? tr('dock.openGroupAria', { name: item.name }) : tr('dock.openItemAria', { name: item.name }))}">${iconContent(item)}</button>
     <span class="dock-label">${escapeHtml(item.name)}</span>
   </article>`).join('') + runningSection + driveSection + dockWidgetSection + settingsButtonSection + dockClockBeforeTraySection + dockTraySection + dropShelfSection + recycleBinSection + dockClockRightSection;
-  if (window.lumeDockPatch?.patchDockChildren) {
-    const tpl = document.createElement('template');
-    tpl.innerHTML = fullMarkup;
-    window.lumeDockPatch.patchDockChildren(dockRow, [...tpl.content.children]);
-  } else {
-    dockRow.innerHTML = fullMarkup;
+  const markupChanged = fullMarkup !== lastRenderedDockMarkup || !dockRow.children.length;
+  if (markupChanged) {
+    lastRenderedDockMarkup = fullMarkup;
+    if (window.lumeDockPatch?.patchDockChildren) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = fullMarkup;
+      window.lumeDockPatch.patchDockChildren(dockRow, [...tpl.content.children]);
+    } else {
+      dockRow.innerHTML = fullMarkup;
+    }
+    dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
   }
-  dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
   renderFloatClock();
   paintRunningIndicators();
-  hydrateDockIcons();
-  dockSpanDeficitBoost = 0;
-  dockSpanDeficitRetries = 0;
-  scheduleSyncDockTightSpan();
-  if (typeof syncDockIslandsLayout === 'function') {
-    syncDockIslandsLayout();
-    requestAnimationFrame(() => syncDockIslandsLayout());
+  if (markupChanged) {
+    hydrateDockIcons();
+    dockSpanDeficitBoost = 0;
+    dockSpanDeficitRetries = 0;
+    scheduleSyncDockTightSpan();
+    if (typeof syncDockIslandsLayout === 'function') {
+      syncDockIslandsLayout();
+      requestAnimationFrame(() => syncDockIslandsLayout());
+    }
+    scheduleReportHitRects();
   }
-  scheduleReportHitRects();
+  if (typeof syncDynamicIconsTimer === 'function') syncDynamicIconsTimer();
+}
+var lastRenderedDockMarkup = '';
+var renderDockFrame = null;
+function scheduleRenderDock() {
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  if (renderDockFrame !== null) return;
+  renderDockFrame = requestAnimationFrame(() => {
+    renderDockFrame = null;
+    renderDock();
+  });
 }
 
 function syncDockIslandsLayout({ deferred = false } = {}) {
@@ -11384,225 +11518,53 @@ function bindCustomAudioPicker(kind, dataKey) {
 bindCustomAudioPicker('Click', 'customClickSoundData');
 bindCustomAudioPicker('Hover', 'customHoverSoundData');
 
-// 6-Tab Settings navigation + live cross-tab search
-let activeSettingsTab = 'appearance';
-try {
-  const savedTab = sessionStorage.getItem('lume-settings-tab');
-  if (['appearance', 'icons', 'motion', 'position', 'modules', 'apps'].includes(savedTab)) activeSettingsTab = savedTab;
-} catch {}
-function selectSettingsTab(tabId) {
-  const valid = ['appearance', 'icons', 'motion', 'position', 'modules', 'apps'].includes(tabId) ? tabId : 'appearance';
-  activeSettingsTab = valid;
-  try { sessionStorage.setItem('lume-settings-tab', valid); } catch {}
-  document.querySelectorAll('#settingsTabBar .settings-tab').forEach(btn => {
-    btn.setAttribute('aria-selected', String(btn.dataset.tab === valid));
-  });
-  document.querySelectorAll('#settingsTabBody .settings-tab-pane').forEach(pane => {
-    pane.hidden = pane.dataset.tabPane !== valid;
-  });
-  if (valid === 'modules') void refreshSettingsTrayApps();
-}
+// 6-Tab Settings UI controller (extracted to renderer/settings-ui.js; skips DOM listener binding on pruned Tauri Dock windows)
+var settingsUICtrl = window.createSettingsUIController?.({
+  settingsPanel,
+  isSettingsWindow,
+  skipBind: Boolean(window.__TAURI__ && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow),
+  getSettings: () => settings,
+  defaultSettings,
+  activeLocale,
+  showToast,
+  persistPreferences,
+  onTabChanged: (valid) => {
+    updateResetActiveTabButton();
+    if (valid === 'appearance' && typeof refreshWindhawkPreview === 'function') refreshWindhawkPreview();
+    if (valid === 'modules') {
+      updateLauncherGridSummary();
+      lastTrayAppsSyncSig = '';
+      renderSettingsTrayAppsList();
+      void refreshSettingsTrayApps();
+    }
+  },
+  onResetTabApplied: () => {
+    for (const [id, outId, unit] of glassControls) {
+      setPrefVal(`#${id}`, settings[id]);
+      setPrefText(`#${outId}`, `${settings[id]}${unit}`);
+    }
+    applyTheme();
+    applyGlassSettings();
+    applyDockPreferences({ forceLayout: true });
+    syncPreferenceControls({ forceHeavy: true });
+    renderDock();
+    persistPreferences({ immediate: true });
+  },
+  onToggleShowInDock: (checked) => {
+    settings.showSettingsInDock = Boolean(checked);
+    syncPreferenceControls();
+    persistPreferences();
+    renderDock();
+    showToast(settings.showSettingsInDock
+      ? '已在程序坞显示设置图标'
+      : '已隐藏程序坞设置图标（右键程序坞随时可打开设置）');
+  },
+}) || null;
+function selectSettingsTab(tabId) { settingsUICtrl?.selectSettingsTab?.(tabId); }
+function applySettingsNavLayout() { settingsUICtrl?.applySettingsNavLayout?.(); }
+function filterSettingsByQuery(raw) { settingsUICtrl?.filterSettingsByQuery?.(raw); }
 window.selectSettingsTab = selectSettingsTab;
-selectSettingsTab(activeSettingsTab);
-function applySettingsNavLayout() {
-  const layout = settings.settingsNavLayout === 'horizontal' ? 'horizontal' : 'vertical';
-  if (settingsPanel) settingsPanel.dataset.navLayout = layout;
-  const tabBar = document.querySelector('#settingsTabBar');
-  if (tabBar) tabBar.setAttribute('aria-orientation', layout);
-  const isEn = activeLocale() === 'en-US';
-  document.querySelectorAll('#settingsNavLayoutSwitch [data-nav-layout-btn]').forEach(btn => {
-    const mode = btn.dataset.navLayoutBtn;
-    const active = mode === layout;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-pressed', String(active));
-    const tip = mode === 'horizontal'
-      ? (isEn ? 'Top Horizontal Tabs' : '顶部横排导航')
-      : (isEn ? 'Left Vertical Sidebar' : '左侧竖排侧边栏');
-    btn.title = tip;
-    btn.setAttribute('aria-label', tip);
-  });
-}
 window.applySettingsNavLayout = applySettingsNavLayout;
-applySettingsNavLayout();
-document.querySelector('#settingsNavLayoutSwitch')?.addEventListener('click', event => {
-  const btn = event.target.closest('[data-nav-layout-btn]');
-  if (!btn) return;
-  const next = btn.dataset.navLayoutBtn === 'horizontal' ? 'horizontal' : 'vertical';
-  if (settings.settingsNavLayout === next) return;
-  settings.settingsNavLayout = next;
-  applySettingsNavLayout();
-  persistPreferences();
-});
-document.querySelector('#settingsTabBar')?.addEventListener('click', event => {
-  const btn = event.target.closest('.settings-tab[data-tab]');
-  if (!btn) return;
-  const searchEl = document.querySelector('#settingsSearchInput');
-  if (searchEl && searchEl.value) { searchEl.value = ''; filterSettingsByQuery(''); }
-  selectSettingsTab(btn.dataset.tab);
-});
-document.querySelector('#settingsTabBar')?.addEventListener('keydown', event => {
-  const vertical = settings.settingsNavLayout !== 'horizontal';
-  const nextKey = vertical ? 'ArrowDown' : 'ArrowRight';
-  const prevKey = vertical ? 'ArrowUp' : 'ArrowLeft';
-  const isNext = event.key === nextKey || event.key === 'ArrowRight' || event.key === 'ArrowDown';
-  const isPrev = event.key === prevKey || event.key === 'ArrowLeft' || event.key === 'ArrowUp';
-  if (!isNext && !isPrev && event.key !== 'Home' && event.key !== 'End') return;
-  event.preventDefault();
-  const tabs = [...document.querySelectorAll('#settingsTabBar .settings-tab')];
-  const idx = tabs.findIndex(t => t.getAttribute('aria-selected') === 'true');
-  if (idx < 0 || !tabs.length) return;
-  const targetIdx = event.key === 'Home'
-    ? 0
-    : (event.key === 'End' ? tabs.length - 1 : (idx + (isNext ? 1 : -1) + tabs.length) % tabs.length);
-  const next = tabs[targetIdx];
-  if (next) { next.focus(); selectSettingsTab(next.dataset.tab); }
-});
-document.querySelector('#showSettingsInDockToggle')?.addEventListener('change', event => {
-  settings.showSettingsInDock = event.currentTarget.checked;
-  syncPreferenceControls();
-  persistPreferences();
-  renderDock();
-  showToast(settings.showSettingsInDock
-    ? '已在程序坞显示设置图标'
-    : '已隐藏程序坞设置图标（右键程序坞随时可打开设置）');
-});
-function clearSettingsSearchMarks(root) {
-  if (!root) return;
-  const marks = root.querySelectorAll('mark.settings-search-mark');
-  for (const mark of marks) {
-    const parent = mark.parentNode;
-    if (!parent) continue;
-    parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
-    parent.normalize();
-  }
-}
-
-function highlightSettingsSearchMatches(block, queryLower) {
-  if (!block || !queryLower) return 0;
-  let matchCount = 0;
-  const targets = block.querySelectorAll('strong, small, .section-title, .section-description, .range-row > span, summary > span, .preset-card > span:not(.preset-swatch)');
-  for (const el of targets) {
-    if (el.closest('select, option, input, textarea, pre, code, .range-row-actions')) continue;
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    const textNodes = [];
-    let node;
-    while ((node = walker.nextNode())) {
-      if (node.parentElement?.closest('output, select, code, pre, mark')) continue;
-      if ((node.nodeValue || '').toLowerCase().includes(queryLower)) textNodes.push(node);
-    }
-    for (const tn of textNodes) {
-      const text = tn.nodeValue || '';
-      const lower = text.toLowerCase();
-      let cursor = 0;
-      let idx = lower.indexOf(queryLower, cursor);
-      if (idx < 0) continue;
-      const frag = document.createDocumentFragment();
-      while (idx >= 0) {
-        if (idx > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, idx)));
-        const mark = document.createElement('mark');
-        mark.className = 'settings-search-mark';
-        mark.textContent = text.slice(idx, idx + queryLower.length);
-        frag.appendChild(mark);
-        matchCount++;
-        cursor = idx + queryLower.length;
-        idx = lower.indexOf(queryLower, cursor);
-      }
-      if (cursor < text.length) frag.appendChild(document.createTextNode(text.slice(cursor)));
-      tn.parentNode?.replaceChild(frag, tn);
-    }
-  }
-  return matchCount;
-}
-
-function filterSettingsByQuery(raw) {
-  const q = String(raw || '').trim().toLowerCase();
-  const body = document.querySelector('#settingsTabBody');
-  const emptyEl = document.querySelector('#settingsSearchEmpty');
-  const clearBtn = document.querySelector('#settingsSearchClear');
-  const countEl = document.querySelector('#settingsSearchCount');
-  if (clearBtn) clearBtn.hidden = !q;
-  if (!body) return;
-  clearSettingsSearchMarks(body);
-  const panes = [...body.querySelectorAll('.settings-tab-pane')];
-  if (!q) {
-    body.classList.remove('is-searching');
-    if (emptyEl) emptyEl.hidden = true;
-    if (countEl) countEl.hidden = true;
-    panes.forEach(p => {
-      p.classList.remove('is-search-empty-pane');
-      p.hidden = p.dataset.tabPane !== activeSettingsTab;
-      p.querySelectorAll('.is-search-hidden').forEach(n => n.classList.remove('is-search-hidden'));
-      p.querySelectorAll('details[data-search-opened="1"]').forEach(d => {
-        d.open = false;
-        delete d.dataset.searchOpened;
-      });
-    });
-    return;
-  }
-  body.classList.add('is-searching');
-  let totalHits = 0;
-  panes.forEach(pane => {
-    pane.hidden = false;
-    let paneHits = 0;
-    const blocks = [...pane.querySelectorAll(':scope > .panel-column > .material-section, :scope > .panel-column > .adv-fold, :scope > .panel-column > .profile-section')];
-    blocks.forEach(block => {
-      const text = (block.textContent || '').toLowerCase();
-      const matched = text.includes(q);
-      block.classList.toggle('is-search-hidden', !matched);
-      if (matched) {
-        paneHits++;
-        if (block.tagName === 'DETAILS' && !block.open) {
-          block.open = true;
-          block.dataset.searchOpened = '1';
-        }
-        // Also reveal any nested folds whose content matches the search term
-        block.querySelectorAll('details.adv-fold').forEach(sub => {
-          if ((sub.textContent || '').toLowerCase().includes(q) && !sub.open) {
-            sub.open = true;
-            sub.dataset.searchOpened = '1';
-          }
-        });
-        highlightSettingsSearchMatches(block, q);
-      }
-    });
-    pane.classList.toggle('is-search-empty-pane', paneHits === 0);
-    totalHits += paneHits;
-  });
-  if (emptyEl) emptyEl.hidden = totalHits > 0;
-  if (countEl) {
-    countEl.hidden = false;
-    countEl.textContent = activeLocale() === 'en-US' ? `${totalHits}` : `${totalHits} 组`;
-  }
-}
-document.querySelector('#settingsSearchInput')?.addEventListener('input', event => {
-  filterSettingsByQuery(event.currentTarget.value);
-});
-document.querySelector('#settingsSearchClear')?.addEventListener('click', () => {
-  const input = document.querySelector('#settingsSearchInput');
-  if (input) {
-    input.value = '';
-    filterSettingsByQuery('');
-    input.focus();
-  }
-});
-document.addEventListener('keydown', event => {
-  const inSettings = isSettingsWindow || settingsPanel?.classList?.contains('is-open');
-  if (!inSettings) return;
-  const searchEl = document.querySelector('#settingsSearchInput');
-  if (!searchEl) return;
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
-    event.preventDefault();
-    searchEl.focus();
-    searchEl.select();
-    return;
-  }
-  if (event.key === 'Escape' && document.activeElement === searchEl && searchEl.value) {
-    event.preventDefault();
-    event.stopPropagation();
-    searchEl.value = '';
-    filterSettingsByQuery('');
-  }
-});
 document.querySelector('#bossKeySelect')?.addEventListener('change', async event => {
   const prev = settings.bossKey || '';
   const next = event.currentTarget.value;
@@ -13294,6 +13256,8 @@ function syncActivityState() {
   launcher.setPaused?.(powerPaused);
   syncRunningTimer();
   syncSystemInfoTimers();
+  if (typeof syncDynamicIconsTimer === 'function') syncDynamicIconsTimer();
+  if (typeof syncKeepAwakeTimer === 'function') syncKeepAwakeTimer();
   renderLyrics();
   if (!active) { clearDockRowFocus(); resetDropHint(); clearLaunchAnimations(); closeWindowPopover({ immediate: true }); closeFolderStack({ restoreHeight: false }); closeGroupPopover({ restoreHeight: false }); }
   if (!powerPaused) { hydrateDockIcons(); hydrateManageIcons(); void refreshRecycleBinState(false); }
@@ -13484,15 +13448,19 @@ function syncSharedState(hint = null) {
     try { hintedSettings = JSON.parse(hint.settingsJson); } catch { hintedSettings = null; }
   }
   const rawStorageSettings = localStorage.getItem(SETTINGS_KEY);
-  const storageAdvanced = Boolean(rawStorageSettings && rawStorageSettings !== savedState.get(SETTINGS_KEY));
-  const incoming = normalizeSettings(
-    storageAdvanced || !hintedSettings || (Date.now() - lastPersistCommitWallMs) < 120
-      ? readJSON(SETTINGS_KEY, defaultSettings)
-      : hintedSettings
+  const rawStorageAssets = localStorage.getItem(MEDIA_ASSETS_KEY);
+  const storageAdvanced = Boolean(
+    (rawStorageSettings && rawStorageSettings !== savedState.get(SETTINGS_KEY))
+    || (rawStorageAssets && rawStorageAssets !== savedState.get(MEDIA_ASSETS_KEY))
   );
+  const incomingBase = storageAdvanced || !hintedSettings || (Date.now() - lastPersistCommitWallMs) < 120
+    ? readMergedSettingsFromStorage()
+    : { ...hintedSettings, ...extractMediaAssets(readMergedSettingsFromStorage()) };
+  const incoming = normalizeSettings(incomingBase);
   const dirty = Object.fromEntries(Object.keys(settings).filter(key => settings[key] !== savedSettings[key]).map(key => [key, settings[key]]));
   savedSettings = { ...incoming };
-  savedState.set(SETTINGS_KEY, JSON.stringify(incoming));
+  savedState.set(SETTINGS_KEY, JSON.stringify(stripMediaAssets(incoming)));
+  savedState.set(MEDIA_ASSETS_KEY, JSON.stringify(extractMediaAssets(incoming)));
   settings = { ...incoming, ...dirty };
   const incomingItems = normalizeItems(readJSON(STORAGE_KEY, defaults), defaults, true);
   const itemsJSON = JSON.stringify(incomingItems);
@@ -13881,19 +13849,27 @@ function refreshDynamicIconsInDock() {
     }
   }
 }
-if (!isSettingsWindow && !isTopBarWindow) {
-  let lastDynamicIconDayCheckAt = 0;
-  setInterval(() => {
+var dynamicIconsTimer = null;
+var dynamicIconsTimerMs = 0;
+function syncDynamicIconsTimer() {
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+  const active = isForegroundActive() && !gameModeActive && settings.dynamicIcons !== false;
+  const hasClock = active && items.some(i => window.dockIcons?.dynamicKindFor?.(i) === 'clock');
+  const hasCalendar = active && !hasClock && items.some(i => window.dockIcons?.dynamicKindFor?.(i) === 'calendar');
+  const desiredMs = hasClock ? 1000 : (hasCalendar ? 60_000 : 0);
+  if (desiredMs === dynamicIconsTimerMs && (desiredMs === 0 ? dynamicIconsTimer === null : dynamicIconsTimer !== null)) return;
+  clearInterval(dynamicIconsTimer);
+  dynamicIconsTimer = null;
+  dynamicIconsTimerMs = desiredMs;
+  if (desiredMs === 0) return;
+  dynamicIconsTimer = setInterval(() => {
     if (!isForegroundActive() || gameModeActive || settings.dynamicIcons === false) return;
-    const hasClock = items.some(i => window.dockIcons?.dynamicKindFor?.(i) === 'clock');
-    const nowMs = Date.now();
-    if (!hasClock && (nowMs - lastDynamicIconDayCheckAt) < 30_000) return;
-    lastDynamicIconDayCheckAt = nowMs;
-    const now = new Date(nowMs);
+    const now = new Date();
     const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${activeLocale()}`;
-    if (hasClock || dateKey !== refreshDynamicIconsInDock._dateKey) refreshDynamicIconsInDock();
-  }, 1000);
+    if (desiredMs === 1000 || dateKey !== refreshDynamicIconsInDock._dateKey) refreshDynamicIconsInDock();
+  }, desiredMs);
 }
+syncDynamicIconsTimer();
 
 // === Dock wheel & precision touchpad two-finger horizontal swipe switch Virtual Desktops ===
 let lastDesktopWheelAt = 0;
@@ -15147,6 +15123,21 @@ function paintKeepAwakeUI(st) {
     ccAwake.classList.toggle('is-lit', active);
     ccAwake.setAttribute('aria-pressed', String(active));
   }
+  syncKeepAwakeTimer();
+}
+
+var keepAwakeTimer = null;
+function syncKeepAwakeTimer() {
+  const shouldRun = !isSettingsWindow && !isWidgetsWindow && !isSnapZonesWindow && Boolean(keepAwakeState.active) && !document.hidden && !powerPaused && !gameModeActive;
+  if (!shouldRun) {
+    if (keepAwakeTimer) { clearInterval(keepAwakeTimer); keepAwakeTimer = null; }
+    return;
+  }
+  if (!keepAwakeTimer) {
+    keepAwakeTimer = setInterval(() => {
+      if (!document.hidden && !powerPaused && !gameModeActive && keepAwakeState.active) void refreshKeepAwakeUI();
+    }, 15000);
+  }
 }
 
 async function refreshKeepAwakeUI() {
@@ -15189,9 +15180,8 @@ for (const id of ['#tbKeepAwakeBtn', '#keepAwakeStatusBtn']) {
   el?.addEventListener('click', () => void toggleKeepAwakeMode());
   el?.addEventListener('contextmenu', cycleKeepAwakeDuration);
 }
-if (!isSettingsWindow) {
+if (!isSettingsWindow && !isWidgetsWindow && !isSnapZonesWindow) {
   void refreshKeepAwakeUI();
-  setInterval(() => { if (!document.hidden && !powerPaused && !gameModeActive && keepAwakeState.active) void refreshKeepAwakeUI(); }, 15000);
 }
 
 // --- Screen Pixel Eyedropper ---
@@ -15656,7 +15646,7 @@ if (isTopBarWindow) {
     }
   };
   void refreshTopBarTelemetry();
-  setInterval(() => { if (!document.hidden && !powerPaused && !gameModeActive) void refreshTopBarTelemetry(); }, 2500);
+  topBarTelemetryTimer = setInterval(() => { if (!document.hidden && !powerPaused && !gameModeActive) void refreshTopBarTelemetry(); }, 2500);
 }
 // === v0.23.0: Optional Minimal Weather Capsule (Default OFF, Zero Background Traffic) ===
 function formatWeatherTemp(tempC) {
@@ -15915,10 +15905,13 @@ syncWeatherTimer();
 renderFloatingLyrics();
 renderDesktopWidgets();
 
+var topBarTelemetryTimer = null;
+
 // Prune ~1,150 idle Settings form DOM nodes on dedicated Tauri Dock window (Settings always opens in its own native window).
 if (window.__TAURI__ && !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settingsPanel) {
   settingsPanel.querySelector('#settingsWorkspace')?.replaceChildren();
   settingsPanel.dataset.pruned = '1';
+  prefElCache.clear();
 }
 
-window.addEventListener('beforeunload', () => { flushPendingPreferences(); clearTimeout(sharedStateTimer); clearTimeout(drivesDirtyTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); clearInterval(weatherTimer); clearInterval(audioMeterTimer); clearInterval(syncedLrcTicker); stopEyedropperPolling(); });
+window.addEventListener('beforeunload', () => { flushPendingPreferences(); clearTimeout(sharedStateTimer); clearTimeout(drivesDirtyTimer); clearInterval(perfFlyoutTimer); clearInterval(pomoTimer); clearInterval(weatherTimer); clearInterval(audioMeterTimer); clearInterval(syncedLrcTicker); clearInterval(dynamicIconsTimer); clearInterval(keepAwakeTimer); clearInterval(topBarTelemetryTimer); stopEyedropperPolling(); });
