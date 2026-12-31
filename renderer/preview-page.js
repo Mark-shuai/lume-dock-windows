@@ -15,6 +15,63 @@
   let liveInFlight = false;
   let kbIndex = -1;
   const thumbCache = new Map();
+  const SVG_SPEAKER_ON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.9v9.4L5.1 9.8H2.5z" fill="currentColor"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8M12.9 3.9a5.8 5.8 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>';
+  const SVG_SPEAKER_MUTE = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.9v9.4L5.1 9.8H2.5z" fill="currentColor"/><path d="M10.8 6l3.4 4m0-4-3.4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+  function exeStem(raw) {
+    return String(raw || '').trim().toLowerCase().replace(/^.*[/\\]/, '').replace(/\.exe$/i, '');
+  }
+
+  function matchAudioSession(sessions, pid, exeKey, appName) {
+    if (!Array.isArray(sessions) || !sessions.length) return null;
+    const targetPid = Number(pid) || 0;
+    if (targetPid > 0) {
+      const exact = sessions.find((s) => Number(s?.pid) === targetPid);
+      if (exact) return exact;
+    }
+    const stem = exeStem(exeKey);
+    const lowName = String(appName || '').trim().toLowerCase();
+    const candidates = sessions.filter((s) => {
+      const sStem = exeStem(s?.exeName);
+      const sName = String(s?.name || '').trim().toLowerCase();
+      return (stem && sStem && sStem === stem) || (lowName && sName && sName === lowName);
+    });
+    if (!candidates.length) return null;
+    return candidates.find((s) => s.active) || candidates[0];
+  }
+
+  function paintMuteBtn(btn, muted, en) {
+    const isMuted = Boolean(muted);
+    btn.classList.toggle('is-muted', isMuted);
+    btn.setAttribute('aria-pressed', String(isMuted));
+    btn.innerHTML = isMuted ? SVG_SPEAKER_MUTE : SVG_SPEAKER_ON;
+    const tip = isMuted
+      ? (en ? 'Unmute app audio' : '取消应用静音')
+      : (en ? 'Mute app audio' : '一键静音此应用');
+    btn.title = tip;
+    btn.setAttribute('aria-label', tip);
+  }
+
+  async function hydrateAudioMute(gen) {
+    if (!listEl || !state) return;
+    const res = await invoke('cmd_list_audio_sessions').catch(() => null);
+    if (gen !== thumbGen || !res?.supported || !Array.isArray(res.sessions)) return;
+    const en = state?.lang === 'en-US';
+    for (const card of listEl.querySelectorAll('.win-card[data-hwnd]')) {
+      const btn = card.querySelector('.win-mute');
+      if (!btn) continue;
+      const session = matchAudioSession(res.sessions, card.dataset.pid, state.exeKey, state.name);
+      if (session && Number(session.pid) > 0) {
+        btn.dataset.audioPid = String(session.pid);
+        btn.hidden = false;
+        card.classList.add('has-audio');
+        paintMuteBtn(btn, session.muted, en);
+      } else {
+        btn.hidden = true;
+        card.classList.remove('has-audio');
+      }
+    }
+  }
 
   function stopLiveRefresh() {
     clearInterval(liveTimer);
@@ -204,6 +261,7 @@
       card.className = `win-card${w.active ? ' is-active' : ''}`;
       card.setAttribute('role', 'listitem');
       card.dataset.hwnd = String(w.hwnd);
+      card.dataset.pid = String(Number(w.pid) || 0);
 
       const mainBtn = document.createElement('button');
       mainBtn.type = 'button';
@@ -233,6 +291,12 @@
         frame.appendChild(ph);
       }
       mainBtn.append(head, frame);
+
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.className = 'win-mute';
+      muteBtn.hidden = true;
+      paintMuteBtn(muteBtn, false, en);
 
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
@@ -268,10 +332,11 @@
         tools.appendChild(b);
       }
 
-      card.append(mainBtn, closeBtn, tools);
+      card.append(mainBtn, muteBtn, closeBtn, tools);
       listEl.appendChild(card);
     }
     void hydrateThumbs(gen);
+    void hydrateAudioMute(gen);
     startLiveRefresh(gen);
   }
 
@@ -371,6 +436,27 @@
       }
       void invoke('cmd_hide_window_preview');
       await invoke('cmd_window_action', { payload: { action: act, hwnd } }).catch(() => null);
+      return;
+    }
+    const muteBtn = event.target.closest('.win-mute');
+    if (muteBtn) {
+      event.stopPropagation();
+      const audioPid = Number(muteBtn.dataset.audioPid) || 0;
+      if (audioPid <= 0) return;
+      const nextMuted = !muteBtn.classList.contains('is-muted');
+      const en = state?.lang === 'en-US';
+      for (const b of listEl.querySelectorAll(`.win-mute[data-audio-pid="${audioPid}"]`)) {
+        paintMuteBtn(b, nextMuted, en);
+      }
+      const res = await invoke('cmd_set_app_audio_volume', { pid: audioPid, percent: null, muted: nextMuted }).catch(() => null);
+      if (res?.sessions) {
+        const updated = res.sessions.find((s) => Number(s?.pid) === audioPid);
+        if (updated) {
+          for (const b of listEl.querySelectorAll(`.win-mute[data-audio-pid="${audioPid}"]`)) {
+            paintMuteBtn(b, updated.muted, en);
+          }
+        }
+      }
       return;
     }
     if (event.target.closest('.win-close')) {

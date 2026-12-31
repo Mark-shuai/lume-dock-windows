@@ -93,6 +93,39 @@ pub async fn cmd_run_system_action(
 }
 
 #[tauri::command]
+pub async fn cmd_get_desktop_icons_visible() -> Option<bool> {
+    tauri::async_runtime::spawn_blocking(win_desktop::get_desktop_icons_visible)
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tauri::command]
+pub async fn cmd_set_desktop_icons_visible(
+    visible: bool,
+    from_presentation: Option<bool>,
+) -> win_desktop::SystemActionResult {
+    let from_pres = from_presentation.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        win_desktop::set_desktop_icons_visible(visible, from_pres)
+    })
+    .await
+    .unwrap_or(win_desktop::SystemActionResult {
+        ok: false,
+        message: Some("切换桌面图标显隐失败".into()),
+    })
+}
+
+#[tauri::command]
+pub async fn cmd_set_desktop_dblclick_toggle(app: AppHandle, enabled: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        win_desktop::set_desktop_dblclick_toggle_enabled(&app, enabled)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[tauri::command]
 pub async fn cmd_import_icon_pack(
     app: AppHandle,
     targets: Vec<win_desktop::IconPackTarget>,

@@ -630,6 +630,8 @@
     ['audioReactiveIslandToggle', 'Audio-Reactive Beat Spectrum', 'Drive Dynamic Island EQ & spinning album halo with real WASAPI peak levels (zero mic permission)'],
     ['audioReactiveDockToggle', 'Dock Bottom Music Aurora Bar', 'Glow a sleek 2.5px aurora ribbon along the Dock edge reacting live to WASAPI music beats (0% Game-Mode CPU)'],
     ['presentationModeToggle', 'Presentation / Recording Shield', 'Instantly hide unread badges, desktop notes, floating lyrics, clipboard, drop shelf & Dynamic Island popups'],
+    ['presentationHideDesktopIconsToggle', 'Auto-Hide Desktop Icons in Presentation Shield', 'Hide Windows desktop icons when Presentation Shield is active and automatically restore them on exit (default OFF)'],
+    ['desktopDblClickToggleIconsToggle', 'Double-Click Blank Desktop to Toggle Icons', 'Double-click any empty desktop area to hide or restore all desktop icons for an unobstructed wallpaper view (default OFF, zero injection)'],
     ['floatingLyricsToggle', 'Floating Desktop Lyrics Capsule', 'Show a minimal lockable lyrics / now-playing pill above the Dock'],
     ['showDropShelfToggle', 'Show Dock Drop Shelf Icon', 'Drag & stage temporary files on the Dock with one-click path copy & native ZIP packing'],
     ['glassNotificationsToggle', 'Glass Notifications & Notification Center', 'Off by default; reads Windows alerts via official WinRT API and renders them with your active Dock glass theme'],

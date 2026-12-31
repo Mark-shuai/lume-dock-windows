@@ -195,6 +195,37 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .win-card.has-audio .win-card-head {
+      padding-right: 46px;
+    }
+    .win-mute {
+      position: absolute;
+      top: 5px;
+      right: 27px;
+      width: 20px;
+      height: 20px;
+      border: 0;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--ink);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    :root[data-theme="light"] .win-mute {
+      background: rgba(15, 23, 42, 0.07);
+    }
+    .win-mute:hover { background: var(--btn-hover); }
+    .win-mute.is-muted {
+      background: rgba(239, 68, 68, 0.28);
+      color: #ff8585;
+    }
+    :root[data-theme="light"] .win-mute.is-muted {
+      background: rgba(220, 38, 38, 0.14);
+      color: #dc2626;
+    }
+    .win-mute[hidden] { display: none; }
     .win-close {
       position: absolute;
       top: 5px;

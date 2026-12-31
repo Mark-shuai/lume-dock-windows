@@ -1,5 +1,6 @@
 window.createIconEditor = function ({ store, changed, notify, beforeOpen, afterClose, setGroupCover }) {
   const dialog = document.querySelector('#iconDialog');
+  const dropZone = document.querySelector('#iconDropZone') || dialog?.querySelector('.icon-preview');
   const image = document.querySelector('#customIconPreview');
   const name = document.querySelector('#customIconName');
   const error = document.querySelector('#customIconError');
@@ -49,6 +50,129 @@ window.createIconEditor = function ({ store, changed, notify, beforeOpen, afterC
     reset.disabled = value || !hasCustomVisual(selected);
     choose.textContent = value ? '正在读取…' : '选择图片…';
   }
+  function setDropActive(active) {
+    dropZone?.classList.toggle('is-drop-ready', Boolean(active && dialog?.open && !busy));
+  }
+  function applyDecodedIcon(dataUrl) {
+    if (!selected || !dataUrl) return;
+    if (selected.type === 'group' && selected.coverIcon) {
+      selected.coverIcon = undefined;
+      if (typeof setGroupCover === 'function') setGroupCover(selected, '');
+    }
+    store.set(selected, dataUrl);
+    changed();
+    preview();
+    error.textContent = '';
+    notify('图标已更换');
+  }
+  function normalizeImageFileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || file.size > 8 * 1024 * 1024) {
+        reject(new Error('图标文件大小超出限制（最大 8 MB）'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('无法读取该图片文件'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('不支持的图片格式或文件已损坏'));
+        img.onload = () => {
+          const maxSide = 256;
+          const scale = Math.min(1, maxSide / Math.max(1, img.width, img.height));
+          const w = Math.max(16, Math.round(img.width * scale));
+          const h = Math.max(16, Math.round(img.height * scale));
+          const side = Math.max(w, h);
+          const canvas = document.createElement('canvas');
+          canvas.width = side;
+          canvas.height = side;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, Math.round((side - w) / 2), Math.round((side - h) / 2), w, h);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  async function applyDroppedFile(file) {
+    if (busy || !selected || !file) return;
+    error.textContent = '';
+    setBusy(true);
+    try {
+      const filePath = window.dockAPI?.getPathForFile?.(file) || file.path || '';
+      if (filePath && window.dockAPI?.loadCustomIconFromPath) {
+        const result = await window.dockAPI.loadCustomIconFromPath(filePath);
+        if (result?.ok && result.icon) {
+          applyDecodedIcon(result.icon);
+          return;
+        }
+      }
+      const dataUrl = await normalizeImageFileToDataUrl(file);
+      applyDecodedIcon(dataUrl);
+    } catch (failure) {
+      error.textContent = failure?.message || '无法读取拖入的图片文件';
+    } finally {
+      setDropActive(false);
+      setBusy(false);
+    }
+  }
+  async function handleExternalDrop(paths) {
+    setDropActive(false);
+    if (busy || !dialog?.open || !selected) return false;
+    const first = Array.isArray(paths) ? paths.find((p) => /\.(png|jpe?g|webp|ico|bmp|gif)$/i.test(String(p || ''))) : '';
+    if (!first) {
+      error.textContent = '请拖入 PNG、JPG、WebP 或 ICO 图片文件';
+      return true;
+    }
+    if (!window.dockAPI?.loadCustomIconFromPath) {
+      error.textContent = '当前环境不支持按路径读取图片，请点击选择图片';
+      return true;
+    }
+    error.textContent = '';
+    setBusy(true);
+    try {
+      const result = await window.dockAPI.loadCustomIconFromPath(first);
+      if (result?.ok && result.icon) applyDecodedIcon(result.icon);
+      else error.textContent = result?.message || '无法读取拖入的图片文件';
+    } catch (failure) {
+      error.textContent = failure?.message || '图标保存失败，请重试';
+    } finally {
+      setBusy(false);
+    }
+    return true;
+  }
+
+  dialog?.addEventListener('dragenter', (event) => {
+    if (!dialog.open || busy || ![...(event.dataTransfer?.types || [])].includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDropActive(true);
+  });
+  dialog?.addEventListener('dragover', (event) => {
+    if (!dialog.open || busy || ![...(event.dataTransfer?.types || [])].includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    setDropActive(true);
+  });
+  dialog?.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget && dialog.contains(event.relatedTarget)) return;
+    setDropActive(false);
+  });
+  dialog?.addEventListener('drop', (event) => {
+    if (!dialog.open || ![...(event.dataTransfer?.types || [])].includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDropActive(false);
+    const files = [...(event.dataTransfer?.files || [])];
+    const imgFile = files.find((f) => /^image\//i.test(f.type || '') || /\.(png|jpe?g|webp|ico|bmp|gif)$/i.test(f.name || ''));
+    if (!imgFile) {
+      error.textContent = '请拖入 PNG、JPG、WebP 或 ICO 图片文件';
+      return;
+    }
+    void applyDroppedFile(imgFile);
+  });
+
   groupPresetGrid?.addEventListener('click', (event) => {
     const btn = event.target.closest('.cover-preset-btn[data-cover-id]');
     if (!btn || busy || !selected || selected.type !== 'group') return;
@@ -72,14 +196,8 @@ window.createIconEditor = function ({ store, changed, notify, beforeOpen, afterC
     setBusy(true);
     try {
       const result = await window.dockAPI.pickCustomIcon();
-      if (result.ok) {
-        if (selected?.type === 'group' && selected.coverIcon) {
-          selected.coverIcon = undefined;
-          if (typeof setGroupCover === 'function') setGroupCover(selected, '');
-        }
-        store.set(selected, result.icon);
-        changed(); preview(); notify('图标已更换');
-      } else if (!result.canceled) error.textContent = result.message || '无法读取这张图片';
+      if (result.ok) applyDecodedIcon(result.icon);
+      else if (!result.canceled) error.textContent = result.message || '无法读取这张图片';
     } catch (failure) { error.textContent = failure.message || '图标保存失败，请重试'; }
     finally { setBusy(false); }
   });
@@ -95,7 +213,7 @@ window.createIconEditor = function ({ store, changed, notify, beforeOpen, afterC
   });
   close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-  dialog.addEventListener('close', () => { revision++; selected = null; afterClose(); });
+  dialog.addEventListener('close', () => { setDropActive(false); revision++; selected = null; afterClose(); });
   return {
     async open(item) {
       if (!item || item.type === 'separator' || dialog.open || opening) return;
@@ -110,5 +228,8 @@ window.createIconEditor = function ({ store, changed, notify, beforeOpen, afterC
       finally { opening = false; }
     },
     refresh() { if (dialog.open && selected && !busy) preview(); },
+    isOpen() { return Boolean(dialog?.open); },
+    setDropActive,
+    handleExternalDrop,
   };
 };

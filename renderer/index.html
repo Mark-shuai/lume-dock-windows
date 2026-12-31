@@ -1001,9 +1001,10 @@
                   <span class="adv-badge">精细调校</span>
                 </summary>
                 <div class="adv-fold-body">
-                  <div class="setting-row theme-setting">
-                    <span><strong>自定义底座背景图片</strong><small id="dockBgImageHint">上传 PNG / JPG / WebP 贴图（本地保存）</small></span>
+                  <div class="setting-row theme-setting image-drop-zone" id="dockBgImageDropZone">
+                    <span><strong>自定义底座背景图片</strong><small id="dockBgImageHint">上传或直接拖入 PNG / JPG / WebP 贴图（本地保存）</small></span>
                     <div class="inline-btn-group">
+                      <span class="drop-zone-pill" aria-hidden="true">松手应用底图</span>
                       <button class="text-button" id="dockBgImageBtn" type="button">选择图片</button>
                       <button class="text-button" id="dockBgImageClearBtn" type="button" hidden>清除</button>
                       <input id="dockBgImageFile" type="file" accept="image/png,image/jpeg,image/webp" hidden />
@@ -1829,6 +1830,14 @@
                   <span><strong>纯净录屏 / 演示护盾模式</strong><small>一键隐藏未读红点、私密待办、悬浮歌词与弹窗</small></span>
                   <input class="switch" id="presentationModeToggle" type="checkbox" />
                 </label>
+                <label class="setting-row">
+                  <span><strong>演示护盾自动隐藏桌面图标</strong><small>开启演示/录屏护盾时一并隐藏桌面图标，关闭或退出后自动恢复（默认关闭）</small></span>
+                  <input class="switch" id="presentationHideDesktopIconsToggle" type="checkbox" />
+                </label>
+                <label class="setting-row">
+                  <span><strong>双击桌面空白处显隐桌面图标</strong><small>在桌面空白处双击左键一键隐藏或恢复全部桌面图标，纯粹欣赏壁纸（默认关闭、零注入）</small></span>
+                  <input class="switch" id="desktopDblClickToggleIconsToggle" type="checkbox" />
+                </label>
               </div>
               <div class="material-section" aria-labelledby="dockLiveWidgetsTitle">
                 <div class="section-heading">
@@ -2303,8 +2312,8 @@
 
       <dialog id="iconDialog" class="icon-dialog" aria-labelledby="iconDialogTitle" aria-describedby="iconDialogCopy">
         <div class="dialog-heading"><h2 id="iconDialogTitle">自定义图标</h2><button class="icon-button" id="closeIconDialog" type="button" aria-label="关闭图标设置">×</button></div>
-        <div class="icon-preview"><img id="customIconPreview" src="./assets/macos/generic.png" alt="" /><strong id="customIconName"></strong></div>
-        <p id="iconDialogCopy">选择 PNG、JPG 或 ICO 图片，建议使用透明背景的正方形图标。原图移动后仍会保留。</p>
+        <div class="icon-preview icon-drop-zone" id="iconDropZone"><img id="customIconPreview" src="./assets/macos/generic.png" alt="" /><strong id="customIconName"></strong><span class="drop-zone-pill" aria-hidden="true">松手更换图标</span></div>
+        <p id="iconDialogCopy">点击选择或直接拖入 PNG、JPG、WebP、ICO 图片，建议使用透明背景的正方形图标。原图移动后仍会保留。</p>
         <div class="group-cover-preset-section" id="groupCoverPresetSection" hidden>
           <p class="group-cover-preset-title">内置分组封面图标库（一键切换，无需准备图片）</p>
           <div class="cover-preset-grid" id="iconDialogGroupPresets" role="group" aria-label="内置分组封面图标"></div>

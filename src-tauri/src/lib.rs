@@ -51,7 +51,7 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use win_apps::{default_targets, list_apps, scan_desktop, DefaultTargets, ListAppsResult, ScanDesktopResult};
-use win_icons::{decode_custom_icon_file, get_icon_cached};
+use win_icons::{decode_custom_icon_file, get_icon_cached, load_image_data_url_file};
 use win_monitor::{
     apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, get_displays_snapshot,
     hide_preview_window, schedule_zoom_reset, set_all_docks_visible, set_boss_hidden,
@@ -1257,6 +1257,74 @@ async fn cmd_pick_custom_icon(app: AppHandle) -> PickCustomIconResult {
             icon: None,
             canceled: None,
             message: Some(msg),
+        },
+    }
+}
+
+#[tauri::command]
+async fn cmd_load_custom_icon_from_path(path: String) -> PickCustomIconResult {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: None,
+            message: Some("未提供图片路径".into()),
+        };
+    }
+    let res = tauri::async_runtime::spawn_blocking(move || decode_custom_icon_file(&trimmed)).await;
+    match res {
+        Ok(Ok(data_url)) => PickCustomIconResult {
+            ok: true,
+            icon: Some(data_url),
+            canceled: None,
+            message: None,
+        },
+        Ok(Err(msg)) => PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: None,
+            message: Some(msg),
+        },
+        Err(_) => PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: None,
+            message: Some("图标解码失败".into()),
+        },
+    }
+}
+
+#[tauri::command]
+async fn cmd_load_image_data_url(path: String) -> PickCustomIconResult {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: None,
+            message: Some("未提供图片路径".into()),
+        };
+    }
+    let res = tauri::async_runtime::spawn_blocking(move || load_image_data_url_file(&trimmed)).await;
+    match res {
+        Ok(Ok(data_url)) => PickCustomIconResult {
+            ok: true,
+            icon: Some(data_url),
+            canceled: None,
+            message: None,
+        },
+        Ok(Err(msg)) => PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: None,
+            message: Some(msg),
+        },
+        Err(_) => PickCustomIconResult {
+            ok: false,
+            icon: None,
+            canceled: None,
+            message: Some("图片读取失败".into()),
         },
     }
 }
@@ -3068,6 +3136,8 @@ fn graceful_quit_app(app: &AppHandle, shared: &Arc<SharedApp>) {
     win_clipboard::stop_clipboard_listener();
     win_clipboard::clear_history();
     win_desktop::stop_keep_awake_on_exit();
+    win_desktop::stop_desktop_dblclick_hook();
+    win_desktop::restore_desktop_icons_on_exit();
     stop_taskbar_enforcement(shared);
     win_taskbar::restore_if_taken_over(&app_data_dir(app));
     win_icons::clear_negative_cache();
@@ -3540,6 +3610,9 @@ pub fn run() {
             cmd_system_tools::cmd_set_system_theme,
             cmd_system_tools::cmd_extract_wallpaper_accent,
             cmd_system_tools::cmd_run_system_action,
+            cmd_system_tools::cmd_get_desktop_icons_visible,
+            cmd_system_tools::cmd_set_desktop_icons_visible,
+            cmd_system_tools::cmd_set_desktop_dblclick_toggle,
             cmd_system_tools::cmd_import_icon_pack,
             cmd_system_tools::cmd_import_icon_pack_zip,
             cmd_system_tools::cmd_pack_shelf_zip,
@@ -3621,6 +3694,8 @@ pub fn run() {
             cmd_pick_target,
             cmd_get_icon,
             cmd_pick_custom_icon,
+            cmd_load_custom_icon_from_path,
+            cmd_load_image_data_url,
             cmd_get_default_targets,
             cmd_export_config,
             cmd_import_config,

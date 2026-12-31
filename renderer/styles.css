@@ -72,6 +72,9 @@ body:not(.no-magnify) .dock:has(.dock-item:hover) .dock-status { transform: tran
 .dock-shell.is-drop-target .dock::before { border-color: color-mix(in oklch, var(--primary) 70%, transparent); box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--primary) 55%, transparent), inset 0 1px 0 rgb(255 255 255 / var(--dock-highlight, .65)), 0 8px 22px rgb(0 0 0 / var(--dock-shadow-opacity, .24)); }
 .drop-hint { position: absolute; z-index: 3; left: 50%; bottom: 112px; padding: 7px 12px; border: 1px solid color-mix(in oklch, var(--primary) 45%, transparent); border-radius: 999px; background: color-mix(in oklch, var(--surface-strong) 88%, transparent); color: var(--ink); font-size: 11px; box-shadow: 0 6px 18px rgb(0 0 0 / .2); transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
 .drop-hint.is-danger { border-color: color-mix(in oklch, var(--danger) 55%, transparent); }
+.drop-hint.is-tear-off { z-index: 12; border-color: rgb(239 68 68 / .72); background: color-mix(in srgb, #991b1b 74%, var(--surface-strong)); color: #fff5f5; font-weight: 600; backdrop-filter: blur(18px) saturate(150%); box-shadow: 0 10px 26px rgb(220 38 38 / .38), inset 0 1px 0 rgb(255 255 255 / .24); }
+:root[data-theme="light"] .drop-hint.is-tear-off { background: color-mix(in srgb, #fee2e2 90%, #ffffff); color: #b91c1c; border-color: rgb(220 38 38 / .52); box-shadow: 0 8px 22px rgb(220 38 38 / .2); }
+.dock-item.is-tear-off .dock-icon { opacity: .52; transform: scale(.76) translateY(-10px); filter: saturate(.6) drop-shadow(0 0 12px rgb(239 68 68 / .82)) drop-shadow(0 0 4px rgb(248 113 113 / .7)); transition: transform .16s cubic-bezier(.16,1,.3,1), opacity .16s ease, filter .16s ease; }
 .welcome-taskbar-tip { position: absolute; z-index: 5; left: 50%; bottom: calc(var(--row-height) + 4px); transform: translateX(-50%); max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid color-mix(in oklch, var(--primary) 42%, rgb(255 255 255 / .24)); border-radius: 999px; background: rgb(32 34 42 / .92); box-shadow: 0 8px 24px rgb(0 0 0 / .32), inset 0 1px 0 rgb(255 255 255 / .2); backdrop-filter: blur(18px) saturate(150%); color: #f6f7fa; font-size: 11px; white-space: nowrap; }
 :root[data-theme="light"] .welcome-taskbar-tip { background: rgb(248 250 253 / .95); color: #1d2026; border-color: color-mix(in oklch, var(--primary) 36%, rgb(0 0 0 / .12)); box-shadow: 0 8px 22px rgb(0 0 0 / .16), inset 0 1px 0 rgb(255 255 255 / .9); }
 .welcome-tip-btn, .welcome-tip-close { flex: none; padding: 3px 9px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .2); background: rgb(255 255 255 / .12); color: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
@@ -314,6 +317,11 @@ button:disabled { opacity: .55; cursor: default; }
 .primary-button { border: 0; background: var(--primary); color: white; font-weight: 800; }
 .toast { position: absolute; left: 50%; bottom: 22px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--surface-strong) 92%, transparent); backdrop-filter: blur(18px) saturate(150%); box-shadow: 0 10px 26px rgb(0 0 0 / .24); color: var(--ink); font-size: 11px; font-weight: 500; opacity: 0; transform: translate(-50%, 8px); pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.show.has-action { pointer-events: auto; display: inline-flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; }
+.toast-msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast-action { flex: none; height: 24px; padding: 0 11px; border: 1px solid color-mix(in srgb, var(--primary) 48%, rgb(255 255 255 / .22)); border-radius: 999px; background: color-mix(in srgb, var(--primary) 86%, transparent); color: #ffffff; font-size: 11px; font-weight: 700; line-height: 1; cursor: pointer; transition: filter .12s ease, transform .1s ease; }
+.toast-action:hover { filter: brightness(1.1); }
+.toast-action:active { transform: scale(.96); }
 .toast { z-index: 4; max-width: calc(100% - 48px); text-align: center; }
 body:not(.settings-window) .toast { bottom: min(calc(var(--row-height) - var(--shelf-top) + 12px), calc(100% - 40px)); }
 
@@ -494,6 +502,18 @@ body:not(.settings-window) .toast { bottom: min(calc(var(--row-height) - var(--s
 .icon-preview { display: flex; align-items: center; gap: 16px; margin: 20px 0 16px; min-width: 0; }
 .icon-preview img { width: 72px; height: 72px; object-fit: contain; flex: none; filter: drop-shadow(0 3px 4px rgb(0 0 0 / .16)); }
 .icon-preview strong { font-size: 15px; overflow-wrap: anywhere; }
+.image-drop-zone, .icon-drop-zone { position: relative; border-radius: 12px; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+.icon-drop-zone { padding: 12px 14px; border: 1.5px dashed color-mix(in oklch, var(--line) 85%, transparent); background: color-mix(in oklch, var(--ink) 3%, transparent); }
+.image-drop-zone.is-drop-ready, .icon-drop-zone.is-drop-ready { border-color: var(--primary) !important; background: color-mix(in srgb, var(--primary) 13%, transparent) !important; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 65%, transparent); }
+.drop-zone-pill { display: none; flex: none; padding: 3px 9px; border-radius: 999px; background: var(--primary); color: #ffffff; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.icon-drop-zone .drop-zone-pill { margin-left: auto; }
+.image-drop-zone.is-drop-ready .drop-zone-pill, .icon-drop-zone.is-drop-ready .drop-zone-pill { display: inline-flex; align-items: center; }
+.icon-dialog .dialog-actions { gap: 10px; }
+.icon-dialog .dialog-actions button { border-radius: 10px; font-weight: 600; outline: none; }
+.icon-dialog .dialog-actions .primary-button { color: #ffffff; }
+.icon-dialog .dialog-actions button:focus { outline: none; }
+.icon-dialog .dialog-actions .primary-button:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(255 255 255 / .3), 0 0 0 4px color-mix(in srgb, var(--primary) 62%, transparent); }
+.icon-dialog .dialog-actions .cancel-button:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 60%, transparent); }
 #iconDialogCopy, .icon-dialog-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
 .icon-dialog-hint { margin-top: 16px; }
 .dock-shell:has(.icon-dialog[open]) .dock { visibility: hidden; }
@@ -608,6 +628,13 @@ body.has-window-popover .dock-label { opacity: 0 !important; pointer-events: non
 .window-row.is-minimized .window-row-title { opacity: .68; }
 .window-row-tag { flex: none; font-size: 10px; padding: 1px 5px; border-radius: 5px; background: rgb(255 255 255 / .12); opacity: .78; }
 :root[data-theme="light"] .window-row-tag { background: rgb(0 0 0 / .07); }
+.window-row-mute { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: rgb(255 255 255 / .09); color: inherit; opacity: .88; cursor: pointer; display: grid; place-items: center; transition: background .12s ease, color .12s ease, opacity .12s ease; }
+:root[data-theme="light"] .window-row-mute { background: rgb(15 23 42 / .07); }
+.window-row-mute:hover, .window-row-mute:focus-visible { opacity: 1; background: rgb(255 255 255 / .18); }
+:root[data-theme="light"] .window-row-mute:hover, :root[data-theme="light"] .window-row-mute:focus-visible { background: rgb(15 23 42 / .14); }
+.window-row-mute.is-muted { opacity: 1; background: rgb(239 68 68 / .28); color: #ff8585; }
+:root[data-theme="light"] .window-row-mute.is-muted { background: rgb(220 38 38 / .14); color: #dc2626; }
+.window-row-mute[hidden] { display: none; }
 .window-row-close { flex: none; width: 24px; height: 24px; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; opacity: .58; font-size: 15px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
 .window-row-close:hover, .window-row-close:focus-visible { opacity: 1; background: rgb(255 59 48 / .24); color: #ff6961; }
 /* Live thumbnail preview strip for hover window popover (Tauri Win32 PrintWindow) */
@@ -618,6 +645,8 @@ body.has-window-popover .dock-label { opacity: 0 !important; pointer-events: non
 .window-popover.has-thumbs .window-row.is-active { border-color: color-mix(in oklch, var(--primary) 65%, transparent); background: color-mix(in oklch, var(--primary) 18%, transparent); }
 .window-popover.has-thumbs .window-row-main { flex-direction: column; align-items: stretch; gap: 6px; padding: 7px 7px 7px; }
 .window-row-head { display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 22px; }
+.window-popover.has-thumbs .window-row.has-audio .window-row-head { padding-right: 46px; }
+.window-popover.has-thumbs .window-row-mute { position: absolute; top: 4px; right: 27px; width: 20px; height: 20px; border-radius: 5px; }
 .window-popover.has-thumbs .window-row-close { position: absolute; top: 4px; right: 4px; margin-right: 0; width: 20px; height: 20px; font-size: 13px; border-radius: 5px; }
 .window-thumb-frame { width: 100%; height: 104px; border-radius: 7px; overflow: hidden; background: rgb(0 0 0 / .28); border: 1px solid rgb(255 255 255 / .08); display: grid; place-items: center; }
 :root[data-theme="light"] .window-thumb-frame { background: rgb(0 0 0 / .07); border-color: rgb(0 0 0 / .07); }

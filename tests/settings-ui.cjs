@@ -1421,6 +1421,136 @@ app.whenReady().then(async () => {
     })()`);
     await prefs('window.selectSettingsTab("appearance")');
 
+    // v0.35.6 Route B E2E: #6 tear-off removal + Undo toast, #7 desktop icon toggles default OFF, #8 hover preview per-app mute, #9 drag-drop Dock bg & custom icon
+    const routeBDefaults = await prefs(`(() => ({
+      presHide: document.querySelector('#presentationHideDesktopIconsToggle')?.checked,
+      dblClick: document.querySelector('#desktopDblClickToggleIconsToggle')?.checked,
+      hasBgDrop: Boolean(document.querySelector('#dockBgImageDropZone')),
+    }))()`);
+    assert.deepEqual(routeBDefaults, { presHide: false, dblClick: false, hasBgDrop: true }, 'Route B desktop icon toggles default OFF and bg dropzone exists');
+
+    // #6: Pointer tear-off drag past 68px arms danger hint, pointerup unpins + shows Undo toast, clicking Undo restores exact item & index
+    const tearRes = await js(`(() => {
+      const targetEl = dockRow.querySelector('.dock-item[data-id]');
+      const targetId = targetEl.dataset.id;
+      const beforeCount = items.length;
+      const beforeIndex = items.findIndex(e => e.id === targetId);
+      const r = targetEl.getBoundingClientRect();
+      const cx = Math.round(r.left + r.width / 2);
+      const cy = Math.round(r.top + r.height / 2);
+      targetEl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 41, clientX: cx, clientY: cy }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 41, clientX: cx, clientY: cy - 12 }));
+      const rowTop = dockRow.getBoundingClientRect().top;
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 41, clientX: cx, clientY: Math.round(rowTop - 92) }));
+      const armed = targetEl.classList.contains('is-tear-off') && !document.querySelector('#dropHint').hidden && document.querySelector('#dropHint').classList.contains('is-tear-off');
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 41, clientX: cx, clientY: Math.round(rowTop - 92) }));
+      const afterRemoveCount = items.length;
+      const removedGone = !items.some(e => e.id === targetId);
+      const undoBtn = document.querySelector('#toast.show.has-action .toast-action');
+      const hasUndo = Boolean(undoBtn);
+      undoBtn?.click();
+      const afterUndoCount = items.length;
+      const restoredIdx = items.findIndex(e => e.id === targetId);
+      return { armed, beforeCount, afterRemoveCount, removedGone, hasUndo, afterUndoCount, beforeIndex, restoredIdx };
+    })()`);
+    assert.equal(tearRes.armed, true, 'dragging pinned icon 92px above Dock must arm tear-off pill');
+    assert.equal(tearRes.afterRemoveCount, tearRes.beforeCount - 1, 'releasing armed tear-off icon removes it from Dock');
+    assert.equal(tearRes.removedGone, true, 'removed item disappears immediately');
+    assert.equal(tearRes.hasUndo, true, 'interactive Undo button appears inside toast');
+    assert.equal(tearRes.afterUndoCount, tearRes.beforeCount, 'clicking Undo restores item count');
+    assert.equal(tearRes.restoredIdx, tearRes.beforeIndex, 'clicking Undo restores exact original index');
+
+    // #8: Hover window preview popover renders single-app Mute button beside Close button and toggles mute state without closing popover
+    let mockMuteState = false;
+    const mockMuteCalls = [];
+    ipcMain.removeHandler('dock:list-audio-sessions');
+    ipcMain.removeHandler('dock:set-app-audio-volume');
+    ipcMain.handle('dock:list-audio-sessions', () => ({
+      supported: true,
+      sessions: [{ pid: 4321, name: 'DemoPlayer', exeName: 'demoplayer.exe', percent: 80, muted: mockMuteState, active: true }],
+    }));
+    ipcMain.handle('dock:set-app-audio-volume', (_ev, args) => {
+      mockMuteCalls.push(args);
+      mockMuteState = Boolean(args?.muted);
+      return {
+        supported: true,
+        sessions: [{ pid: 4321, name: 'DemoPlayer', exeName: 'demoplayer.exe', percent: 80, muted: mockMuteState, active: true }],
+      };
+    });
+    const muteRes = await js(`(async () => {
+      const fakeGroup = {
+        exeKey: 'demoplayer.exe',
+        appName: 'DemoPlayer',
+        windows: [{ hwnd: '9001', pid: 4321, title: 'Demo Video - 1080p', active: true, minimized: false, topmost: false, opacity: 100 }],
+      };
+      windowPopoverState = { exeKey: 'demoplayer.exe', name: 'DemoPlayer', target: null, launchArgs: '', itemId: null, article: dockRow.querySelector('.dock-item') };
+      windowPopover.hidden = false;
+      renderWindowPopover(fakeGroup);
+      await new Promise(r => setTimeout(r, 120));
+      const btn = windowPopoverList.querySelector('.window-row-mute');
+      const visibleBefore = Boolean(btn && !btn.hidden);
+      const pressedBefore = btn?.getAttribute('aria-pressed');
+      btn?.click();
+      await new Promise(r => setTimeout(r, 80));
+      const pressedAfter = btn?.getAttribute('aria-pressed');
+      const isMutedClass = Boolean(btn?.classList.contains('is-muted'));
+      const stillOpen = !windowPopover.hidden;
+      closeWindowPopover();
+      return { visibleBefore, pressedBefore, pressedAfter, isMutedClass, stillOpen };
+    })()`);
+    assert.equal(muteRes.visibleBefore, true, 'window preview card reveals mute button when matching audio session exists');
+    assert.equal(muteRes.pressedBefore, 'false', 'mute button starts unmuted');
+    assert.equal(muteRes.pressedAfter, 'true', 'clicking mute button sets aria-pressed=true');
+    assert.equal(muteRes.isMutedClass, true, 'clicking mute button applies crimson .is-muted state');
+    assert.equal(muteRes.stillOpen, true, 'clicking mute button keeps preview popover open');
+    assert.equal(mockMuteCalls.length, 1, 'setAppAudioVolume invoked once');
+    assert.equal(mockMuteCalls[0].pid, 4321);
+    assert.equal(mockMuteCalls[0].muted, true);
+
+    // #9: Drag-and-drop PNG image onto #dockBgImageDropZone applies background image immediately
+    const bgDropRes = await prefs(`(async () => {
+      const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const file = new File([bytes], 'skin.png', { type: 'image/png' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const zone = document.querySelector('#dockBgImageDropZone');
+      zone.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const highlighted = zone.classList.contains('is-drop-ready');
+      zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      await new Promise(r => setTimeout(r, 120));
+      const applied = Boolean(settings.dockBgImage && settings.dockBgImage.startsWith('data:image/'));
+      document.querySelector('#dockBgImageClearBtn')?.click();
+      return { highlighted, applied, cleared: settings.dockBgImage === '' };
+    })()`);
+    assert.equal(bgDropRes.highlighted, true, 'dragging image over #dockBgImageDropZone highlights .is-drop-ready');
+    assert.equal(bgDropRes.applied, true, 'dropping PNG onto #dockBgImageDropZone applies dockBgImage');
+    assert.equal(bgDropRes.cleared, true, 'clearing dockBgImage restores clean state');
+
+    // #9b: Drag-and-drop PNG image onto #iconDialog replaces custom icon immediately
+    const iconDropRes = await prefs(`(async () => {
+      const sampleItem = items.find(e => e.type !== 'separator');
+      await iconEditor.open(sampleItem);
+      const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const file = new File([bytes], 'custom.png', { type: 'image/png' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const dlg = document.querySelector('#iconDialog');
+      const dz = document.querySelector('#iconDropZone');
+      dlg.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const highlighted = dz.classList.contains('is-drop-ready');
+      dlg.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      await new Promise(r => setTimeout(r, 140));
+      const stored = Boolean(customIconStore.get(sampleItem));
+      document.querySelector('#resetCustomIcon')?.click();
+      dlg.close();
+      return { highlighted, stored, restored: !customIconStore.get(sampleItem) };
+    })()`);
+    assert.equal(iconDropRes.highlighted, true, 'dragging image over #iconDialog highlights #iconDropZone');
+    assert.equal(iconDropRes.stored, true, 'dropping PNG onto #iconDialog stores custom icon');
+    assert.equal(iconDropRes.restored, true, 'resetting custom icon cleans up test fixture');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

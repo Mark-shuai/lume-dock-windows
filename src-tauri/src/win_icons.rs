@@ -215,6 +215,41 @@ pub fn decode_custom_icon_file(file_path: &str) -> Result<String, String> {
     decode_custom_icon_bytes(&bytes)
 }
 
+pub fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 2 && &bytes[..2] == b"BM" {
+        return Some("image/bmp");
+    }
+    None
+}
+
+pub fn encode_image_data_url_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() || bytes.len() > 12 * 1024 * 1024 {
+        return Err("图片文件大小超出限制（最大 12 MB）".to_string());
+    }
+    let Some(mime) = detect_image_mime(bytes) else {
+        return Err("仅支持拖入 PNG、JPG、WebP、GIF 或 BMP 图片".to_string());
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{b64}"))
+}
+
+pub fn load_image_data_url_file(file_path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(file_path).map_err(|_| "无法读取图片文件".to_string())?;
+    encode_image_data_url_bytes(&bytes)
+}
+
 /// Returns true when `path` points directly to a standalone raster/icon image file.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_direct_image_icon_path(path: &str) -> bool {
@@ -1026,5 +1061,16 @@ mod tests {
         let mask = vec![255, 255, 255, 0, 0, 0, 0, 0];
         let combined = combine_hicon_color_and_mask_to_rgba(&color, Some(&mask)).unwrap();
         assert_eq!(combined, vec![30, 20, 10, 0, 50, 100, 200, 255]);
+    }
+
+    #[test]
+    fn detect_image_mime_and_encode_data_url_validate_magic_bytes() {
+        assert_eq!(detect_image_mime(b"\x89PNG\r\n\x1a\n1234"), Some("image/png"));
+        assert_eq!(detect_image_mime(b"\xFF\xD8\xFF\xE0"), Some("image/jpeg"));
+        assert_eq!(detect_image_mime(b"RIFF\x00\x00\x00\x00WEBP"), Some("image/webp"));
+        assert_eq!(detect_image_mime(b"not-an-image"), None);
+        let url = encode_image_data_url_bytes(b"\x89PNG\r\n\x1a\n\x00").unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        assert!(encode_image_data_url_bytes(b"hello world").is_err());
     }
 }

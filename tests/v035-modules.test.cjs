@@ -295,4 +295,37 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(monRs, /dock:drives-dirty/);
   const bridgeJs = fs.readFileSync(path.join(ROOT, 'renderer/tauri-bridge.js'), 'utf8');
   assert.match(bridgeJs, /onDrivesDirty/);
+
+  // 19. Route B (v0.35.6): Dock icon tear-off removal + Undo toast, blank-desktop double-click & presentation hide desktop icons, hover preview per-app mute, Settings drag-drop image loaders
+  assert.match(appJs, /const TEAR_OFF_ARM_PX\s*=/);
+  assert.match(appJs, /function computeDockTearOffDistance\b/);
+  assert.match(appJs, /toast\.classList\.contains\('has-action'\)/);
+  assert.match(appJs, /presentationHideDesktopIcons:\s*false/);
+  assert.match(appJs, /desktopDblClickToggleIcons:\s*false/);
+  assert.match(appJs, /function hydrateInlineWindowAudioMute\b/);
+  assert.match(appJs, /function applyDockBgImageFile\b/);
+  assert.ok(html.includes('id="presentationHideDesktopIconsToggle"'), 'index.html must include #presentationHideDesktopIconsToggle');
+  assert.ok(html.includes('id="desktopDblClickToggleIconsToggle"'), 'index.html must include #desktopDblClickToggleIconsToggle');
+  assert.ok(html.includes('id="dockBgImageDropZone"'), 'index.html must include #dockBgImageDropZone');
+  assert.ok(html.includes('id="iconDropZone"'), 'index.html must include #iconDropZone');
+  const iconEditorJs = fs.readFileSync(path.join(ROOT, 'renderer/icon-editor.js'), 'utf8');
+  assert.match(iconEditorJs, /handleExternalDrop/);
+  const previewHtml = fs.readFileSync(path.join(ROOT, 'renderer/preview.html'), 'utf8');
+  const previewPageJs = fs.readFileSync(path.join(ROOT, 'renderer/preview-page.js'), 'utf8');
+  assert.match(previewHtml, /\.win-mute\b/);
+  assert.match(previewPageJs, /cmd_list_audio_sessions/);
+  assert.match(previewPageJs, /cmd_set_app_audio_volume/);
+  assert.match(desktopRs, /pub struct DesktopBlankDoubleClickState/);
+  assert.match(desktopRs, /pub fn set_desktop_dblclick_toggle_enabled/);
+  assert.match(desktopRs, /pub fn restore_desktop_icons_on_exit/);
+  for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+    assert.equal(desktopRs.includes(banned), false, `win_desktop.rs must never contain injection API ${banned}`);
+  }
+  const iconsRs = fs.readFileSync(path.join(srcDir, 'win_icons.rs'), 'utf8');
+  assert.match(iconsRs, /pub fn load_image_data_url_file/);
+  const sysToolsRs = fs.readFileSync(path.join(srcDir, 'cmd_system_tools.rs'), 'utf8');
+  assert.match(sysToolsRs, /pub async fn cmd_set_desktop_dblclick_toggle/);
+  assert.match(sysToolsRs, /pub async fn cmd_set_desktop_icons_visible/);
+  assert.match(bridgeJs, /loadCustomIconFromPath/);
+  assert.match(bridgeJs, /setDesktopDblClickToggle/);
 });

@@ -57,7 +57,7 @@ const defaultSettings = {
   hoverEffect: 'magnify', magnifyCurve: 'gaussian', magnifyRange: 100, hoverSpeed: 100, hoverLift: 0, hoverSpring: false,
   dockAlign: 'center', dockOffsetX: 0, dockOffsetY: 0, dockZOrder: 'topmost',
   windowPreview: 'off', liveWindowPreview: true, autoWallpaperAccent: false,
-  topBar: false, topBarStyle: 'classic', topBarTransparent: false, topBarAllDisplays: false, glassNotifications: false, glassStartMenu: false, glassAltTab: false, windhawkStartMenuSync: false, windhawkNotifCenterSync: false, windhawkGlassPreset: 'follow-dock', dynamicIsland: true, screenshotFlyin: true, downloadFlyin: true, otpCapture: true, dropNotch: true, audioReactiveIsland: true, audioReactiveDock: false, presentationMode: false, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, onlineLyricsEnabled: false, localLyricsDir: '', showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockFont: 'system', dockClockCustomFont: '', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
+  topBar: false, topBarStyle: 'classic', topBarTransparent: false, topBarAllDisplays: false, glassNotifications: false, glassStartMenu: false, glassAltTab: false, windhawkStartMenuSync: false, windhawkNotifCenterSync: false, windhawkGlassPreset: 'follow-dock', dynamicIsland: true, screenshotFlyin: true, downloadFlyin: true, otpCapture: true, dropNotch: true, audioReactiveIsland: true, audioReactiveDock: false, presentationMode: false, presentationHideDesktopIcons: false, desktopDblClickToggleIcons: false, floatingLyrics: false, floatingLyricsLocked: false, floatingLyricsSize: 18, floatingLyricsOpacity: 88, floatingLyricsX: null, floatingLyricsY: null, onlineLyricsEnabled: false, localLyricsDir: '', showDropShelf: false, showDockClock: false, dockClockStyle: 'time-date', dockClockPosition: 'right', dockClockFont: 'system', dockClockCustomFont: '', dockClockRadius: 15, dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockOpacity: 42, dockClockGap: 12, dockClockOffsetY: 0, dynamicIcons: true, wheelSwitchDesktop: false,
   dockWidgetCpu: false, dockWidgetRam: false, dockWidgetNet: false, dockWidgetWeather: false, dockWidgetBattery: false, dockWidgetVolume: false, dockWidgetDisk: false, dockWidgetClock: false, dockWidgetStyle: 'ring',
   desktopWidgets: false, desktopWidgetClock: true, desktopWidgetNotes: true, desktopWidgetPerf: true, desktopWidgetWeather: false, desktopWidgetCalendar: false, desktopWidgetMedia: false, desktopWidgetPomo: false, desktopWidgetSkin: 'glass', desktopWidgetsLocked: false, desktopWidgetScale: 100, desktopWidgetOpacity: 85,
   autoDayNightTheme: false, dayNightMode: 'system', dayThemeId: 'macos-light', nightThemeId: 'macos-dark', dayStartHour: 7, nightStartHour: 19,
@@ -333,6 +333,8 @@ function normalizeSettings(value) {
   result.audioReactiveIsland = source.audioReactiveIsland !== false;
   result.audioReactiveDock = source.audioReactiveDock === true;
   result.presentationMode = source.presentationMode === true;
+  result.presentationHideDesktopIcons = source.presentationHideDesktopIcons === true;
+  result.desktopDblClickToggleIcons = source.desktopDblClickToggleIcons === true;
   result.floatingLyrics = source.floatingLyrics === true;
   result.floatingLyricsLocked = source.floatingLyricsLocked === true;
   result.floatingLyricsX = source.floatingLyricsX !== null && source.floatingLyricsX !== undefined && source.floatingLyricsX !== '' && Number.isFinite(Number(source.floatingLyricsX))
@@ -843,6 +845,10 @@ function reportHitRectsNow() {
   for (const dlg of document.querySelectorAll('dialog[open]')) {
     const dr = dlg.getBoundingClientRect();
     if (dr.width > 4 && dr.height > 4) pushRect(dr.left - 6, dr.top - 6, dr.right + 6, dr.bottom + 6);
+  }
+  if (toast && toast.classList.contains('show') && toast.classList.contains('has-action')) {
+    const trRect = toast.getBoundingClientRect();
+    if (trRect.width > 4 && trRect.height > 4) pushRect(trRect.left - 4, trRect.top - 4, trRect.right + 4, trRect.bottom + 4);
   }
   const key = rects.map(r => `${r.x},${r.y},${r.width},${r.height}`).join('|');
   if (key === lastHitRectsKey) return;
@@ -1972,7 +1978,7 @@ function syncPreferenceControls() {
   if (magOut) magOut.textContent = `${(settings.magnifyScale / 100).toFixed(2)}×`;
   document.querySelector('#accentColor').value = settings.accentColor;
   document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.accent === settings.accentColor)));
-  for (const key of ['autoExpandDock', 'dodgeWindow', 'showSettingsInDock', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'autoWallpaperAccent', 'liveWindowPreview', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconHoverBg', 'iconReflection', 'hoverSpring', 'topBar', 'topBarTransparent', 'topBarAllDisplays', 'glassNotifications', 'glassStartMenu', 'glassAltTab', 'windhawkStartMenuSync', 'windhawkNotifCenterSync', 'dynamicIsland', 'screenshotFlyin', 'downloadFlyin', 'otpCapture', 'dropNotch', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
+  for (const key of ['autoExpandDock', 'dodgeWindow', 'showSettingsInDock', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'mediaBar', 'showSystemMonitor', 'showWeather', 'dockWidgetCpu', 'dockWidgetRam', 'dockWidgetNet', 'dockWidgetWeather', 'dockWidgetBattery', 'dockWidgetVolume', 'dockWidgetDisk', 'dockWidgetClock', 'autoDayNightTheme', 'autoWallpaperAccent', 'liveWindowPreview', 'groupHoverOpen', 'trashCollectedShortcuts', 'hideDockBackground', 'iconHoverBg', 'iconReflection', 'hoverSpring', 'topBar', 'topBarTransparent', 'topBarAllDisplays', 'glassNotifications', 'glassStartMenu', 'glassAltTab', 'windhawkStartMenuSync', 'windhawkNotifCenterSync', 'dynamicIsland', 'screenshotFlyin', 'downloadFlyin', 'otpCapture', 'dropNotch', 'audioReactiveIsland', 'audioReactiveDock', 'presentationMode', 'presentationHideDesktopIcons', 'desktopDblClickToggleIcons', 'floatingLyrics', 'onlineLyricsEnabled', 'showDropShelf', 'desktopWidgets', 'desktopWidgetClock', 'desktopWidgetNotes', 'desktopWidgetPerf', 'desktopWidgetWeather', 'desktopWidgetCalendar', 'desktopWidgetMedia', 'desktopWidgetPomo', 'desktopWidgetsLocked', 'dynamicIcons', 'wheelSwitchDesktop', 'clipboardHistory', 'winSnapHotkeys', 'snapZonesEnabled', 'autoProfileSwitch']) {
     const el = document.querySelector(`#${key}Toggle`);
     if (el) el.checked = settings[key];
   }
@@ -3149,6 +3155,11 @@ if (!isSettingsWindow && typeof window.dockAPI?.onDrivesDirty === 'function') {
       drivesDirtyTimer = null;
       void refreshRemovableDrives(true);
     }, 120);
+  });
+}
+if (!isSettingsWindow && !isMirrorDock && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && typeof window.dockAPI?.onDesktopIconsToggled === 'function') {
+  window.dockAPI.onDesktopIconsToggled((ev) => {
+    if (ev?.ok && ev?.message && !settings.presentationMode) showToast(ev.message);
   });
 }
 const glassControls = [
@@ -4611,7 +4622,7 @@ function syncActiveProfileItems() {
   };
 }
 
-function save() {
+function save({ replaceItems = false } = {}) {
   if (items.length > 500) { showToast('程序坞最多容纳 500 个入口，请先移除一些入口'); return false; }
   syncActiveProfileItems();
   const result = writeSharedState([
@@ -4621,7 +4632,7 @@ function save() {
     [RECENT_KEY, JSON.stringify(recentItems.slice(0, 20))],
     [LIBRARY_KEY, JSON.stringify(libraryItems)],
     [PROFILES_KEY, JSON.stringify(profileState)],
-  ]);
+  ], { replaceItems });
   if (result) {
     statusCopy.textContent = `已固定 ${items.filter(item => item.type !== 'separator').length} 个应用`;
     renderProfileBar();
@@ -4645,7 +4656,7 @@ function recordRecent(item) {
   if (!powerPaused) runningLaunchTimer = setTimeout(() => void refreshRunningIndicators(true), 1500);
 }
 
-function commitItems(nextItems, nextDismissed = dismissedTargets, nextHidden = hiddenTargets) {
+function commitItems(nextItems, nextDismissed = dismissedTargets, nextHidden = hiddenTargets, { replaceItems = false } = {}) {
   const previous = { items, dismissedTargets, hiddenTargets, libraryItems, profileState };
   const keptIds = new Set(flattenPinnedApps(nextItems).map(item => item.id));
   // Removing a fixed entry must retain a searchable entry in All Apps.
@@ -4653,7 +4664,7 @@ function commitItems(nextItems, nextDismissed = dismissedTargets, nextHidden = h
   items = nextItems;
   dismissedTargets = nextDismissed;
   hiddenTargets = nextHidden;
-  if (save()) return true;
+  if (save({ replaceItems })) return true;
   ({ items, dismissedTargets, hiddenTargets, libraryItems, profileState } = previous);
   return false;
 }
@@ -5838,9 +5849,34 @@ async function handleExternalFileDrop(eventTarget, paths) {
 }
 
 window.__lumeExternalDrag = {
-  over: (target) => applyDropVisual(resolveDropIntent(target)),
-  leave: () => resetDropHint(),
-  drop: (target, paths) => handleExternalFileDrop(target, paths),
+  over: (target) => {
+    if (typeof iconEditor !== 'undefined' && iconEditor?.isOpen?.()) {
+      iconEditor.setDropActive?.(true);
+      return;
+    }
+    const bgDrop = target?.closest?.('#dockBgImageDropZone');
+    document.querySelector('#dockBgImageDropZone')?.classList.toggle('is-drop-ready', Boolean(bgDrop));
+    if (bgDrop || isSettingsWindow) return;
+    applyDropVisual(resolveDropIntent(target));
+  },
+  leave: () => {
+    if (typeof iconEditor !== 'undefined') iconEditor?.setDropActive?.(false);
+    document.querySelector('#dockBgImageDropZone')?.classList.remove('is-drop-ready');
+    resetDropHint();
+  },
+  drop: async (target, paths) => {
+    document.querySelector('#dockBgImageDropZone')?.classList.remove('is-drop-ready');
+    if (typeof iconEditor !== 'undefined' && iconEditor?.isOpen?.()) {
+      await iconEditor.handleExternalDrop?.(paths);
+      return;
+    }
+    if (target?.closest?.('#dockBgImageDropZone')) {
+      await handleDockBgImagePathDrop(paths);
+      return;
+    }
+    if (isSettingsWindow) return;
+    await handleExternalFileDrop(target, paths);
+  },
 };
 
 dockShell.addEventListener('drop', async (event) => {
@@ -6295,9 +6331,35 @@ function reorderDockNodeAtPoint(draggingNode, clientX, clientY) {
   }
 }
 
+const TEAR_OFF_ARM_PX = 68;
+const TEAR_OFF_DISARM_PX = 44;
+
+function computeDockTearOffDistance(clientX, clientY) {
+  const rowRect = dockRow?.getBoundingClientRect?.();
+  if (!rowRect) return 0;
+  const pos = settings.dockPosition || 'bottom';
+  if (pos === 'top') return clientY - rowRect.bottom;
+  if (pos === 'left') return clientX - rowRect.right;
+  if (pos === 'right') return rowRect.left - clientX;
+  return rowRect.top - clientY;
+}
+
+function clearDockTearOffVisual() {
+  dockRow?.querySelectorAll('.dock-item.is-tear-off').forEach(node => node.classList.remove('is-tear-off'));
+  if (dropHint) {
+    dropHint.classList.remove('is-tear-off');
+    if (!dockShell.classList.contains('is-drop-target')) {
+      dropHint.classList.remove('is-danger');
+      dropHint.hidden = true;
+    }
+  }
+}
+
 function finishDockReorder({ commit = false } = {}) {
   const armedMergeTarget = commit ? stackMergeArmedId : null;
+  const tearOffCommit = Boolean(commit && pointerDockDrag?.tearOffArmed);
   clearStackMergeState();
+  clearDockTearOffVisual();
   document.body.classList.remove('is-reordering-dock');
   if (pointerDockDrag?.article && pointerDockDrag.pointerId != null) {
     try { pointerDockDrag.article.releasePointerCapture?.(pointerDockDrag.pointerId); } catch {}
@@ -6309,6 +6371,35 @@ function finishDockReorder({ commit = false } = {}) {
   draggingDockId = null;
   draggingDockCommitted = false;
   dockRow.querySelectorAll('.dock-item.is-dragging').forEach(node => node.classList.remove('is-dragging'));
+  if (tearOffCommit && !alreadyCommitted) {
+    const removedIdx = items.findIndex(entry => entry.id === activeId);
+    if (removedIdx >= 0) {
+      const removedItem = items[removedIdx];
+      const nextItems = items.filter(entry => entry.id !== activeId);
+      if (commitItems(nextItems)) {
+        draggingDockCommitted = true;
+        renderDock();
+        if (settingsPanel.classList.contains('is-open')) renderManageList();
+        const label = removedItem.type === 'separator' ? '分隔线' : (removedItem.name || '应用');
+        const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
+        showToast(isEn ? `Removed “${label}” from Dock` : `已从程序坞移出「${label}」`, {
+          actionLabel: isEn ? 'Undo' : '撤销',
+          durationMs: 5200,
+          onAction: () => {
+            if (items.some(entry => entry.id === removedItem.id)) return;
+            const restored = [...items];
+            restored.splice(Math.min(removedIdx, restored.length), 0, removedItem);
+            if (commitItems(restored, dismissedTargets, hiddenTargets, { replaceItems: true })) {
+              renderDock();
+              if (settingsPanel.classList.contains('is-open')) renderManageList();
+              showToast(isEn ? `Restored “${label}”` : `已恢复「${label}」到程序坞`);
+            }
+          },
+        });
+        return;
+      }
+    }
+  }
   if (commit && armedMergeTarget && armedMergeTarget !== activeId) {
     const targetItem = items.find(e => e.id === armedMergeTarget);
     if (targetItem?.type === 'group') {
@@ -6346,6 +6437,7 @@ dockRow.addEventListener('pointerdown', event => {
     startX: event.clientX,
     startY: event.clientY,
     active: false,
+    tearOffArmed: false,
   };
 });
 window.addEventListener('pointermove', event => {
@@ -6366,6 +6458,30 @@ window.addEventListener('pointermove', event => {
   if (!pointerDockDrag.article.isConnected) {
     finishDockReorder({ commit: false });
     return;
+  }
+  const tearDist = computeDockTearOffDistance(event.clientX, event.clientY);
+  if (!pointerDockDrag.tearOffArmed && tearDist >= TEAR_OFF_ARM_PX) {
+    pointerDockDrag.tearOffArmed = true;
+    clearStackMergeState();
+    if (toast && !toast.classList.contains('has-action')) toast.classList.remove('show');
+    pointerDockDrag.article.classList.add('is-tear-off');
+    if (dropHint) {
+      const entry = items.find(e => e.id === pointerDockDrag.itemId);
+      const label = entry?.type === 'separator' ? '分隔线' : (entry?.name || '图标');
+      const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
+      dropHint.textContent = isEn ? `Release to remove “${label}”` : `松手移出「${label}」`;
+      dropHint.classList.add('is-danger', 'is-tear-off');
+      dropHint.hidden = false;
+    }
+    return;
+  }
+  if (pointerDockDrag.tearOffArmed) {
+    if (tearDist <= TEAR_OFF_DISARM_PX) {
+      pointerDockDrag.tearOffArmed = false;
+      clearDockTearOffVisual();
+    } else {
+      return;
+    }
   }
   reorderDockNodeAtPoint(pointerDockDrag.article, event.clientX, event.clientY);
 });
@@ -6713,6 +6829,7 @@ function buildStandalonePreviewRequest(group, article) {
       lang: typeof activeLocale === 'function' ? activeLocale() : 'zh-CN',
       windows: wins.map(w => ({
         hwnd: String(w.hwnd),
+        pid: Number(w.pid) || 0,
         title: w.title || '',
         active: Boolean(w.active),
         minimized: Boolean(w.minimized),
@@ -6799,6 +6916,7 @@ function renderWindowPopover(group) {
     row.className = `window-row${w.active ? ' is-active' : ''}${w.minimized ? ' is-minimized' : ''}`;
     row.setAttribute('role', 'listitem');
     row.dataset.hwnd = w.hwnd;
+    row.dataset.pid = String(Number(w.pid) || 0);
     const mainBtn = document.createElement('button');
     mainBtn.type = 'button';
     mainBtn.className = 'window-row-main';
@@ -6861,16 +6979,73 @@ function renderWindowPopover(group) {
       if (act === 'toggle-topmost') tb.setAttribute('aria-pressed', String(Boolean(w.topmost)));
       tools.appendChild(tb);
     }
+    const muteBtn = document.createElement('button');
+    muteBtn.type = 'button';
+    muteBtn.className = 'window-row-mute';
+    muteBtn.hidden = true;
+    paintInlineWindowMuteBtn(muteBtn, false);
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'window-row-close';
     closeBtn.textContent = '×';
     closeBtn.title = '关闭窗口';
     closeBtn.setAttribute('aria-label', `关闭 ${w.title}`);
-    row.append(mainBtn, tools, closeBtn);
+    row.append(mainBtn, tools, muteBtn, closeBtn);
     windowPopoverList.appendChild(row);
   }
   if (supportsThumbs) hydrateWindowThumbnails(thumbGen);
+  void hydrateInlineWindowAudioMute(thumbGen, group);
+}
+
+const WIN_SPEAKER_ON_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.9v9.4L5.1 9.8H2.5z" fill="currentColor"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8M12.9 3.9a5.8 5.8 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>';
+const WIN_SPEAKER_MUTE_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.9v9.4L5.1 9.8H2.5z" fill="currentColor"/><path d="M10.8 6l3.4 4m0-4-3.4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+function paintInlineWindowMuteBtn(btn, muted) {
+  const isMuted = Boolean(muted);
+  const en = typeof activeLocale === 'function' && activeLocale() === 'en-US';
+  btn.classList.toggle('is-muted', isMuted);
+  btn.setAttribute('aria-pressed', String(isMuted));
+  btn.innerHTML = isMuted ? WIN_SPEAKER_MUTE_SVG : WIN_SPEAKER_ON_SVG;
+  const tip = isMuted ? (en ? 'Unmute app audio' : '取消应用静音') : (en ? 'Mute app audio' : '一键静音此应用');
+  btn.title = tip;
+  btn.setAttribute('aria-label', tip);
+}
+
+function matchWindowAudioSession(sessions, pid, exeKey, appName) {
+  if (!Array.isArray(sessions) || !sessions.length) return null;
+  const targetPid = Number(pid) || 0;
+  if (targetPid > 0) {
+    const exact = sessions.find(s => Number(s?.pid) === targetPid);
+    if (exact) return exact;
+  }
+  const stem = String(exeKey || '').trim().toLowerCase().replace(/^.*[/\\]/, '').replace(/\.exe$/i, '');
+  const lowName = String(appName || '').trim().toLowerCase();
+  const candidates = sessions.filter(s => {
+    const sStem = String(s?.exeName || '').trim().toLowerCase().replace(/^.*[/\\]/, '').replace(/\.exe$/i, '');
+    const sName = String(s?.name || '').trim().toLowerCase();
+    return (stem && sStem && sStem === stem) || (lowName && sName && sName === lowName);
+  });
+  return candidates.find(s => s.active) || candidates[0] || null;
+}
+
+async function hydrateInlineWindowAudioMute(gen, group) {
+  if (!windowPopoverList || typeof window.dockAPI?.listAudioSessions !== 'function') return;
+  const res = await window.dockAPI.listAudioSessions().catch(() => null);
+  if (gen !== windowThumbGeneration || !res?.supported || !Array.isArray(res.sessions)) return;
+  for (const row of windowPopoverList.querySelectorAll('.window-row[data-hwnd]')) {
+    const btn = row.querySelector('.window-row-mute');
+    if (!btn) continue;
+    const session = matchWindowAudioSession(res.sessions, row.dataset.pid, windowPopoverState?.exeKey || group?.exeKey, windowPopoverState?.name || group?.appName);
+    if (session && Number(session.pid) > 0) {
+      btn.dataset.audioPid = String(session.pid);
+      btn.hidden = false;
+      row.classList.add('has-audio');
+      paintInlineWindowMuteBtn(btn, session.muted);
+    } else {
+      btn.hidden = true;
+      row.classList.remove('has-audio');
+    }
+  }
 }
 
 let popoverOpenSeq = 0;
@@ -7172,6 +7347,26 @@ windowPopoverList?.addEventListener('click', async (event) => {
       setTimeout(() => void refreshOpenWindows(), 180);
     } else if (res?.message) {
       showToast(res.message);
+    }
+    return;
+  }
+  const muteBtn = event.target.closest('.window-row-mute');
+  if (muteBtn) {
+    event.stopPropagation();
+    const audioPid = Number(muteBtn.dataset.audioPid) || 0;
+    if (audioPid <= 0 || !window.dockAPI?.setAppAudioVolume) return;
+    const nextMuted = !muteBtn.classList.contains('is-muted');
+    for (const b of windowPopoverList.querySelectorAll(`.window-row-mute[data-audio-pid="${audioPid}"]`)) {
+      paintInlineWindowMuteBtn(b, nextMuted);
+    }
+    const res = await window.dockAPI.setAppAudioVolume(audioPid, null, nextMuted).catch(() => null);
+    if (res?.sessions) {
+      const updated = res.sessions.find(s => Number(s?.pid) === audioPid);
+      if (updated) {
+        for (const b of windowPopoverList.querySelectorAll(`.window-row-mute[data-audio-pid="${audioPid}"]`)) {
+          paintInlineWindowMuteBtn(b, updated.muted);
+        }
+      }
     }
     return;
   }
@@ -9304,13 +9499,39 @@ async function lumeConfirm({ title = '', message = '', confirmText = '', cancelT
 }
 window.lumeConfirm = lumeConfirm;
 
-function showToast(message) {
+function showToast(message, options = null) {
   const text = String(message || '');
-  toast.textContent = text;
-  toast.classList.add('show');
+  const hasAction = Boolean(options && options.actionLabel && typeof options.onAction === 'function');
   clearTimeout(showToast.timer);
-  const durationMs = text.length > 26 ? 3800 : 2200;
-  showToast.timer = setTimeout(() => toast.classList.remove('show'), durationMs);
+  toast.replaceChildren();
+  toast.classList.toggle('has-action', hasAction);
+  if (hasAction) {
+    const msgSpan = document.createElement('span');
+    msgSpan.className = 'toast-msg';
+    msgSpan.textContent = text;
+    const actionBtn = document.createElement('button');
+    actionBtn.type = 'button';
+    actionBtn.className = 'toast-action';
+    actionBtn.textContent = String(options.actionLabel);
+    actionBtn.addEventListener('click', () => {
+      clearTimeout(showToast.timer);
+      toast.classList.remove('show', 'has-action');
+      scheduleReportHitRects();
+      try { options.onAction(); } catch {}
+    });
+    toast.append(msgSpan, actionBtn);
+  } else {
+    toast.textContent = text;
+  }
+  toast.classList.add('show');
+  if (hasAction) scheduleReportHitRects();
+  const durationMs = Number.isFinite(Number(options?.durationMs))
+    ? Math.max(1200, Number(options.durationMs))
+    : (hasAction ? 5200 : (text.length > 26 ? 3800 : 2200));
+  showToast.timer = setTimeout(() => {
+    toast.classList.remove('show', 'has-action');
+    if (hasAction) scheduleReportHitRects();
+  }, durationMs);
 }
 
 function escapeHtml(value) { return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char])); }
@@ -10219,7 +10440,7 @@ window.dockAPI?.onDismissFloating?.(() => {
     v034Ctrl.closeAltTabOverlay({ notifyHook: true });
   }
 });
-const iconEditor = window.createIconEditor({
+var iconEditor = window.createIconEditor({
   store: customIconStore, notify: showToast,
   setGroupCover: (item, coverId) => { if (item?.id) setGroupCoverIcon(item.id, coverId); },
   changed: () => { renderDock(); if (settingsPanel.classList.contains('is-open')) renderManageList(); if (launcher.isOpen()) launcher.render({ preserveScroll: true }); },
@@ -10510,32 +10731,74 @@ document.querySelector('#dockBgImageClearBtn')?.addEventListener('click', () => 
   applyGlassSettings(); syncPreferenceControls(); persistPreferences();
   showToast('已清除自定义底座背景图');
 });
+function applyDockBgImageFromUrl(srcUrl) {
+  if (!srcUrl) return;
+  const img = new Image();
+  img.onload = () => {
+    const maxW = 1600, maxH = 260;
+    const scale = Math.min(1, maxW / Math.max(1, img.width), maxH / Math.max(1, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(64, Math.round(img.width * scale));
+    canvas.height = Math.max(32, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/webp', 0.86);
+    if (dataUrl.length > 680000) { showToast('图片体积过大，请选择更小的皮肤图'); return; }
+    settings.dockBgImage = dataUrl;
+    if (settings.hideDockBackground) settings.hideDockBackground = false;
+    applyGlassSettings(); syncPreferenceControls(); persistPreferences();
+    showToast('已应用自定义底座背景图');
+  };
+  img.onerror = () => showToast('无法解析该图片文件');
+  img.src = String(srcUrl);
+}
+function applyDockBgImageFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onerror = () => showToast('无法读取该图片文件');
+  reader.onload = () => applyDockBgImageFromUrl(String(reader.result || ''));
+  reader.readAsDataURL(file);
+}
+async function handleDockBgImagePathDrop(paths) {
+  const first = Array.isArray(paths) ? paths.find((p) => /\.(png|jpe?g|webp|bmp|gif)$/i.test(String(p || ''))) : '';
+  if (!first) { showToast('请拖入 PNG、JPG 或 WebP 图片文件'); return; }
+  if (!window.dockAPI?.loadImageDataUrl) { showToast('当前环境请使用选择图片按钮'); return; }
+  const res = await window.dockAPI.loadImageDataUrl(first).catch(() => null);
+  if (res?.ok && res.icon) applyDockBgImageFromUrl(res.icon);
+  else showToast(res?.message || '无法读取拖入的背景图片');
+}
 document.querySelector('#dockBgImageFile')?.addEventListener('change', event => {
   const file = event.currentTarget.files?.[0];
   event.currentTarget.value = '';
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const maxW = 1600, maxH = 260;
-      const scale = Math.min(1, maxW / Math.max(1, img.width), maxH / Math.max(1, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(64, Math.round(img.width * scale));
-      canvas.height = Math.max(32, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/webp', 0.86);
-      if (dataUrl.length > 680000) { showToast('图片体积过大，请选择更小的皮肤图'); return; }
-      settings.dockBgImage = dataUrl;
-      if (settings.hideDockBackground) settings.hideDockBackground = false;
-      applyGlassSettings(); syncPreferenceControls(); persistPreferences();
-      showToast('已应用自定义底座背景图');
-    };
-    img.onerror = () => showToast('无法解析该图片文件');
-    img.src = String(reader.result || '');
-  };
-  reader.readAsDataURL(file);
+  applyDockBgImageFile(file);
+});
+const dockBgDropZone = document.querySelector('#dockBgImageDropZone');
+dockBgDropZone?.addEventListener('dragenter', (event) => {
+  if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dockBgDropZone.classList.add('is-drop-ready');
+});
+dockBgDropZone?.addEventListener('dragover', (event) => {
+  if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  dockBgDropZone.classList.add('is-drop-ready');
+});
+dockBgDropZone?.addEventListener('dragleave', (event) => {
+  if (event.relatedTarget && dockBgDropZone.contains(event.relatedTarget)) return;
+  dockBgDropZone.classList.remove('is-drop-ready');
+});
+dockBgDropZone?.addEventListener('drop', (event) => {
+  if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dockBgDropZone.classList.remove('is-drop-ready');
+  const files = [...(event.dataTransfer?.files || [])];
+  const imgFile = files.find((f) => /^image\//i.test(f.type || '') || /\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name || ''));
+  if (!imgFile) { showToast('请拖入 PNG、JPG 或 WebP 图片文件'); return; }
+  applyDockBgImageFile(imgFile);
 });
 function bindColorOrMode(settingKey, modeSel, pickerSel, kws) {
   document.querySelector(modeSel)?.addEventListener('change', event => {
@@ -10909,6 +11172,25 @@ document.querySelector('#audioReactiveIslandToggle')?.addEventListener('change',
   syncAudioMeterTimer();
   showToast(settings.audioReactiveIsland ? '已开启 WASAPI 真实音频节拍频谱联动（零录音权限）' : '已关闭音频节拍联动，使用轻量动画');
 });
+let presentationHidDesktopIcons = false;
+async function syncPresentationDesktopIcons(entering) {
+  if (!window.dockAPI?.setDesktopIconsVisible) return;
+  if (entering) {
+    if (!settings.presentationHideDesktopIcons) return;
+    try {
+      const visible = await window.dockAPI?.getDesktopIconsVisible?.();
+      if (visible === true) {
+        const res = await window.dockAPI.setDesktopIconsVisible(false, true);
+        if (res?.ok) presentationHidDesktopIcons = true;
+      }
+    } catch {}
+  } else if (presentationHidDesktopIcons) {
+    presentationHidDesktopIcons = false;
+    try {
+      await window.dockAPI.setDesktopIconsVisible(true, true);
+    } catch {}
+  }
+}
 function togglePresentationMode(forceValue) {
   const next = typeof forceValue === 'boolean' ? forceValue : !settings.presentationMode;
   settings.presentationMode = next;
@@ -10916,13 +11198,15 @@ function togglePresentationMode(forceValue) {
     hideDynamicIsland({ immediate: true });
     if (typeof closeAllStatusFlyouts === 'function') closeAllStatusFlyouts({ restoreWindow: true });
   }
+  void syncPresentationDesktopIcons(next);
   if (typeof v034Ctrl !== 'undefined') v034Ctrl?.setQuietMode?.({ presentationMode: next });
   applyDockPreferences();
   syncPreferenceControls();
   renderFloatingLyrics();
   renderDock();
   persistPreferences();
-  showToast(next ? '🛡 已开启纯净录屏 / 演示护盾模式（角标、便签、歌词与剪贴板已隐藏）' : '已关闭演示护盾模式，恢复日常显示');
+  const extraIcons = next && settings.presentationHideDesktopIcons ? '（已同步隐藏桌面图标）' : '';
+  showToast(next ? `🛡 已开启纯净录屏 / 演示护盾模式${extraIcons}` : '已关闭演示护盾模式，恢复日常显示');
 }
 document.querySelector('#audioReactiveDockToggle')?.addEventListener('change', event => {
   settings.audioReactiveDock = event.currentTarget.checked;
@@ -10934,6 +11218,27 @@ document.querySelector('#audioReactiveDockToggle')?.addEventListener('change', e
 });
 document.querySelector('#presentationModeToggle')?.addEventListener('change', event => {
   togglePresentationMode(event.currentTarget.checked);
+});
+document.querySelector('#presentationHideDesktopIconsToggle')?.addEventListener('change', event => {
+  settings.presentationHideDesktopIcons = event.currentTarget.checked;
+  syncPreferenceControls();
+  persistPreferences();
+  if (settings.presentationMode) void syncPresentationDesktopIcons(settings.presentationHideDesktopIcons);
+  showToast(settings.presentationHideDesktopIcons ? '开启演示护盾时将自动隐藏桌面图标，退出后自动恢复' : '演示护盾模式不再自动隐藏桌面图标');
+});
+document.querySelector('#desktopDblClickToggleIconsToggle')?.addEventListener('change', async event => {
+  const enabled = event.currentTarget.checked;
+  settings.desktopDblClickToggleIcons = enabled;
+  syncPreferenceControls();
+  persistPreferences();
+  if (window.dockAPI?.setDesktopDblClickToggle) {
+    const ok = await window.dockAPI.setDesktopDblClickToggle(enabled).catch(() => false);
+    if (enabled && !ok) {
+      showToast('双击桌面空白显隐图标仅在 Windows 正式版生效');
+      return;
+    }
+  }
+  showToast(enabled ? '已开启双击桌面空白处一键显隐桌面图标（零注入）' : '已关闭双击桌面空白处显隐桌面图标');
 });
 document.querySelector('#floatingLyricsToggle')?.addEventListener('change', event => {
   settings.floatingLyrics = event.currentTarget.checked;
@@ -13111,6 +13416,9 @@ if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWind
   if (settings.glassAltTab === true) {
     void window.dockAPI?.setGlassAltTab?.(true)?.catch?.(() => null);
   }
+  if (settings.desktopDblClickToggleIcons === true) {
+    void window.dockAPI?.setDesktopDblClickToggle?.(true)?.catch?.(() => null);
+  }
   if (settings.clipboardShortcut) {
     void window.dockAPI?.setClipboardShortcut?.(settings.clipboardShortcut);
   }
@@ -13448,6 +13756,12 @@ function syncSharedState(hint = null) {
     }
     if (previous.glassAltTab !== settings.glassAltTab) {
       void window.dockAPI?.setGlassAltTab?.(settings.glassAltTab === true);
+    }
+    if (previous.desktopDblClickToggleIcons !== settings.desktopDblClickToggleIcons) {
+      void window.dockAPI?.setDesktopDblClickToggle?.(settings.desktopDblClickToggleIcons === true);
+    }
+    if (previous.presentationMode !== settings.presentationMode) {
+      void syncPresentationDesktopIcons(settings.presentationMode === true);
     }
     try {
       const demoRaw = localStorage.getItem(V034_DEMO_KEY);

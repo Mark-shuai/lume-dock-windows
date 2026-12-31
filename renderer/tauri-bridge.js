@@ -261,6 +261,13 @@
     getProviderStatus: () => invoke('cmd_get_provider_status'),
     onWallpaperAccentChanged: (cb) => subscribe('dock:wallpaper-accent-changed', (p) => cb(p || {})),
     onDropNotchHover: (cb) => subscribe('dock:drop-notch-hover', (p) => cb(p || {})),
+    getDesktopIconsVisible: () => invoke('cmd_get_desktop_icons_visible'),
+    setDesktopIconsVisible: (visible, fromPresentation = false) => invoke('cmd_set_desktop_icons_visible', {
+      visible: visible === true,
+      fromPresentation: fromPresentation === true,
+    }),
+    setDesktopDblClickToggle: (enabled) => invoke('cmd_set_desktop_dblclick_toggle', { enabled: enabled === true }),
+    onDesktopIconsToggled: (cb) => subscribe('dock:desktop-icons-toggled', (p) => cb(p || {})),
     getAudioMeter: () => invoke('cmd_get_audio_meter'),
     getPowerPlan: () => invoke('cmd_get_power_plan'),
     setPowerPlan: (plan) => invoke('cmd_set_power_plan', { plan: String(plan || 'balanced') }),
@@ -299,6 +306,8 @@
     ejectRemovableDrive: (letter) => invoke('cmd_eject_removable_drive', { letter: String(letter || '') }),
     fetchWebsiteFavicon: (url) => invoke('cmd_fetch_website_favicon', { url: String(url || '') }),
     fetchWeather: (city) => invoke('cmd_fetch_weather', { city: String(city || '') }),
+    loadCustomIconFromPath: (path) => invoke('cmd_load_custom_icon_from_path', { path: String(path || '') }),
+    loadImageDataUrl: (path) => invoke('cmd_load_image_data_url', { path: String(path || '') }),
     quit: () => invoke('cmd_quit'),
   };
 
