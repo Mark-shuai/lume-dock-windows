@@ -1,14 +1,40 @@
 (() => {
   const SETTINGS_KEY = 'lume-dock-settings-v1';
   let settings = {};
+  let lastRawSettings = '';
+  let lastRelevantSig = '';
   let gameMode = false;
+  let energySaver = false;
   let mediaState = { available: false, active: false, title: '', artist: '', status: 'Idle' };
+  let clockTimer = null;
+  let activeAppTimer = null;
+  let perfTimer = null;
+  let windowsDirtyTimer = null;
+  let activeAppPending = false;
+  let perfPending = false;
 
   function readSettings() {
     try {
-      const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      const rawStr = localStorage.getItem(SETTINGS_KEY) || '';
+      if (rawStr === lastRawSettings && Object.keys(settings).length) return settings;
+      lastRawSettings = rawStr;
+      const raw = JSON.parse(rawStr || '{}');
       return raw && typeof raw === 'object' ? raw : {};
     } catch { return {}; }
+  }
+
+  function topbarRelevantSig(s) {
+    return [
+      s.theme || 'dark',
+      s.glassStyle || 'classic',
+      s.topBarStyle || 'classic',
+      s.topBarTransparent === true ? 1 : 0,
+      s.presentationMode === true ? 1 : 0,
+      s.accentColor || '',
+      s.glassNotifications === true ? 1 : 0,
+      s.language || '',
+      s.showSystemMonitor === true ? 1 : 0,
+    ].join('|');
   }
 
   function getLocale() {
@@ -52,7 +78,8 @@
     const datePart = isEn
       ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', weekday: 'short' }).format(now)
       : `${now.getMonth() + 1}/${now.getDate()} 周${'日一二三四五六'[now.getDay()]}`;
-    el.textContent = `${datePart} ${hh}:${mm}`;
+    const nextText = `${datePart} ${hh}:${mm}`;
+    if (el.textContent !== nextText) el.textContent = nextText;
   }
 
   function renderMedia() {
@@ -68,37 +95,74 @@
   }
 
   async function pollActiveApp() {
-    if (gameMode || document.hidden || !window.dockAPI?.listWindows) return;
+    if (gameMode || document.hidden || activeAppPending || !window.dockAPI?.listWindows) return;
     const label = document.getElementById('tbActiveApp');
     if (!label) return;
+    activeAppPending = true;
     try {
       const res = await window.dockAPI.listWindows();
       const wins = Array.isArray(res?.windows) ? res.windows : [];
       const active = wins.find(w => w && w.active) || null;
-      label.textContent = active?.appName || active?.exeName || (getLocale() === 'en-US' ? 'Desktop' : '桌面');
+      const next = active?.appName || active?.exeName || (getLocale() === 'en-US' ? 'Desktop' : '桌面');
+      if (label.textContent !== next) label.textContent = next;
     } catch {}
+    finally { activeAppPending = false; }
   }
 
   async function pollPerf() {
     const btn = document.getElementById('tbSysMonBtn');
     if (!btn) return;
     if (!settings.showSystemMonitor) { btn.hidden = true; return; }
-    if (gameMode || document.hidden || !window.dockAPI?.getSystemMonitor) return;
+    if (gameMode || document.hidden || perfPending || !window.dockAPI?.getSystemMonitor) return;
+    perfPending = true;
     try {
       const snap = await window.dockAPI.getSystemMonitor();
       if (snap?.supported) {
         btn.hidden = false;
-        btn.textContent = `CPU ${Math.round(Number(snap.cpuPercent) || 0)}% · MEM ${Math.round(Number(snap.memPercent) || 0)}%`;
+        const next = `CPU ${Math.round(Number(snap.cpuPercent) || 0)}% · MEM ${Math.round(Number(snap.memPercent) || 0)}%`;
+        if (btn.textContent !== next) btn.textContent = next;
+      }
+    } catch {}
+    finally { perfPending = false; }
+  }
+
+  function syncPerfTimer() {
+    clearInterval(perfTimer);
+    perfTimer = null;
+    if (!settings.showSystemMonitor) return;
+    const period = energySaver ? 6000 : 2800;
+    perfTimer = setInterval(() => void pollPerf(), period);
+  }
+
+  async function checkEnergySaver() {
+    if (!window.dockAPI?.getBattery) return;
+    try {
+      const bat = await window.dockAPI.getBattery();
+      const nextSaver = Boolean(bat?.energySaver);
+      if (nextSaver !== energySaver) {
+        energySaver = nextSaver;
+        syncPerfTimer();
       }
     } catch {}
   }
 
-  function refreshAll() {
-    settings = readSettings();
+  function refreshAll({ force = false } = {}) {
+    const prevShowSysMon = Boolean(settings.showSystemMonitor);
+    const next = readSettings();
+    const sig = topbarRelevantSig(next);
+    if (!force && sig === lastRelevantSig) return;
+    settings = next;
+    lastRelevantSig = sig;
     applyAppearance();
     updateClock();
     renderMedia();
-    void pollPerf();
+    syncPerfTimer();
+    if (force || (settings.showSystemMonitor && !prevShowSysMon)) {
+      void pollPerf();
+    } else if (!settings.showSystemMonitor) {
+      const btn = document.getElementById('tbSysMonBtn');
+      if (btn) btn.hidden = true;
+    }
   }
 
   document.getElementById('tbWinXBtn')?.addEventListener('click', () => void window.dockAPI?.openWinXMenu?.());
@@ -115,19 +179,33 @@
   document.getElementById('tbPresentBtn')?.addEventListener('click', () => {
     const next = !settings.presentationMode;
     settings = { ...readSettings(), presentationMode: next };
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    } catch {}
+    const nextJson = JSON.stringify(settings);
+    lastRawSettings = nextJson;
+    lastRelevantSig = topbarRelevantSig(settings);
+    try { localStorage.setItem(SETTINGS_KEY, nextJson); } catch {}
     applyAppearance();
     renderMedia();
-    void window.dockAPI?.notifySharedStateSync?.({ settingsJson: JSON.stringify(settings) });
+    void window.dockAPI?.notifySharedStateSync?.({ settingsJson: nextJson });
   });
 
-  refreshAll();
+  refreshAll({ force: true });
   void pollActiveApp();
-  setInterval(() => { if (!gameMode && !document.hidden) updateClock(); }, 10_000);
-  setInterval(() => void pollActiveApp(), 2500);
-  setInterval(() => void pollPerf(), 2800);
+  void checkEnergySaver();
+  clockTimer = setInterval(() => { if (!gameMode && !document.hidden) updateClock(); }, 10_000);
+  const activeAppIntervalMs = typeof window.dockAPI?.onWindowsDirty === 'function' ? 12_000 : 2500;
+  activeAppTimer = setInterval(() => void pollActiveApp(), activeAppIntervalMs);
+  const batteryCheckTimer = setInterval(() => void checkEnergySaver(), 60_000);
+
+  if (typeof window.dockAPI?.onWindowsDirty === 'function') {
+    window.dockAPI.onWindowsDirty(() => {
+      if (gameMode || document.hidden) return;
+      clearTimeout(windowsDirtyTimer);
+      windowsDirtyTimer = setTimeout(() => {
+        windowsDirtyTimer = null;
+        void pollActiveApp();
+      }, 220);
+    });
+  }
 
   window.addEventListener('storage', (ev) => {
     if (ev.key === SETTINGS_KEY) refreshAll();
@@ -139,6 +217,13 @@
       mediaState = st;
       renderMedia();
     }
+  });
+  window.addEventListener('beforeunload', () => {
+    clearInterval(clockTimer);
+    clearInterval(activeAppTimer);
+    clearInterval(perfTimer);
+    clearInterval(batteryCheckTimer);
+    clearTimeout(windowsDirtyTimer);
   });
   window.topbarReady = Promise.resolve();
 })();

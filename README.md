@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.15`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.16`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.15-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.15-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.16-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.16-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.15）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.16）</strong></summary>
+
+- **`v0.35.16`（程序坞时间模块等比缩放防顶出、「全部应用」收起零卡顿重构、120Hz 零回流与副窗省电、设置页页签微角标与内联复位、Rust 避让快筛与再拆 3 大模块）**：① **时间模块随图标尺寸等比缩放防顶出**：在 `dock-clock-menu.js` 新增 `computeEffectiveClockMetrics()`，以默认 `64px` 图标为 `1.0x` 基准对时间方块的宽/高/字号/圆角/偏移同步等比缩放，内嵌胶囊高度严格钳制在玻璃胶囊内径之内（即使缩小到 `24–28px` 且拉满 `84px` 时钟高度也绝不顶出程序坞），浮窗时钟同步联动，小尺寸自动切换短日期或单行大字显示；② **「全部应用」启动台收起零卡顿重构**：将 `@keyframes launcher-out / launcher-out-fs` 升级为单段平滑 GPU `translate3d + scale` 曲线（彻底消除原 `65%` 节点加减速顿挫），收起瞬间暂停图标解码队列并释放实时 `backdrop-filter` / `box-shadow` 与子图标 `drop-shadow` 重绘以单纹理直推合成器；改用 `animationend` 精准落帧衔接单次 `SetWindowPos` 折叠，将重 DOM 销毁、4MB 图标缓存清理与后台轮询 IPC 全部延后至程序坞淡入完成之后；③ **120Hz 零回流与多窗口省电**：`dock-motion.js` 升级为先读后写 + `cachedMaxScroll` 缓存，`topbar-page.js` / `widgets-page.js` 接入脏签名门控与卸载清理，`desktop-widgets.js` / `dynamic-island-ui.js` 拖拽与进度条全面切为 GPU `translate3d` / `scaleX`；④ **设置页微交互与全量英文收口**：为 6 个页签新增已修改计数微角标（`.settings-tab-mod-badge`）及每行内联 `↺` 一键复位按钮（`.row-reset-btn`），补齐最后 3 组下拉英文翻译、优化侧栏 2 列预设网格与 Dock Toast 避让；⑤ **Win11 后台避让快筛与再拆 3 模块**：Rust 新增 `coarse_rect_might_intersect()` 零分配快筛、独立预览窗失焦/节能降频与自启健康体检（`autostart-clean-sync`），并抽离 `renderer/dock-context-menu-ui.js`、`renderer/config-io-ui.js` 与 `src-tauri/src/win_monitor_probe.rs`（继续保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
 - **`v0.35.15`（修复开机自启托盘退回旧样/固定隐藏列表重置、自启旧键抢跑清理与冷启动托盘收敛）**：① **开机自启残留清理与路径自动同步**：主程序开启「开机自动运行」启动时静默同步 `LumeDockAutoStart` 计划任务至当前 `exe` 路径，并无条件清理 `HKCU\Run` 下遗留的 `Lume Dock / LumeDock / com.lumedock.app / electron.app.Lume Dock` 旧项以防止 `t=0s` 旧版抢跑单实例锁；为 Task Scheduler 1.2 XML 补全 `<WorkingDirectory>` 避免从 `System32` 启动，并在高权限任务指向旧路径时给出无打扰提示；② **冷启动托盘固定/隐藏精准匹配**：在 `tray-status-popovers-ui.js` 新增 `trayEntryMatchInfo` 与 `trayStoredKeyMatchesEntry`，当开机早期 UIA 托盘按钮尚未解析出 `target` 路径时仍可通过 `.exe` 词干、标题分词、中英品牌别名组及本地应用列表准确命中 `pinnedTrayApps` / `hiddenTrayApps`（彻底消除冷启动出现无数字 `⌃` 或隐藏项集体回弹，同时避免 `qq.exe` 误匹配 `QQ音乐`），并修复切换托盘布局时未同步 `data-tray-full-size` 的问题；③ **冷启动缓存防锁定与阶梯收敛**：应用候选少于 8 项时缓存 TTL 缩短为 `5s`（常态 `45s`），托盘含未解析 `target`/`icon` 时缓存 TTL 缩短为 `700ms`（常态 `2200ms`），前端启动新增 `2.5s / 6s / 12s / 22s` 一次性收敛刷新并联动窗口去重与图标就绪自动升级高清图标。
 

@@ -924,4 +924,171 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     false,
     'qqmusic.exe must not false-match QQ',
   );
+
+  // 30. Routes AA + AB + AC + AD: zero-reflow dock-motion, GPU bars/drag, low-power secondary pages, Settings tab badges & inline reset, Rust dodge fast-reject, and 3 new modules
+  {
+    const topbarPageJs30 = fs.readFileSync(path.join(ROOT, 'renderer/topbar-page.js'), 'utf8');
+    const widgetsPageJs30 = fs.readFileSync(path.join(ROOT, 'renderer/widgets-page.js'), 'utf8');
+    const desktopWidgetsJs30 = fs.readFileSync(path.join(ROOT, 'renderer/desktop-widgets.js'), 'utf8');
+    const previewPageJs30 = fs.readFileSync(path.join(ROOT, 'renderer/preview-page.js'), 'utf8');
+    const winMonitorRs30 = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_monitor.rs'), 'utf8');
+    const winMonitorProbeRs30 = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_monitor_probe.rs'), 'utf8');
+    const cmdProdRs30 = fs.readFileSync(path.join(ROOT, 'src-tauri/src/cmd_productivity.rs'), 'utf8');
+
+    // AA: zero-reflow dock-motion, low-power secondary pages, GPU scaleX bars & translate3d drag
+    assert.match(dockMotionJs, /let cachedMaxScroll = 0/);
+    assert.match(dockMotionJs, /const dockMaxPrimary = dockMaxRaw\.endsWith\('px'\)/);
+    assert.match(topbarPageJs30, /function topbarRelevantSig\b/);
+    assert.match(topbarPageJs30, /onWindowsDirty/);
+    assert.match(topbarPageJs30, /beforeunload/);
+    assert.match(widgetsPageJs30, /function widgetsRelevantSig\b/);
+    assert.match(widgetsPageJs30, /function syncFastWidgetTimer\b/);
+    assert.match(widgetsPageJs30, /beforeunload/);
+    assert.match(desktopWidgetsJs30, /translate3d\(/);
+    assert.match(desktopWidgetsJs30, /scaleX\(/);
+    assert.match(overlaysCss, /\.island-meter-fill\s*\{[^}]*transition:\s*transform/);
+    assert.match(overlaysCss, /\.dwidget-bar b\s*\{[^}]*transition:\s*transform/);
+
+    // AB: dead schema keys removed, last 3 selects localized, tab badges & inline reset button
+    assert.equal('dayStartHourInput' in schema.CONTROL_ID_KEY_OVERRIDES, false);
+    assert.equal('nightStartHourInput' in schema.CONTROL_ID_KEY_OVERRIDES, false);
+    assert.ok(i18nJs.includes("'dayStartHourSelect'"));
+    assert.ok(i18nJs.includes("'nightStartHourSelect'"));
+    assert.ok(i18nJs.includes("'weatherUnitSelect'"));
+    assert.match(settingsUiJs, /function syncTabModifiedBadges\b/);
+    assert.match(settingsUiJs, /function resetSettingsRowToDefault\b/);
+    assert.match(settingsUiJs, /row-reset-btn/);
+    assert.match(stylesCss, /\.settings-tab-mod-badge\b/);
+    assert.match(stylesCss, /\.row-reset-btn\b/);
+
+    // AC: Rust dodge fast-reject, preview lifecycle/energySaver, autostart health audit
+    assert.match(winMonitorProbeRs30, /pub fn coarse_rect_might_intersect\b/);
+    assert.match(winAutostartRs, /pub autostart_path_matches:\s*bool/);
+    assert.match(winAutostartRs, /pub has_legacy_run_entry:\s*bool/);
+    assert.match(cmdProdRs30, /autostart-clean-sync/);
+    assert.match(previewPageJs30, /state\?\.energySaver \? 2200 : 900/);
+    assert.match(previewPageJs30, /window\.addEventListener\('blur', stopLiveRefresh\)/);
+
+    // AD: Frontend dock-context-menu-ui.js + config-io-ui.js & Rust win_monitor_probe.rs
+    const ctxMenuMod = require(path.join(ROOT, 'renderer/dock-context-menu-ui.js'));
+    const configIoMod = require(path.join(ROOT, 'renderer/config-io-ui.js'));
+    assert.equal(typeof ctxMenuMod.createDockContextMenuUI, 'function');
+    assert.equal(typeof ctxMenuMod.buildDockContextDescriptor, 'function');
+    const bgDesc = ctxMenuMod.buildDockContextDescriptor({
+      article: null,
+      profileState: { activeId: 'p1', list: [{ id: 'p1', name: 'Work' }] },
+      settings: { taskbarMode: 'full-hide', showSettingsInDock: false, showDockTray: true, hiddenTrayApps: ['a.exe'] },
+      x: 100,
+      y: 200,
+    });
+    assert.equal(bgDesc.descriptor.kind, 'dock-bg');
+    assert.equal(bgDesc.descriptor.taskbarHidden, true);
+    assert.equal(bgDesc.descriptor.trayHiddenCount, 1);
+
+    assert.equal(typeof configIoMod.createConfigIoUI, 'function');
+    assert.equal(typeof configIoMod.sanitizeLumePackIconRecords, 'function');
+    const sanitized = configIoMod.sanitizeLumePackIconRecords(
+      [{ keys: ['C:\\Users\\SecretUser\\AppData\\Local\\Chrome\\chrome.exe', 'item:apps'], icon: 'data:image/png;base64,AA==' }],
+      [{ id: '1', name: 'Chrome', target: 'C:\\Users\\SecretUser\\chrome.exe' }],
+    );
+    assert.equal(sanitized.length, 1);
+    assert.equal(sanitized[0].keys.some((k) => k.includes('secretuser') || k.includes('\\')), false, 'lumepack sanitizer must strip all personal paths');
+    assert.ok(sanitized[0].keys.includes('chrome.exe') && sanitized[0].keys.includes('chrome'));
+
+    const ctxPos = html.indexOf('./dock-context-menu-ui.js');
+    const cfgPos = html.indexOf('./config-io-ui.js');
+    assert.ok(ctxPos > 0 && ctxPos < appIdx, 'index.html must load ./dock-context-menu-ui.js before app.js');
+    assert.ok(cfgPos > 0 && cfgPos < appIdx, 'index.html must load ./config-io-ui.js before app.js');
+    assert.ok(appJs.split('\n').length < 11900, `renderer/app.js should stay <11900 lines after Route AD extraction, got ${appJs.split('\n').length}`);
+
+    assert.match(libRs, /^mod win_monitor_probe;/m, 'lib.rs must declare mod win_monitor_probe');
+    assert.match(winMonitorRs30, /pub use crate::win_monitor_probe::/);
+    assert.ok(winMonitorRs30.split('\n').length < 2000, `win_monitor.rs should stay <2000 lines after Route AD extraction, got ${winMonitorRs30.split('\n').length}`);
+    const winProbeProd = winMonitorProbeRs30.split('#[cfg(test)]')[0];
+    assert.equal(/\.lock\(\)\.unwrap\(\)/.test(winProbeProd), false, 'win_monitor_probe.rs must have 0 non-test .lock().unwrap()');
+    for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+      assert.equal(winMonitorProbeRs30.includes(banned), false, `win_monitor_probe.rs must never contain injection API ${banned}`);
+    }
+  }
+
+  // 31. Dock Clock proportional scaling with iconSize & strict glass-pill height clamping
+  {
+    const clockMod = require(path.join(ROOT, 'renderer/dock-clock-menu.js'));
+    assert.equal(typeof clockMod.computeEffectiveClockMetrics, 'function');
+
+    const at64 = clockMod.computeEffectiveClockMetrics({
+      iconSize: 64, dockPaddingY: 12, dockPosition: 'bottom', dockClockPosition: 'right',
+      dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15,
+    });
+    assert.deepEqual(
+      { width: at64.width, height: at64.height, fontSize: at64.fontSize, radius: at64.radius },
+      { width: 84, height: 60, fontSize: 20, radius: 15 },
+      '64px baseline must preserve exact default clock dimensions',
+    );
+
+    const at48 = clockMod.computeEffectiveClockMetrics({
+      iconSize: 48, dockPaddingY: 12, dockPosition: 'bottom', dockClockPosition: 'right',
+      dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15,
+    });
+    assert.deepEqual(
+      { width: at48.width, height: at48.height, fontSize: at48.fontSize, radius: at48.radius },
+      { width: 63, height: 45, fontSize: 15, radius: 11 },
+      '48px iconSize must scale clock tile down to 75% proportionally',
+    );
+
+    const at36Slim = clockMod.computeEffectiveClockMetrics({
+      iconSize: 36, dockPaddingY: 6, dockPosition: 'bottom', dockClockPosition: 'right',
+      dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15,
+    });
+    assert.equal(at36Slim.height, 34);
+    assert.ok(at36Slim.height < 36 + 6 * 2 - 4, '36px compact clock must stay comfortably inside glass pill');
+    assert.ok(at36Slim.width < at48.width && at36Slim.fontSize < at48.fontSize);
+
+    const extremeMin = clockMod.computeEffectiveClockMetrics({
+      iconSize: 24, dockPaddingY: 4, dockPosition: 'bottom', dockClockPosition: 'right',
+      dockClockWidth: 180, dockClockHeight: 84, dockClockFontSize: 34, dockClockRadius: 36,
+    });
+    assert.ok(
+      extremeMin.height <= 24 + (4 - 3) * 2,
+      `extreme 24px iconSize + 84px clockHeight + 4px padY must never protrude out of 32px pill, got ${extremeMin.height}`,
+    );
+    assert.ok(extremeMin.radius <= Math.floor(extremeMin.height / 2));
+
+    const zeroRadius = clockMod.computeEffectiveClockMetrics({
+      iconSize: 48, dockPaddingY: 12, dockClockRadius: 0, dockClockWidth: 124, dockClockHeight: 72, dockClockFontSize: 28,
+    });
+    assert.equal(zeroRadius.radius, 0, 'explicit 0px square clock radius must remain 0px when scaled');
+
+    const at96 = clockMod.computeEffectiveClockMetrics({
+      iconSize: 96, dockPaddingY: 12, dockPosition: 'bottom', dockClockPosition: 'right',
+      dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15,
+    });
+    assert.equal(at96.height, 90);
+    assert.equal(at96.width, 126);
+    assert.equal(at96.fontSize, 30);
+
+    const float48 = clockMod.computeEffectiveClockMetrics({
+      iconSize: 48, dockPaddingY: 12, dockPosition: 'bottom', dockClockPosition: 'float-right',
+      dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15, dockClockGap: 28,
+    });
+    assert.equal(float48.height, 45);
+    assert.equal(float48.gap, 28);
+  }
+
+  // 32. Smooth zero-jank Launcher close: single-segment GPU curve, no live backdrop-filter/drop-shadow during exit, deferred DOM/cache teardown, and coalesced resize/polling
+  {
+    const launcherJs32 = fs.readFileSync(path.join(ROOT, 'renderer/launcher.js'), 'utf8');
+    const outKf = stylesCss.match(/@keyframes launcher-out\s*\{[\s\S]*?\n\}/)?.[0] || '';
+    const outFsKf = stylesCss.match(/@keyframes launcher-out-fs\s*\{[\s\S]*?\n\}/)?.[0] || '';
+    assert.equal(outKf.includes('65%'), false, 'launcher-out must be a single-segment from->to curve with zero mid-flight 65% velocity hitch');
+    assert.equal(outFsKf.includes('65%'), false, 'launcher-out-fs must be a single-segment from->to curve with zero mid-flight 65% velocity hitch');
+    assert.match(outKf, /translate3d\(/, 'launcher-out must use GPU translate3d');
+    assert.match(stylesCss, /\.launcher-panel\.is-closing\s*\{[^}]*backdrop-filter:\s*none\s*!important/, 'closing launcher must release live backdrop-filter for locked 60/120fps');
+    assert.match(stylesCss, /\.launcher-panel\.is-closing\s+\.app-art\s+img\s*\{[^}]*filter:\s*none\s*!important/, 'closing launcher must pause per-icon drop-shadow re-rasterization');
+    assert.match(launcherJs32, /function pauseBackgroundIconWork\b/);
+    assert.match(launcherJs32, /function flushDeferredCloseCleanup\b/);
+    assert.match(launcherJs32, /addEventListener\('animationend',\s*closeAnimHandler\)/);
+    assert.match(appJs, /function schedulePostResizeRefresh\b/);
+    assert.match(appJs, /is-dock-revealing/);
+  }
 });

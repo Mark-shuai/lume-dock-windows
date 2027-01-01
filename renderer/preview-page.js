@@ -203,11 +203,15 @@
 
   function startLiveRefresh(gen) {
     stopLiveRefresh();
-    if (state?.liveWindowPreview === false) return;
+    if (document.hidden || state?.liveWindowPreview === false) return;
+    const periodMs = state?.energySaver ? 2200 : 900;
     liveTimer = setInterval(() => {
-      if (document.hidden || gen !== thumbGen || !state?.windows?.length) return;
+      if (document.hidden || gen !== thumbGen || !state?.windows?.length) {
+        stopLiveRefresh();
+        return;
+      }
       void hydrateThumbs(gen, { livePass: true });
-    }, 900);
+    }, periodMs);
   }
 
   function render(payload) {
@@ -251,6 +255,7 @@
           op.textContent = val < 100 ? `${val}%` : '◐';
         }
       }
+      if (!liveTimer && !document.hidden) startLiveRefresh(thumbGen);
       return;
     }
 
@@ -489,6 +494,13 @@
       await invoke('cmd_open_target', args ? { target, args } : { target }).catch(() => null);
     }
   });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopLiveRefresh();
+    else if (state?.windows?.length) startLiveRefresh(thumbGen);
+  });
+  window.addEventListener('blur', stopLiveRefresh);
+  window.addEventListener('beforeunload', stopLiveRefresh);
 
   eventApi?.listen?.('preview:update', (ev) => {
     render(ev?.payload);

@@ -409,6 +409,45 @@ pub async fn cmd_run_health_check(
                 fix_action: None,
                 fix_label: None,
             },
+            {
+                let auto = crate::win_autostart::get_privilege_autostart_status();
+                let need_fix = (auto.autostart_enabled && !auto.autostart_path_matches)
+                    || auto.has_legacy_run_entry;
+                HealthCheckItem {
+                    id: "autostart".into(),
+                    title: "开机自启计划任务与残留项校验".into(),
+                    status: if need_fix {
+                        "warn".into()
+                    } else if auto.autostart_enabled {
+                        "ok".into()
+                    } else {
+                        "info".into()
+                    },
+                    detail: if auto.has_legacy_run_entry && !auto.autostart_enabled {
+                        "检测到旧版 HKCU\\Run 注册表自启残留项，可能开机拉起旧版程序".into()
+                    } else if need_fix {
+                        "检测到开机自启路径与当前版本不一致或存在旧版 Run 残留项，建议一键校准".into()
+                    } else if auto.autostart_enabled {
+                        if auto.autostart_elevated {
+                            "管理员高权限开机自启计划任务已对齐当前路径，无旧版残留".into()
+                        } else {
+                            "开机自启计划任务已对齐当前程序路径，无旧版残留".into()
+                        }
+                    } else {
+                        "开机自动运行当前未开启，无旧版注册表残留".into()
+                    },
+                    fix_action: if need_fix {
+                        Some("autostart-clean-sync".into())
+                    } else {
+                        None
+                    },
+                    fix_label: if need_fix {
+                        Some("校准自启项".into())
+                    } else {
+                        None
+                    },
+                }
+            },
             HealthCheckItem {
                 id: "errors".into(),
                 title: "运行期异常监控".into(),

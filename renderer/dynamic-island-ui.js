@@ -427,7 +427,7 @@
       if (meter && fill) {
         const hasPct = Number.isFinite(percent);
         meter.hidden = !hasPct;
-        if (hasPct) fill.style.width = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
+        if (hasPct) fill.style.transform = `scaleX(${(Math.max(0, Math.min(100, percent)) / 100).toFixed(3)})`;
       }
       if (eq) eq.hidden = mode !== 'media';
       if (ctrls) ctrls.hidden = mode !== 'media';

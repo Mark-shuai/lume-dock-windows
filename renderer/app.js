@@ -1033,6 +1033,23 @@ function isDockStatusCapsuleVisible() {
   if (settings.systemInfo) return true;
   return Boolean(dockShell && (dockShell.classList.contains('has-lyrics') || dockShell.classList.contains('has-media') || dockShell.classList.contains('has-sysmon')));
 }
+function effectiveClockMetrics(cfg = settings) {
+  if (window.lumeDockClockMenu?.computeEffectiveClockMetrics) {
+    return window.lumeDockClockMenu.computeEffectiveClockMetrics(cfg);
+  }
+  const iconSize = Math.max(24, Math.min(128, Number(cfg?.iconSize) || 64));
+  const scale = iconSize / 64;
+  const height = Math.max(20, Math.round((Number(cfg?.dockClockHeight) || 60) * scale));
+  return {
+    scale,
+    width: Math.max(36, Math.round((Number(cfg?.dockClockWidth) || 84) * scale)),
+    height,
+    fontSize: Math.max(9, Math.round((Number(cfg?.dockClockFontSize) || 20) * scale)),
+    radius: Number(cfg?.dockClockRadius) === 0 ? 0 : Math.max(4, Math.min(Math.floor(height / 2), Math.round((Number(cfg?.dockClockRadius) || 15) * scale))),
+    gap: Number.isFinite(Number(cfg?.dockClockGap)) ? Number(cfg.dockClockGap) : 12,
+    offsetY: Math.round((Number(cfg?.dockClockOffsetY) || 0) * scale),
+  };
+}
 function legacyCollapsedHeight() { return Math.max(118, Math.round(188 + (settings.iconSize - 64) * 1.7)); }
 function tightCollapsedHeight() {
   const iconSize = settings.iconSize;
@@ -1050,7 +1067,7 @@ function tightCollapsedHeight() {
     const tightV = Math.ceil(baseThick + Math.max(12, iconRise + labelExtra - 16));
     return Math.max(92, Math.min(legacyCollapsedHeight(), tightV));
   }
-  const clockH = settings.showDockClock ? (Number(settings.dockClockHeight) || 60) : 0;
+  const clockH = settings.showDockClock ? effectiveClockMetrics().height : 0;
   const reflectExtra = (settings.hideDockBackground && settings.iconReflection && settings.dockPosition !== 'top') ? 6 : 0;
   const pillBody = Math.max(iconSize + padY * 2, clockH + 8) + 12 + reflectExtra;
   const labelNeed = settings.labelMode === 'never' ? 8 : 38;
@@ -1173,13 +1190,14 @@ function measureRestingDockMetrics() {
   if (contentSpan <= 0) return null;
   let totalSpan = contentSpan + sidePad * 2;
   if (settings.showDockClock && (settings.dockClockPosition === 'float-right' || settings.dockClockPosition === 'float-left')) {
-    const floatGap = Number.isFinite(Number(settings.dockClockGap)) ? Number(settings.dockClockGap) : 12;
+    const effClock = effectiveClockMetrics();
+    const floatGap = effClock.gap;
     const cw = (dockFloatClock && !dockFloatClock.hidden && dockFloatClock.offsetWidth > 16)
       ? dockFloatClock.offsetWidth
-      : (Number(settings.dockClockWidth) || 84);
+      : effClock.width;
     const ch = (dockFloatClock && !dockFloatClock.hidden && dockFloatClock.offsetHeight > 16)
       ? dockFloatClock.offsetHeight
-      : (Number(settings.dockClockHeight) || 60);
+      : effClock.height;
     const floatExtra = Math.ceil((vertical ? ch : cw) + floatGap + 20);
     totalSpan += floatExtra;
     rawModuleSpan += floatExtra;
@@ -1420,6 +1438,7 @@ const tbNotifBtnEl = document.querySelector('#tbNotifBtn');
 const startMenuNotifBtnEl = document.querySelector('#startMenuNotifBtn');
 const tbPresentBtnEl = document.querySelector('#tbPresentBtn');
 var glassPostLayoutFrame = 0;
+let lastClockCompactSig = '';
 
 function applyDockPreferences({ forceLayout = false, deferLayout = false } = {}) {
   const rootEl = document.documentElement;
@@ -1509,20 +1528,20 @@ function applyDockPreferences({ forceLayout = false, deferLayout = false } = {})
   setDataset(rootEl, 'topbarTransparent', settings.topBarTransparent === true ? 'on' : 'off');
   if (tbNotifBtnEl && tbNotifBtnEl.hidden !== (settings.glassNotifications !== true)) tbNotifBtnEl.hidden = settings.glassNotifications !== true;
   if (startMenuNotifBtnEl && startMenuNotifBtnEl.hidden !== (settings.glassNotifications !== true)) startMenuNotifBtnEl.hidden = settings.glassNotifications !== true;
-  const clockRadius = Number.isFinite(Number(settings.dockClockRadius)) ? settings.dockClockRadius : 15;
-  const clockWidth = Number.isFinite(Number(settings.dockClockWidth)) ? settings.dockClockWidth : 84;
-  const clockHeight = Number.isFinite(Number(settings.dockClockHeight)) ? settings.dockClockHeight : 60;
-  const clockFont = Number.isFinite(Number(settings.dockClockFontSize)) ? settings.dockClockFontSize : 20;
+  const effClock = effectiveClockMetrics();
   const clockOpacity = Number.isFinite(Number(settings.dockClockOpacity)) ? settings.dockClockOpacity : 42;
-  const clockGap = Number.isFinite(Number(settings.dockClockGap)) ? settings.dockClockGap : 12;
-  const clockOffsetY = Number.isFinite(Number(settings.dockClockOffsetY)) ? settings.dockClockOffsetY : 0;
-  setCssVar(rootEl, '--clock-radius', `${clockRadius}px`);
-  setCssVar(rootEl, '--clock-width', `${clockWidth}px`);
-  setCssVar(rootEl, '--clock-height', `${clockHeight}px`);
-  setCssVar(rootEl, '--clock-font-size', `${clockFont}px`);
+  setCssVar(rootEl, '--clock-radius', `${effClock.radius}px`);
+  setCssVar(rootEl, '--clock-width', `${effClock.width}px`);
+  setCssVar(rootEl, '--clock-height', `${effClock.height}px`);
+  setCssVar(rootEl, '--clock-font-size', `${effClock.fontSize}px`);
   setCssVar(rootEl, '--clock-opacity', (clockOpacity / 100).toFixed(2));
-  setCssVar(rootEl, '--clock-gap', `${clockGap}px`);
-  setCssVar(rootEl, '--clock-offset-y', `${clockOffsetY}px`);
+  setCssVar(rootEl, '--clock-gap', `${effClock.gap}px`);
+  setCssVar(rootEl, '--clock-offset-y', `${effClock.offsetY}px`);
+  const nextClockCompactSig = `${effClock.width < 74 ? 1 : 0}|${effClock.height < 32 ? 1 : 0}`;
+  if (lastClockCompactSig && nextClockCompactSig !== lastClockCompactSig && settings.showDockClock && typeof updateSystemTime === 'function') {
+    updateSystemTime();
+  }
+  lastClockCompactSig = nextClockCompactSig;
   const clockFontPreset = settings.dockClockFont || 'system';
   setDataset(rootEl, 'clockFont', clockFontPreset);
   if (clockFontPreset === 'custom' && settings.dockClockCustomFont) {
@@ -2185,6 +2204,23 @@ let lastSnapshotsSyncSig = '';
 let lastScenesSyncSig = '';
 let cachedModControlRows = null;
 
+function ensureInlineRowResetBtn(row, beforeEl, isEn, tipText) {
+  let btn = row.querySelector(':scope > .row-reset-btn');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'row-reset-btn';
+    btn.textContent = '↺';
+    if (beforeEl && beforeEl.parentNode === row) row.insertBefore(btn, beforeEl);
+    else row.appendChild(btn);
+  }
+  const tip = tipText || (isEn ? 'Reset to factory default' : '恢复出厂默认');
+  if (btn.title !== tip) {
+    btn.title = tip;
+    btn.setAttribute('aria-label', tip);
+  }
+}
+
 function syncSliderModifiedIndicators({ force = false } = {}) {
   const schema = window.lumeSettingsSchema;
   if (!schema || settingsPanel?.dataset?.pruned === '1') return;
@@ -2202,6 +2238,10 @@ function syncSliderModifiedIndicators({ force = false } = {}) {
     const curVal = settings[spec.key];
     const modified = defVal !== undefined && !schema.valuesEqual(Number(curVal), Number(defVal));
     if (row.classList.contains('is-modified') !== modified) row.classList.toggle('is-modified', modified);
+    if (modified && defVal !== undefined) {
+      const defLabel = schema.formatSliderValue(spec, defVal);
+      ensureInlineRowResetBtn(row, null, isEn, isEn ? `Reset to default (${defLabel})` : `恢复默认（${defLabel}）`);
+    }
     if (!row.dataset.dblResetTipBound && defVal !== undefined) {
       const defLabel = schema.formatSliderValue(spec, defVal);
       row.title = isEn ? `Double-click to reset to default (${defLabel})` : `双击滑块或数值恢复默认（${defLabel}）`;
@@ -2215,7 +2255,8 @@ function syncSliderModifiedIndicators({ force = false } = {}) {
         Boolean(schema.resolveControlSettingKey(ctrl, defaultSettings)),
       );
       if (controls.length) {
-        cachedModControlRows.push({ row, controls, titleEl: row.querySelector(':scope > span > strong') });
+        const firstAnchor = [...row.children].find((ch) => ch.tagName !== 'SPAN');
+        cachedModControlRows.push({ row, controls, anchorEl: firstAnchor || null, titleEl: row.querySelector(':scope > span > strong') });
       }
     }
   }
@@ -2225,8 +2266,11 @@ function syncSliderModifiedIndicators({ force = false } = {}) {
       if (entry.row.classList.contains('is-modified') !== modified) {
         entry.row.classList.toggle('is-modified', modified);
       }
+      if (modified) {
+        ensureInlineRowResetBtn(entry.row, entry.anchorEl, isEn);
+      }
       if (entry.titleEl) {
-        const nextTip = modified ? (isEn ? 'Double-click title to reset to default' : '双击标题恢复出厂默认') : '';
+        const nextTip = modified ? (isEn ? 'Double-click title or click ↺ to reset to default' : '双击标题或点击 ↺ 恢复出厂默认') : '';
         if (entry.titleEl.title !== nextTip) entry.titleEl.title = nextTip;
       }
     }
@@ -2376,10 +2420,8 @@ function syncPreferenceControls({ forceHeavy = false } = {}) {
   let hasPackBackup = false;
   try { hasPackBackup = Boolean(localStorage.getItem(ICON_PACK_BACKUP_KEY)); } catch {}
   setPrefHidden('#restoreIconPackBtn', !hasPackBackup);
-  const dayNightConfig = document.querySelector('#dayNightThemeConfig');
-  const dayNightHours = document.querySelector('#dayNightHoursRow');
-  if (dayNightConfig) dayNightConfig.hidden = !settings.autoDayNightTheme;
-  if (dayNightHours) dayNightHours.hidden = settings.dayNightMode !== 'schedule';
+  setPrefHidden('#dayNightThemeConfig', !settings.autoDayNightTheme);
+  setPrefHidden('#dayNightHoursRow', settings.dayNightMode !== 'schedule');
   setVal('#dayNightModeSelect', settings.dayNightMode || 'system');
   setVal('#dayStartHourSelect', String(settings.dayStartHour ?? 7));
   setVal('#nightStartHourSelect', String(settings.nightStartHour ?? 19));
@@ -2413,7 +2455,8 @@ function syncPreferenceControls({ forceHeavy = false } = {}) {
     if (dockTrayIconSizeInput.max !== String(trayMaxPx)) dockTrayIconSizeInput.max = String(trayMaxPx);
     if (dockTrayIconSizeInput.value !== String(shownSz)) dockTrayIconSizeInput.value = String(shownSz);
   }
-  setPrefText('#dockTrayIconSizeValue', shownSz >= (Number(settings.iconSize) || 64) ? `${shownSz}px（同主图标）` : `${shownSz}px`);
+  const trayMatchSuffix = activeLocale() === 'en-US' ? ' (Match Icons)' : '（同主图标）';
+  setPrefText('#dockTrayIconSizeValue', shownSz >= (Number(settings.iconSize) || 64) ? `${shownSz}px${trayMatchSuffix}` : `${shownSz}px`);
   setPrefHidden('#dockTrayIconSizeRow', currentTrayMode === 'off');
   setPrefHidden('#settingsTrayAppsFold', currentTrayMode === 'off');
   if (typeof applySettingsNavLayout === 'function') applySettingsNavLayout();
@@ -2874,10 +2917,10 @@ function paintRunningIndicators() {
   if (typeof refreshGroupPopoverRunning === 'function') refreshGroupPopoverRunning();
 }
 function canRefreshRunning() {
-  return !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (settings.runningIndicators || settings.notificationBadges || settings.windowFocusOnClick) && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
+  return !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (settings.runningIndicators || settings.notificationBadges || settings.windowFocusOnClick) && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden && !dockShell?.classList?.contains('is-dock-revealing');
 }
 function canRefreshWindows() {
-  return !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (settings.runningIndicators || settings.notificationBadges || settings.showRunningApps || settings.windowFocusOnClick) && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden;
+  return !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && (settings.runningIndicators || settings.notificationBadges || settings.showRunningApps || settings.windowFocusOnClick) && isForegroundActive() && !settingsPanel.classList.contains('is-open') && document.querySelector('#launcherPanel').hidden && !dockShell?.classList?.contains('is-dock-revealing');
 }
 async function refreshRunningIndicators(refresh = false) {
   if (!canRefreshRunning() || runningPending || !window.dockAPI?.getRunningTargets) return;
@@ -3036,7 +3079,8 @@ function syncRunningTimer() {
     const pollMs = typeof window.dockAPI?.onWindowsDirty === 'function' ? 12000 : 3000;
     if (window.dockAPI?.listWindows) windowsTimer = setInterval(() => void refreshOpenWindows(), pollMs);
   }
-  if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settings.showRemovableDrives && window.dockAPI?.listRemovableDrives && isForegroundActive()) {
+  const dockSurfaceIdleForAux = !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && isForegroundActive() && document.querySelector('#launcherPanel')?.hidden !== false && !dockShell?.classList?.contains('is-dock-revealing');
+  if (dockSurfaceIdleForAux && settings.showRemovableDrives && window.dockAPI?.listRemovableDrives) {
     void refreshRemovableDrives();
     const drivesPollMs = typeof window.dockAPI?.onDrivesDirty === 'function' ? 45_000 : 4500;
     drivesTimer = setInterval(() => void refreshRemovableDrives(), drivesPollMs);
@@ -3045,7 +3089,7 @@ function syncRunningTimer() {
     removableDrivesSignature = '';
     renderDock();
   }
-  if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && settings.showDockTray && window.dockAPI?.listSystemTrayIcons && isForegroundActive()) {
+  if (dockSurfaceIdleForAux && settings.showDockTray && window.dockAPI?.listSystemTrayIcons) {
     void refreshDockTray();
     const trayPollMs = typeof window.dockAPI?.onWindowsDirty === 'function' ? 15_000 : 6000;
     dockTrayTimer = setInterval(() => void refreshDockTray(), trayPollMs);
@@ -3981,9 +4025,11 @@ function formatDockClockParts(now = new Date()) {
     ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', weekday: 'short' }).format(now)
     : `${now.getMonth() + 1}/${now.getDate()} ${weekdayZh}`;
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
-  const clockWidth = Number.isFinite(Number(settings.dockClockWidth)) ? settings.dockClockWidth : 84;
-  const clockHeight = Number.isFinite(Number(settings.dockClockHeight)) ? settings.dockClockHeight : 60;
+  const effClock = effectiveClockMetrics();
+  const clockWidth = effClock.width;
+  const clockHeight = effClock.height;
   const compact = vertical || clockWidth < 74;
+  const hideSubLine = !vertical && clockHeight < 32;
   const style = settings.dockClockStyle || 'time-date';
   let timeText = hmText;
   let subText = '';
@@ -3995,10 +4041,10 @@ function formatDockClockParts(now = new Date()) {
       subIsSeconds = true;
     } else {
       timeText = `${hh}:${mm}:${ss}`;
-      subText = clockHeight < 46 ? '' : (compact ? shortDate : dateWeekday);
+      subText = hideSubLine ? '' : (compact ? shortDate : dateWeekday);
     }
   } else if (style === 'time-date') {
-    subText = compact ? shortDate : dateWeekday;
+    subText = hideSubLine ? '' : (compact ? shortDate : dateWeekday);
   }
   const fullDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now);
   const labelText = isEn ? shortDate : `${now.getMonth() + 1}月${now.getDate()}日 ${weekdayZh}`;
@@ -5022,299 +5068,91 @@ function addDroppedTargetsToGroup(groupId, paths) {
   return fresh.length;
 }
 
-function exportPayload() {
-  customIconStore.sync();
-  syncActiveProfileItems();
-  syncActiveProfileItems();
-  let exportedNotes = [];
-  try {
-    const rawNotes = JSON.parse(localStorage.getItem('lume-dock-quick-notes-v1') || '[]');
-    if (Array.isArray(rawNotes)) {
-      exportedNotes = rawNotes
-        .filter(n => n && typeof n.text === 'string' && n.text.trim())
-        .slice(0, 100)
-        .map(n => ({ id: String(n.id || ''), text: n.text.slice(0, 200), done: Boolean(n.done) }));
-    }
-  } catch {}
-  return {
-    format: 'lume-dock-config',
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    items,
-    settings,
-    profiles: profileState,
-    recentItems,
-    libraryItems,
-    customIcons: customIconStore.export(),
-    dismissedTargets: [...dismissedTargets],
-    hiddenTargets: [...hiddenTargets],
-    quickNotes: exportedNotes,
-  };
-}
+// === Config Export/Import, Diagnostics, Legacy Migration & .lumepack UI (extracted to renderer/config-io-ui.js) ===
+let lastPrivilegeStatusSnapshot = null;
+var configIoCtrl = window.lumeConfigIoUI?.createConfigIoUI?.({
+  getState: () => ({ items, settings, profileState, recentItems, libraryItems, dismissedTargets, hiddenTargets }),
+  setState: (patch) => {
+    if ('items' in patch) items = patch.items;
+    if ('settings' in patch) settings = patch.settings;
+    if ('profileState' in patch) profileState = patch.profileState;
+    if ('recentItems' in patch) recentItems = patch.recentItems;
+    if ('libraryItems' in patch) libraryItems = patch.libraryItems;
+    if ('dismissedTargets' in patch) dismissedTargets = patch.dismissedTargets;
+    if ('hiddenTargets' in patch) hiddenTargets = patch.hiddenTargets;
+  },
+  getDockGeometryState: () => ({
+    isSettingsWindow,
+    isTopBarWindow,
+    isWidgetsWindow,
+    isSnapZonesWindow,
+    isMirrorDock,
+    dockRow,
+    lastSentTightSpan,
+    lastSentModuleSpan,
+    effectiveViewportScale,
+    dockSpanDeficitBoost,
+    lastNativeLayoutReport,
+    privilegeStatus: lastPrivilegeStatusSnapshot,
+  }),
+  customIconStore,
+  dockShell,
+  lyricsConfig,
+  themeSelect,
+  getRecycleBinToggle: () => recycleBinToggle,
+  lyricsToggle,
+  legacyMigrationBanner,
+  legacyMigrationMeta,
+  migrateLegacyButton,
+  glassControls,
+  MIGRATION_DISMISSED_KEY,
+  ICON_PACK_BACKUP_KEY,
+  syncActiveProfileItems,
+  lyricsLines,
+  showToast,
+  normalizeItems,
+  flattenPinnedApps,
+  targetKey,
+  safeTarget,
+  normalizeSettings,
+  normalizeRecent,
+  normalizeProfiles,
+  save,
+  applyTheme,
+  applyLanguage,
+  applyGlassSettings,
+  applyDockPreferences,
+  syncPreferenceControls,
+  renderProfileBar,
+  renderQuickNotes: () => { if (typeof renderQuickNotes === 'function') renderQuickNotes(); },
+  renderLyrics,
+  parseDodgeExcludeList,
+  needsMediaPolling,
+  syncSystemInfoTimers,
+  syncDynamicRunningSection,
+  renderDock,
+  isLauncherOpen: () => Boolean(launcher?.isOpen?.()),
+  renderLauncher: (opts) => launcher?.render?.(opts),
+  syncRunningTimer,
+  isSettingsPanelOpen: () => Boolean(settingsPanel?.classList?.contains('is-open')),
+  renderManageList,
+  exeBasename,
+  boundedString,
+  recordTimeMachineAuto: (label) => { if (typeof recordTimeMachineAuto === 'function') recordTimeMachineAuto(label); },
+  persistPreferences,
+}) || null;
 
-function diagnosticSummary() {
-  customIconStore.sync();
-  const customRecords = customIconStore.export?.();
-  const { lyricsTitle, lyricsArtist, lyricsText, quickBookmarks, quickSnippets, customSearchEngines, weatherCity, dockBgImage, customClickSoundData, customHoverSoundData, ...safePreferences } = settings;
-  const dockEl = document.querySelector('#dock');
-  return {
-    preferences: safePreferences,
-    dockGeometry: !isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow ? {
-      innerWidth: window.innerWidth,
-      innerHeight: window.innerHeight,
-      devicePixelRatio: window.devicePixelRatio,
-      dockStyleWidth: dockEl?.style?.width || '',
-      dockClientWidth: dockEl?.clientWidth || 0,
-      rowScrollWidth: dockRow?.scrollWidth || 0,
-      rowClientWidth: dockRow?.clientWidth || 0,
-      isScrollable: Boolean(dockRow?.classList?.contains('is-scrollable')),
-      lastSentTightSpan,
-      lastSentModuleSpan,
-      effectiveViewportScale,
-      dockSpanDeficitBoost,
-      lastNativeLayoutReport,
-    } : undefined,
-    counts: {
-      pinnedItems: items.filter(item => item.type !== 'separator').length,
-      separators: items.filter(item => item.type === 'separator').length,
-      libraryItems: libraryItems.length,
-      recentItems: recentItems.length,
-      dismissedTargets: dismissedTargets.size,
-      customIcons: Array.isArray(customRecords) ? customRecords.length : 0,
-      lyricsLines: lyricsLines().length,
-    },
-  };
-}
-
-let diagnosticsExportPending = false;
-async function exportDiagnostics() {
-  if (diagnosticsExportPending) return;
-  if (!window.dockAPI?.exportDiagnostics) { showToast('请在 Lume Dock 应用中导出诊断报告'); return; }
-  const button = document.querySelector('#exportDiagnosticsButton');
-  diagnosticsExportPending = true;
-  if (button) button.disabled = true;
-  try {
-    const result = await window.dockAPI.exportDiagnostics(diagnosticSummary());
-    if (result.ok) showToast('诊断报告已导出（已脱敏，未上传）');
-    else if (!result.canceled) showToast(result.message || '导出诊断报告失败');
-  } catch { showToast('导出诊断报告失败，请重试'); }
-  finally {
-    diagnosticsExportPending = false;
-    if (button) button.disabled = false;
-  }
-}
-
-async function exportConfig() {
-  try {
-    if (!window.dockAPI?.exportConfig) { showToast('请在 Lume Dock 应用中导出配置'); return; }
-    const payload = exportPayload();
-    const result = await window.dockAPI.exportConfig(payload);
-    if (result.ok) {
-      const pinnedCount = payload.items.filter(i => i.type !== 'separator').length;
-      const profileCount = payload.profiles?.list?.length || 1;
-      const iconCount = Array.isArray(payload.customIcons) ? payload.customIcons.length : 0;
-      const noteCount = Array.isArray(payload.quickNotes) ? payload.quickNotes.length : 0;
-      const extras = [
-        `${pinnedCount} 项固定`,
-        `${profileCount} 套场景`,
-        iconCount ? `${iconCount} 个自定义图标` : '',
-        noteCount ? `${noteCount} 条便签` : '',
-      ].filter(Boolean).join(' · ');
-      showToast(`完整备份已导出（${extras}）`);
-    } else if (!result.canceled) showToast(result.message || '导出配置失败');
-  } catch { showToast('导出配置失败，请重试'); }
-}
-
-function validImportedItems(value) {
-  if (!Array.isArray(value)) return [];
-  return normalizeItems(value, []).map((item, index) => ({ ...item, id: `imported-${Date.now()}-${index}` }));
-}
-
-function applyImportedConfigData(data, { toastPrefix = '已导入配置', copiedShortcuts = 0 } = {}) {
-  const importedItems = validImportedItems(data?.items);
-  const existing = new Set(flattenPinnedApps(items).map((item) => targetKey(item.target)).filter(Boolean));
-  const fresh = [];
-  for (const item of importedItems) {
-    if (item.type === 'separator') {
-      fresh.push(item);
-    } else if (item.type === 'group') {
-      const keptChildren = (item.children || []).filter(c => !existing.has(targetKey(c.target)));
-      for (const c of keptChildren) existing.add(targetKey(c.target));
-      fresh.push({ ...item, children: keptChildren });
-    } else if (!existing.has(targetKey(item.target))) {
-      existing.add(targetKey(item.target));
-      fresh.push(item);
-    }
-  }
-  const previous = { items, settings, recentItems, dismissedTargets, hiddenTargets, libraryItems, profileState };
-  const previousIcons = localStorage.getItem(window.customIcons.STORAGE_KEY);
-  const previousNotes = localStorage.getItem('lume-dock-quick-notes-v1');
-  items = [...items, ...fresh].slice(0, 500);
-  if (data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) settings = normalizeSettings({ ...settings, ...data.settings });
-  if (Array.isArray(data?.dismissedTargets)) dismissedTargets = new Set(data.dismissedTargets.map(safeTarget).filter(Boolean).slice(0, 500));
-  if (Array.isArray(data?.hiddenTargets)) hiddenTargets = new Set(data.hiddenTargets.map(safeTarget).map(targetKey).filter(Boolean).slice(0, 500));
-  if (Array.isArray(data?.recentItems)) recentItems = normalizeRecent(data.recentItems);
-  if (Array.isArray(data?.libraryItems)) libraryItems = normalizeItems([...libraryItems, ...data.libraryItems], [], false, 2000);
-  if (data?.profiles) profileState = normalizeProfiles(data.profiles, items);
-  else syncActiveProfileItems();
-  let customIconsWritten = false;
-  let notesWritten = false;
-  let importedNoteCount = 0;
-  try {
-    if (data?.customIcons !== undefined) { customIconStore.import(data.customIcons); customIconsWritten = true; }
-    if (Array.isArray(data?.quickNotes)) {
-      const cleanNotes = data.quickNotes
-        .filter(n => n && typeof n.text === 'string' && n.text.trim())
-        .slice(0, 100)
-        .map((n, idx) => ({ id: String(n.id || `imp-note-${Date.now()}-${idx}`), text: n.text.slice(0, 200), done: Boolean(n.done) }));
-      importedNoteCount = cleanNotes.length;
-      localStorage.setItem('lume-dock-quick-notes-v1', JSON.stringify(cleanNotes));
-      notesWritten = true;
-    }
-    if (!save()) throw new Error('本地配置保存失败');
-  } catch (failure) {
-    ({ items, settings, recentItems, dismissedTargets, hiddenTargets, libraryItems, profileState } = previous);
-    if (customIconsWritten) {
-      if (previousIcons === null) localStorage.removeItem(window.customIcons.STORAGE_KEY);
-      else localStorage.setItem(window.customIcons.STORAGE_KEY, previousIcons);
-      customIconStore.sync();
-    }
-    if (notesWritten) {
-      if (previousNotes === null) localStorage.removeItem('lume-dock-quick-notes-v1');
-      else localStorage.setItem('lume-dock-quick-notes-v1', previousNotes);
-    }
-    showToast(failure.message || '导入配置失败');
-    return false;
-  }
-  if (themeSelect) themeSelect.value = ['system', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'dark';
-  applyTheme();
-  applyLanguage({ rerender: false });
-  applyGlassSettings();
-  applyDockPreferences();
-  syncPreferenceControls();
-  renderProfileBar();
-  if (notesWritten && typeof renderQuickNotes === 'function') renderQuickNotes();
-  void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
-  for (const [id, outputId, unit] of glassControls) {
-    document.querySelector(`#${id}`).value = settings[id];
-    document.querySelector(`#${outputId}`).textContent = `${settings[id]}${unit}`;
-  }
-  for (const key of ['autoHide', 'launch', 'magnify', 'systemInfo']) {
-    const toggle = document.querySelector(`#${key}Toggle`);
-    if (toggle) toggle.checked = Boolean(settings[key]);
-  }
-  if (recycleBinToggle) recycleBinToggle.checked = Boolean(settings.showRecycleBin);
-  if (lyricsToggle) lyricsToggle.checked = Boolean(settings.lyricsBar);
-  lyricsConfig.hidden = !settings.lyricsBar;
-  renderLyrics({ reset: true });
-  document.body.classList.toggle('no-magnify', !settings.magnify);
-  dockShell.classList.toggle('system-info-disabled', !settings.systemInfo);
-  void window.dockAPI?.setAutoHide?.(Boolean(settings.autoHide));
-  void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
-  void window.dockAPI?.setDodgeExcludeApps?.(parseDodgeExcludeList(settings.dodgeExcludeApps));
-  if (window.dockAPI?.setTaskbarMode) void window.dockAPI.setTaskbarMode(settings.taskbarMode || 'off');
-  else void window.dockAPI?.setTaskbarAutoHide?.(Boolean(settings.hideTaskbar));
-  void window.dockAPI?.setTaskbarAppearance?.(settings.taskbarAppearance || 'default', document.documentElement.dataset.theme !== 'light');
-  void window.dockAPI?.setDisplayMode?.(settings.displayMode);
-  void window.dockAPI?.setMediaEnabled?.(needsMediaPolling());
-  void window.dockAPI?.setLauncherShortcut?.(settings.launcherShortcut);
-  void window.dockAPI?.setBossKey?.(settings.bossKey || '');
-  void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
-  void window.dockAPI?.setTopBarAllDisplays?.(Boolean(settings.topBarAllDisplays));
-  void window.dockAPI?.setDesktopWidgetsWindow?.(Boolean(settings.desktopWidgets));
-  void window.dockAPI?.setSnapZones?.(Boolean(settings.snapZonesEnabled), settings.snapZonesLayout || 'code-browse');
-  void window.dockAPI?.setClipboardHistory?.(Boolean(settings.clipboardHistory));
-  void window.dockAPI?.setScreenshotFlyin?.(Boolean(settings.dynamicIsland && settings.screenshotFlyin !== false))?.catch?.(() => null);
-  void window.dockAPI?.setDownloadFlyin?.(Boolean(settings.dynamicIsland && settings.downloadFlyin !== false))?.catch?.(() => null);
-  void window.dockAPI?.setOtpCapture?.(Boolean(settings.dynamicIsland && settings.otpCapture !== false))?.catch?.(() => null);
-  void window.dockAPI?.setGlassAltTab?.(settings.glassAltTab === true)?.catch?.(() => null);
-  void window.dockAPI?.setClipboardShortcut?.(settings.clipboardShortcut || '');
-  void window.dockAPI?.setWindowSnapHotkeys?.(Boolean(settings.winSnapHotkeys));
-  void window.dockAPI?.setSlotShortcutMode?.(settings.slotShortcutMode);
-  if (!settings.launchElevated) void window.dockAPI?.setLoginItem?.(Boolean(settings.launch));
-  syncSystemInfoTimers();
-  syncDynamicRunningSection();
-  renderDock();
-  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
-  syncRunningTimer();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  const shortcutNote = copiedShortcuts > 0 ? `，同步 ${copiedShortcuts} 个收纳快捷方式` : '';
-  const noteText = importedNoteCount > 0 ? `、${importedNoteCount} 条便签` : '';
-  showToast(`${toastPrefix}，新增 ${fresh.length} 个入口${noteText}${shortcutNote}`);
-  return true;
-}
-
-async function importConfig() {
-  try {
-    if (!window.dockAPI?.importConfig) { showToast('请在 Lume Dock 应用中导入配置'); return; }
-    const result = await window.dockAPI.importConfig();
-    if (!result.ok) { if (!result.canceled) showToast(result.message || '导入配置失败'); return; }
-    applyImportedConfigData(result.data, { toastPrefix: '已导入配置' });
-  } catch { showToast('导入配置失败，请重试'); }
-}
-
-let legacyMigrationPending = false;
-async function checkLegacyMigration() {
-  if (!window.dockAPI?.detectLegacyConfig) return;
-  if (migrateLegacyButton) migrateLegacyButton.hidden = false;
-  if (!legacyMigrationBanner) return;
-  try {
-    if (localStorage.getItem(MIGRATION_DISMISSED_KEY) === '1') {
-      legacyMigrationBanner.hidden = true;
-      return;
-    }
-    const info = await window.dockAPI.detectLegacyConfig();
-    if (!info?.found) {
-      legacyMigrationBanner.hidden = true;
-      return;
-    }
-    const parts = [];
-    if (info.itemCount) parts.push(`${info.itemCount} 个固定应用`);
-    if (info.profileCount > 1) parts.push(`${info.profileCount} 个场景`);
-    if (info.customIconCount) parts.push(`${info.customIconCount} 个自定义图标`);
-    if (info.shortcutFiles) parts.push(`${info.shortcutFiles} 个收纳快捷方式`);
-    if (legacyMigrationMeta) legacyMigrationMeta.textContent = parts.length ? `包含 ${parts.join(' · ')}，不会删除旧版数据` : '可一键无损同步旧版设置与快捷方式';
-    legacyMigrationBanner.hidden = false;
-  } catch {
-    if (legacyMigrationBanner) legacyMigrationBanner.hidden = true;
-  }
-}
-
-async function runLegacyMigration() {
-  if (legacyMigrationPending) return;
-  if (!window.dockAPI?.migrateLegacyConfig) { showToast('当前环境不支持旧版迁移，可使用“导入配置”'); return; }
-  legacyMigrationPending = true;
-  const runBtn = document.querySelector('#runLegacyMigrationBtn');
-  if (runBtn) runBtn.disabled = true;
-  if (migrateLegacyButton) migrateLegacyButton.disabled = true;
-  try {
-    const res = await window.dockAPI.migrateLegacyConfig();
-    if (!res?.ok || !res.data) {
-      showToast(res?.message || '未找到可迁移的旧版配置');
-      return;
-    }
-    const ok = applyImportedConfigData(res.data, {
-      toastPrefix: '已从旧版 Electron 迁移配置',
-      copiedShortcuts: Number(res.copiedShortcuts) || 0,
-    });
-    if (ok) {
-      try { localStorage.setItem(MIGRATION_DISMISSED_KEY, '1'); } catch {}
-      if (legacyMigrationBanner) legacyMigrationBanner.hidden = true;
-    }
-  } catch {
-    showToast('旧版配置迁移失败，可改用旧版导出 JSON 后导入');
-  } finally {
-    legacyMigrationPending = false;
-    if (runBtn) runBtn.disabled = false;
-    if (migrateLegacyButton) migrateLegacyButton.disabled = false;
-  }
-}
-document.querySelector('#runLegacyMigrationBtn')?.addEventListener('click', () => void runLegacyMigration());
-document.querySelector('#migrateLegacyButton')?.addEventListener('click', () => void runLegacyMigration());
-document.querySelector('#dismissLegacyBannerBtn')?.addEventListener('click', () => {
-  try { localStorage.setItem(MIGRATION_DISMISSED_KEY, '1'); } catch {}
-  if (legacyMigrationBanner) legacyMigrationBanner.hidden = true;
-});
+function exportPayload() { return configIoCtrl?.exportPayload?.(); }
+function diagnosticSummary() { return configIoCtrl?.diagnosticSummary?.(); }
+async function exportDiagnostics() { return configIoCtrl?.exportDiagnostics?.(); }
+async function exportConfig() { return configIoCtrl?.exportConfig?.(); }
+function validImportedItems(value) { return configIoCtrl ? configIoCtrl.validImportedItems(value) : []; }
+function applyImportedConfigData(data, opts) { return configIoCtrl ? configIoCtrl.applyImportedConfigData(data, opts) : false; }
+async function importConfig() { return configIoCtrl?.importConfig?.(); }
+async function checkLegacyMigration() { return configIoCtrl?.checkLegacyMigration?.(); }
+async function runLegacyMigration() { return configIoCtrl?.runLegacyMigration?.(); }
+function sanitizeCustomIconsForLumePack() { return configIoCtrl ? configIoCtrl.sanitizeCustomIconsForLumePack() : []; }
+function applyLumePackIcons(packIcons) { return configIoCtrl ? configIoCtrl.applyLumePackIcons(packIcons) : 0; }
 
 let updateCheckPending = false;
 let updateInstalling = false;
@@ -6231,12 +6069,13 @@ function positionFloatClock() {
   const pos = settings.dockClockPosition || 'right';
   const isRight = pos === 'float-right';
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
-  const gap = Number.isFinite(Number(settings.dockClockGap)) ? settings.dockClockGap : 12;
-  const offsetY = Number.isFinite(Number(settings.dockClockOffsetY)) ? settings.dockClockOffsetY : 0;
+  const effClock = effectiveClockMetrics();
+  const gap = effClock.gap;
+  const offsetY = effClock.offsetY;
   const glassInset = currentGlassInset();
   const floatRect = dockFloatClock.getBoundingClientRect();
-  const cw = floatRect.width || settings.dockClockWidth || 84;
-  const ch = floatRect.height || settings.dockClockHeight || 60;
+  const cw = floatRect.width || effClock.width;
+  const ch = floatRect.height || effClock.height;
   const sampleIcon = settings.hideDockBackground
     ? dockRow?.querySelector('.dock-item:not(.dock-separator):not(.dock-clock-item)')
     : null;
@@ -7137,31 +6976,6 @@ dockRow.addEventListener('auxclick', event => {
     void openItem(article.dataset.id, { direct: true, forceNew: true });
   }
 });
-function unpinDockItem(item) {
-  if (!item) return false;
-  const nextDismissed = new Set(dismissedTargets);
-  if (item.target) nextDismissed.add(targetKey(item.target));
-  if (item.type === 'group') {
-    for (const child of item.children || []) if (child.target) nextDismissed.add(targetKey(child.target));
-    if (groupPopoverState?.groupId === item.id) closeGroupPopover();
-  }
-  if (!commitItems(items.filter(entry => entry.id !== item.id), nextDismissed)) return false;
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
-  showToast(item.type === 'separator' ? '已移除分隔线' : item.type === 'group' ? `已移除分组 ${item.name}` : `已取消固定 ${item.name}，仍可在全部应用中找到`);
-  return true;
-}
-
-async function revealDockItem(item) {
-  if (!item?.target) return;
-  if (!window.dockAPI?.revealTarget) { showToast('请在 Electron 应用中打开文件位置'); return; }
-  try {
-    const result = await window.dockAPI.revealTarget(item.target);
-    if (!result.ok) showToast(result.message || '无法打开文件所在位置');
-  } catch { showToast('无法打开文件所在位置'); }
-}
-
 // Dock clock context menu & action controller (extracted to renderer/dock-clock-menu.js)
 var dockClockMenuCtrl = window.createDockClockMenuController?.({
   getSettings: () => settings,
@@ -7183,285 +6997,66 @@ async function handleDockClockContextMenu(x, y) {
   if (dockClockMenuCtrl) return dockClockMenuCtrl.handleDockClockContextMenu(x, y);
 }
 
+// Dock context menu & action dispatcher (extracted to renderer/dock-context-menu-ui.js)
 let contextMenuPending = false;
 const dockContextHost = document.querySelector('#dock') || dockRow;
-dockContextHost.addEventListener('contextmenu', async event => {
-  event.preventDefault();
-  if (contextMenuPending) return;
-  closeWindowPopover();
-  closeFolderStack();
-  closeGroupPopover();
-
-  const article = event.target.closest('.dock-item');
-  const isSeparator = Boolean(article?.classList.contains('dock-separator'));
-  const isRecycleBin = article?.dataset.systemId === 'recycle-bin';
-  const isDockClock = Boolean(article?.dataset.dockClock);
-  const widgetKind = article?.dataset.widgetKind || '';
-  const driveLetter = article?.dataset.driveLetter || '';
-  const driveRoot = article?.dataset.driveRoot || '';
-  const isTrayFolder = Boolean(article?.dataset.trayFolder || article?.dataset.trayMore);
-  const trayHolder = event.target.closest('[data-tray-id]');
-  const trayEntry = trayHolder?.dataset.trayId ? dockTrayById.get(trayHolder.dataset.trayId) : null;
-  const isApps = Boolean(article?.querySelector('#appsButton'));
-  const isSettings = Boolean(article?.querySelector('#settingsButton'));
-  const runningGroup = article?.dataset.runningExe ? openWindowsByExe.get(article.dataset.runningExe) : null;
-  const item = article?.dataset.id ? items.find(entry => entry.id === article.dataset.id) : null;
-  const itemWinGroup = item ? matchItemWindows(item) : null;
-
-  if (trayEntry) {
-    await openTrayEntryContextMenu(trayEntry, event, { anchorEl: trayHolder || article, fromFlyout: false });
-    return;
-  }
-
-  const rect = (article || dockContextHost).getBoundingClientRect();
-  const x = event.clientX || Math.round(rect.left + rect.width / 2);
-  const y = event.clientY || Math.round(rect.top + rect.height / 2);
-  let descriptor;
-  let iconTarget = item;
-  if (!article) {
-    descriptor = {
-      kind: 'dock-bg',
-      profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
-      taskbarHidden: settings.taskbarMode !== 'off',
-      settingsInDock: settings.showSettingsInDock === true,
-      trayEnabled: settings.showDockTray !== false,
-      trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
-      x,
-      y,
-    };
-    iconTarget = null;
-  } else if (isSeparator) {
-    if (!item) {
-      descriptor = {
-        kind: 'dock-bg',
-        profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
-        taskbarHidden: settings.taskbarMode !== 'off',
-        settingsInDock: settings.showSettingsInDock === true,
-        trayEnabled: settings.showDockTray !== false,
-        trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
-        x,
-        y,
-      };
-      iconTarget = null;
-    } else {
-      descriptor = { kind: 'separator', x, y };
-    }
-  } else if (isDockClock) {
-    descriptor = { kind: 'dock-clock', clockStyle: settings.dockClockStyle || 'time-date', clockPosition: settings.dockClockPosition || 'right', clockFont: settings.dockClockFont || 'system', x, y };
-    iconTarget = null;
-  } else if (widgetKind) {
-    descriptor = { kind: 'dock-widget', widgetKind, x, y };
-    iconTarget = null;
-  } else if (isTrayFolder) {
-    descriptor = { kind: 'tray-folder', trayLayout: settings.dockTrayLayout || 'horizontal', x, y };
-    iconTarget = null;
-  } else if (driveLetter) {
-    descriptor = { kind: 'removable-drive', target: driveRoot || `${driveLetter}\\`, x, y };
-    iconTarget = null;
-  } else if (isRecycleBin) {
-    descriptor = { kind: 'recycle-bin', x, y };
-    iconTarget = { id: 'recycle-bin', name: '回收站' };
-  } else if (isApps) {
-    descriptor = { kind: 'apps', x, y };
-    iconTarget = { id: 'apps', name: '全部应用' };
-  } else if (isSettings) {
-    descriptor = {
-      kind: 'settings',
-      profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
-      taskbarHidden: settings.taskbarMode !== 'off',
-      settingsInDock: true,
-      trayEnabled: settings.showDockTray !== false,
-      trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
-      x,
-      y,
-    };
-    iconTarget = { id: 'settings', name: '设置' };
-  } else if (runningGroup) {
-    descriptor = { kind: 'running-app', name: runningGroup.appName, target: runningGroup.exe, windows: runningGroup.windows, x, y };
-    iconTarget = null;
-  } else if (item && item.type === 'group') {
-    descriptor = { kind: 'group', name: item.name, groupExpandMode: settings.groupExpandMode || 'grid', x, y };
-  } else if (item) {
-    const groups = items.filter(entry => entry.type === 'group').map(g => ({ id: g.id, name: g.name }));
-    descriptor = { kind: 'item', name: item.name, target: item.target || '', windows: itemWinGroup?.windows || [], groups, x, y };
-  } else {
-    descriptor = {
-      kind: 'dock-bg',
-      profiles: profileState.list.map(p => ({ id: p.id, name: p.name, active: p.id === profileState.activeId })),
-      taskbarHidden: settings.taskbarMode !== 'off',
-      settingsInDock: settings.showSettingsInDock === true,
-      trayEnabled: settings.showDockTray !== false,
-      trayHiddenCount: Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps.length : 0,
-      x,
-      y,
-    };
-    iconTarget = null;
-  }
-
-  if (!window.dockAPI?.showDockContextMenu) {
-    if (!article) {
-      openSettings();
-      return;
-    }
-    if (!isSeparator && !isRecycleBin && iconTarget) void iconEditor.open(iconTarget);
-    return;
-  }
-
-  contextMenuPending = true;
-  let action = null;
-  try {
-    const isTauri = Boolean(window.__TAURI__);
-    const dpr = isTauri ? (window.devicePixelRatio || 1) : 1;
-    const payload = isTauri
-      ? { ...descriptor, x: Math.round(descriptor.x * dpr), y: Math.round(descriptor.y * dpr), isPhysical: true, lang: activeLocale() }
-      : { ...descriptor, lang: activeLocale() };
-    const result = await window.dockAPI.showDockContextMenu(payload);
-    action = result?.action || null;
-  } catch { action = null; }
-  finally { contextMenuPending = false; }
-
-  if (!action) return;
-  if (action.startsWith('focus-window:')) {
-    const hwnd = action.slice('focus-window:'.length);
-    const res = await window.dockAPI?.windowAction?.({ action: 'activate', hwnd }).catch(() => null);
-    if (!res?.ok && res?.message) showToast(res.message);
-    else setTimeout(() => void refreshOpenWindows(), 180);
-  } else if (action === 'close-all-windows') {
-    const liveGroup = runningGroup
-      ? (openWindowsByExe.get(runningGroup.exe) || runningGroup)
-      : (item ? (matchItemWindows(item) || itemWinGroup) : itemWinGroup);
-    const hwnds = [...new Set([
-      ...(liveGroup?.windows || []).map(w => w.hwnd),
-      ...((runningGroup || itemWinGroup)?.windows || []).map(w => w.hwnd),
-    ].filter(Boolean))];
-    if (hwnds.length) {
-      const res = await window.dockAPI?.windowAction?.({ action: 'close-all', hwnds }).catch(() => null);
-      if (res?.message) showToast(res.message);
-      if (res?.ok) setTimeout(() => void refreshOpenWindows(), 260);
-    } else {
-      showToast('未找到可关闭的窗口');
-    }
-  } else if (action === 'pin-running' && runningGroup) {
-    pinRunningApp(runningGroup);
-  } else if (action === 'open-running' && runningGroup) {
-    const res = await window.dockAPI?.openTarget?.(runningGroup.exe).catch(() => null);
-    if (!res?.ok && res?.message) showToast(res.message);
-    else setTimeout(() => void refreshOpenWindows(), 450);
-  } else if (action === 'reveal-running' && runningGroup) {
-    void revealDockItem({ target: runningGroup.exe });
-  } else if (action === 'open' && item) void openItem(item.id, { direct: true, forceNew: true });
-  else if (action === 'open-group' && item?.type === 'group') openGroupPopover(item.id);
-  else if (action === 'rename-group' && item?.type === 'group') openGroupDialog({ mode: 'rename', groupId: item.id });
-  else if (action === 'toggle-group-expand-mode' && item?.type === 'group') {
-    settings.groupExpandMode = settings.groupExpandMode === 'subdock' ? 'grid' : 'subdock';
-    persistPreferences();
-    syncPreferenceControls();
-    applyDockPreferences();
-    openGroupPopover(item.id);
-    showToast(settings.groupExpandMode === 'subdock' ? '已切换为子坞条 (Sub-Dock) 展开模式' : '已切换为网格弹窗展开模式');
-  }
-  else if (action === 'ungroup' && item?.type === 'group') ungroupItem(item.id);
-  else if (action === 'open-widget-detail' && widgetKind) {
-    if (widgetKind === 'weather') void toggleWeatherFlyout();
-    else if (widgetKind === 'volume') void toggleVolumeFlyout();
-    else if (widgetKind === 'clock') void toggleCalendarFlyout();
-    else if (widgetKind === 'battery') void window.dockAPI?.openTarget?.('ms-settings:powersleep');
-    else void togglePerfFlyout();
-  }
-  else if (action === 'toggle-mute') {
-    if (window.dockAPI?.adjustVolume) {
-      void Promise.resolve(window.dockAPI.adjustVolume(0, true)).then(() => void refreshSystemVolumeUI());
-    }
-  }
-  else if (action === 'open-sound-settings') void window.dockAPI?.openTarget?.('ms-settings:sound');
-  else if (action === 'open-power-settings') void window.dockAPI?.openTarget?.('ms-settings:powersleep');
-  else if (action === 'open-disk-root' || action === 'open-this-pc') {
-    const driveRoot = `${String(recordPerfSample._lastSnap?.diskDrive || 'C:').replace(/\\+$/, '')}\\`;
-    void window.dockAPI?.openTarget?.(driveRoot);
-  }
-  else if (action === 'open-storage-settings') void window.dockAPI?.openTarget?.('ms-settings:storagesense');
-  else if (action === 'open-datetime-settings' || action === 'open-date-settings') void window.dockAPI?.openTarget?.('ms-settings:dateandtime');
-  else if (action === 'open-taskmgr') void window.dockAPI?.openTarget?.('taskmgr.exe');
-  else if (action === 'refresh-weather') void refreshWeather({ force: true, silent: false });
-  else if (action === 'open-widget-settings') {
-    openSettings();
-    window.selectSettingsTab?.('modules');
-  }
-  else if (action === 'hide-widget' && widgetKind) {
-    const keyMap = { cpu: 'dockWidgetCpu', ram: 'dockWidgetRam', net: 'dockWidgetNet', weather: 'dockWidgetWeather', battery: 'dockWidgetBattery', volume: 'dockWidgetVolume', disk: 'dockWidgetDisk', clock: 'dockWidgetClock' };
-    const settingKey = keyMap[widgetKind];
-    if (settingKey) {
-      settings[settingKey] = false;
-      persistPreferences();
-      syncPreferenceControls();
-      renderDock();
-      syncSystemInfoTimers();
-      showToast('已隐藏该仪表盘图标，可随时在“模块与启动台”重新开启');
-    }
-  }
-  else if (action.startsWith('move-to-group:') && item && item.type !== 'group') moveItemToGroup(item.id, action.slice('move-to-group:'.length));
-  else if (action === 'move-to-new-group' && item && item.type !== 'group') openGroupDialog({ mode: 'create', initialItemId: item.id });
-  else if (action === 'reveal' && item) void revealDockItem(item);
-  else if (action === 'edit-icon' && iconTarget) void iconEditor.open(iconTarget);
-  else if ((action === 'unpin' || action === 'remove-separator') && item) unpinDockItem(item);
-  else if (action === 'open-recycle-bin') void window.dockAPI?.openRecycleBin?.();
-  else if (action === 'empty-recycle-bin') void emptyRecycleBin();
-  else if (action === 'open-drive' && driveRoot) void window.dockAPI?.openTarget?.(driveRoot);
-  else if (action === 'eject-drive' && driveLetter) {
-    const res = await window.dockAPI?.ejectRemovableDrive?.(driveLetter).catch(() => null);
-    if (res?.message) showToast(res.message);
-    else showToast(res?.ok ? `已安全弹出 ${driveLetter}` : `弹出 ${driveLetter} 失败`);
-    if (res?.ok) setTimeout(() => void refreshRemovableDrives(true), 250);
-  }
-  else if (action === 'open-tray-drawer') {
-    const anchorEl = document.querySelector('.dock-tray-more, .dock-tray-folder, .dock-tray-stack, .dock-tray-item[data-tray-id]');
-    void openTrayProxyPopover({ anchorEl, mode: 'all' });
-  }
-  else if (action === 'toggle-tray-badge') {
-    settings.showTrayCountBadge = !settings.showTrayCountBadge;
-    persistPreferences();
-    syncPreferenceControls();
-    renderDock();
-    showToast(settings.showTrayCountBadge ? '已开启托盘数量角标' : '已隐藏托盘数量角标');
-  }
-  else if (action === 'toggle-tray-mode') {
-    settings.dockTrayMode = settings.dockTrayMode === 'collapsed' ? 'expanded' : 'collapsed';
-    settings.showDockTray = settings.dockTrayMode !== 'off';
-    persistPreferences();
-    syncPreferenceControls();
-    renderDock();
-    showToast(settings.dockTrayMode === 'collapsed' ? '托盘区已切换为折叠收纳模式' : '托盘区已切换为平铺展开模式');
-  }
-  else if (action.startsWith('tray-layout:')) {
-    setDockTrayLayout(action.slice('tray-layout:'.length));
-  }
-  else if (action === 'open-tray-overflow') {
-    void window.dockAPI?.openNativeTrayOverflow?.();
-  }
-  else if (applyDockClockAction(action)) {
-    return;
-  }
-  else if (action === 'open-apps') void launcher.open();
-  else if (action === 'open-winx-menu') void window.dockAPI?.openWinXMenu?.();
-  else if (action === 'open-task-view') void window.dockAPI?.openTaskView?.();
-  else if (action === 'restore-taskbar') void applyTaskbarModePreference('off');
-  else if (action.startsWith('power:')) {
-    void executePowerAction(action.slice('power:'.length));
-  }
-  else if (action.startsWith('switch-profile:')) {
-    switchProfile(action.slice('switch-profile:'.length));
-  } else if (action === 'opened-recent') {
-    setTimeout(() => void refreshOpenWindows(), 420);
-  } else if (action === 'toggle-settings-in-dock') {
-    settings.showSettingsInDock = !settings.showSettingsInDock;
-    syncPreferenceControls();
-    persistPreferences();
-    renderDock();
-    showToast(settings.showSettingsInDock
-      ? '已在程序坞显示设置图标'
-      : '已隐藏程序坞设置图标（右键程序坞随时可打开设置）');
-  } else if (action === 'open-settings') openSettings();
-});
+var dockContextMenuCtrl = window.lumeDockContextMenuUI?.createDockContextMenuUI?.({
+  dockContextHost,
+  settingsPanel,
+  dockTrayById,
+  getOpenWindowsByExe: () => openWindowsByExe,
+  getSettings: () => settings,
+  getItems: () => items,
+  getDismissedTargets: () => dismissedTargets,
+  getProfileState: () => profileState,
+  getGroupPopoverState: () => groupPopoverState,
+  getContextMenuPending: () => contextMenuPending,
+  setContextMenuPending: (v) => { contextMenuPending = Boolean(v); },
+  getLastPerfSnap: () => recordPerfSample._lastSnap,
+  targetKey,
+  commitItems,
+  renderDock,
+  renderManageList,
+  isLauncherOpen: () => Boolean(launcher?.isOpen?.()),
+  renderLauncher: (opts) => launcher?.render?.(opts),
+  openLauncher: () => launcher?.open?.(),
+  openIconEditor: (target) => iconEditor?.open?.(target),
+  showToast,
+  activeLocale,
+  closeWindowPopover,
+  closeFolderStack,
+  closeGroupPopover,
+  matchItemWindows,
+  openTrayEntryContextMenu,
+  openSettings,
+  refreshOpenWindows,
+  pinRunningApp,
+  openItem,
+  openGroupPopover,
+  openGroupDialog,
+  persistPreferences,
+  syncPreferenceControls,
+  applyDockPreferences,
+  ungroupItem,
+  toggleWeatherFlyout,
+  toggleVolumeFlyout,
+  toggleCalendarFlyout,
+  togglePerfFlyout,
+  refreshSystemVolumeUI,
+  refreshWeather,
+  syncSystemInfoTimers,
+  moveItemToGroup,
+  emptyRecycleBin,
+  refreshRemovableDrives,
+  openTrayProxyPopover,
+  setDockTrayLayout,
+  applyDockClockAction,
+  applyTaskbarModePreference,
+  executePowerAction,
+  switchProfile,
+}) || null;
+function unpinDockItem(item) { return dockContextMenuCtrl ? dockContextMenuCtrl.unpinDockItem(item) : false; }
+async function revealDockItem(item) { return dockContextMenuCtrl?.revealDockItem?.(item); }
 
 // Wheel micro-interaction on running Dock icons: smoothly cycle multi-window apps or restore/minimize single windows.
 let lastIconWheelAt = 0;
@@ -8275,6 +7870,7 @@ const relaunchElevatedBtn = document.querySelector('#relaunchElevatedBtn');
 let privilegeRuntimeSupported = false;
 
 function renderPrivilegeUi(status) {
+  lastPrivilegeStatusSnapshot = status && typeof status === 'object' ? { ...status } : null;
   const supported = Boolean(status?.supported);
   const isElevated = Boolean(status?.isElevated);
   privilegeRuntimeSupported = supported;
@@ -8751,20 +8347,24 @@ var launcher = window.createLauncher({
       try {
         await window.dockAPI?.setHeight?.(collapsedHeight());
       } finally {
-        lastAppliedLayoutKey = '';
-        syncRunningTimer();
-        scheduleReportHitRects();
-        if (typeof positionFloatClock === 'function') positionFloatClock();
-        // Wait 2 rAFs after the single atomic SetWindowPos collapse so WebView2's swapchain
-        // is guaranteed settled at the final collapsed bounds before smoothly fading the Dock in.
-        requestAnimationFrame(() => requestAnimationFrame(() => {
+        // Wait 1 rAF after the synchronous SetWindowPos collapse so WebView2's swapchain
+        // commits the collapsed frame before revealing the Dock with zero redundant resize.
+        requestAnimationFrame(() => {
           dockShell?.classList.remove('is-dock-revealing');
           if (!launcher.isOpen()) {
-            scheduleSyncDockTightSpan();
+            if (typeof positionFloatClock === 'function') positionFloatClock();
+            syncDockIslandsLayout({ deferred: true });
+            scheduleReportHitRects();
             dockShell?.classList.add('is-dock-fade-in');
-            setTimeout(() => dockShell?.classList.remove('is-dock-fade-in'), 170);
+            setTimeout(() => {
+              dockShell?.classList.remove('is-dock-fade-in');
+              if (!launcher.isOpen()) {
+                syncRunningTimer();
+                scheduleSettledTightSpanVerify(80);
+              }
+            }, 115);
           }
-        }));
+        });
       }
     } else {
       dockShell?.classList.remove('is-dock-revealing');
@@ -10094,132 +9694,7 @@ document.querySelector('#themeCodeForm')?.addEventListener('submit', (event) => 
   showToast(`已成功导入主题分享码（同步 ${res.count} 项外观与动效）`);
 });
 
-// === v0.29.0: .lumepack Full Desk-Setup Skin Bundle Export & Import (Zero Personal Paths) ===
-function sanitizeCustomIconsForLumePack() {
-  const raw = customIconStore.export();
-  const flat = flattenPinnedApps(items);
-  const out = [];
-  for (const rec of raw) {
-    if (!rec || typeof rec.icon !== 'string' || !Array.isArray(rec.keys)) continue;
-    const safeKeys = new Set();
-    for (const k of rec.keys) {
-      if (typeof k !== 'string' || !k) continue;
-      if (k.startsWith('item:')) { safeKeys.add(k); continue; }
-      const base = exeBasename(k);
-      if (base && base.length <= 64) {
-        safeKeys.add(base);
-        const stem = base.replace(/\.(?:exe|lnk|appref-ms|url)$/i, '');
-        if (stem) safeKeys.add(stem);
-      }
-    }
-    for (const app of flat) {
-      const appKeys = window.customIcons?.keysFor?.(app) || [];
-      if (appKeys.some(ak => rec.keys.includes(ak))) {
-        const cleanName = boundedString(app.name, 48).toLowerCase();
-        if (cleanName) safeKeys.add(cleanName);
-      }
-    }
-    if (safeKeys.size > 0) out.push({ keys: [...safeKeys].slice(0, 12), icon: rec.icon });
-  }
-  return out.slice(0, 64);
-}
-
-function applyLumePackIcons(packIcons) {
-  if (!Array.isArray(packIcons) || !packIcons.length) return 0;
-  const prevSnapshot = customIconStore.export();
-  const flat = flattenPinnedApps(items);
-  let applied = 0;
-  const builtinOnly = [];
-  for (const rec of packIcons) {
-    if (!rec || typeof rec.icon !== 'string' || !Array.isArray(rec.keys) || !rec.keys.length) continue;
-    const keySet = new Set(rec.keys.map(k => String(k || '').trim().toLowerCase()).filter(Boolean));
-    let matchedAny = false;
-    for (const app of flat) {
-      const itemKey = `item:${String(app.id || '').toLowerCase()}`;
-      const base = exeBasename(app.target || '');
-      const stem = base.replace(/\.(?:exe|lnk|appref-ms|url)$/i, '');
-      const nameKey = String(app.name || '').trim().toLowerCase();
-      if (keySet.has(itemKey) || (base && keySet.has(base)) || (stem && keySet.has(stem)) || (nameKey && keySet.has(nameKey))) {
-        try { customIconStore.set(app, rec.icon); applied++; matchedAny = true; } catch {}
-      }
-    }
-    const itemKeys = [...keySet].filter(k => k.startsWith('item:'));
-    if (!matchedAny && itemKeys.length) {
-      builtinOnly.push({ keys: itemKeys, icon: rec.icon });
-    }
-  }
-  if (builtinOnly.length) {
-    try { customIconStore.import(builtinOnly); applied += builtinOnly.length; } catch {}
-  }
-  if (applied > 0) {
-    try { localStorage.setItem(ICON_PACK_BACKUP_KEY, JSON.stringify({ savedAt: Date.now(), records: prevSnapshot })); } catch {}
-  }
-  return applied;
-}
-
-document.querySelector('#exportLumePackBtn')?.addEventListener('click', async () => {
-  if (!window.dockAPI?.exportLumePack) { showToast('.lumepack 导出仅在桌面客户端可用'); return; }
-  const code = window.themeShare?.encodeThemeCode?.(settings);
-  const decoded = code ? window.themeShare?.decodeThemeCode?.(code) : null;
-  const themeSettings = decoded?.ok ? decoded.patch : {};
-  const activeProf = profileState.list.find(p => p.id === profileState.activeId);
-  const payload = {
-    name: activeProf?.name ? `Lume-${activeProf.name}` : 'Lume-Desk-Setup',
-    author: 'Lume Dock User',
-    themeSettings,
-    backdropDataUrl: settings.dockBgImage || '',
-    clickSoundDataUrl: settings.customClickSoundData || '',
-    hoverSoundDataUrl: settings.customHoverSoundData || '',
-    customIcons: sanitizeCustomIconsForLumePack(),
-  };
-  try {
-    const res = await window.dockAPI.exportLumePack(payload);
-    if (!res || res.canceled) return;
-    if (!res.ok) { showToast(res.message || '导出 .lumepack 失败'); return; }
-    const kb = Math.max(1, Math.round((Number(res.bytes) || 0) / 1024));
-    showToast(`已导出 .lumepack 整套皮肤包（${kb} KB，零隐私路径）`);
-    if (res.path) void window.dockAPI?.revealTarget?.(res.path);
-  } catch {
-    showToast('导出 .lumepack 失败，请重试');
-  }
-});
-
-document.querySelector('#importLumePackBtn')?.addEventListener('click', async () => {
-  if (!window.dockAPI?.importLumePack) { showToast('.lumepack 导入仅在桌面客户端可用'); return; }
-  try {
-    const res = await window.dockAPI.importLumePack();
-    if (!res || res.canceled) return;
-    if (!res.ok) { showToast(res.message || '导入 .lumepack 失败'); return; }
-    recordTimeMachineAuto('导入 .lumepack 前');
-    const patch = res.themeSettings && typeof res.themeSettings === 'object' ? res.themeSettings : {};
-    Object.assign(settings, patch);
-    if (typeof res.backdropDataUrl === 'string' && res.backdropDataUrl.startsWith('data:image/')) {
-      settings.dockBgImage = res.backdropDataUrl;
-    }
-    if (typeof res.clickSoundDataUrl === 'string' && res.clickSoundDataUrl.startsWith('data:audio/')) {
-      settings.customClickSoundData = res.clickSoundDataUrl;
-      settings.clickSound = 'custom';
-    }
-    if (typeof res.hoverSoundDataUrl === 'string' && res.hoverSoundDataUrl.startsWith('data:audio/')) {
-      settings.customHoverSoundData = res.hoverSoundDataUrl;
-      settings.hoverSound = 'custom';
-    }
-    settings = normalizeSettings(settings);
-    const iconCount = applyLumePackIcons(res.customIcons);
-    applyTheme();
-    applyGlassSettings();
-    applyDockPreferences({ forceLayout: true });
-    syncPreferenceControls();
-    document.body.classList.toggle('no-magnify', !settings.magnify);
-    if (!isTopBarWindow && !isMirrorDock) void window.dockAPI?.setTopBar?.(Boolean(settings.topBar));
-    renderDock();
-    persistPreferences();
-    void window.dockAPI?.notifySharedState?.({ source: window.dockAPI?.getWindowLabel?.() || 'settings' });
-    showToast(`已应用 .lumepack 皮肤包「${res.name || '社区皮肤'}」${iconCount > 0 ? `（含 ${iconCount} 枚自定义图标，已自动备份原图标）` : ''}`);
-  } catch {
-    showToast('导入 .lumepack 失败，请确认文件完整');
-  }
-});
+// === v0.29.0: .lumepack Full Desk-Setup Skin Bundle Export & Import (extracted to renderer/config-io-ui.js) ===
 
 // === v0.29.0: Workspace Layout Templates & Window Position Snapshots ===
 // === Window Layout Snapshots & One-Click Workspace Scenes UI (extracted to renderer/workspace-scenes-ui.js) ===
@@ -10677,6 +10152,12 @@ async function runHealthCheckWizard() {
           void window.dockAPI?.setFullscreenHide?.(true);
           showToast('已开启全屏游戏/视频防误弹护盾');
           void runHealthCheckWizard();
+        } else if (c.fixAction === 'autostart-clean-sync') {
+          if (window.dockAPI?.configureLoginItem) {
+            const up = await window.dockAPI.configureLoginItem(Boolean(settings.launch), Boolean(settings.launchElevated), true).catch(() => null);
+            showToast(up?.message || '已完成开机自启校准与旧项清理');
+          }
+          void runHealthCheckWizard();
         } else if (c.fixAction === 'export-diagnostics') {
           await exportDiagnostics();
         }
@@ -11075,27 +10556,29 @@ window.dockAPI?.onVisibilityChanged?.(visible => {
   syncActivityState();
 });
 let lastResizedDockAxisSpan = 0;
+let postResizeRefreshFrame = null;
+function schedulePostResizeRefresh(spanChanged = false) {
+  if (postResizeRefreshFrame !== null) return;
+  postResizeRefreshFrame = requestAnimationFrame(() => {
+    postResizeRefreshFrame = null;
+    if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow) return;
+    if (dockShell?.classList?.contains('is-dock-revealing')) return;
+    const keepHover = Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.());
+    if (spanChanged && !keepHover) dockMotion.reset();
+    dockMotion.refresh({ preservePointer: keepHover });
+    positionFloatClock();
+    syncDockIslandsLayout({ deferred: true });
+    scheduleSettledTightSpanVerify(280);
+    scheduleReportHitRects();
+  });
+}
 window.dockAPI?.onResized?.(() => {
   if (isSettingsWindow || isTopBarWindow) return;
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const axisSpan = dockRow ? (vertical ? dockRow.clientHeight : dockRow.clientWidth) : 0;
   const spanChanged = axisSpan !== lastResizedDockAxisSpan;
   lastResizedDockAxisSpan = axisSpan;
-  const keepHover = Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.());
-  if (spanChanged) {
-    if (!keepHover) dockMotion.reset();
-    dockMotion.refresh({ preservePointer: keepHover });
-  }
-  positionFloatClock();
-  scheduleReportHitRects();
-  requestAnimationFrame(() => {
-    dockMotion.refresh({
-      preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
-    });
-    positionFloatClock();
-    scheduleSettledTightSpanVerify(280);
-    scheduleReportHitRects();
-  });
+  schedulePostResizeRefresh(spanChanged);
 });
 window.addEventListener('blur', () => {
   if (isSettingsWindow || isTopBarWindow) return;
@@ -11123,15 +10606,9 @@ document.addEventListener('visibilitychange', () => {
 new MutationObserver(syncRunningTimer).observe(document.querySelector('#launcherPanel'), {attributes: true, attributeFilter: ['hidden']});
 window.addEventListener('resize', () => {
   if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow) {
-    dockMotion.refresh({
-      preservePointer: Boolean(windowPopoverState) || Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()),
-    });
-    positionFloatClock();
-    syncDockIslandsLayout();
-    scheduleSettledTightSpanVerify(280);
+    schedulePostResizeRefresh(false);
   }
   if (isWidgetsWindow) renderDesktopWidgets();
-  scheduleReportHitRects();
 });
 window.addEventListener('load', () => {
   if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow) {

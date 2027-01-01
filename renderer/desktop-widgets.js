@@ -178,7 +178,7 @@
         const ve = layerEl?.querySelector(valId);
         const be = layerEl?.querySelector(barId);
         if (ve) ve.textContent = pct === null ? '--%' : `${pct}%`;
-        if (be) be.style.width = `${pct ?? 0}%`;
+        if (be) be.style.transform = `scaleX(${((pct ?? 0) / 100).toFixed(3)})`;
       };
       setMetric('#dwidgetCpuVal', '#dwidgetCpuBar', cpu);
       setMetric('#dwidgetRamVal', '#dwidgetRamBar', ram);
@@ -276,8 +276,8 @@
       if (barEl) {
         const dur = Math.max(0, Number(m?.durationMs) || 0);
         const pos = Math.max(0, Number(m?.positionMs) || 0);
-        const pct = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
-        barEl.style.width = `${pct.toFixed(1)}%`;
+        const ratio = dur > 0 ? Math.max(0, Math.min(1, pos / dur)) : 0;
+        barEl.style.transform = `scaleX(${ratio.toFixed(3)})`;
       }
       if (playBtn) playBtn.textContent = playing ? '⏸' : '▶';
     }
@@ -298,7 +298,7 @@
       const stateEl = card.querySelector('#dwidgetPomoState');
       const toggleBtn = card.querySelector('#dwidgetPomoToggle');
       if (timeEl) timeEl.textContent = `${mm}:${ss}`;
-      if (barEl) barEl.style.width = `${Math.max(0, Math.min(100, ((dur - rem) / dur) * 100)).toFixed(1)}%`;
+      if (barEl) barEl.style.transform = `scaleX(${Math.max(0, Math.min(1, (dur - rem) / dur)).toFixed(3)})`;
       if (stateEl) stateEl.textContent = p.running ? (isEn ? 'Focusing' : '专注中') : (isEn ? 'Ready' : '就绪');
       if (toggleBtn) toggleBtn.textContent = p.running ? (isEn ? 'Pause' : '暂停') : (isEn ? 'Start' : '开始');
       card.classList.toggle('is-running', Boolean(p.running));
@@ -386,6 +386,12 @@
           startY: ev.clientY,
           origX: rect.left,
           origY: rect.top,
+          cardW: rect.width || card.offsetWidth || 200,
+          cardH: rect.height || card.offsetHeight || 96,
+          winW: window.innerWidth || 1280,
+          winH: window.innerHeight || 720,
+          tx: 0,
+          ty: 0,
           moved: false,
         };
         card.setPointerCapture?.(ev.pointerId);
@@ -409,12 +415,16 @@
               c.style.top = `${layout[cid].y}px`;
             }
           });
+          dragState.card.style.left = `${Math.round(dragState.origX)}px`;
+          dragState.card.style.top = `${Math.round(dragState.origY)}px`;
           dragState.card.classList.add('is-dragging-widget');
         }
-        const nx = Math.max(8, Math.min((window.innerWidth || 1280) - dragState.card.offsetWidth - 8, dragState.origX + dx));
-        const ny = Math.max(8, Math.min((window.innerHeight || 720) - dragState.card.offsetHeight - 8, dragState.origY + dy));
-        dragState.card.style.left = `${Math.round(nx)}px`;
-        dragState.card.style.top = `${Math.round(ny)}px`;
+        const nx = Math.max(8, Math.min(dragState.winW - dragState.cardW - 8, dragState.origX + dx));
+        const ny = Math.max(8, Math.min(dragState.winH - dragState.cardH - 8, dragState.origY + dy));
+        dragState.tx = Math.round(nx - dragState.origX);
+        dragState.ty = Math.round(ny - dragState.origY);
+        // GPU-composited drag translation (zero per-frame left/top layout reflow)
+        dragState.card.style.transform = `translate3d(${dragState.tx}px, ${dragState.ty}px, 0) scale(var(--dwidget-scale, 1))`;
       });
 
       const finishDrag = (ev) => {
@@ -423,9 +433,9 @@
         dragState = null;
         st.card.classList.remove('is-dragging-widget');
         if (st.moved) {
-          const r = st.card.getBoundingClientRect();
-          const snappedX = Math.max(8, snapToGrid(r.left));
-          const snappedY = Math.max(8, snapToGrid(r.top));
+          st.card.style.transform = '';
+          const snappedX = Math.max(8, snapToGrid(st.origX + st.tx));
+          const snappedY = Math.max(8, snapToGrid(st.origY + st.ty));
           st.card.style.left = `${snappedX}px`;
           st.card.style.top = `${snappedY}px`;
           layout[st.id] = { x: snappedX, y: snappedY };

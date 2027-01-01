@@ -271,7 +271,8 @@ test('v0.34.1 architectural & performance hardening: poison-safe locks, event cl
   const notifRs = fs.readFileSync(path.join(srcDir, 'win_notifications.rs'), 'utf8');
   const notifPageJs = fs.readFileSync(path.join(ROOT, 'renderer/notifications-page.js'), 'utf8');
   const bridgeJs = fs.readFileSync(path.join(ROOT, 'renderer/tauri-bridge.js'), 'utf8');
-  assert.match(monRs, /fn compute_monitor_sleep_ms\b/);
+  const monProbeRs = fs.readFileSync(path.join(srcDir, 'win_monitor_probe.rs'), 'utf8');
+  assert.match(`${monRs}\n${monProbeRs}`, /fn compute_monitor_sleep_ms\b/);
   assert.match(monRs, /spawn_blocking/);
   assert.match(monRs, /dock:notifications-sync/);
   assert.match(monRs, /dock:notification-arrived/);

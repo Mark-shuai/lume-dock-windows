@@ -2235,10 +2235,146 @@ app.whenReady().then(async () => {
     assert.equal(bootTrayRes.fullSizeVerticalSmall, 'off', 'vertical 2-row stack must keep trayFullSize off');
     assert.equal(bootTrayRes.fullSizeHorizontalMain, 'on', 'horizontal main-size tray layout must set trayFullSize on immediately');
 
+    stage = 'routes-aa-ab-ac-ad';
+    const aaToAdRes = await prefs(`(() => {
+      // AB: Tab modified count micro-badges + inline ↺ reset button
+      window.selectSettingsTab('appearance');
+      const radiusInput = document.querySelector('#glassRadius');
+      const origRadius = Number(settings.glassRadius);
+      const testRadius = origRadius === 16 ? 28 : 16;
+      radiusInput.value = String(testRadius);
+      radiusInput.dispatchEvent(new Event('input', { bubbles: true }));
+      radiusInput.dispatchEvent(new Event('change', { bubbles: true }));
+      const tabBadgeText = document.querySelector('#settingsTabBar .settings-tab[data-tab="appearance"] > .settings-tab-mod-badge')?.textContent || '';
+      const tabBadgeVisible = Boolean(document.querySelector('#settingsTabBar .settings-tab[data-tab="appearance"] > .settings-tab-mod-badge:not([hidden])'));
+      const rangeRow = radiusInput.closest('.range-row');
+      const resetBtn = rangeRow?.querySelector(':scope > .row-reset-btn');
+      const hasResetBtn = Boolean(resetBtn);
+      if (resetBtn) resetBtn.click();
+      const radiusAfterReset = Number(settings.glassRadius);
+      // Restore origRadius if it wasn't factory default
+      if (radiusAfterReset !== origRadius) {
+        radiusInput.value = String(origRadius);
+        radiusInput.dispatchEvent(new Event('input', { bubbles: true }));
+        radiusInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      // AB: EN translation for dayStartHourSelect / nightStartHourSelect / weatherUnitSelect
+      const prevLang = settings.language;
+      const langSel = document.querySelector('#languageSelect');
+      langSel.value = 'en-US';
+      langSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const dayLblText = document.querySelector('#dayStartHourSelect')?.closest('label')?.childNodes?.[0]?.nodeValue?.trim() || '';
+      const nightLblText = document.querySelector('#nightStartHourSelect')?.closest('label')?.childNodes?.[0]?.nodeValue?.trim() || '';
+      const weatherUnitAria = document.querySelector('#weatherUnitSelect')?.getAttribute('aria-label') || '';
+      const daySelectIntact = Boolean(document.querySelector('#dayStartHourSelect'));
+      langSel.value = prevLang || 'auto';
+      langSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // AD: Extracted dock-context-menu-ui.js & config-io-ui.js loaded and live
+      const modulesLoaded = Boolean(
+        window.lumeDockContextMenuUI?.createDockContextMenuUI
+        && window.lumeConfigIoUI?.createConfigIoUI
+        && typeof diagnosticSummary === 'function'
+      );
+      const diag = diagnosticSummary();
+      const diagHasAutostart = Boolean(diag && 'counts' in diag && 'preferences' in diag);
+      return {
+        tabBadgeText,
+        tabBadgeVisible,
+        hasResetBtn,
+        radiusAfterReset,
+        defaultRadius: Number(defaultSettings.glassRadius),
+        dayLblText,
+        nightLblText,
+        weatherUnitAria,
+        daySelectIntact,
+        modulesLoaded,
+        diagHasAutostart,
+      };
+    })()`);
+    assert.equal(aaToAdRes.tabBadgeVisible, true, `AB: appearance tab must show modified micro-badge: ${JSON.stringify(aaToAdRes)}`);
+    assert.ok(Number(aaToAdRes.tabBadgeText) >= 1, `AB: tab badge count must be >=1, got ${aaToAdRes.tabBadgeText}`);
+    assert.equal(aaToAdRes.hasResetBtn, true, 'AB: modified slider row must render inline ↺ .row-reset-btn');
+    assert.equal(aaToAdRes.radiusAfterReset, aaToAdRes.defaultRadius, 'AB: clicking inline ↺ button must restore factory default');
+    assert.equal(aaToAdRes.dayLblText, 'Day', `AB: EN mode must translate dayStartHourSelect label, got ${aaToAdRes.dayLblText}`);
+    assert.equal(aaToAdRes.nightLblText, 'Night', `AB: EN mode must translate nightStartHourSelect label, got ${aaToAdRes.nightLblText}`);
+    assert.equal(aaToAdRes.weatherUnitAria, 'Temperature Unit', `AB: EN mode must translate weatherUnitSelect aria-label, got ${aaToAdRes.weatherUnitAria}`);
+    assert.equal(aaToAdRes.daySelectIntact, true, 'AB: EN translation must preserve #dayStartHourSelect child');
+    assert.equal(aaToAdRes.modulesLoaded, true, 'AD: dock-context-menu-ui.js & config-io-ui.js must load cleanly');
+    assert.equal(aaToAdRes.diagHasAutostart, true, 'AD: extracted diagnosticSummary must return valid report');
+
+    stage = 'clock-proportional-scaling';
+    const clockScaleRes = await js(`(() => {
+      const prevShow = settings.showDockClock;
+      const prevIconSize = settings.iconSize;
+      const prevPadY = settings.dockPaddingY;
+      const prevClockH = settings.dockClockHeight;
+      const prevClockPos = settings.dockClockPosition;
+      const measure = () => {
+        const dockRect = document.querySelector('#dock').getBoundingClientRect();
+        const shelfTop = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--shelf-top'));
+        const pillTop = dockRect.top + shelfTop;
+        const pillBottom = dockRect.bottom - 4;
+        const btn = document.querySelector('#dockClockBtn');
+        const timeEl = document.querySelector('#dockClockTime');
+        const br = btn.getBoundingClientRect();
+        return {
+          h: Math.round(br.height),
+          w: Math.round(br.width),
+          font: parseFloat(getComputedStyle(timeEl).fontSize),
+          insidePill: br.top >= pillTop + 1.5 && br.bottom <= pillBottom - 1.5,
+          topMargin: Math.round((br.top - pillTop) * 10) / 10,
+          bottomMargin: Math.round((pillBottom - br.bottom) * 10) / 10,
+        };
+      };
+      try {
+        settings.showDockClock = true;
+        settings.dockClockPosition = 'right';
+        settings.iconSize = 64;
+        settings.dockPaddingY = 12;
+        settings.dockClockHeight = 60;
+        applyDockPreferences();
+        renderDock();
+        const at64 = measure();
+
+        settings.iconSize = 36;
+        settings.dockPaddingY = 6;
+        applyDockPreferences();
+        renderDock();
+        const at36 = measure();
+
+        settings.iconSize = 28;
+        settings.dockPaddingY = 4;
+        settings.dockClockHeight = 84;
+        applyDockPreferences();
+        renderDock();
+        const at28Max = measure();
+        return { at64, at36, at28Max };
+      } finally {
+        settings.showDockClock = prevShow;
+        settings.iconSize = prevIconSize;
+        settings.dockPaddingY = prevPadY;
+        settings.dockClockHeight = prevClockH;
+        settings.dockClockPosition = prevClockPos;
+        applyDockPreferences();
+        renderDock();
+      }
+    })()`);
+    assert.equal(clockScaleRes.at64.h, 60, `clock at 64px baseline must be 60px: ${JSON.stringify(clockScaleRes)}`);
+    assert.equal(clockScaleRes.at36.h, 34, `clock at 36px iconSize must scale down to 34px: ${JSON.stringify(clockScaleRes)}`);
+    assert.equal(clockScaleRes.at36.insidePill, true, `clock at 36px iconSize must stay strictly inside glass pill: ${JSON.stringify(clockScaleRes)}`);
+    assert.ok(clockScaleRes.at36.font < clockScaleRes.at64.font && clockScaleRes.at36.w < clockScaleRes.at64.w, `clock font and width must scale down proportionally: ${JSON.stringify(clockScaleRes)}`);
+    assert.equal(clockScaleRes.at28Max.insidePill, true, `even maxed 84px clockHeight at 28px iconSize + 4px padY must never protrude out of glass pill: ${JSON.stringify(clockScaleRes)}`);
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
     panel.setBounds(moved); await pause(250);
+    // Clear transient test focus/toasts before capturing clean documentation screenshots
+    await prefs('document.activeElement?.blur?.(); document.querySelector("#settingsSearchChips")?.setAttribute("hidden", ""); document.querySelector("#toast")?.classList.remove("show");');
+    await js('document.querySelector("#toast")?.classList.remove("show");');
+    await pause(120);
     const docs = path.join(__dirname, '../docs');
     await safeCaptureToFile(panel, path.join(docs, 'floating-settings.png'), 'floating-settings');
     await safeCaptureToFile(dock, path.join(docs, 'floating-settings-dock.png'), 'floating-settings-dock');

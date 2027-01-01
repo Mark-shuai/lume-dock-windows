@@ -1010,6 +1010,32 @@
       }
     }
 
+    // Day/Night schedule hour selects & weather unit select (preserve nested <select> children)
+    for (const [selectId, enPrefix, enAria] of [
+      ['dayStartHourSelect', 'Day ', 'Day Start Hour'],
+      ['nightStartHourSelect', 'Night ', 'Night Start Hour'],
+    ]) {
+      const selEl = doc.getElementById(selectId);
+      if (!selEl) continue;
+      if (selEl.dataset.i18nAriaZh === undefined) selEl.dataset.i18nAriaZh = selEl.getAttribute('aria-label') || '';
+      selEl.setAttribute('aria-label', isEn ? enAria : selEl.dataset.i18nAriaZh);
+      const lbl = selEl.closest('label');
+      if (lbl) {
+        const tn = [...lbl.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+        if (tn) {
+          if (lbl.dataset.i18nZh === undefined) lbl.dataset.i18nZh = tn.textContent;
+          tn.textContent = isEn ? enPrefix : lbl.dataset.i18nZh;
+        }
+      }
+    }
+    const weatherUnitEl = doc.getElementById('weatherUnitSelect');
+    if (weatherUnitEl) {
+      if (weatherUnitEl.dataset.i18nAriaZh === undefined) {
+        weatherUnitEl.dataset.i18nAriaZh = weatherUnitEl.getAttribute('aria-label') || '';
+      }
+      weatherUnitEl.setAttribute('aria-label', isEn ? 'Temperature Unit' : weatherUnitEl.dataset.i18nAriaZh);
+    }
+
     return resolved;
   }
 

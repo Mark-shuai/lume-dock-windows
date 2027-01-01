@@ -11,6 +11,7 @@ window.createDockMotion = function createDockMotion(row) {
   let metrics = [];
   let metricsDirty = true;
   let cachedRowRect = null;
+  let cachedMaxScroll = 0;
   let radius = 95;
   let rowSpan = 1;
   let glassInsetTotal = 148;
@@ -63,6 +64,9 @@ window.createDockMotion = function createDockMotion(row) {
       });
     }
     const rowStyle = getComputedStyle(row);
+    const dockStyle = getComputedStyle(dock);
+    const dockMaxRaw = String(vertical ? dockStyle.maxHeight : dockStyle.maxWidth || '').trim();
+    const dockMaxPrimary = dockMaxRaw.endsWith('px') ? parseFloat(dockMaxRaw) : NaN;
     const gap = parseFloat(vertical ? rowStyle.rowGap : rowStyle.columnGap) || 0;
     const padStart = parseFloat(vertical ? rowStyle.paddingTop : rowStyle.paddingLeft);
     const padEnd = parseFloat(vertical ? rowStyle.paddingBottom : rowStyle.paddingRight);
@@ -70,41 +74,44 @@ window.createDockMotion = function createDockMotion(row) {
     let visibleCount = 0;
     let contentSpan = 0;
     for (const cell of cells) {
-      const style = getComputedStyle(cell);
-      if (style.display === 'none') continue;
-      visibleCount++;
-      const cssPrimary = parseFloat(vertical ? style.height : style.width);
+      if (cell.hidden) continue;
       const boxPrimary = vertical ? cell.offsetHeight : cell.offsetWidth;
-      let primary = (Number.isFinite(cssPrimary) && cssPrimary > 0) ? cssPrimary : (boxPrimary || 0);
+      if (boxPrimary === 0 && (vertical ? cell.offsetWidth : cell.offsetHeight) === 0) continue;
+      visibleCount++;
+      let primary = boxPrimary;
+      let mStart = 0;
+      let mEnd = 0;
       if (cell.classList.contains('dock-clock-item')) {
         const btn = cell.querySelector('.dock-clock-btn');
         if (btn) {
-          const bst = getComputedStyle(btn);
-          const bCss = parseFloat(vertical ? bst.height : bst.width);
           const bBox = vertical ? btn.offsetHeight : btn.offsetWidth;
-          const bPrimary = (Number.isFinite(bCss) && bCss > 0) ? bCss : (bBox || 0);
-          primary = Math.max(primary, bPrimary);
+          if (bBox > primary) primary = bBox;
         }
       }
-      const mStart = parseFloat(vertical ? style.marginTop : style.marginLeft) || 0;
-      const mEnd = parseFloat(vertical ? style.marginBottom : style.marginRight) || 0;
+      if (cell.classList.contains('launcher-dock-item') || cell.classList.contains('dock-footer')) {
+        const style = getComputedStyle(cell);
+        mStart = parseFloat(vertical ? style.marginTop : style.marginLeft) || 0;
+        mEnd = parseFloat(vertical ? style.marginBottom : style.marginRight) || 0;
+      }
       contentSpan += primary + mStart + mEnd;
     }
     contentSpan += Math.max(0, visibleCount - 1) * gap;
     const shell = dock.parentElement;
     const shellW = (shell && shell.clientWidth) || window.innerWidth || 0;
     const shellH = (shell && shell.clientHeight) || window.innerHeight || 0;
-    // Measure untransformed content against the original shelf span.
+    // Pure Read-Then-Write: decide scrollability against pre-read container bounds without forcing
+    // a synchronous reflow after writing `dock.style.width` / `dock.style.height`.
     if (vertical) {
       dock.style.width = '';
-      // If the native window hasn't finished flipping from horizontal to vertical yet,
-      // avoid trapping the dock in a tiny 188px height overflow state.
       if (shellW > 0 && shellH > 0 && shellW > shellH + 20) {
         dock.style.height = '';
         row.classList.remove('is-scrollable');
         if (row.scrollTop !== 0) row.scrollTop = 0;
       } else {
-        const availH = shellH || dock.clientHeight || 0;
+        const rawAvailH = shellH || dock.clientHeight || 0;
+        const availH = (Number.isFinite(dockMaxPrimary) && dockMaxPrimary > 0 && rawAvailH > 0)
+          ? Math.min(rawAvailH, dockMaxPrimary)
+          : (rawAvailH || (Number.isFinite(dockMaxPrimary) ? dockMaxPrimary : 0));
         const scrollable = availH > 0 && contentSpan + sidePadTotal > availH + 1;
         dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.toggle('is-scrollable', scrollable);
@@ -117,8 +124,11 @@ window.createDockMotion = function createDockMotion(row) {
         row.classList.remove('is-scrollable');
         if (row.scrollLeft !== 0) row.scrollLeft = 0;
       } else {
+        const availW = (Number.isFinite(dockMaxPrimary) && dockMaxPrimary > 0 && shellW > 0)
+          ? Math.min(shellW, dockMaxPrimary)
+          : (shellW || (Number.isFinite(dockMaxPrimary) ? dockMaxPrimary : 0));
+        const scrollable = availW > 0 && contentSpan + sidePadTotal > availW + 1;
         dock.style.width = `${Math.ceil(contentSpan + sidePadTotal)}px`;
-        const scrollable = contentSpan + sidePadTotal > dock.clientWidth + 1;
         row.classList.toggle('is-scrollable', scrollable);
         if (!scrollable && row.scrollLeft !== 0) row.scrollLeft = 0;
       }
@@ -131,6 +141,9 @@ window.createDockMotion = function createDockMotion(row) {
     const baseRadius = parseFloat(rs.getPropertyValue('--icon-size')) * 1.484375 || 95;
     radius = Math.max(40, baseRadius * (rangePct / 100));
     rowSpan = vertical ? row.clientHeight : row.clientWidth;
+    cachedMaxScroll = vertical
+      ? Math.max(0, row.scrollHeight - row.clientHeight)
+      : Math.max(0, row.scrollWidth - row.clientWidth);
     const padStart = parseFloat(vertical ? rs.paddingTop : rs.paddingLeft);
     const padEnd = parseFloat(vertical ? rs.paddingBottom : rs.paddingRight);
     const padX = parseFloat(rs.getPropertyValue('--dock-pad-x'));
@@ -235,7 +248,7 @@ window.createDockMotion = function createDockMotion(row) {
       const endEdge = vertical ? rect.bottom : rect.right;
       const zone = 34;
       if (Number.isFinite(startEdge) && Number.isFinite(endEdge) && endEdge - startEdge > zone * 3) {
-        const maxScroll = vertical ? (row.scrollHeight - row.clientHeight) : (row.scrollWidth - row.clientWidth);
+        const maxScroll = cachedMaxScroll;
         const curScroll = vertical ? row.scrollTop : row.scrollLeft;
         let pan = 0;
         if (pointer >= startEdge && pointer < startEdge + zone && curScroll > 0) {

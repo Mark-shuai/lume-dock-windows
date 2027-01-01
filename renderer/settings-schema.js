@@ -186,8 +186,6 @@
     labelColorPicker: 'labelColor',
     indicatorColorMode: 'indicatorColor',
     indicatorColorPicker: 'indicatorColor',
-    dayStartHourInput: 'dayStartHour',
-    nightStartHourInput: 'nightStartHour',
   });
 
   function resolveControlSettingKey(controlEl, defaultSettings) {

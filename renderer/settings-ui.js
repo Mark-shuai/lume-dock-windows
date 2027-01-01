@@ -263,14 +263,19 @@
       else heading.appendChild(pill);
     }
 
+    let lastNavLayoutSig = '';
     function applySettingsNavLayout() {
       const s = getSettings();
       const layout = s.settingsNavLayout === 'horizontal' ? 'horizontal' : 'vertical';
-      if (settingsPanel) settingsPanel.dataset.navLayout = layout;
-      if (skipBind) return;
+      const en = isEn();
+      const sig = `${layout}|${en ? 1 : 0}`;
+      if (settingsPanel && settingsPanel.dataset.navLayout !== layout) {
+        settingsPanel.dataset.navLayout = layout;
+      }
+      if (skipBind || sig === lastNavLayoutSig) return;
+      lastNavLayoutSig = sig;
       const tabBar = document.querySelector('#settingsTabBar');
       if (tabBar) tabBar.setAttribute('aria-orientation', layout);
-      const en = isEn();
       document.querySelectorAll('#settingsNavLayoutSwitch [data-nav-layout-btn]').forEach((btn) => {
         const mode = btn.dataset.navLayoutBtn;
         const active = mode === layout;
@@ -304,13 +309,43 @@
       return modFilterRefs;
     }
 
+    let cachedTabButtons = null;
+    function syncTabModifiedBadges(s, schema) {
+      if (skipBind || !schema) return;
+      if (!cachedTabButtons || !cachedTabButtons.length || !cachedTabButtons[0]?.isConnected) {
+        cachedTabButtons = [...document.querySelectorAll('#settingsTabBar .settings-tab[data-tab]')];
+      }
+      for (const tabBtn of cachedTabButtons) {
+        const tabId = tabBtn.dataset.tab;
+        if (!tabId || !schema.TAB_RESET_GROUPS[tabId]) continue;
+        const cnt = schema.countTabModified(s, defaultSettings, tabId);
+        let badge = tabBtn.querySelector(':scope > .settings-tab-mod-badge');
+        if (cnt > 0) {
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'settings-tab-mod-badge';
+            badge.setAttribute('aria-hidden', 'true');
+            tabBtn.appendChild(badge);
+          }
+          const nextTxt = String(cnt);
+          if (badge.textContent !== nextTxt) badge.textContent = nextTxt;
+          if (badge.hidden) badge.hidden = false;
+        } else if (badge && !badge.hidden) {
+          badge.hidden = true;
+        }
+      }
+    }
+
     function updateModifiedFilterBadge() {
       if (skipBind) return;
       const refs = getModFilterRefs();
       const schema = globalScope.lumeSettingsSchema;
-      if (!refs || !schema) return;
+      if (!schema) return;
+      const s = getSettings();
+      syncTabModifiedBadges(s, schema);
+      if (!refs) return;
       const { btn, countEl, labelEl } = refs;
-      const total = schema.countAllModified(getSettings(), defaultSettings);
+      const total = schema.countAllModified(s, defaultSettings);
       const en = isEn();
       const nextLabel = en ? 'Modified' : '已修改';
       const nextCount = String(total);
@@ -665,29 +700,25 @@
         });
       }
 
-      // Double-click any Settings range slider OR modified switch/select title to reset to factory default
-      settingsPanel?.addEventListener('dblclick', (event) => {
+      function resetSettingsRowToDefault(row) {
         const schema = globalScope.lumeSettingsSchema;
-        if (!schema) return;
-        const rangeRow = event.target.closest('.range-row');
-        if (rangeRow) {
-          const input = rangeRow.querySelector('input[type="range"][id]');
-          if (!input) return;
+        if (!schema || !row) return false;
+        if (row.classList.contains('range-row')) {
+          const input = row.querySelector('input[type="range"][id]');
+          if (!input) return false;
           const spec = schema.SLIDER_BY_ID.get(input.id);
-          if (!spec || !(spec.key in defaultSettings)) return;
+          if (!spec || !(spec.key in defaultSettings)) return false;
           const s = getSettings();
           const defVal = defaultSettings[spec.key];
-          if (schema.valuesEqual(Number(s[spec.key]), Number(defVal))) return;
+          if (schema.valuesEqual(Number(s[spec.key]), Number(defVal))) return false;
           input.value = String(defVal);
           input.dispatchEvent(new Event('input', { bubbles: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
           const defLabel = schema.formatSliderValue(spec, defVal);
           showToast(isEn() ? `Reset slider to default (${defLabel})` : `已恢复默认值（${defLabel}）`);
-          return;
+          return true;
         }
-        const modRow = event.target.closest('.setting-row.is-modified, .compact-switch-tile.is-modified');
-        if (!modRow || event.target.closest('input, select, textarea, button, a')) return;
-        const controls = [...modRow.querySelectorAll('input[id]:not([type="range"]), select[id]')];
+        const controls = [...row.querySelectorAll('input[id]:not([type="range"]), select[id]')];
         const s = getSettings();
         let resetAny = false;
         for (const ctrl of controls) {
@@ -711,6 +742,29 @@
         if (resetAny) {
           showToast(isEn() ? 'Reset setting to factory default' : '已恢复该项出厂默认');
         }
+        return resetAny;
+      }
+
+      // Click inline ↺ reset button on any modified slider / switch / select row
+      settingsPanel?.addEventListener('click', (event) => {
+        const resetBtn = event.target.closest('.row-reset-btn');
+        if (!resetBtn) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const row = resetBtn.closest('.range-row, .setting-row, .compact-switch-tile');
+        if (row) resetSettingsRowToDefault(row);
+      });
+
+      // Double-click any Settings range slider OR modified switch/select title to reset to factory default
+      settingsPanel?.addEventListener('dblclick', (event) => {
+        const rangeRow = event.target.closest('.range-row');
+        if (rangeRow) {
+          resetSettingsRowToDefault(rangeRow);
+          return;
+        }
+        const modRow = event.target.closest('.setting-row.is-modified, .compact-switch-tile.is-modified');
+        if (!modRow || event.target.closest('input, select, textarea, button, a')) return;
+        resetSettingsRowToDefault(modRow);
       });
 
       // Per-tab "Reset Tab Defaults" button with Glass Confirm + 5.2s Undo Toast

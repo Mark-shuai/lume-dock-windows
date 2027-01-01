@@ -11,6 +11,10 @@ pub struct PrivilegeAutostartStatus {
     pub is_elevated: bool,
     pub autostart_enabled: bool,
     pub autostart_elevated: bool,
+    #[serde(default)]
+    pub autostart_path_matches: bool,
+    #[serde(default)]
+    pub has_legacy_run_entry: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -355,6 +359,47 @@ mod platform {
         }
     }
 
+    fn has_any_legacy_run_entry(include_primary: bool) -> bool {
+        let subkey = wide_nul("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+            .is_err()
+            {
+                return false;
+            }
+            let mut found = false;
+            for &value_name in LEGACY_RUN_VALUE_NAMES {
+                if !include_primary && value_name == PRIMARY_RUN_VALUE_NAME {
+                    continue;
+                }
+                let wide_name = wide_nul(value_name);
+                let mut size = 0u32;
+                if RegQueryValueExW(
+                    hkey,
+                    PCWSTR(wide_name.as_ptr()),
+                    None,
+                    None,
+                    None,
+                    Some(&mut size),
+                )
+                .is_ok()
+                {
+                    found = true;
+                    break;
+                }
+            }
+            let _ = RegCloseKey(hkey);
+            found
+        }
+    }
+
     fn set_run_registry_entry(enabled: bool, exe_quoted: &str) -> bool {
         if !enabled {
             cleanup_legacy_run_entries(false);
@@ -435,12 +480,26 @@ mod platform {
 
     pub fn get_privilege_autostart_status() -> PrivilegeAutostartStatus {
         let is_elevated = crate::win_windows::is_current_process_elevated();
-        let (autostart_enabled, autostart_elevated) = query_autostart_task_state();
+        let (autostart_enabled, autostart_elevated, xml) = query_autostart_task_xml();
+        let exe_path = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let has_task = xml.is_some() || autostart_elevated;
+        let autostart_path_matches = if !autostart_enabled {
+            true
+        } else if let Some(ref x) = xml {
+            exe_path.is_empty() || autostart_task_points_to_exe(x, &exe_path)
+        } else {
+            true
+        };
+        let has_legacy_run_entry = has_any_legacy_run_entry(has_task || !autostart_enabled);
         PrivilegeAutostartStatus {
             supported: true,
             is_elevated,
             autostart_enabled,
             autostart_elevated,
+            autostart_path_matches,
+            has_legacy_run_entry,
         }
     }
 
@@ -772,6 +831,8 @@ pub fn get_privilege_autostart_status() -> PrivilegeAutostartStatus {
         is_elevated: false,
         autostart_enabled: false,
         autostart_elevated: false,
+        autostart_path_matches: true,
+        has_legacy_run_entry: false,
     }
 }
 

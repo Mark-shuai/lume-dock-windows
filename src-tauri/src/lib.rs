@@ -23,6 +23,7 @@ mod win_media;
 mod win_lume_pack;
 mod win_migration;
 mod win_monitor;
+mod win_monitor_probe;
 mod win_net_tools;
 mod win_notifications;
 mod win_ocr;
@@ -1988,6 +1989,8 @@ async fn cmd_get_privilege_status() -> PrivilegeAutostartStatus {
             is_elevated: false,
             autostart_enabled: false,
             autostart_elevated: false,
+            autostart_path_matches: true,
+            has_legacy_run_entry: false,
         })
 }
 

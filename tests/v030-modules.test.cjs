@@ -272,11 +272,13 @@ test('v0.33.1 zero-sync-command policy eliminates Windows logon ABBA deadlocks &
   assert.equal(/if let Ok\(slot\) = shared\.tray_controls\.lock\(\)/.test(applyLangBody), false);
   assert.equal(/if let Ok\(slot\) = shared\.tray_controls\.lock\(\)/.test(syncChecksBody), false);
 
-  // 3. win_monitor must use cached HWND / IsWindowVisible and non-blocking main-thread dispatch
-  assert.match(monitorRs, /fn is_window_visible_fast\b/);
-  assert.match(monitorRs, /fn hide_sync_non_blocking\b/);
-  assert.match(monitorRs, /static HWND_CACHE\b/);
-  const zOrderBody = monitorRs.slice(monitorRs.indexOf('pub fn apply_window_z_order'), monitorRs.indexOf('pub fn set_window_bounds_phys'));
+  // 3. win_monitor + win_monitor_probe must use cached HWND / IsWindowVisible and non-blocking main-thread dispatch
+  const monitorProbeRs = fs.readFileSync(path.join(__dirname, '../src-tauri/src/win_monitor_probe.rs'), 'utf8');
+  const monitorCombined = `${monitorRs}\n${monitorProbeRs}`;
+  assert.match(monitorCombined, /fn is_window_visible_fast\b/);
+  assert.match(monitorCombined, /fn hide_sync_non_blocking\b/);
+  assert.match(monitorCombined, /static HWND_CACHE\b/);
+  const zOrderBody = monitorProbeRs.slice(monitorProbeRs.indexOf('pub fn apply_window_z_order'), monitorProbeRs.indexOf('pub fn set_window_bounds_phys'));
   assert.match(zOrderBody, /run_on_main_thread/, 'apply_window_z_order must dispatch asynchronously to main thread');
 
   // 4. Cold-boot logon protection: Explorer shell readiness + PT3S logon trigger delay

@@ -48,7 +48,9 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   let closing = false;
   let closeTimer = null;
   let closeRaf = null;
-  const CLOSE_ANIM_MS = 200;
+  let closeAnimHandler = null;
+  let deferredCleanupTimer = null;
+  const CLOSE_ANIM_MS = 165;
   const nameOrder = new Intl.Collator('zh-CN', { numeric: true });
   const iconCache = new Map();
   const iconMissUntil = new Map();
@@ -1015,9 +1017,40 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     panel.style.setProperty('--launcher-dy', `${dy}px`);
   }
 
+  function cancelDeferredCleanup() {
+    if (deferredCleanupTimer !== null) {
+      clearTimeout(deferredCleanupTimer);
+      deferredCleanupTimer = null;
+    }
+  }
+
+  function pauseBackgroundIconWork() {
+    if (scrollFrame !== null) { cancelAnimationFrame(scrollFrame); scrollFrame = null; }
+    observer.disconnect();
+    iconQueue.length = 0;
+    queuedIconKeys.clear();
+    iconGeneration++;
+  }
+
+  function flushDeferredCloseCleanup() {
+    deferredCleanupTimer = null;
+    if (!panel.hidden || opening || closing) return;
+    grid.replaceChildren();
+    if (quickBar) { quickBar.replaceChildren(); quickBar.hidden = true; }
+    iconPending.clear();
+    iconCache.clear();
+    iconMissUntil.clear();
+    iconCacheBytes = 0;
+  }
+
   function cancelPendingClose() {
+    cancelDeferredCleanup();
     if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null; }
     if (closeRaf !== null) { cancelAnimationFrame(closeRaf); closeRaf = null; }
+    if (closeAnimHandler) {
+      panel.removeEventListener('animationend', closeAnimHandler);
+      closeAnimHandler = null;
+    }
     closing = false;
     panel.classList.remove('is-closing');
   }
@@ -1078,7 +1111,11 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   }
 
   function finalizeClose(restore) {
-    closeTimer = null;
+    if (closeTimer !== null) { clearTimeout(closeTimer); closeTimer = null; }
+    if (closeAnimHandler) {
+      panel.removeEventListener('animationend', closeAnimHandler);
+      closeAnimHandler = null;
+    }
     opening = false;
     openSeq++;
     closing = false;
@@ -1091,26 +1128,20 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     totalPages = 1;
     activeAspectGrid = null;
     if (pager) pager.hidden = true;
-    if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
-    scrollFrame = null;
+    if (quickBar) quickBar.hidden = true;
+    pauseBackgroundIconWork();
     visibleRange = '';
-    observer.disconnect();
-    iconQueue.length = 0;
-    queuedIconKeys.clear();
-    grid.replaceChildren();
-    if (quickBar) { quickBar.replaceChildren(); quickBar.hidden = true; }
     activeQuick = { calc: null, actions: [], hasResults: false };
     filtered = [];
     entryIndex = null;
     catalog = [];
     identities.clear();
     loaded = false;
-    iconGeneration++;
-    iconPending.clear();
-    iconCache.clear();
-    iconMissUntil.clear();
-    iconCacheBytes = 0;
     document.querySelector('#dock').inert = false;
+    // Defer heavy DOM subtree destruction & 4MB iconCache GC until after the Dock has
+    // collapsed and faded back in so WebView2 never stalls right on the transition frame.
+    cancelDeferredCleanup();
+    deferredCleanupTimer = setTimeout(flushDeferredCloseCleanup, 220);
     // Wait one compositor frame after hiding panel (with Dock still hidden via is-dock-revealing)
     // so WebView2 commits a 100% transparent frame BEFORE the single atomic native resize runs —
     // completely eliminating the 1-frame SWP_NOCOPYBITS Dock flash and 1px shift.
@@ -1146,17 +1177,28 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
     const immediate = Boolean(options?.immediate || reducedMotion);
     cancelPendingClose();
+    // Halt in-flight icon decoding & IntersectionObserver before starting exit frames
+    // so zero main-thread image/DOM churn competes with the GPU close animation.
+    pauseBackgroundIconWork();
     if (immediate || panel.hidden) {
       finalizeClose(restore);
       return;
     }
-    // macOS Launchpad-style symmetric center-origin glide back into the Dock Launcher icon
-    // while keeping both the native OS window steady and the Dock hidden until after collapse.
+    // Single-segment GPU glide back toward the Dock Launcher icon with blur/shadow
+    // paused during exit, synced to exact animationend (with safety fallback timer).
     computeLauncherOrigin();
     closing = true;
     panel.classList.add('is-closing');
     document.querySelector('#dock').inert = false;
-    closeTimer = setTimeout(() => finalizeClose(restore), CLOSE_ANIM_MS);
+    closeAnimHandler = (event) => {
+      if (event.target !== panel || !closing) return;
+      if (event.animationName && event.animationName !== 'launcher-out' && event.animationName !== 'launcher-out-fs') return;
+      finalizeClose(restore);
+    };
+    panel.addEventListener('animationend', closeAnimHandler);
+    closeTimer = setTimeout(() => {
+      if (closing) finalizeClose(restore);
+    }, CLOSE_ANIM_MS + 45);
   }
 
   function setPaused(paused) {
@@ -1400,7 +1442,7 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       }
     });
   });
-  window.addEventListener('resize', () => { if (!panel.hidden) renderGrid(true); });
+  window.addEventListener('resize', () => { if (!panel.hidden && !closing) renderGrid(true); });
   document.addEventListener('keydown', (event) => {
     if (panel.hidden || document.querySelector('#addDialog').open || document.querySelector('#iconDialog').open || event.isComposing || composing) return;
     if (event.key === 'Escape') {

@@ -100,7 +100,7 @@ body[data-dock-position="top"]:not(.topbar-window) .dynamic-island:not(.is-custo
 .island-title { font-size: 12px; font-weight: 700; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .island-sub { font-size: 10.5px; color: rgb(226 232 240 / .74); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .island-meter { width: 100%; height: 5px; margin-top: 3px; border-radius: 999px; background: rgb(255 255 255 / .16); overflow: hidden; }
-.island-meter-fill { display: block; height: 100%; width: 50%; border-radius: inherit; background: linear-gradient(90deg, var(--primary), #64d2ff); transition: width 120ms ease; }
+.island-meter-fill { display: block; height: 100%; width: 100%; transform-origin: left center; transform: scaleX(.5); border-radius: inherit; background: linear-gradient(90deg, var(--primary), #64d2ff); transition: transform 120ms ease; will-change: transform; }
 .island-eq { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 16px; flex: none; padding: 0 2px; }
 .island-eq span { width: 2.5px; height: 15px; border-radius: 999px; background: var(--primary); transform-origin: bottom center; transform: scaleY(.33); transition: transform 95ms ease-out; will-change: transform; }
 .dynamic-island.is-media-playing:not(.is-audio-reactive) .island-eq span { animation: eq-bounce 780ms ease-in-out infinite alternate; }
@@ -932,7 +932,7 @@ body.widgets-window .desktop-widgets-layer { display: block !important; position
 :root[data-theme="light"] .dwidget-note-input { border-color: rgb(0 0 0 / .12); background: rgb(0 0 0 / .04); }
 .dwidget-note-input:focus { border-color: var(--primary); }
 .dwidget-bar { display: block; width: 42px; height: 3px; margin-top: 4px; border-radius: 999px; background: rgb(255 255 255 / .14); overflow: hidden; }
-.dwidget-bar b { display: block; height: 100%; width: 0%; border-radius: inherit; background: var(--primary); transition: width .24s ease; }
+.dwidget-bar b { display: block; height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); border-radius: inherit; background: var(--primary); transition: transform .24s ease; }
 .dwidget-weather { display: flex; align-items: center; gap: 10px; min-width: 196px; }
 .dwidget-weather-icon { font-size: 28px; line-height: 1; }
 .dwidget-weather-copy { display: flex; flex-direction: column; min-width: 0; }

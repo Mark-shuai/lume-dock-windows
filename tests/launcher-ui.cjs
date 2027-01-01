@@ -76,8 +76,9 @@ app.whenReady().then(async () => {
   try {
     await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
     await js('window.dockReady');
-    // Force full motion inside test runner even on macOS hosts with Reduce Motion enabled so we exercise the 185ms zoom-back path.
-    await js(`(() => { const orig = window.matchMedia.bind(window); window.matchMedia = (q) => q.includes('prefers-reduced-motion') ? { matches: false, media: q, addEventListener() {}, removeEventListener() {} } : orig(q); })()`);
+    // Force full motion at the Chromium CSS & matchMedia level even on macOS hosts with Reduce Motion enabled so we exercise the full 165ms GPU exit animation.
+    await win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     // Actual button click opens the launcher and moves focus into the search.
     await js('document.querySelector("#appsButton").click()');
     for (let i = 0; i < 40; i++) {
@@ -178,7 +179,7 @@ app.whenReady().then(async () => {
     await until(() => js('document.querySelector("#launcherPanel").hidden === true && !document.querySelector("#launcherPanel").classList.contains("is-closing")'), 'launcher hidden after zoom-back');
     const reloaded = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
     win.reload(); await reloaded; await js('window.dockReady');
-    await js(`(() => { const orig = window.matchMedia.bind(window); window.matchMedia = (q) => q.includes('prefers-reduced-motion') ? { matches: false, media: q, addEventListener() {}, removeEventListener() {} } : orig(q); })()`);
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     assert.equal(await js('items.filter((item) => item.name === "微信").length'), 1);
     await js('launcher.open()');
     // A narrow dock still has a scrollable, unclipped grid.
@@ -237,8 +238,9 @@ app.whenReady().then(async () => {
     await js('launcher.open()');
     await query('绿色软件');
     await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }))');
-    await pause(80);
-    assert.equal(revealedTargets.at(-1), 'D:\\Portable\\MyApp.exe', 'Ctrl+Enter reveals app install folder');
+    await until(() => revealedTargets.at(-1) === 'D:\\Portable\\MyApp.exe' && js('document.querySelector("#launcherPanel").hidden === true'), 'Ctrl+Enter reveals app install folder and closes launcher');
+    await js('launcher.open()');
+    await query('绿色软件');
     await js('document.querySelector("#appSearch").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, shiftKey: true, bubbles: true }))');
     await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'elevated launch zooms launcher closed');
     assert.equal(elevatedLaunched.at(-1), 'D:\\Portable\\MyApp.exe', 'Ctrl+Shift+Enter invokes elevated runas launch');
@@ -289,6 +291,7 @@ app.whenReady().then(async () => {
     await until(() => js('document.querySelector("#launcherPanel").classList.contains("is-closing")'), 'dismiss-floating triggers smooth zoom-back');
     assert.equal(win.getBounds().height, fsBounds.height, 'window keeps fullscreen bounds steady during exit animation (no squash flash)');
     assert.equal(await js('getComputedStyle(document.querySelector("#dock")).visibility'), 'hidden', 'Dock stays hidden during launcher zoom-back so it never pre-pops or blinks on HWND resize');
+    assert.equal(await js('getComputedStyle(document.querySelector("#launcherPanel")).backdropFilter'), 'none', 'closing launcher must release live backdrop-filter for locked 60/120fps');
     assert.ok(await js('Boolean(document.querySelector("#launcherPanel").style.getPropertyValue("--launcher-dy"))'), 'symmetric glide vector --launcher-dy is computed toward Dock icon');
     await until(() => js('document.querySelector("#launcherPanel").hidden === true && !document.querySelector(".dock-shell").classList.contains("is-dock-revealing") && getComputedStyle(document.querySelector("#dock")).visibility === "visible"'), 'dismiss-floating completes atomic collapse and reveals Dock cleanly');
     await pause(80);

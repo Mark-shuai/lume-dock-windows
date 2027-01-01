@@ -25,6 +25,61 @@
     hand: '手写随笔体',
   });
 
+  const CLOCK_BASE_ICON_SIZE = 64;
+
+  function computeEffectiveClockMetrics(cfg) {
+    const c = cfg || {};
+    const iconSize = Math.max(24, Math.min(128, Number(c.iconSize) || CLOCK_BASE_ICON_SIZE));
+    const padY = Number.isFinite(Number(c.dockPaddingY)) ? Number(c.dockPaddingY) : 12;
+    const rawRadius = Number.isFinite(Number(c.dockClockRadius)) ? Number(c.dockClockRadius) : 15;
+    const rawWidth = Number.isFinite(Number(c.dockClockWidth)) ? Number(c.dockClockWidth) : 84;
+    const rawHeight = Number.isFinite(Number(c.dockClockHeight)) ? Number(c.dockClockHeight) : 60;
+    const rawFont = Number.isFinite(Number(c.dockClockFontSize)) ? Number(c.dockClockFontSize) : 20;
+    const rawGap = Number.isFinite(Number(c.dockClockGap)) ? Number(c.dockClockGap) : 12;
+    const rawOffsetY = Number.isFinite(Number(c.dockClockOffsetY)) ? Number(c.dockClockOffsetY) : 0;
+    const pos = c.dockClockPosition || 'right';
+    const dockPos = c.dockPosition || 'bottom';
+    const style = c.dockClockStyle || 'time-date';
+    const isFloat = pos === 'float-left' || pos === 'float-right';
+    const isVertical = dockPos === 'left' || dockPos === 'right';
+    const scale = iconSize / CLOCK_BASE_ICON_SIZE;
+
+    let height = Math.max(20, Math.round(rawHeight * scale));
+    if (!isFloat && !isVertical) {
+      const pillInnerMax = dockPos === 'top'
+        ? Math.max(20, iconSize + 24)
+        : Math.max(20, iconSize + Math.max(0, (padY - 3) * 2));
+      const maxInlineH = Math.min(pillInnerMax, Math.max(20, Math.round(iconSize * 1.18)));
+      height = Math.min(height, maxInlineH);
+    }
+
+    const effScale = rawHeight > 0 ? Math.min(scale, height / rawHeight) : scale;
+    const width = Math.max(36, Math.round(rawWidth * effScale));
+    const radius = rawRadius <= 0
+      ? 0
+      : Math.max(4, Math.min(Math.floor(height / 2), Math.round(rawRadius * effScale)));
+    const compactSingleLine = !isVertical && style !== 'time-only' && height < 32;
+    const maxFontForHeight = style === 'time-only'
+      ? Math.max(10, Math.floor((height - 4) / 1.2))
+      : (compactSingleLine
+        ? Math.max(10, Math.floor((height - 4) / 1.25))
+        : Math.max(8, Math.floor((height - 6) / 1.65)));
+    const scaledFont = Math.round(rawFont * effScale * (compactSingleLine ? 1.15 : 1));
+    const minFont = compactSingleLine ? 11 : 9;
+    const fontSize = Math.max(minFont, Math.min(maxFontForHeight, scaledFont));
+    const offsetY = Math.round(rawOffsetY * effScale);
+
+    return {
+      scale: effScale,
+      width,
+      height,
+      fontSize,
+      radius,
+      gap: rawGap,
+      offsetY,
+    };
+  }
+
   function createDockClockMenuController(deps) {
     const {
       getSettings,
@@ -139,9 +194,11 @@
   }
 
   const api = Object.freeze({
+    CLOCK_BASE_ICON_SIZE,
     CLOCK_STYLE_LABELS,
     CLOCK_POS_LABELS,
     CLOCK_FONT_LABELS,
+    computeEffectiveClockMetrics,
     createDockClockMenuController,
   });
 
