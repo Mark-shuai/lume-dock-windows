@@ -70,6 +70,14 @@
     update: ['更新', '加速'],
   });
 
+  const SEARCH_QUICK_CHIPS = Object.freeze([
+    { zh: '透明', en: 'Glass' },
+    { zh: '任务栏', en: 'Taskbar' },
+    { zh: '快捷键', en: 'Hotkeys' },
+    { zh: '托盘', en: 'Tray' },
+    { zh: '启动台', en: 'Launcher' },
+  ]);
+
   function expandQueryTerms(rawLower) {
     const terms = [rawLower];
     const clean = rawLower.replace(/[\s_-]+/g, '');
@@ -862,11 +870,47 @@
       }
 
       const searchInputEl = document.querySelector('#settingsSearchInput');
+      const searchChipsEl = document.querySelector('#settingsSearchChips');
+      function renderSearchQuickChips() {
+        if (!searchChipsEl) return;
+        const en = isEn();
+        searchChipsEl.setAttribute('aria-label', en ? 'Quick search terms' : '快捷搜索词');
+        searchChipsEl.replaceChildren();
+        for (const item of SEARCH_QUICK_CHIPS) {
+          const term = en ? item.en : item.zh;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'settings-search-chip';
+          btn.dataset.searchChip = term;
+          btn.textContent = term;
+          btn.addEventListener('mousedown', (ev) => ev.preventDefault());
+          btn.addEventListener('click', () => {
+            if (!searchInputEl) return;
+            searchInputEl.value = term;
+            searchChipsEl.hidden = true;
+            cancelPendingSearchFilter();
+            filterSettingsByQuery(term);
+          });
+          searchChipsEl.appendChild(btn);
+        }
+      }
+      function syncSearchQuickChipsVisibility() {
+        if (!searchChipsEl || !searchInputEl) return;
+        const shouldShow = document.activeElement === searchInputEl && !searchInputEl.value.trim();
+        if (shouldShow) renderSearchQuickChips();
+        searchChipsEl.hidden = !shouldShow;
+      }
+      searchInputEl?.addEventListener('focus', syncSearchQuickChipsVisibility);
+      searchInputEl?.addEventListener('blur', () => {
+        if (searchChipsEl) searchChipsEl.hidden = true;
+      });
       searchInputEl?.addEventListener('input', (event) => {
+        syncSearchQuickChipsVisibility();
         // Real user keystrokes coalesce across 45ms bursts; programmatic/test events & empty clears run synchronously
         scheduleSettingsSearchFilter(event.currentTarget.value, { immediate: !event.isTrusted });
       });
       searchInputEl?.addEventListener('compositionend', (event) => {
+        syncSearchQuickChipsVisibility();
         scheduleSettingsSearchFilter(event.currentTarget.value, { immediate: true });
       });
 
@@ -877,6 +921,7 @@
           cancelPendingSearchFilter();
           filterSettingsByQuery('');
           input.focus();
+          syncSearchQuickChipsVisibility();
         }
       });
 
@@ -945,6 +990,7 @@
   const api = Object.freeze({
     VALID_TABS,
     BILINGUAL_SEARCH_ALIASES,
+    SEARCH_QUICK_CHIPS,
     expandQueryTerms,
     clearSettingsSearchMarks,
     highlightSettingsSearchMatches,

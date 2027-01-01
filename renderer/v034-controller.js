@@ -184,6 +184,7 @@
       }
 
       hud.hidden = false;
+      if (typeof deps.applyIslandPosition === 'function') deps.applyIslandPosition();
       setIslandWindowHeight(154);
       syncAudioMeterTimer();
       scheduleReportHitRects();

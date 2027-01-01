@@ -40,6 +40,8 @@ pub async fn cmd_get_system_theme() -> win_desktop::SystemThemeState {
         .unwrap_or(win_desktop::SystemThemeState {
             supported: false,
             dark: true,
+            accent_color: None,
+            transparency_enabled: true,
         })
 }
 
@@ -50,6 +52,8 @@ pub async fn cmd_set_system_theme(dark: bool) -> win_desktop::SystemThemeState {
         .unwrap_or(win_desktop::SystemThemeState {
             supported: false,
             dark,
+            accent_color: None,
+            transparency_enabled: true,
         })
 }
 

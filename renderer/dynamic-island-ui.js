@@ -36,11 +36,69 @@
     let dynamicIslandTimer = null;
     let dynamicIslandHover = false;
     let islandExpanded = false;
+    let islandDragging = false;
+    let suppressIslandClickUntil = 0;
     let audioMeterTimer = null;
     let audioMeterPending = false;
     let activeSyncedLrcEntries = [];
     let lastSyncedLrcTrackKey = '';
     let syncedLrcTicker = null;
+
+    function isIslandTopAnchored() {
+      const settings = getSettings();
+      return Boolean(isTopBarWindow || settings?.dockPosition === 'top');
+    }
+
+    function hasCustomIslandOffset(settings = getSettings()) {
+      return Number.isFinite(settings?.dynamicIslandOffsetX) && Number.isFinite(settings?.dynamicIslandOffsetY);
+    }
+
+    function applyIslandPosition() {
+      const hud = document.querySelector('#dynamicIslandHud');
+      if (!hud) return;
+      const settings = getSettings();
+      const align = ['left', 'center', 'right'].includes(settings?.dynamicIslandAlign) ? settings.dynamicIslandAlign : 'center';
+      hud.dataset.islandAlign = align;
+      const hasCustom = hasCustomIslandOffset(settings);
+      const resetBtn = document.querySelector('#islandResetPosBtn');
+      if (resetBtn) resetBtn.hidden = !hasCustom;
+      if (hasCustom) {
+        const winW = Math.max(320, globalScope.innerWidth || 1280);
+        const winH = Math.max(120, globalScope.innerHeight || 540);
+        const w = Math.max(220, hud.offsetWidth || (islandExpanded ? 382 : 264));
+        const h = Math.max(44, hud.offsetHeight || (islandExpanded ? 112 : 54));
+        const rawLeft = Math.round((winW / 2) + settings.dynamicIslandOffsetX - (w / 2));
+        const rawTop = isIslandTopAnchored()
+          ? Math.round(settings.dynamicIslandOffsetY)
+          : Math.round(winH - h - settings.dynamicIslandOffsetY);
+        const clampedLeft = Math.max(8, Math.min(Math.max(8, winW - w - 8), rawLeft));
+        const clampedTop = Math.max(8, Math.min(Math.max(8, winH - h - 8), rawTop));
+        hud.classList.add('is-custom-pos');
+        hud.style.left = `${clampedLeft}px`;
+        hud.style.top = `${clampedTop}px`;
+      } else {
+        hud.classList.remove('is-custom-pos');
+        hud.style.removeProperty('left');
+        hud.style.removeProperty('top');
+      }
+    }
+
+    function resetIslandPosition({ silent = false } = {}) {
+      const settings = getSettings();
+      const changed = settings.dynamicIslandOffsetX !== null || settings.dynamicIslandOffsetY !== null;
+      settings.dynamicIslandOffsetX = null;
+      settings.dynamicIslandOffsetY = null;
+      applyIslandPosition();
+      if (changed) {
+        syncPreferenceControls?.();
+        persistPreferences?.();
+        scheduleReportHitRects?.();
+      }
+      if (!silent) {
+        const en = activeLocale?.() === 'en-US';
+        showToast?.(en ? 'Dynamic Island restored to default position' : '灵动岛已恢复默认位置');
+      }
+    }
 
     function paintIslandVolumeControls() {
       const slider = document.querySelector('#islandVolSlider');
@@ -75,6 +133,7 @@
         clearTimeout(dynamicIslandTimer);
         dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 2200);
       }
+      applyIslandPosition();
       scheduleReportHitRects();
     }
 
@@ -375,6 +434,7 @@
       if (playBtn) playBtn.textContent = playing ? '❚❚' : '▶';
       hud.classList.toggle('is-media-playing', mode === 'media' && Boolean(playing));
       hud.hidden = false;
+      applyIslandPosition();
       if (islandExpanded) paintIslandVolumeControls();
       const launcher = getLauncher?.();
       if (isTopBarWindow && typeof hasOpenStatusFlyout === 'function' && !hasOpenStatusFlyout()) {
@@ -458,16 +518,124 @@
       });
     })();
 
+    (() => {
+      const hud = document.querySelector('#dynamicIslandHud');
+      if (!hud) return;
+      let drag = null;
+      hud.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 || ev.target.closest('button, input, a')) return;
+        const rect = hud.getBoundingClientRect();
+        drag = { sx: ev.clientX, sy: ev.clientY, ox: rect.left, oy: rect.top, moved: false };
+        clearTimeout(dynamicIslandTimer);
+        hud.setPointerCapture?.(ev.pointerId);
+      });
+      hud.addEventListener('pointermove', (ev) => {
+        if (!drag) return;
+        const dx = ev.clientX - drag.sx;
+        const dy = ev.clientY - drag.sy;
+        if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+        if (!drag.moved) {
+          drag.moved = true;
+          islandDragging = true;
+          hud.classList.add('is-custom-pos', 'is-dragging');
+        }
+        const winW = Math.max(320, globalScope.innerWidth || 1280);
+        const winH = Math.max(120, globalScope.innerHeight || 540);
+        const w = Math.max(220, hud.offsetWidth || 264);
+        const h = Math.max(44, hud.offsetHeight || 54);
+        const nextLeft = Math.max(8, Math.min(Math.max(8, winW - w - 8), Math.round(drag.ox + dx)));
+        const nextTop = Math.max(8, Math.min(Math.max(8, winH - h - 8), Math.round(drag.oy + dy)));
+        hud.style.left = `${nextLeft}px`;
+        hud.style.top = `${nextTop}px`;
+      });
+      const finishIslandDrag = () => {
+        if (!drag) return;
+        const moved = drag.moved;
+        drag = null;
+        islandDragging = false;
+        hud.classList.remove('is-dragging');
+        if (!moved) return;
+        suppressIslandClickUntil = Date.now() + 260;
+        const r = hud.getBoundingClientRect();
+        const winW = Math.max(320, globalScope.innerWidth || 1280);
+        const winH = Math.max(120, globalScope.innerHeight || 540);
+        const settings = getSettings();
+        settings.dynamicIslandOffsetX = Math.round((r.left + r.width / 2) - (winW / 2));
+        settings.dynamicIslandOffsetY = isIslandTopAnchored()
+          ? Math.max(8, Math.round(r.top))
+          : Math.max(8, Math.round(winH - r.bottom));
+        const resetBtn = document.querySelector('#islandResetPosBtn');
+        if (resetBtn) resetBtn.hidden = false;
+        syncPreferenceControls?.();
+        persistPreferences?.();
+        scheduleReportHitRects?.();
+      };
+      hud.addEventListener('pointerup', finishIslandDrag);
+      hud.addEventListener('pointercancel', finishIslandDrag);
+      hud.addEventListener('dblclick', (ev) => {
+        if (ev.target.closest('button, input, a')) return;
+        ev.preventDefault();
+        suppressIslandClickUntil = Date.now() + 260;
+        resetIslandPosition();
+      });
+      hud.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        hideDynamicIsland({ immediate: true });
+      });
+      hud.addEventListener('auxclick', async (ev) => {
+        if (ev.button !== 1) return;
+        ev.preventDefault();
+        const nextMuted = !getCurrentVolumeState()?.muted;
+        if (globalScope.dockAPI?.setSystemVolume) {
+          const v = await globalScope.dockAPI.setSystemVolume(null, nextMuted).catch(() => null);
+          if (v?.supported) paintVolumeUI?.(v);
+        } else if (globalScope.dockAPI?.adjustVolume) {
+          await Promise.resolve(globalScope.dockAPI.adjustVolume(0, true)).then(() => void refreshSystemVolumeUI?.());
+        }
+      });
+      let islandWheelAt = 0;
+      hud.addEventListener('wheel', (ev) => {
+        if (Math.abs(ev.deltaY) < 1) return;
+        ev.preventDefault();
+        const now = Date.now();
+        if (now - islandWheelAt < 55) return;
+        islandWheelAt = now;
+        const step = ev.deltaY < 0 ? 4 : -4;
+        const curPct = Math.max(0, Math.min(100, Math.round(Number(getCurrentVolumeState()?.percent) || 50)));
+        const nextPct = Math.max(0, Math.min(100, curPct + step));
+        if (globalScope.dockAPI?.setSystemVolume) {
+          void globalScope.dockAPI.setSystemVolume(nextPct, nextPct === 0).then(v => { if (v?.supported) paintVolumeUI?.(v); }).catch(() => null);
+        } else if (globalScope.dockAPI?.adjustVolume) {
+          void Promise.resolve(globalScope.dockAPI.adjustVolume(step, false)).then(() => void refreshSystemVolumeUI?.());
+        }
+      }, { passive: false });
+    })();
+
+    const onWindowResize = () => {
+      const hud = document.querySelector('#dynamicIslandHud');
+      if (hud && !hud.hidden) applyIslandPosition();
+    };
+    globalScope.addEventListener?.('resize', onWindowResize);
+
     document.querySelector('#dynamicIslandHud')?.addEventListener('pointerenter', () => { dynamicIslandHover = true; clearTimeout(dynamicIslandTimer); });
     document.querySelector('#dynamicIslandHud')?.addEventListener('pointerleave', () => {
       dynamicIslandHover = false;
-      if (islandExpanded) return;
+      if (islandExpanded || islandDragging) return;
       clearTimeout(dynamicIslandTimer);
       dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 1800);
     });
     document.querySelector('#dynamicIslandHud')?.addEventListener('click', (event) => {
-      if (event.target.closest('button, input')) return;
+      if (Date.now() < suppressIslandClickUntil) return;
+      if (event.target.closest('button, input, a')) return;
       setIslandExpanded(!islandExpanded);
+    });
+    document.querySelector('#islandDismissBtn')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      hideDynamicIsland({ immediate: true });
+    });
+    document.querySelector('#islandResetPosBtn')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      resetIslandPosition();
     });
     document.querySelector('#islandCollapseBtn')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -500,6 +668,7 @@
       dynamicIslandTimer = null;
       audioMeterTimer = null;
       syncedLrcTicker = null;
+      globalScope.removeEventListener?.('resize', onWindowResize);
     }
 
     return {
@@ -513,6 +682,8 @@
       renderFloatingLyrics,
       hideDynamicIsland,
       showDynamicIsland,
+      applyIslandPosition,
+      resetIslandPosition,
       isExpanded: () => islandExpanded,
       dispose,
     };

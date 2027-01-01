@@ -3,7 +3,10 @@
 
 use crate::win_windows::WindowActionResult;
 #[cfg(windows)]
-use crate::win_snap::{compute_cross_monitor_rect, compute_workspace_layout_rects_with_ratio};
+use crate::win_snap::{
+    adjust_rect_for_dwm_frame, compute_cross_monitor_rect,
+    compute_workspace_layout_rects_with_ratio,
+};
 #[cfg(windows)]
 use crate::win_windows::{list_windows, minimize_window, snap_window, WindowRecord};
 use serde::{Deserialize, Serialize};
@@ -293,13 +296,14 @@ pub fn apply_workspace_layout_with_ratio(
             if idx < rects.len() {
                 let (x, y, rw, rh) = rects[idx];
                 let _ = ShowWindow(hwnd, SW_RESTORE);
+                let (ax, ay, aw, ah) = adjust_rect_for_dwm_frame(hv, x, y, rw, rh);
                 if SetWindowPos(
                     hwnd,
                     HWND::default(),
-                    x,
-                    y,
-                    rw,
-                    rh,
+                    ax,
+                    ay,
+                    aw,
+                    ah,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 )
                 .is_ok()

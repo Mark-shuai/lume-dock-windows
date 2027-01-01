@@ -185,6 +185,7 @@
             <button class="island-btn" id="islandPlayBtn" type="button" aria-label="播放或暂停">❚❚</button>
             <button class="island-btn" id="islandNextBtn" type="button" aria-label="下一首">›</button>
           </div>
+          <button class="island-btn island-dismiss-btn" id="islandDismissBtn" type="button" title="隐藏灵动岛（右键也可快速隐藏）" aria-label="隐藏灵动岛">×</button>
         </div>
         <div class="island-quick-actions" id="islandQuickActions" hidden></div>
         <div class="island-expanded-drawer" id="islandExpandedDrawer" hidden>
@@ -192,6 +193,7 @@
             <button class="island-btn" id="islandMuteBtn" type="button" title="静音切换">🔊</button>
             <input class="island-vol-range" id="islandVolSlider" type="range" min="0" max="100" step="1" value="50" aria-label="灵动岛快速音量调节" />
             <output class="island-vol-val" id="islandVolVal">50%</output>
+            <button class="island-btn" id="islandResetPosBtn" type="button" title="恢复默认位置" aria-label="恢复默认位置" hidden>↺</button>
             <button class="island-btn" id="islandCollapseBtn" type="button" title="收起大岛">▴</button>
           </div>
         </div>
@@ -740,12 +742,15 @@
               <span id="settingsModifiedFilterLabel">已修改</span>
               <span class="mod-count" id="settingsModifiedFilterCount">0</span>
             </button>
-            <label class="settings-search-box" aria-label="搜索设置项">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>
-              <input id="settingsSearchInput" type="search" placeholder="搜索设置（Ctrl+F · 3D、倒影…）" autocomplete="off" spellcheck="false" />
-              <span class="settings-search-count" id="settingsSearchCount" hidden></span>
-              <button class="settings-search-clear" id="settingsSearchClear" type="button" aria-label="清空搜索" title="清空搜索 (Esc)" hidden>×</button>
-            </label>
+            <div class="settings-search-wrap">
+              <label class="settings-search-box" aria-label="搜索设置项">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5L14 14"/></svg>
+                <input id="settingsSearchInput" type="search" placeholder="搜索设置（Ctrl+F · 3D、倒影…）" autocomplete="off" spellcheck="false" />
+                <span class="settings-search-count" id="settingsSearchCount" hidden></span>
+                <button class="settings-search-clear" id="settingsSearchClear" type="button" aria-label="清空搜索" title="清空搜索 (Esc)" hidden>×</button>
+              </label>
+              <div class="settings-search-chips" id="settingsSearchChips" role="group" aria-label="快捷搜索词" hidden></div>
+            </div>
             <button class="icon-button" id="closeSettings" type="button" aria-label="关闭设置">×</button>
           </div>
         </div>
@@ -835,6 +840,7 @@
                   <button type="button" data-accent="#64D2FF" style="--swatch:#64D2FF" aria-label="青色" aria-pressed="false"></button>
                   <label class="custom-accent">自选<input id="accentColor" type="color" aria-label="自定义强调色" value="#0a84ff" /></label>
                   <button class="text-button wallpaper-accent-btn" id="wallpaperAccentBtn" type="button" title="离线提取当前桌面壁纸主色">壁纸取色</button>
+                  <button class="text-button wallpaper-accent-btn" id="systemAccentBtn" type="button" title="一键同步 Windows 11 系统主题强调色">系统强调色</button>
                   <button class="text-button wallpaper-accent-btn" id="screenColorPickerBtn" type="button" title="实时拾取屏幕任意像素颜色">屏幕取色</button>
                 </div>
                 <div class="wallpaper-palette" id="wallpaperPaletteRow" hidden aria-label="壁纸推荐配色"></div>
@@ -1891,6 +1897,17 @@
                   <input class="switch" id="dynamicIslandToggle" type="checkbox" checked />
                 </label>
                 <div class="sub-config-group" id="dynamicIslandSubConfig">
+                  <div class="setting-row theme-setting">
+                    <span><strong>灵动岛停靠位置</strong><small>支持直接按住灵动岛自由拖动，双击恢复默认，右键或点 × 立即隐藏</small></span>
+                    <div class="inline-actions">
+                      <select id="dynamicIslandAlignSelect" aria-label="灵动岛停靠位置">
+                        <option value="center">居中（默认）</option>
+                        <option value="left">靠左侧</option>
+                        <option value="right">靠右侧</option>
+                      </select>
+                      <button class="text-button" id="resetIslandPosBtn" type="button" hidden>复位位置</button>
+                    </div>
+                  </div>
                   <label class="setting-row">
                     <span><strong>截图自动飞入（含离线 OCR 识字）</strong><small>截屏瞬间弹卡片，支持识字、保存或入暂存架</small></span>
                     <input class="switch" id="screenshotFlyinToggle" type="checkbox" checked />
@@ -2613,6 +2630,7 @@
     <script src="./weather-ui.js"></script>
     <script src="./top-bar-ui.js"></script>
     <script src="./tray-status-popovers-ui.js"></script>
+    <script src="./window-popover-ui.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

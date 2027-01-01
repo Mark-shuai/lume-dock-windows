@@ -1532,7 +1532,7 @@ ipcMain.handle('dock:activate-tray-icon', () => false);
 ipcMain.handle('dock:quit-tray-app', () => ({ ok: false, message: '退出后台程序仅支持 Windows' }));
 ipcMain.handle('dock:open-native-tray-overflow', () => false);
 let mockSystemVolume = { supported: true, percent: 62, muted: false };
-let mockSystemTheme = { supported: true, dark: true };
+let mockSystemTheme = { supported: true, dark: true, accentColor: '#0078D4', transparencyEnabled: true };
 ipcMain.handle('dock:get-system-volume', () => ({ ...mockSystemVolume }));
 ipcMain.handle('dock:set-system-volume', (_event, payload) => {
   if (Number.isFinite(Number(payload?.percent))) {

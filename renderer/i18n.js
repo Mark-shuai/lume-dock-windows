@@ -591,6 +591,65 @@
     ['#manageComponentsSummary', '+ Widgets'],
     ['#manageImportMenuSummary', 'Import & Icons'],
     ['#manageBackupMenuSummary', 'Backup & Restore'],
+    ['#systemAccentBtn', 'Win11 Accent'],
+    ['#miniPreviewSummary', 'Floating Pill · Classic Frost'],
+    ['#miniPreviewCompareHint', 'Hover presets below to compare instantly'],
+    ['#dockBgImageHint', 'Upload or drop a PNG / JPG / WebP image (saved locally)'],
+    ['#dockBgImageBtn', 'Choose Image'],
+    ['#dockBgImageClearBtn', 'Clear'],
+    ['#resetSkinAdvanced', 'Reset Advanced Skin'],
+    ['#windhawkStatusBadge', 'Checking local Windhawk status…'],
+    ['#iconLookTitle', 'Icon Shape, Shadow & Reflection'],
+    ['#labelStyleTitle', 'Icon Labels (Tooltip / Always-On)'],
+    ['#indicatorStyleTitle', 'Running App Indicators'],
+    ['#resetIconFilters', 'Reset Colors & Labels'],
+    ['#clickAttentionTitle', 'Launch & Attention Animations'],
+    ['#soundFxTitle', 'Click & Hover Sound FX (Local Audio)'],
+    ['#customClickSoundHint', 'No audio imported (≤256 KB)'],
+    ['#customClickSoundBtn', 'Import Audio'],
+    ['#customClickSoundTestBtn', 'Preview'],
+    ['#customClickSoundClearBtn', 'Clear'],
+    ['#customHoverSoundHint', 'No audio imported (≤256 KB)'],
+    ['#customHoverSoundBtn', 'Import Audio'],
+    ['#customHoverSoundTestBtn', 'Preview'],
+    ['#customHoverSoundClearBtn', 'Clear'],
+    ['#taskbarAppearanceHint', 'Win10 / classic Win32 taskbars only; Win11 22H2–26H2 XAML taskbars override zero-injection APIs (pair with TranslucentTB or Lume Transparent Top Bar)'],
+    ['#launchElevatedHint', 'Skip UAC prompts to switch and close elevated games or tools directly'],
+    ['#privilegeStatusBadge', 'Standard Mode'],
+    ['#privilegeStatusHint', 'Standard mode wakes elevated windows via proxy first; relaunch as admin if still restricted'],
+    ['#relaunchElevatedBtn', 'Relaunch as Admin'],
+    ['#watchdogStatusBadge', 'On-Demand Watchdog'],
+    ['#watchdogStatusHint', 'Auto-starts a lightweight watchdog when taskbar hide/material or Top Bar is active, restoring the taskbar on crash'],
+    ['#providerStatusSummary', 'Syncing on-demand provider subscriptions…'],
+    ['#refreshProvidersBtn', 'Refresh'],
+    ['#settingsTrayAppsSummaryTitle', 'Choose Which Background Tray Apps Show on the Dock'],
+    ['#hiddenTraySummaryText', '0 apps tucked'],
+    ['#localLyricsDirHint', 'Not set (matches local .lrc files by track name first)'],
+    ['#statusWidgetsTitle', 'Top Status Bar & Info Pills'],
+    ['#groupSubDockTitle', 'App Groups & Sub-Dock'],
+    ['#launcherGridSummary', 'Auto-fills screen grid by aspect ratio'],
+    ['#profileDialogTitle', 'New Profile'],
+    ['#groupDialogTitle', 'New App Group'],
+    ['#groupSelectedCount', '0 selected'],
+    ['#groupMemberEmpty', 'No matching apps or shortcuts'],
+    ['#desktopImportHint', 'Scan desktop shortcuts and pin selected items to the Dock.'],
+    ['#desktopImportSelectAll', 'Select All'],
+    ['#desktopImportSelectNone', 'Clear'],
+    ['#desktopImportEmpty', 'No importable desktop shortcuts found'],
+    ['#desktopImportCount', '0 selected'],
+    ['#desktopImportSubmit', 'Import Selected'],
+    ['#cancelLyricsButton', 'Cancel'],
+    ['#updateProgressText', 'Preparing update download…'],
+    ['#themeCodeGalleryLink', 'Browse Theme Showcase ↗'],
+    ['#welcomeStudioTitle', 'Welcome to Lume Dock — Set Up Your Desk in 3 Steps'],
+    ['#welcomeImportTaskbarBtn', 'Sync Native Taskbar Pinned Apps'],
+    ['#welcomeImportStatus', 'Safely copies shortcuts into Lume Dock without deleting any original icons'],
+    ['#welcomeBackBtn', '← Back'],
+    ['#welcomeOpenGalleryBtn', 'Browse Curated Themes'],
+    ['#welcomeNextBtn', 'Next →'],
+    ['#welcomeFinishBtn', 'Finish & Start'],
+    ['#healthCheckSummary', 'Checking local Windows environment…'],
+    ['#resetIslandPosBtn', 'Reset Position'],
   ];
 
   // Setting row labels mapped by control ID for crisp two-line (strong + small) translation
@@ -698,6 +757,41 @@
     ['desktopWidgetSkinSelect', 'Desktop Widget Skin', 'Switch between Liquid Glass, Minimal Frameless Type, or Cyber Neon Edge'],
     ['desktopWidgetMediaToggle', 'Desktop Vinyl Media Player Card', 'Spinning album disc, live synced lyrics line, progress bar, and playback controls'],
     ['desktopWidgetPomoToggle', 'Desktop Pomodoro Focus Card', 'Large countdown timer & progress bar synced with Focus Hub and Dynamic Island'],
+    ['dockBgImageFile', 'Custom Dock Background Image', 'Upload or drop a PNG / JPG / WebP texture (saved locally)'],
+    ['dockBgImageFitSelect', 'Background Image Fit', 'Cover crop, seamless tile, or stretch to fill'],
+    ['dockBorderColorMode', 'Dock Border Color', 'Follow glass highlight, accent glow, or custom color'],
+    ['separatorStyleSelect', 'Separator Style', 'Customize visual style for Dock dividers'],
+    ['glassAltTabToggle', 'Glass Alt+Tab Window Switcher', 'Live thumbnail switcher with type-to-filter and auto-silence in fullscreen'],
+    ['autoExpandDockToggle', 'Auto-Expand to Fit All Icons (No Scroll)', 'Automatically widen the Dock up to screen width; disable to clamp width and scroll'],
+    ['labelModeSelect', 'Label Display Mode', 'Hover tooltip, always-visible below icons, or hidden'],
+    ['labelColorMode', 'Label Text Color', 'Auto-contrast with theme or pick a custom color'],
+    ['indicatorStyleSelect', 'Indicator Style', 'Classic dot, minimal bar, neon glow bar, or icon ring'],
+    ['indicatorColorMode', 'Indicator Color', 'Follow accent color or pick a custom color'],
+    ['iconColorizeSelect', 'Global Icon Color Style', 'Unify icon palette to monochrome, accent tint, warm film, or cyber'],
+    ['magnifyCurveSelect', 'Wave Falloff Curve', 'Control how magnification spreads to neighboring icons'],
+    ['attentionEffectSelect', 'Attention Alert Animation', 'Bounce, glow pulse, shake, or ring when unread badges arrive'],
+    ['customClickSoundFile', 'Custom Click Audio', 'No audio imported (≤256 KB)'],
+    ['hoverSoundSelect', 'Hover Micro Sound', 'Play subtle tactile audio while sweeping across icons (90ms debounce)'],
+    ['customHoverSoundFile', 'Custom Hover Audio', 'No audio imported (≤256 KB)'],
+    ['launchElevatedToggle', 'Silent Admin Startup', 'Skip UAC prompts to switch and close elevated games or tools directly'],
+    ['dockWidgetCpuToggle', 'CPU Load', 'Ring telemetry gauge'],
+    ['dockWidgetRamToggle', 'Memory (RAM)', 'Live usage percentage'],
+    ['dockWidgetNetToggle', 'Network Speed', 'Upload / download waveform'],
+    ['dockWidgetWeatherToggle', 'Live Weather', 'On-demand temperature pill'],
+    ['dockWidgetBatteryToggle', 'Battery Level', 'Charge & low-power alerts'],
+    ['dockWidgetVolumeToggle', 'Volume Knob', 'Scroll to adjust volume & mixer'],
+    ['dockWidgetDiskToggle', 'Disk Space', 'Free space on system drive'],
+    ['dockWidgetClockToggle', 'Analog Clock', 'Live moving hands dial'],
+    ['dockWidgetStyleSelect', 'Gauge Widget Style', 'Classic glass ring, vibrant card, or minimal frameless'],
+    ['screenshotFlyinToggle', 'Screenshot Fly-In (Offline OCR)', 'Popup card on screenshot with text OCR, save, or stash to Drop Shelf'],
+    ['downloadFlyinToggle', 'Browser Download Fly-In', 'Zero-polling watcher for completed downloads with 1-click open or reveal'],
+    ['otpCaptureToggle', 'Notification OTP Auto-Capture', 'Extract 4–8 digit verification codes to Dynamic Island for 1-click copy'],
+    ['profileCloneToggle', 'Clone Current Pinned Apps', 'Disable to start from an empty profile'],
+    ['welcomeModTopBar', 'Floating Segmented Top Bar', 'Show active app menu, media controls, volume, clock & clipboard on top'],
+    ['welcomeModIsland', 'Dynamic Island 2.0 + Real Audio Spectrum', 'Album art & live EQ on track change; click to expand full player'],
+    ['welcomeModClock', 'Large Dock Clock Tile', 'At-a-glance time & date; left-click opens mini lunar calendar'],
+    ['welcomeModHideTaskbar', 'Hide Native Windows Taskbar', 'Avoid overlapping bottom taskbars (auto-restores cleanly on exit)'],
+    ['dynamicIslandAlignSelect', 'Dynamic Island Position', 'Drag the Dynamic Island directly to place it anywhere, double-click to reset, or right-click / × to dismiss'],
   ];
 
   const EN_SECTION_HEADINGS = [
@@ -724,6 +818,10 @@
     ['顶部状态栏与信息胶囊', 'Top Status Bar & Telemetry Capsules'],
     ['窗口布局工作区与快照', 'Window Layouts & Snapshots'],
     ['桌面极简小组件与悬浮歌词', 'Desktop Widgets & Floating Lyrics'],
+    ['全局图标色彩滤镜与统一着色', 'Global Icon Color Filters & Tinting'],
+    ['极简 / 主题配色', 'Minimal / Theme Tint'],
+    ['高级皮肤定制（背景图 · 描边 · 内边距 · 分隔线）', 'Advanced Skin (Background · Border · Padding · Separator)'],
+    ['自定义贴图与排版', 'Texture & Layout'],
   ];
 
   const EN_RANGE_LABELS = [
@@ -740,6 +838,61 @@
     ['desktopWidgetOpacity', 'Card Opacity '],
     ['snapZonesRatio', 'Primary Split Ratio '],
     ['dockTrayIconSize', 'Tray Task Icon Size '],
+    ['dockBgImageOpacity', 'Background Opacity '],
+    ['dockBorderWidth', 'Border Width '],
+    ['dockPaddingX', 'Horizontal Padding '],
+    ['dockPaddingY', 'Vertical Padding '],
+    ['iconSize', 'Icon Size '],
+    ['iconGap', 'Icon Spacing '],
+    ['dockWidth', 'Max Dock Width '],
+    ['dockBottomGap', 'Screen Edge Margin '],
+    ['iconCornerRadius', 'Custom Corner Radius '],
+    ['iconShadow', 'Icon Shadow Intensity '],
+    ['reflectionOpacity', 'Reflection Opacity '],
+    ['reflectionHeight', 'Reflection Height '],
+    ['reflectionGap', 'Reflection Gap '],
+    ['labelFontSize', 'Label Font Size '],
+    ['labelBgOpacity', 'Label Backdrop Opacity '],
+    ['indicatorSize', 'Indicator Size '],
+    ['iconSaturation', 'Saturation '],
+    ['iconBrightness', 'Brightness '],
+    ['magnifyScale', 'Magnification Scale '],
+    ['magnifyRange', 'Wave Radius '],
+    ['hoverSpeed', 'Response Speed '],
+    ['hoverLift', 'Hover Lift '],
+    ['dockClockRadius', 'Tile Radius '],
+    ['dockClockWidth', 'Tile Width '],
+    ['dockClockHeight', 'Tile Height '],
+    ['dockClockFontSize', 'Time Font Size '],
+    ['dockClockOpacity', 'Tile Opacity '],
+    ['dockClockGap', 'Gap From Dock '],
+    ['dockClockOffsetY', 'Vertical Fine-Tune '],
+    ['subDockIconSize', 'Sub-Dock Icon Size '],
+    ['launcherIconScale', 'Grid Icon Scale '],
+    ['launcherGridCols', 'Columns Per Page '],
+    ['launcherGridRows', 'Rows Per Page '],
+    ['launcherWidth', 'Panel Width '],
+    ['launcherHeight', 'Panel Height '],
+    ['launcherOpacity', 'Backdrop Opacity '],
+    ['launcherBlur', 'Backdrop Blur '],
+    ['lyricsInterval', 'Line Duration '],
+  ];
+
+  const EN_SELECT_OPTIONS = [
+    ['iconShapeSelect', { original: 'Original Shape', squircle: 'Uniform Squircle', circle: 'Minimal Circle', custom: 'Custom Radius' }],
+    ['labelModeSelect', { hover: 'Hover Tooltip (Default)', always: 'Always Show Below Icons', off: 'Hide All Labels' }],
+    ['labelColorMode', { auto: 'Auto Match Theme', custom: 'Custom Color' }],
+    ['indicatorStyleSelect', { dot: 'Classic Dot (Default)', bar: 'Minimal Bar', 'glow-bar': 'Neon Glow Bar', ring: 'Outer Glow Ring', off: 'Background Detect Only' }],
+    ['indicatorColorMode', { accent: 'Follow Accent Color', custom: 'Custom Color' }],
+    ['iconColorizeSelect', { none: 'Original Colors (Default)', mono: 'Minimal Monochrome', accent: 'Unified Accent Tint', warm: 'Warm Retro Film', cyber: 'Cyber Cyan Tone' }],
+    ['dockBgImageFitSelect', { cover: 'Cover Crop', tile: 'Seamless Tile', stretch: 'Stretch to Fill' }],
+    ['dockBorderColorMode', { auto: 'Follow Glass Highlight', accent: 'Follow Accent Glow', custom: 'Custom Color' }],
+    ['separatorStyleSelect', { line: 'Classic Thin Line (Default)', dot: 'Minimal Dot', glow: 'Neon Accent Line', space: 'Invisible Spacer', hidden: 'Hide Separators' }],
+    ['magnifyCurveSelect', { gaussian: 'Smooth Gaussian (Default)', wide: 'Wide Soft Wave', sharp: 'Sharp Center Focus' }],
+    ['attentionEffectSelect', { badge: 'Badge Only (Quiet Default)', bounce: 'Periodic Bounce', 'pulse-glow': 'Breathing Glow Pulse', shake: 'Bell Shake', ring: 'Breathing Accent Ring' }],
+    ['hoverSoundSelect', { off: 'Muted (Default)', tick: 'Crisp Tick', bubble: 'Soft Bubble', wood: 'Wood Tap', click: 'Light Click', custom: 'Custom Local Audio' }],
+    ['dockWidgetStyleSelect', { ring: 'Classic Ring Gauge (Recommended)', card: 'Vibrant Gradient Card', minimal: 'Minimal Frameless' }],
+    ['dynamicIslandAlignSelect', { center: 'Center (Default)', left: 'Left', right: 'Right' }],
   ];
 
   const EN_PLACEHOLDERS = [
@@ -782,7 +935,7 @@
 
     for (const [controlId, titleEn, descEn] of EN_SETTING_ROWS) {
       const ctrl = doc.getElementById(controlId);
-      const row = ctrl?.closest?.('.setting-row');
+      const row = ctrl?.closest?.('.setting-row, .compact-switch-tile');
       if (!row) continue;
       swapText(row.querySelector('strong'), titleEn, isEn);
       const descEl = row.querySelector('small');
@@ -791,8 +944,17 @@
       }
     }
 
+    for (const [selectId, optMap] of EN_SELECT_OPTIONS) {
+      const sel = doc.getElementById(selectId);
+      if (!sel) continue;
+      for (const opt of sel.querySelectorAll('option')) {
+        const enText = optMap[opt.value];
+        if (enText) swapText(opt, enText, isEn);
+      }
+    }
+
     const headingMap = new Map(EN_SECTION_HEADINGS);
-    doc.querySelectorAll('.section-title, .section-description').forEach((el) => {
+    doc.querySelectorAll('.section-title, .section-description, details.advanced-skin-fold > summary > span').forEach((el) => {
       if (el.dataset.i18nZh === undefined) el.dataset.i18nZh = el.textContent.trim();
       const en = headingMap.get(el.dataset.i18nZh);
       if (en) el.textContent = isEn ? en : el.dataset.i18nZh;
@@ -833,8 +995,12 @@
       }
     }
 
-    // Sponsor card labels preserve their colored indicator dot <span class="sponsor-dot">
-    for (const [sel, enLabel] of [['#sponsorWechatLabel', 'WeChat Pay'], ['#sponsorAlipayLabel', 'Alipay']]) {
+    // Sponsor card labels & input-wrapping field labels preserve their nested child elements
+    for (const [sel, enLabel] of [
+      ['#sponsorWechatLabel', 'WeChat Pay'],
+      ['#sponsorAlipayLabel', 'Alipay'],
+      ['#addArgsField', 'Launch Arguments (Optional)'],
+    ]) {
       const el = doc.querySelector(sel);
       if (!el) continue;
       const tn = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());

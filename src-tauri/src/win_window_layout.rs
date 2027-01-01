@@ -487,6 +487,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
             .visible(false);
             if let Ok(win) = builder.build() {
                 register_window_hwnd(&win);
+                let _ = crate::win_backdrop::apply_excluded_from_peek(&win);
                 let win_for_dismiss = win.clone();
                 win.on_window_event(move |event| {
                     if let tauri::WindowEvent::Focused(false) = event {
@@ -557,6 +558,7 @@ pub fn sync_top_bar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
                 .visible(false);
                 if let Ok(swin) = b.build() {
                     register_window_hwnd(&swin);
+                    let _ = crate::win_backdrop::apply_excluded_from_peek(&swin);
                     apply_rect_to_window(&swin, s_dip, s_phys, true);
                     if !should_hide_fs {
                         set_dock_visible(&swin, true);
@@ -650,6 +652,7 @@ pub fn sync_desktop_widgets_window(app: &AppHandle, state: &Arc<Mutex<RuntimeSta
         .visible(false);
         if let Ok(wwin) = builder.build() {
             register_window_hwnd(&wwin);
+            let _ = crate::win_backdrop::apply_excluded_from_peek(&wwin);
             let still_on = state.lock().map(|g| g.desktop_widgets_enabled).unwrap_or(false);
             if !still_on {
                 unregister_window_hwnd("widgets");

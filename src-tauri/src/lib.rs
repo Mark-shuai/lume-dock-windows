@@ -23,6 +23,7 @@ mod win_media;
 mod win_lume_pack;
 mod win_migration;
 mod win_monitor;
+mod win_net_tools;
 mod win_notifications;
 mod win_ocr;
 mod win_power;
@@ -3132,6 +3133,7 @@ pub fn run() {
                     }
                 });
                 win_monitor::register_window_hwnd(&win);
+                let _ = win_backdrop::apply_excluded_from_peek(&win);
                 schedule_zoom_reset(&win);
                 apply_dock_bounds(&win, &shared_setup.state, &handle);
                 set_dock_visible(&win, true);

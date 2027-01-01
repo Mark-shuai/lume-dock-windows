@@ -78,6 +78,27 @@ pub fn apply_rounded_corners(win: &WebviewWindow) -> bool {
     }
 }
 
+#[cfg(windows)]
+pub fn apply_excluded_from_peek(win: &WebviewWindow) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
+
+    let Ok(raw_hwnd) = win.hwnd() else {
+        return false;
+    };
+    let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+    let excluded: i32 = 1;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_EXCLUDED_FROM_PEEK,
+            &excluded as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        )
+        .is_ok()
+    }
+}
+
 #[cfg(not(windows))]
 pub fn apply_settings_backdrop(_win: &WebviewWindow, backdrop: &str, _dark: bool) -> bool {
     let _ = normalize_backdrop(backdrop);
@@ -86,6 +107,11 @@ pub fn apply_settings_backdrop(_win: &WebviewWindow, backdrop: &str, _dark: bool
 
 #[cfg(not(windows))]
 pub fn apply_rounded_corners(_win: &WebviewWindow) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn apply_excluded_from_peek(_win: &WebviewWindow) -> bool {
     false
 }
 

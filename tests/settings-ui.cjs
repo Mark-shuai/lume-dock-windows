@@ -2016,6 +2016,149 @@ app.whenReady().then(async () => {
     assert.equal(stuvRes.snapModOnToggle, true, 'S2: #snapZonesToggle must map to snapZonesEnabled and toggle .is-modified');
     assert.equal(stuvRes.v1Loaded, true, 'V1: extracted tray-status-popovers-ui.js module must be loaded and working');
 
+    stage = 'route-wxyz-ux';
+    const wxyzRes = await prefs(`(async () => {
+      // W2: One-click Win11 System Accent button syncs accentColor from getSystemTheme()
+      document.querySelector('#settingsTabBar button[data-tab="appearance"]').click();
+      const prevAccent = settings.accentColor;
+      const sysAccentBtn = document.querySelector('#systemAccentBtn');
+      const hasSysAccentBtn = Boolean(sysAccentBtn);
+      if (sysAccentBtn) {
+        sysAccentBtn.click();
+        await new Promise(r => setTimeout(r, 80));
+      }
+      const syncedAccent = settings.accentColor;
+      settings.accentColor = prevAccent;
+      applyDockPreferences({ forceLayout: false });
+      syncPreferenceControls();
+      persistPreferences({ immediate: true });
+
+      // Y2: Focusing #settingsSearchInput reveals floating #settingsSearchChips; clicking a chip filters Settings and hides chips
+      const searchEl = document.querySelector('#settingsSearchInput');
+      const chipsWrap = document.querySelector('#settingsSearchChips');
+      const chipsHiddenBeforeFocus = Boolean(chipsWrap?.hidden);
+      searchEl.value = '';
+      searchEl.dispatchEvent(new FocusEvent('focus'));
+      const chipsVisibleOnFocus = Boolean(chipsWrap && !chipsWrap.hidden);
+      const chipCount = chipsWrap ? chipsWrap.querySelectorAll('.settings-search-chip').length : 0;
+      const firstChip = chipsWrap?.querySelector('.settings-search-chip');
+      const firstChipQuery = firstChip?.dataset?.searchChip || '';
+      if (firstChip) firstChip.click();
+      const queryAfterChipClick = searchEl.value;
+      const chipsHiddenAfterClick = Boolean(chipsWrap?.hidden);
+      const searchMatchCount = document.querySelector('#settingsSearchCount')?.textContent || '';
+      searchEl.value = '';
+      searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+      searchEl.blur();
+
+      // Y1: English locale translates newly added Settings headings/buttons while preserving #addArgsField input child
+      const prevLang = settings.language;
+      const langSel = document.querySelector('#languageSelect');
+      langSel.value = 'en-US';
+      langSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const enIconTitle = document.querySelector('#iconLookTitle')?.textContent?.trim() || '';
+      const enSysAccent = document.querySelector('#systemAccentBtn')?.textContent?.trim() || '';
+      const enRelaunch = document.querySelector('#relaunchElevatedBtn')?.textContent?.trim() || '';
+      const addArgsInputIntact = Boolean(document.querySelector('#addArgsField input[name="launchArgs"]'));
+      const addArgsEnLabel = document.querySelector('#addArgsField')?.childNodes?.[0]?.nodeValue?.trim() || '';
+      langSel.value = prevLang || 'auto';
+      langSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Z1: Extracted window-popover-ui.js loaded and functional
+      const z1Loaded = Boolean(
+        window.lumeWindowPopoverUI?.createWindowPopoverUI
+        && typeof window.lumeWindowPopoverUI.matchWindowAudioSession === 'function'
+      );
+      return {
+        hasSysAccentBtn,
+        syncedAccent,
+        chipsHiddenBeforeFocus,
+        chipsVisibleOnFocus,
+        chipCount,
+        firstChipQuery,
+        queryAfterChipClick,
+        chipsHiddenAfterClick,
+        searchMatchCount,
+        enIconTitle,
+        enSysAccent,
+        enRelaunch,
+        addArgsInputIntact,
+        addArgsEnLabel,
+        z1Loaded,
+      };
+    })()`);
+    assert.equal(wxyzRes.hasSysAccentBtn, true, 'W2: #systemAccentBtn must exist in Appearance tab');
+    assert.equal(String(wxyzRes.syncedAccent || '').toLowerCase(), '#0078d4', `W2: clicking #systemAccentBtn must apply mocked Win11 accent #0078D4, got ${wxyzRes.syncedAccent}`);
+    assert.equal(wxyzRes.chipsHiddenBeforeFocus, true, 'Y2: #settingsSearchChips must stay hidden before search focus');
+    assert.equal(wxyzRes.chipsVisibleOnFocus, true, 'Y2: focusing #settingsSearchInput must reveal #settingsSearchChips');
+    assert.ok(wxyzRes.chipCount >= 4, `Y2: #settingsSearchChips must render >=4 quick keyword chips, got ${wxyzRes.chipCount}`);
+    assert.equal(wxyzRes.queryAfterChipClick, wxyzRes.firstChipQuery, 'Y2: clicking a quick chip must fill #settingsSearchInput');
+    assert.equal(wxyzRes.chipsHiddenAfterClick, true, 'Y2: clicking a quick chip must collapse #settingsSearchChips');
+    assert.ok(/\d+/.test(wxyzRes.searchMatchCount), `Y2: quick chip query must produce live match count, got ${wxyzRes.searchMatchCount}`);
+    assert.equal(wxyzRes.enIconTitle, 'Icon Shape, Shadow & Reflection', `Y1: EN mode must translate #iconLookTitle, got ${wxyzRes.enIconTitle}`);
+    assert.equal(wxyzRes.enSysAccent, 'Win11 Accent', `Y1: EN mode must translate #systemAccentBtn, got ${wxyzRes.enSysAccent}`);
+    assert.equal(wxyzRes.enRelaunch, 'Relaunch as Admin', `Y1: EN mode must translate #relaunchElevatedBtn, got ${wxyzRes.enRelaunch}`);
+    assert.equal(wxyzRes.addArgsInputIntact, true, 'Y1: EN translation of #addArgsField must preserve <input name="launchArgs">');
+    assert.equal(wxyzRes.addArgsEnLabel, 'Launch Arguments (Optional)', `Y1: EN mode must translate #addArgsField label text node, got ${wxyzRes.addArgsEnLabel}`);
+    assert.equal(wxyzRes.z1Loaded, true, 'Z1: extracted window-popover-ui.js must be loaded and functional');
+
+    stage = 'dynamic-island-drag-and-dismiss';
+    const islandRes = await js(`(async () => {
+      const hud = document.querySelector('#dynamicIslandHud');
+      showDynamicIsland({ mode: 'volume', title: '系统音量 70%', sub: '滚轮微调 · 中键静音', glyph: '🔊', percent: 70, durationMs: 8000 });
+      await new Promise(r => setTimeout(r, 40));
+      const shown = Boolean(hud && !hud.hidden);
+      const before = hud.getBoundingClientRect();
+      // Drag the Dynamic Island by (+80, -35) and verify it moves without expanding
+      const sx = Math.round(before.left + before.width / 2);
+      const sy = Math.round(before.top + before.height / 2);
+      hud.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: sx, clientY: sy, bubbles: true }));
+      hud.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, button: 0, clientX: sx + 80, clientY: sy - 35, bubbles: true }));
+      hud.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, button: 0, clientX: sx + 80, clientY: sy - 35, bubbles: true }));
+      hud.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const after = hud.getBoundingClientRect();
+      const customPosSet = hud.classList.contains('is-custom-pos');
+      const notExpandedAfterDrag = !hud.classList.contains('is-expanded');
+      const savedOffsetX = settings.dynamicIslandOffsetX;
+      const savedOffsetY = settings.dynamicIslandOffsetY;
+      // Double-click resets back to default centered position
+      hud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const clearedAfterDblClick = !hud.classList.contains('is-custom-pos') && settings.dynamicIslandOffsetX === null && settings.dynamicIslandOffsetY === null;
+      // Click × dismiss button closes immediately
+      document.querySelector('#islandDismissBtn')?.click();
+      const hiddenAfterDismiss = Boolean(hud.hidden);
+      // Right-click also dismisses immediately
+      showDynamicIsland({ mode: 'media', title: 'Test Song', sub: 'Artist', glyph: '♪', playing: true, durationMs: 8000 });
+      hud.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      const hiddenAfterRightClick = Boolean(hud.hidden);
+      return {
+        shown,
+        dx: Math.round(after.left - before.left),
+        dy: Math.round(after.top - before.top),
+        customPosSet,
+        notExpandedAfterDrag,
+        savedOffsetX,
+        savedOffsetY,
+        clearedAfterDblClick,
+        hiddenAfterDismiss,
+        hiddenAfterRightClick,
+      };
+    })()`);
+    assert.equal(islandRes.shown, true, 'Dynamic Island opens cleanly');
+    assert.ok(islandRes.dx >= 40 || islandRes.dy <= -15, `dragging Dynamic Island must actually relocate it: ${JSON.stringify(islandRes)}`);
+    assert.equal(islandRes.customPosSet, true, 'dragging Dynamic Island applies .is-custom-pos');
+    assert.equal(islandRes.notExpandedAfterDrag, true, 'dragging Dynamic Island must suppress click expansion');
+    assert.ok(Number.isFinite(islandRes.savedOffsetX) && Number.isFinite(islandRes.savedOffsetY), 'dragged coordinates persist in settings');
+    assert.equal(islandRes.clearedAfterDblClick, true, 'double-clicking Dynamic Island resets to default position');
+    assert.equal(islandRes.hiddenAfterDismiss, true, 'clicking × button dismisses Dynamic Island immediately');
+    assert.equal(islandRes.hiddenAfterRightClick, true, 'right-clicking Dynamic Island dismisses it immediately');
+
+    // Verify Settings #dynamicIslandAlignSelect switches left/right/center live
+    await prefs('(() => { document.querySelector("#settingsTabBar button[data-tab=\\"modules\\"]").click(); const s = document.querySelector("#dynamicIslandAlignSelect"); s.value = "left"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.dynamicIslandAlign === "left" && document.querySelector("#dynamicIslandHud")?.dataset?.islandAlign === "left"'), 'align select syncs left placement live to Dock');
+    await prefs('(() => { const s = document.querySelector("#dynamicIslandAlignSelect"); s.value = "center"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+    await until(() => js('settings.dynamicIslandAlign === "center"'), 'restores default center align');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

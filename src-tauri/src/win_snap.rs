@@ -196,6 +196,59 @@ pub fn compute_cross_monitor_rect(
     (nx, ny, nw, nh)
 }
 
+/// Expands a desired visible window rect `(x, y, w, h)` by the window's invisible DWM resize
+/// frame margins (`GetWindowRect` vs `DWMWA_EXTENDED_FRAME_BOUNDS`), clamped to `0..=24` px per
+/// side so snapped and tiled windows sit pixel-flush on Win10/Win11 without 14px hollow gaps.
+pub fn compensate_dwm_frame_margins(
+    target: (i32, i32, i32, i32),
+    win_rect: (i32, i32, i32, i32),
+    ext_rect: (i32, i32, i32, i32),
+) -> (i32, i32, i32, i32) {
+    let (tx, ty, tw, th) = target;
+    let (wl, wt, wr, wb) = win_rect;
+    let (el, et, er, eb) = ext_rect;
+    if wr <= wl || wb <= wt || er <= el || eb <= et {
+        return target;
+    }
+    let left = (el - wl).clamp(0, 24);
+    let top = (et - wt).clamp(0, 24);
+    let right = (wr - er).clamp(0, 24);
+    let bottom = (wb - eb).clamp(0, 24);
+    (tx - left, ty - top, tw + left + right, th + top + bottom)
+}
+
+#[cfg(windows)]
+pub fn adjust_rect_for_dwm_frame(hwnd_val: usize, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    if hwnd_val == 0 {
+        return (x, y, w, h);
+    }
+    let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
+    let mut wrc = RECT::default();
+    let mut erc = RECT::default();
+    let ok = unsafe {
+        GetWindowRect(hwnd, &mut wrc).is_ok()
+            && DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut erc as *mut RECT as *mut core::ffi::c_void,
+                std::mem::size_of::<RECT>() as u32,
+            )
+            .is_ok()
+    };
+    if !ok {
+        return (x, y, w, h);
+    }
+    compensate_dwm_frame_margins(
+        (x, y, w, h),
+        (wrc.left, wrc.top, wrc.right, wrc.bottom),
+        (erc.left, erc.top, erc.right, erc.bottom),
+    )
+}
+
 #[cfg(windows)]
 pub fn snap_window_to_rect(hwnd_val: usize, x: i32, y: i32, w: i32, h: i32) -> bool {
     use windows::Win32::Foundation::HWND;
@@ -208,7 +261,8 @@ pub fn snap_window_to_rect(hwnd_val: usize, x: i32, y: i32, w: i32, h: i32) -> b
     let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
     unsafe {
         let _ = ShowWindow(hwnd, SW_RESTORE);
-        SetWindowPos(hwnd, HWND::default(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+        let (ax, ay, aw, ah) = adjust_rect_for_dwm_frame(hwnd_val, x, y, w, h);
+        SetWindowPos(hwnd, HWND::default(), ax, ay, aw, ah, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
     }
 }
 
@@ -288,5 +342,30 @@ mod tests {
         );
         assert!(clamped.0 >= -1280 && clamped.0 + clamped.2 <= 0);
         assert!(clamped.1 >= 0 && clamped.1 + clamped.3 <= 720);
+    }
+
+    #[test]
+    fn dwm_frame_compensation_expands_invisible_win11_borders_and_clamps_outliers() {
+        // Typical Win11 window: 7px invisible left/right/bottom resize border, 0px top border
+        let adj = compensate_dwm_frame_margins(
+            (0, 0, 960, 1040),
+            (100, 50, 914, 657),
+            (107, 50, 907, 650),
+        );
+        assert_eq!(adj, (-7, 0, 974, 1047));
+        // Borderless window: 0 margins -> unchanged
+        let borderless = compensate_dwm_frame_margins(
+            (960, 0, 960, 1040),
+            (0, 0, 800, 600),
+            (0, 0, 800, 600),
+        );
+        assert_eq!(borderless, (960, 0, 960, 1040));
+        // Extreme outlier margins clamp safely at 24px per side
+        let clamped = compensate_dwm_frame_margins(
+            (100, 100, 800, 600),
+            (0, 0, 1000, 800),
+            (80, 50, 920, 740),
+        );
+        assert_eq!(clamped, (76, 76, 848, 648));
     }
 }

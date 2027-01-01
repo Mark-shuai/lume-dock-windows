@@ -310,7 +310,8 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(appJs, /toast\.classList\.contains\('has-action'\)/);
   assert.match(appJs, /presentationHideDesktopIcons:\s*false/);
   assert.match(appJs, /desktopDblClickToggleIcons:\s*false/);
-  assert.match(appJs, /function hydrateInlineWindowAudioMute\b/);
+  const windowPopoverUiJs = fs.readFileSync(path.join(ROOT, 'renderer/window-popover-ui.js'), 'utf8');
+  assert.match(windowPopoverUiJs, /function hydrateInlineWindowAudioMute\b/);
   assert.match(appJs, /function applyDockBgImageFile\b/);
   assert.ok(html.includes('id="presentationHideDesktopIconsToggle"'), 'index.html must include #presentationHideDesktopIconsToggle');
   assert.ok(html.includes('id="desktopDblClickToggleIconsToggle"'), 'index.html must include #desktopDblClickToggleIconsToggle');
@@ -786,4 +787,94 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
     assert.equal(winWorkspaceOpsRs.includes(banned), false, `win_workspace_ops.rs must never contain injection API ${banned}`);
   }
+
+  // 27. Routes W + X + Y + Z: Win11 26H2 DWM border compensation + Peek protection + Accent/Reduced-Transparency, 120Hz indicator cache + resting fast-path + float clock read-before-write, full EN i18n + search quick chips, window-popover-ui.js & win_net_tools.rs extraction
+  const winSnapW = fs.readFileSync(path.join(srcDir, 'win_snap.rs'), 'utf8');
+  const winLayoutW = fs.readFileSync(path.join(srcDir, 'win_window_layout.rs'), 'utf8');
+  const winDesktopW = fs.readFileSync(path.join(srcDir, 'win_desktop.rs'), 'utf8');
+  const winNetToolsW = fs.readFileSync(path.join(srcDir, 'win_net_tools.rs'), 'utf8');
+
+  assert.match(winSnapW, /pub fn compensate_dwm_frame_margins\b/);
+  assert.match(winSnapW, /pub fn adjust_rect_for_dwm_frame\b/);
+  assert.match(winSnapW, /DWMWA_EXTENDED_FRAME_BOUNDS/);
+  assert.match(winWorkspaceOpsRs, /adjust_rect_for_dwm_frame/);
+  assert.match(winBackdropRs, /pub fn apply_excluded_from_peek\b/);
+  assert.match(winBackdropRs, /DWMWA_EXCLUDED_FROM_PEEK/);
+  assert.match(winLayoutW, /apply_excluded_from_peek/);
+  assert.match(libRs, /win_backdrop::apply_excluded_from_peek/);
+  assert.match(winDesktopW, /pub accent_color:\s*Option<String>/);
+  assert.match(winDesktopW, /pub transparency_enabled:\s*bool/);
+  assert.match(winDesktopW, /pub fn abgr_dword_to_hex\b/);
+  assert.match(html, /id="systemAccentBtn"/);
+  assert.match(stylesCss, /prefers-reduced-transparency:\s*reduce/);
+  assert.match(stylesCss, /data-reduced-transparency="on"/);
+  assert.match(appJs, /function syncSystemTransparencyPreference\b/);
+
+  assert.match(appJs, /var dockIndicatorNodeCache = null/);
+  assert.match(appJs, /function getDockIndicatorCache\b/);
+  assert.match(appJs, /function toggleClassDirty\b/);
+  assert.match(appJs, /if \(resting\)\s*\{\s*\/\/ Fast path: single-pass resting measurement/);
+  assert.match(appJs, /const preDockRect = dockEl\.getBoundingClientRect\(\)/);
+
+  for (const enKey of [
+    '#systemAccentBtn', '#iconLookTitle', '#systemGlassTitle', '#relaunchElevatedBtn',
+    '#topBarHideNativeTaskbarBtn', '#resetActiveTabBtn', '#addArgsField', '#themeGalleryTitle',
+  ]) {
+    assert.ok(i18nJs.includes(`'${enKey}'`), `renderer/i18n.js must include EN translation for ${enKey}`);
+  }
+  assert.match(html, /id="settingsSearchChips"/);
+  assert.match(settingsUiJs, /SEARCH_QUICK_CHIPS/);
+  assert.match(stylesCss, /\.settings-search-chips\b/);
+  assert.match(stylesCss, /\.setting-row\.is-modified > span > strong:hover/);
+
+  const winPopoverMod = require(path.join(ROOT, 'renderer/window-popover-ui.js'));
+  assert.equal(typeof winPopoverMod.createWindowPopoverUI, 'function');
+  assert.equal(typeof winPopoverMod.matchWindowAudioSession, 'function');
+  assert.equal(
+    winPopoverMod.matchWindowAudioSession(
+      [{ pid: 101, exeName: 'chrome.exe', name: 'Chrome', active: false }, { pid: 202, exeName: 'chrome.exe', name: 'Chrome', active: true }],
+      101,
+      'chrome.exe',
+      'Chrome',
+    )?.pid,
+    101,
+    'matchWindowAudioSession must prioritize exact PID match',
+  );
+  assert.equal(
+    winPopoverMod.matchWindowAudioSession(
+      [{ pid: 101, exeName: 'chrome.exe', name: 'Chrome', active: false }, { pid: 202, exeName: 'chrome.exe', name: 'Chrome', active: true }],
+      0,
+      'C:\\Program Files\\Chrome\\chrome.exe',
+      'Chrome',
+    )?.pid,
+    202,
+    'matchWindowAudioSession must fall back to active session matching exe stem',
+  );
+  const winPopScriptPos = html.indexOf('./window-popover-ui.js');
+  assert.ok(winPopScriptPos > 0 && winPopScriptPos < appIdx, 'index.html must load ./window-popover-ui.js before app.js');
+  assert.ok(appJs.split('\n').length < 12350, `renderer/app.js should stay <12350 lines after Route Z1 extraction, got ${appJs.split('\n').length}`);
+
+  assert.match(libRs, /^mod win_net_tools;/m, 'lib.rs must declare mod win_net_tools');
+  assert.match(winDesktopW, /pub use crate::win_net_tools::/);
+  assert.ok(winDesktopW.split('\n').length < 2000, `win_desktop.rs should stay <2000 lines after Route Z2 extraction, got ${winDesktopW.split('\n').length}`);
+  const winNetProd = winNetToolsW.split('#[cfg(test)]')[0];
+  assert.equal(/\.lock\(\)\.unwrap\(\)/.test(winNetProd), false, 'win_net_tools.rs must have 0 non-test .lock().unwrap()');
+  for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+    assert.equal(winNetToolsW.includes(banned), false, `win_net_tools.rs must never contain injection API ${banned}`);
+  }
+
+  // 28. Draggable Dynamic Island + align presets + dismiss button + wheel/middle-click volume
+  assert.match(html, /id="islandDismissBtn"/);
+  assert.match(html, /id="islandResetPosBtn"/);
+  assert.match(html, /id="dynamicIslandAlignSelect"/);
+  assert.match(html, /id="resetIslandPosBtn"/);
+  assert.match(dynamicIslandUiJs, /function applyIslandPosition\b/);
+  assert.match(dynamicIslandUiJs, /function resetIslandPosition\b/);
+  assert.match(dynamicIslandUiJs, /suppressIslandClickUntil/);
+  assert.match(overlaysCss, /\.dynamic-island\[data-island-align="left"\]/);
+  assert.match(overlaysCss, /\.dynamic-island\.is-custom-pos/);
+  assert.match(overlaysCss, /\.island-dismiss-btn\b/);
+  assert.ok(schema.TAB_RESET_GROUPS.modules.keys.includes('dynamicIslandAlign'));
+  assert.ok(schema.TAB_RESET_GROUPS.modules.keys.includes('dynamicIslandOffsetX'));
+  assert.ok(schema.TAB_RESET_GROUPS.modules.keys.includes('dynamicIslandOffsetY'));
 });

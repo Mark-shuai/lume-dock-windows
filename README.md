@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.13`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.14`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.13-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.13-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.14-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.14-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.13）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.14）</strong></summary>
+
+- **`v0.35.14`（灵动岛自由拖拽与一键隐藏、Win11 26H2 隐形边框补偿/防速览/系统强调色与透明降级、120Hz 热路径零回流、设置页全量英文与搜索快捷词、前后端再拆 2 大模块）**：① **灵动岛交互胶囊全面可移不挡视线**：支持鼠标左键直接按住灵动岛自由拖拽至任意位置并持久记忆（拖动自动抑制误触展开）、双击或点击 `↺` 复位默认位置；右侧新增 `×` 一键隐藏按钮并支持右键直接秒关；在灵动岛本体补齐滚轮上下微调系统音量与中键静音；并在「模块与启动台 → 灵动岛」新增 **靠左侧 / 居中 / 靠右侧** 停靠位置预设与「复位位置」按钮；② **Win11 24H2–26H2 DWM 深度适配**：在 `win_snap.rs` 与 `win_workspace_ops.rs` 接入 `DWMWA_EXTENDED_FRAME_BOUNDS` 隐形 7px 边框自动补偿（钳制 0–24px），分屏与工作区排版边缘严丝合缝零缝隙；为主 Dock、主/副屏顶栏与桌面小组件启用 `DWMWA_EXCLUDED_FROM_PEEK`，悬停「显示桌面 / Peek」时不再闪烁变透明；扩展 `SystemThemeState` 读取 `DWM\AccentColor` 与 `Personalize\EnableTransparency`，外观页新增「系统强调色」一键同步按钮并支持 `prefers-reduced-transparency: reduce` 透明降级；③ **120Hz 高频热路径压榨**：`paintRunningIndicators()` 引入缓存节点映射与脏检查、`measureRestingDockMetrics()` 新增静止单趟快速路径免去逐图标 `getComputedStyle()`、`positionFloatClock()` 升级为先读后写加样式脏检查消除强制同步回流；④ **设置页体验与全量英文打磨**：补齐设置页全部 6 个页签的剩余标题、按钮、34 条设置项（含紧凑开关瓷贴）、38 条滑块与 13 组下拉选项英文翻译（完整保留 `#addArgsField` 输入框）；搜索框聚焦弹出高对比度快捷词胶囊（`透明 / 任务栏 / 快捷键 / 托盘 / 启动台`）并新增 `.is-modified` 标题悬停高亮提示；⑤ **前后端继续模块化**：前端抽离 `renderer/window-popover-ui.js`（`app.js` 降至 `12,262` 行），Rust 抽离 `src-tauri/src/win_net_tools.rs`（`win_desktop.rs` 降至 `1,712` 行，继续保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
 - **`v0.35.13`（设置页全局联动修复与重置补齐、Win11 26H2 COM 壁纸/节能降频/预览窗原生圆角与顶栏协同、全库零布局 CSS 动画与按需小组件渲染、托盘浮窗与工作区模块拆离）**：① **设置页逻辑彻底收口**：将已修改蓝点与分页重置计数统一收口至 `commitPreferencesNow()`，一次修复 41 个独立开关/下拉监听器的延迟同步问题；扩展 `TAB_RESET_GROUPS` 补全行为、外观、动效与模块设置覆盖（同时保护语言、开机自启、城市与自定义快捷数据不被误重置）；修复边框/标签/指示器 3 组复合颜色选择器与 `#snapZonesToggle` 的键位映射、「已修改」筛选视图紧凑磁贴展示与双击取色恢复默认；② **Win11 24H2–26H2 深度适配**：壁纸取色接入官方 COM `IDesktopWallpaper` 主屏壁纸读取与第 4 层 DWM `Progman`/`WorkerW` 抓取，全面兼容 Windows 聚焦、多屏独立壁纸与 HDR `.jxr` 壁纸；解析 `SYSTEM_POWER_STATUS.SystemStatusFlag` 识别 Win11 26H2 节能模式（含插电台式机场景不误显假电量），节能开启时自动降频音频频谱、系统监控与时钟小组件轮询；为独立预览窗启用 Win11 原生 `DWMWCP_ROUND` 圆角，并优化顶部 Dock 自动隐藏逻辑在存在原生顶部任务栏时沿 `work_area.y` 顺滑呼出不抢焦点；③ **120Hz 流畅度与零克隆**：将最后一处布局动画 `@keyframes eq-bounce` 及音频律动条升级为纯 GPU 合成 `transform: scaleY(...)` 实现全库 **0 布局 CSS 动画**；`updateDockWidgetVisuals(onlyKinds)` 引入缓存 Map 按需局部重绘（1Hz 时钟仅重绘时钟图标，减少 ~85% 无关 SVG 重建）；Rust `dodge_exclude_apps` 切换为 `Arc<Vec<String>>` 消除前景探测热路径堆克隆；④ **前后端再拆 2 大模块**：前端抽离 `tray-status-popovers-ui.js`（顺手修复暂存架外部拖放辅助函数，`app.js` 降至 `12,824` 行），Rust 抽离 `win_workspace_ops.rs`（`win_windows.rs` 降至 `3,489` 行，保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
