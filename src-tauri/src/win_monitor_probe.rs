@@ -300,6 +300,7 @@ pub(crate) mod platform {
     use super::*;
     use std::collections::HashMap;
     use std::sync::{OnceLock, RwLock};
+    use std::time::Duration;
     use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, POINT, RECT};
     use std::sync::atomic::{AtomicU32, Ordering};
     static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
