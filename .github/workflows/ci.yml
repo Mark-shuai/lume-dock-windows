@@ -29,10 +29,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -88,10 +88,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -118,7 +118,7 @@ jobs:
           node -e "const fs=require('fs'),path=require('path'),crypto=require('crypto');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));const dist=path.resolve('dist');const required=['Lume-Dock-Setup-'+version+'-x64.exe','Lume-Dock-Portable-'+version+'-x64.zip'];const missing=required.filter(f=>!fs.existsSync(path.join(dist,f))||fs.statSync(path.join(dist,f)).size<=0);if(missing.length){const entries=fs.existsSync(dist)?fs.readdirSync(dist).sort():[];console.log('::error title=Missing release artifacts::missing='+JSON.stringify(missing)+' dist='+JSON.stringify(entries));process.exit(1);}const lines=required.map(f=>crypto.createHash('sha256').update(fs.readFileSync(path.join(dist,f))).digest('hex')+'  '+f);fs.writeFileSync(path.join(dist,'SHA256SUMS.txt'),lines.join('\n')+'\n','utf8');console.log(lines.join('\n'));"
 
       - name: Upload installer & portable artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lume-dock-windows-x64-release
           path: |
