@@ -2159,6 +2159,82 @@ app.whenReady().then(async () => {
     await prefs('(() => { const s = document.querySelector("#dynamicIslandAlignSelect"); s.value = "center"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
     await until(() => js('settings.dynamicIslandAlign === "center"'), 'restores default center align');
 
+    stage = 'boot-autostart-tray-matching';
+    const bootTrayRes = await js(`(() => {
+      const prevMode = settings.dockTrayMode;
+      const prevShow = settings.showDockTray;
+      const prevLayout = settings.dockTrayLayout;
+      const prevTraySize = settings.dockTrayIconSize;
+      const prevPinned = Array.isArray(settings.pinnedTrayApps) ? [...settings.pinnedTrayApps] : [];
+      const prevHidden = Array.isArray(settings.hiddenTrayApps) ? [...settings.hiddenTrayApps] : [];
+      const prevItems = Array.isArray(dockTrayItems) ? [...dockTrayItems] : [];
+      try {
+        // 1. Collapsed mode on cold boot: UIA item lacks target yet, but pinnedTrayApps stores 'leigod.exe'
+        settings.dockTrayMode = 'collapsed';
+        settings.showDockTray = true;
+        settings.dockTrayLayout = 'horizontal';
+        settings.pinnedTrayApps = ['leigod.exe'];
+        settings.hiddenTrayApps = [];
+        dockTrayItems = [
+          { id: 'uia:boot-1', name: '雷神网游加速器', source: 'overflow', target: '', icon: '' },
+          { id: 'uia:boot-2', name: 'Steam', source: 'overflow', target: '', icon: '' },
+        ];
+        renderDock();
+        const collapsedInlineIds = [...document.querySelectorAll('.dock-tray-item[data-tray-id]')].map(el => el.dataset.trayId || '');
+        const collapsedHasLeigod = collapsedInlineIds.some(id => id.includes('雷神网游加速器'));
+
+        // 2. Expanded mode on cold boot: hiddenTrayApps stores .exe keys while UIA tooltips have empty target
+        settings.dockTrayMode = 'expanded';
+        settings.pinnedTrayApps = [];
+        settings.hiddenTrayApps = ['crossdesk.exe', 'usysdiag.exe'];
+        dockTrayItems = [
+          { id: 'uia:boot-3', name: 'CrossDesk 远程桌面', source: 'overflow', target: '', icon: '' },
+          { id: 'uia:boot-4', name: '火绒安全软件弹窗拦截程序', source: 'overflow', target: '', icon: '' },
+          { id: 'uia:boot-5', name: 'Steam', source: 'overflow', target: '', icon: '' },
+        ];
+        renderDock();
+        const expandedInlineIds = [...document.querySelectorAll('.dock-tray-item[data-tray-id]')].map(el => el.dataset.trayId || '');
+        const expandedOnlySteam = expandedInlineIds.length === 1 && expandedInlineIds[0].includes('steam');
+        const expandedNoChevron = !document.querySelector('.dock-tray-folder');
+
+        // 3. setDockTrayLayout syncs data-tray-full-size immediately when size matches iconSize vs 2-row stack
+        settings.dockTrayIconSize = 36;
+        setDockTrayLayout('vertical', { silent: true });
+        const fullSizeVerticalSmall = document.documentElement.dataset.trayFullSize;
+        settings.dockTrayIconSize = settings.iconSize;
+        applyDockPreferences();
+        setDockTrayLayout('horizontal', { silent: true });
+        const fullSizeHorizontalMain = document.documentElement.dataset.trayFullSize;
+
+        return {
+          collapsedInlineCount: collapsedInlineIds.length,
+          collapsedHasLeigod,
+          expandedInlineIds,
+          expandedOnlySteam,
+          expandedNoChevron,
+          fullSizeVerticalSmall,
+          fullSizeHorizontalMain,
+        };
+      } finally {
+        settings.dockTrayMode = prevMode;
+        settings.showDockTray = prevShow;
+        settings.dockTrayLayout = prevLayout;
+        settings.dockTrayIconSize = prevTraySize;
+        settings.pinnedTrayApps = prevPinned;
+        settings.hiddenTrayApps = prevHidden;
+        dockTrayItems = prevItems;
+        persistPreferences();
+        applyDockPreferences();
+        renderDock();
+      }
+    })()`);
+    assert.equal(bootTrayRes.collapsedInlineCount, 1, `collapsed mode must keep pinned cold-boot tray app inline instead of lonely chevron: ${JSON.stringify(bootTrayRes)}`);
+    assert.equal(bootTrayRes.collapsedHasLeigod, true, 'collapsed mode must match leigod.exe against cold-boot 雷神网游加速器');
+    assert.equal(bootTrayRes.expandedOnlySteam, true, `expanded mode must keep hidden cold-boot apps suppressed: ${JSON.stringify(bootTrayRes)}`);
+    assert.equal(bootTrayRes.expandedNoChevron, true, 'expanded mode must never show legacy numberless chevron');
+    assert.equal(bootTrayRes.fullSizeVerticalSmall, 'off', 'vertical 2-row stack must keep trayFullSize off');
+    assert.equal(bootTrayRes.fullSizeHorizontalMain, 'on', 'horizontal main-size tray layout must set trayFullSize on immediately');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

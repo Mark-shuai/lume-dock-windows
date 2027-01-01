@@ -2696,10 +2696,17 @@ function computeDynamicRunningApps() {
   return dynamicRunningApps;
 }
 
+let lastVisibleTrayDedupSig = '';
+
 function syncDynamicRunningSection() {
   const next = computeDynamicRunningApps();
   const nextSig = next.map(g => g.exeKey).join('|');
-  if (nextSig !== dynamicRunningSignature) {
+  const nextTrayDedupSig = (settings.showDockTray && typeof dockTrayItems !== 'undefined' && dockTrayItems.length)
+    ? computeVisibleDockTrayItems().map(e => `${trayEntryHideKey(e)}|${Number(e?.pid) || 0}`).join(',')
+    : '';
+  const trayDedupChanged = nextTrayDedupSig !== lastVisibleTrayDedupSig;
+  if (trayDedupChanged) lastVisibleTrayDedupSig = nextTrayDedupSig;
+  if (nextSig !== dynamicRunningSignature || trayDedupChanged) {
     dynamicRunningSignature = nextSig;
     renderDock();
   } else {
@@ -3072,8 +3079,20 @@ let dockTraySignature = '';
 let dockTrayTimer = null;
 let dockTrayPending = false;
 let dockTrayDirtyTimer = null;
+const bootTraySettleTimers = [];
 const dockTrayById = new Map();
 let trayProxyShowHidden = false;
+
+function scheduleBootTraySettleRefresh() {
+  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || isMirrorDock) return;
+  if (!window.dockAPI?.listSystemTrayIcons) return;
+  while (bootTraySettleTimers.length) clearTimeout(bootTraySettleTimers.pop());
+  for (const delayMs of [2500, 6000, 12000, 22000]) {
+    bootTraySettleTimers.push(setTimeout(() => {
+      if (settings.showDockTray && isForegroundActive()) void refreshDockTray();
+    }, delayMs));
+  }
+}
 
 function parseDodgeExcludeList(raw) {
   return String(raw || '')
@@ -3109,20 +3128,39 @@ function trayEntryHideKey(entry) {
   return String(entry?.name || '').trim().toLowerCase();
 }
 
+function trayEntryMatchInfo(entry) {
+  return window.lumeTrayStatusPopoversUI?.trayEntryMatchInfo?.(entry, {
+    libraryItems,
+    pinnedApps: flattenPinnedApps(items),
+  }) || { tokens: new Set([trayEntryHideKey(entry)].filter(Boolean)), words: new Set(), compacts: new Set(), aliases: new Set() };
+}
+
+function trayStoredKeyMatchesEntry(storedKey, entry, info = null) {
+  if (window.lumeTrayStatusPopoversUI?.trayStoredKeyMatchesEntry) {
+    return window.lumeTrayStatusPopoversUI.trayStoredKeyMatchesEntry(storedKey, entry, {
+      info,
+      libraryItems,
+      pinnedApps: flattenPinnedApps(items),
+    });
+  }
+  const raw = String(storedKey || '').trim().toLowerCase();
+  const key = trayEntryHideKey(entry);
+  const nameKey = String(entry?.name || '').trim().toLowerCase();
+  return Boolean(raw) && (raw === key || raw === nameKey);
+}
+
 function isTrayEntryHidden(entry) {
   const hiddenList = Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps : [];
   if (!hiddenList.length) return false;
-  const key = trayEntryHideKey(entry);
-  const nameKey = String(entry?.name || '').trim().toLowerCase();
-  return hiddenList.includes(key) || (nameKey && hiddenList.includes(nameKey));
+  const info = trayEntryMatchInfo(entry);
+  return hiddenList.some(k => trayStoredKeyMatchesEntry(k, entry, info));
 }
 
 function isTrayEntryPinned(entry) {
   const pinnedList = Array.isArray(settings.pinnedTrayApps) ? settings.pinnedTrayApps : [];
   if (!pinnedList.length) return false;
-  const key = trayEntryHideKey(entry);
-  const nameKey = String(entry?.name || '').trim().toLowerCase();
-  return pinnedList.includes(key) || (nameKey && pinnedList.includes(nameKey));
+  const info = trayEntryMatchInfo(entry);
+  return pinnedList.some(k => trayStoredKeyMatchesEntry(k, entry, info));
 }
 
 function isTrayEntryShownOnDock(entry, visibleList = null) {
@@ -3133,7 +3171,7 @@ function isTrayEntryShownOnDock(entry, visibleList = null) {
   const key = trayEntryHideKey(entry);
   const pid = Number(entry?.pid) || 0;
   let idx = list.findIndex(e => trayEntryHideKey(e) === key && (Number(e?.pid) || 0) === pid);
-  if (idx < 0) idx = list.findIndex(e => trayEntryHideKey(e) === key);
+  if (idx < 0) idx = list.findIndex(e => trayEntryHideKey(e) === key || trayStoredKeyMatchesEntry(key, e));
   return idx >= 0 ? idx < getEffectiveTrayInlineLimit() : true;
 }
 
@@ -3166,6 +3204,7 @@ function setDockTrayLayout(nextLayout, { silent = false } = {}) {
   settings.dockTrayLayout = layout;
   persistPreferences();
   syncPreferenceControls();
+  applyDockPreferences();
   renderDock();
   syncTrayProxyLayoutUi();
   if (!trayProxyPopover?.hidden) {
@@ -3198,17 +3237,17 @@ function setDockTrayLayout(nextLayout, { silent = false } = {}) {
 function setTrayEntryDockVisible(entry, show, { silent = false } = {}) {
   const key = trayEntryHideKey(entry);
   if (!key) return false;
-  const nameKey = String(entry?.name || '').trim().toLowerCase();
+  const info = trayEntryMatchInfo(entry);
   const mode = settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded');
   const curHidden = Array.isArray(settings.hiddenTrayApps) ? [...settings.hiddenTrayApps] : [];
   const curPinned = Array.isArray(settings.pinnedTrayApps) ? [...settings.pinnedTrayApps] : [];
   if (show) {
-    settings.hiddenTrayApps = curHidden.filter(k => k !== key && k !== nameKey);
-    settings.pinnedTrayApps = [key, ...curPinned.filter(k => k !== key && k !== nameKey)].slice(0, 64);
+    settings.hiddenTrayApps = curHidden.filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
+    settings.pinnedTrayApps = [key, ...curPinned.filter(k => !trayStoredKeyMatchesEntry(k, entry, info))].slice(0, 64);
   } else {
-    settings.pinnedTrayApps = curPinned.filter(k => k !== key && k !== nameKey);
+    settings.pinnedTrayApps = curPinned.filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
     if (mode === 'expanded') {
-      settings.hiddenTrayApps = [...new Set([...curHidden, key])].slice(0, 64);
+      settings.hiddenTrayApps = [...new Set([...curHidden.filter(k => !trayStoredKeyMatchesEntry(k, entry, info)), key])].slice(0, 64);
       if (!trayProxyPopover?.hidden) trayProxyShowHidden = true;
     }
   }
@@ -3316,11 +3355,11 @@ async function refreshSettingsTrayApps() {
 function toggleHideTrayEntry(entry) {
   const key = trayEntryHideKey(entry);
   if (!key) return false;
+  const info = trayEntryMatchInfo(entry);
   const cur = Array.isArray(settings.hiddenTrayApps) ? [...settings.hiddenTrayApps] : [];
-  const nameKey = String(entry?.name || '').trim().toLowerCase();
-  const already = cur.includes(key) || (nameKey && cur.includes(nameKey));
+  const already = cur.some(k => trayStoredKeyMatchesEntry(k, entry, info));
   if (already) {
-    settings.hiddenTrayApps = cur.filter(k => k !== key && k !== nameKey);
+    settings.hiddenTrayApps = cur.filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
     persistPreferences();
     syncPreferenceControls();
     renderDock();
@@ -3328,8 +3367,8 @@ function toggleHideTrayEntry(entry) {
     showToast(`已取消隐藏「${entry.name}」`);
     return false;
   }
-  settings.hiddenTrayApps = [...new Set([...cur, key])].slice(0, 64);
-  settings.pinnedTrayApps = (Array.isArray(settings.pinnedTrayApps) ? settings.pinnedTrayApps : []).filter(k => k !== key && k !== nameKey);
+  settings.hiddenTrayApps = [...new Set([...cur.filter(k => !trayStoredKeyMatchesEntry(k, entry, info)), key])].slice(0, 64);
+  settings.pinnedTrayApps = (Array.isArray(settings.pinnedTrayApps) ? settings.pinnedTrayApps : []).filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
   persistPreferences();
   syncPreferenceControls();
   renderDock();
@@ -3447,12 +3486,9 @@ function computeVisibleDockTrayItems(sourceList = dockTrayItems, { respectMode =
   const pinnedList = Array.isArray(settings.pinnedTrayApps) ? settings.pinnedTrayApps : [];
   if (pinnedList.length && visible.length > 1) {
     const pinRank = (entry) => {
-      const k = trayEntryHideKey(entry);
-      const nk = String(entry?.name || '').trim().toLowerCase();
-      const i1 = k ? pinnedList.indexOf(k) : -1;
-      if (i1 >= 0) return i1;
-      const i2 = nk ? pinnedList.indexOf(nk) : -1;
-      return i2 >= 0 ? i2 : 9999;
+      const info = trayEntryMatchInfo(entry);
+      const idx = pinnedList.findIndex(k => trayStoredKeyMatchesEntry(k, entry, info));
+      return idx >= 0 ? idx : 9999;
     };
     visible.sort((a, b) => pinRank(a) - pinRank(b));
   }
@@ -3464,7 +3500,7 @@ async function refreshDockTray(force = false) {
   try {
     const res = await window.dockAPI.listSystemTrayIcons();
     const next = settings.showDockTray && Array.isArray(res?.items) ? res.items.slice(0, 24) : [];
-    const sig = next.map(t => `${t.name}|${t.source}|${t.target || ''}|${t.runningHidden ? 1 : 0}|${t.icon ? 1 : 0}`).join(';');
+    const sig = next.map(t => `${t.name}|${t.source}|${t.target || ''}|${t.runningHidden ? 1 : 0}|${t.icon ? 1 : 0}|${resolveLocalTrayIcon(t) ? 1 : 0}|${isTrayEntryPinned(t) ? 1 : 0}|${isTrayEntryHidden(t) ? 1 : 0}`).join(';');
     if (sig !== dockTraySignature) {
       dockTrayItems = next;
       dockTraySignature = sig;
@@ -6637,6 +6673,15 @@ dockRow.addEventListener('drop', event => {
 dockRow.addEventListener('dragend', () => finishDockReorder({ commit: true }));
 window.addEventListener('blur', () => finishDockReorder({ commit: false }));
 
+let trayBadgeUpgradeTimer = null;
+function scheduleTrayBadgeIconUpgrade() {
+  if (trayBadgeUpgradeTimer || !dockRow?.querySelector?.('.dock-tray-badge')) return;
+  trayBadgeUpgradeTimer = setTimeout(() => {
+    trayBadgeUpgradeTimer = null;
+    if (dockRow?.querySelector?.('.dock-tray-badge')) renderDock();
+  }, 140);
+}
+
 function hydrateDockIcons() {
   if (isSettingsWindow || powerPaused || !window.dockAPI?.getIcon) return;
   const generation = iconRequestGeneration;
@@ -6655,6 +6700,7 @@ function hydrateDockIcons() {
         window.dockAPI.getIcon(target).then((icon) => {
           if (generation !== iconRequestGeneration || powerPaused || !icon) return;
           rememberDockIcon(target, icon);
+          scheduleTrayBadgeIconUpgrade();
           if (!cell.isConnected) return;
           cell.innerHTML = `<img src="${icon}" alt="" draggable="false" />`;
         }).catch(() => {});
@@ -6665,6 +6711,7 @@ function hydrateDockIcons() {
     window.dockAPI.getIcon(item.target).then((icon) => {
       if (generation !== iconRequestGeneration || powerPaused || !icon) return;
       rememberDockIcon(item.target, icon);
+      scheduleTrayBadgeIconUpgrade();
       if (!article.isConnected || customIconStore.get(item)) return;
       article.dataset.iconLoaded = 'true';
       const iconButton = article.querySelector('.dock-icon');
@@ -6698,6 +6745,7 @@ function hydrateDockIcons() {
       runningIconCache.set(cacheKey, icon);
       while (runningIconCache.size > 64) runningIconCache.delete(runningIconCache.keys().next().value);
       applyRunningIcon(icon);
+      scheduleTrayBadgeIconUpgrade();
     }).catch(() => {});
   });
 }
@@ -11096,9 +11144,21 @@ if (document.fonts?.ready && !isSettingsWindow && !isTopBarWindow && !isWidgetsW
 dockRow.addEventListener('scroll', () => { syncDockIslandsLayout({ deferred: true }); scheduleReportHitRects(); }, { passive: true });
 dockRow.addEventListener('pointermove', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout({ deferred: true }); }, { passive: true });
 dockRow.addEventListener('pointerleave', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout({ deferred: true }); }, { passive: true });
-window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowsDirtyTimer); });
+window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(dockTrayTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowsDirtyTimer); clearTimeout(dockTrayDirtyTimer); clearTimeout(trayBadgeUpgradeTimer); while (bootTraySettleTimers.length) clearTimeout(bootTraySettleTimers.pop()); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
+  scheduleBootTraySettleRefresh();
+  if (settings.launch) {
+    if (window.dockAPI?.configureLoginItem) {
+      void window.dockAPI.configureLoginItem(true, Boolean(settings.launchElevated), false)
+        ?.then?.((res) => {
+          if (res?.message && !settings.presentationMode) showToast(res.message);
+        })
+        ?.catch?.(() => null);
+    } else {
+      void window.dockAPI?.setLoginItem?.(true);
+    }
+  }
   void window.dockAPI?.setFullscreenHide?.(settings.hideOnFullscreen);
   void window.dockAPI?.setDodgeWindow?.(Boolean(settings.dodgeWindow));
   void window.dockAPI?.setDodgeExcludeApps?.(parseDodgeExcludeList(settings.dodgeExcludeApps));

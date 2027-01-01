@@ -16,6 +16,8 @@
     ['baidunetdisk', ['百度网盘', 'baidunetdisk']],
     ['aliyundrive', ['阿里云盘', 'aliyundrive', 'alidrive']],
     ['quark', ['夸克网盘', 'quarkclouddrive']],
+    ['deskgo', ['腾讯桌面整理', 'deskgo']],
+    ['lossless', ['小黄鸭', 'losslessscaling']],
   ]);
 
   function trayIconAliasGroupOf(raw) {
@@ -32,6 +34,100 @@
     if (!raw) return '';
     const tail = raw.split(/[\\/]/).pop() || '';
     return tail.replace(/\.(exe|lnk|appref-ms)$/i, '').toLowerCase();
+  }
+
+  function trayKeyBasename(targetPath) {
+    const raw = String(targetPath || '').trim().replace(/^"+|"+$/g, '');
+    if (!raw) return '';
+    return (raw.replace(/\//g, '\\').split('\\').pop() || '').trim().toLowerCase();
+  }
+
+  function trayNormalizeTitleToken(raw) {
+    return String(raw || '')
+      .trim()
+      .split(/\r?\n/)[0]
+      .split(/\s[-—·|]\s|\s*\(|\s*（|[:：]/)[0]
+      .trim()
+      .toLowerCase();
+  }
+
+  function trayCompactAlphaNum(raw) {
+    return String(raw || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
+  }
+
+  function trayEntryMatchInfo(entry, { libraryItems = [], pinnedApps = [] } = {}) {
+    const tokens = new Set();
+    const words = new Set();
+    const compacts = new Set();
+    const aliases = new Set();
+    const addToken = (raw) => {
+      const low = String(raw || '').trim().toLowerCase();
+      if (!low) return;
+      tokens.add(low);
+      const base = trayKeyBasename(low);
+      if (base) tokens.add(base);
+      const stem = exeStemOf(low);
+      if (stem) tokens.add(stem);
+      const al = trayIconAliasGroupOf(low);
+      if (al) aliases.add(al);
+      const compact = trayCompactAlphaNum(stem || low);
+      if (compact.length >= 3) compacts.add(compact);
+      for (const part of low.split(/[\s\-_.:：()（）[\]·—|/\\]+/)) {
+        if (part.length >= 3) words.add(part);
+      }
+    };
+
+    const rawTarget = String(entry?.target || '').trim();
+    const rawName = String(entry?.name || '').trim();
+    if (rawTarget) addToken(rawTarget);
+    if (rawName) {
+      addToken(rawName);
+      const normTitle = trayNormalizeTitleToken(rawName);
+      if (normTitle) addToken(normTitle);
+    }
+    if (!rawTarget && rawName) {
+      // Cold-boot resilience: when UIA tray buttons arrive before entry.target resolves,
+      // cross-match against local library / pinned apps so stored `.exe` keys still match.
+      const titleNorm = trayNormalizeTitleToken(rawName);
+      const titleAlias = trayIconAliasGroupOf(rawName);
+      const titleCompact = trayCompactAlphaNum(titleNorm || rawName);
+      const matchLocalCandidate = (cand) => {
+        if (!cand?.target) return;
+        const cName = trayNormalizeTitleToken(cand.name);
+        const cAlias = trayIconAliasGroupOf(cand.name) || trayIconAliasGroupOf(cand.target);
+        const cCompact = trayCompactAlphaNum(cName || cand.name);
+        if (
+          (titleAlias && cAlias && titleAlias === cAlias)
+          || (titleNorm && cName && titleNorm === cName)
+          || (titleCompact.length >= 4 && cCompact && titleCompact === cCompact)
+        ) {
+          const base = trayKeyBasename(cand.target);
+          if (base) addToken(base);
+        }
+      };
+      if (Array.isArray(libraryItems) && libraryItems.length) {
+        for (const cand of libraryItems) matchLocalCandidate(cand);
+      }
+      if (Array.isArray(pinnedApps) && pinnedApps.length) {
+        for (const cand of pinnedApps) matchLocalCandidate(cand);
+      }
+    }
+    return { tokens, words, compacts, aliases };
+  }
+
+  function trayStoredKeyMatchesEntry(storedKey, entry, opts = {}) {
+    const raw = String(storedKey || '').trim().toLowerCase();
+    if (!raw || !entry) return false;
+    const m = opts.info || trayEntryMatchInfo(entry, opts);
+    if (m.tokens.has(raw)) return true;
+    const stem = exeStemOf(raw);
+    if (stem && m.tokens.has(stem)) return true;
+    const alias = trayIconAliasGroupOf(raw);
+    if (alias && m.aliases.has(alias)) return true;
+    if (stem && stem.length >= 3 && m.words.has(stem)) return true;
+    const compact = trayCompactAlphaNum(stem || raw);
+    if (compact.length >= 4 && m.compacts.has(compact)) return true;
+    return false;
   }
 
   function buildSparkPoints(samples, maxVal, width = 240, height = 50) {
@@ -1151,6 +1247,10 @@
     TRAY_ICON_ALIAS_GROUPS,
     trayIconAliasGroupOf,
     exeStemOf,
+    trayKeyBasename,
+    trayNormalizeTitleToken,
+    trayEntryMatchInfo,
+    trayStoredKeyMatchesEntry,
     buildSparkPoints,
     createTrayStatusPopoversUI,
   });

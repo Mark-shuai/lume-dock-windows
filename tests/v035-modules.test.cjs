@@ -877,4 +877,51 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.ok(schema.TAB_RESET_GROUPS.modules.keys.includes('dynamicIslandAlign'));
   assert.ok(schema.TAB_RESET_GROUPS.modules.keys.includes('dynamicIslandOffsetX'));
   assert.ok(schema.TAB_RESET_GROUPS.modules.keys.includes('dynamicIslandOffsetY'));
+
+  // 29. Boot-only Dock tray regression fix: autostart stale HKCU\Run cleanup, <WorkingDirectory>, cold-boot TTL & fuzzy pin/hide matching
+  const winAutostartRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_autostart.rs'), 'utf8');
+  const winTrayProxyRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_tray_proxy.rs'), 'utf8');
+  assert.match(winAutostartRs, /LEGACY_RUN_VALUE_NAMES/);
+  assert.match(winAutostartRs, /fn cleanup_legacy_run_entries\b/);
+  assert.match(winAutostartRs, /<WorkingDirectory>/);
+  assert.match(winAutostartRs, /fn autostart_task_points_to_exe\b/);
+  assert.match(winTrayProxyRs, /pub fn app_candidates_cache_ttl_secs\b/);
+  assert.match(winTrayProxyRs, /pub fn tray_list_cache_ttl_ms\b/);
+  assert.match(appJs, /function scheduleBootTraySettleRefresh\b/);
+  assert.match(appJs, /configureLoginItem\(true, Boolean\(settings\.launchElevated\), false\)/);
+  assert.match(appJs, /function scheduleTrayBadgeIconUpgrade\b/);
+  assert.match(appJs, /let lastVisibleTrayDedupSig = ''/);
+
+  const trayUiMod = require(path.join(ROOT, 'renderer/tray-status-popovers-ui.js'));
+  assert.equal(typeof trayUiMod.trayStoredKeyMatchesEntry, 'function');
+  assert.equal(
+    trayUiMod.trayStoredKeyMatchesEntry('leigod.exe', { name: '雷神网游加速器', target: '' }),
+    true,
+    'cold-boot UIA item without target must still match stored leigod.exe via brand alias',
+  );
+  assert.equal(
+    trayUiMod.trayStoredKeyMatchesEntry('crossdesk.exe', { name: 'CrossDesk 远程桌面', target: '' }),
+    true,
+    'cold-boot UIA item without target must still match stored crossdesk.exe via stem word',
+  );
+  assert.equal(
+    trayUiMod.trayStoredKeyMatchesEntry('losslessscaling.exe', { name: 'Lossless Scaling', target: '' }),
+    true,
+    'cold-boot UIA item without target must still match stored losslessscaling.exe via compact stem',
+  );
+  assert.equal(
+    trayUiMod.trayStoredKeyMatchesEntry('usysdiag.exe', { name: '火绒安全软件弹窗拦截程序', target: '' }),
+    true,
+    'cold-boot Huorong tray tooltip without target must match stored usysdiag.exe',
+  );
+  assert.equal(
+    trayUiMod.trayStoredKeyMatchesEntry('qq.exe', { name: 'QQ音乐', target: '' }),
+    false,
+    'short qq.exe key must not false-match QQ音乐',
+  );
+  assert.equal(
+    trayUiMod.trayStoredKeyMatchesEntry('qqmusic.exe', { name: 'QQ', target: 'C:\\Tencent\\QQ.exe' }),
+    false,
+    'qqmusic.exe must not false-match QQ',
+  );
 });

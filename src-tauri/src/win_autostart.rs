@@ -43,7 +43,21 @@ pub fn xml_escape(input: &str) -> String {
     out
 }
 
-/// Builds a Windows Task Scheduler 1.2 XML definition for zero-delay ONLOGON autostart.
+fn exe_parent_dir(exe_path: &str) -> Option<&str> {
+    let clean = exe_path.trim().trim_matches('"');
+    let idx = clean.rfind(['\\', '/'])?;
+    let dir = &clean[..idx];
+    if dir.is_empty() {
+        return None;
+    }
+    if dir.len() == 2 && dir.as_bytes()[1] == b':' {
+        return Some(&clean[..=idx]);
+    }
+    Some(dir)
+}
+
+/// Builds a Windows Task Scheduler 1.2 XML definition for logon autostart with a 3s settle delay
+/// and an explicit `<WorkingDirectory>` pointing to the executable's directory.
 /// Disables battery blocks and the default 72-hour execution timeout (`PT0S`) so laptops
 /// and long-running desktops never fail to start or get killed mid-session.
 pub fn build_autostart_task_xml(
@@ -57,6 +71,10 @@ pub fn build_autostart_task_xml(
         "LeastPrivilege"
     };
     let clean_exe = xml_escape(exe_path.trim().trim_matches('"'));
+    let clean_dir = exe_parent_dir(exe_path)
+        .map(xml_escape)
+        .map(|d| format!("\n      <WorkingDirectory>{d}</WorkingDirectory>"))
+        .unwrap_or_default();
     let clean_user = user_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -104,7 +122,7 @@ pub fn build_autostart_task_xml(
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{clean_exe}</Command>
+      <Command>{clean_exe}</Command>{clean_dir}
     </Exec>
   </Actions>
 </Task>
@@ -122,19 +140,38 @@ pub fn parse_autostart_task_xml(xml: &str) -> (bool, bool) {
     (true, highest)
 }
 
+/// Returns true when the Task Scheduler XML `<Command>` already points to `exe_path`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn autostart_task_points_to_exe(xml: &str, exe_path: &str) -> bool {
+    let low = xml.to_ascii_lowercase();
+    let expected_cmd = format!(
+        "<command>{}</command>",
+        xml_escape(exe_path.trim().trim_matches('"')).to_ascii_lowercase()
+    );
+    low.contains(&expected_cmd)
+}
+
 /// Returns true when an existing Task Scheduler XML already points to `exe_path` with matching
-/// run level and logon settle delay, avoiding redundant `schtasks /Create /F` calls on every boot.
+/// working directory, run level, and logon settle delay, avoiding redundant `schtasks /Create /F` calls on every boot.
 pub fn autostart_task_matches(xml: &str, exe_path: &str, run_elevated: bool) -> bool {
     let (exists, is_highest) = parse_autostart_task_xml(xml);
     if !exists || is_highest != run_elevated {
         return false;
     }
     let low = xml.to_ascii_lowercase();
-    let expected_cmd = format!(
-        "<command>{}</command>",
-        xml_escape(exe_path.trim().trim_matches('"')).to_ascii_lowercase()
-    );
-    low.contains(&expected_cmd) && low.contains("<delay>pt3s</delay>")
+    if !autostart_task_points_to_exe(xml, exe_path) || !low.contains("<delay>pt3s</delay>") {
+        return false;
+    }
+    if let Some(dir) = exe_parent_dir(exe_path) {
+        let expected_dir = format!(
+            "<workingdirectory>{}</workingdirectory>",
+            xml_escape(dir).to_ascii_lowercase()
+        );
+        if !low.contains(&expected_dir) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Parses `--relaunch-wait-pid <PID>` from CLI arguments so a freshly elevated instance
@@ -253,9 +290,43 @@ mod platform {
         }
     }
 
+    const PRIMARY_RUN_VALUE_NAME: &str = "Lume Dock";
+    const LEGACY_RUN_VALUE_NAMES: &[&str] = &[
+        "Lume Dock",
+        "LumeDock",
+        "com.lumedock.app",
+        "electron.app.Lume Dock",
+    ];
+
+    fn cleanup_legacy_run_entries(keep_primary: bool) {
+        let subkey = wide_nul("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                0,
+                KEY_WRITE,
+                &mut hkey,
+            )
+            .is_err()
+            {
+                return;
+            }
+            for &value_name in LEGACY_RUN_VALUE_NAMES {
+                if keep_primary && value_name == PRIMARY_RUN_VALUE_NAME {
+                    continue;
+                }
+                let wide_name = wide_nul(value_name);
+                let _ = RegDeleteValueW(hkey, PCWSTR(wide_name.as_ptr()));
+            }
+            let _ = RegCloseKey(hkey);
+        }
+    }
+
     fn has_run_registry_entry() -> bool {
         let subkey = wide_nul("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-        let name = wide_nul("Lume Dock");
+        let name = wide_nul(PRIMARY_RUN_VALUE_NAME);
         unsafe {
             let mut hkey = HKEY::default();
             if RegOpenKeyExW(
@@ -285,8 +356,12 @@ mod platform {
     }
 
     fn set_run_registry_entry(enabled: bool, exe_quoted: &str) -> bool {
+        if !enabled {
+            cleanup_legacy_run_entries(false);
+            return true;
+        }
         let subkey = wide_nul("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-        let name = wide_nul("Lume Dock");
+        let name = wide_nul(PRIMARY_RUN_VALUE_NAME);
         unsafe {
             let mut hkey = HKEY::default();
             if RegCreateKeyExW(
@@ -304,15 +379,13 @@ mod platform {
             {
                 return false;
             }
-            let ok = if enabled {
-                let val = wide_nul(exe_quoted);
-                let bytes = std::slice::from_raw_parts(val.as_ptr() as *const u8, val.len() * 2);
-                RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes)).is_ok()
-            } else {
-                let _ = RegDeleteValueW(hkey, PCWSTR(name.as_ptr()));
-                true
-            };
+            let val = wide_nul(exe_quoted);
+            let bytes = std::slice::from_raw_parts(val.as_ptr() as *const u8, val.len() * 2);
+            let ok = RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(bytes)).is_ok();
             let _ = RegCloseKey(hkey);
+            if ok {
+                cleanup_legacy_run_entries(true);
+            }
             ok
         }
     }
@@ -450,21 +523,28 @@ mod platform {
     ) -> AutostartUpdateResult {
         let (prev_enabled, prev_elevated, prev_xml) = query_autostart_task_xml();
         let self_elevated = crate::win_windows::is_current_process_elevated();
+        let exe_path = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
 
         if !interactive && prev_elevated && !self_elevated {
-            // Preserve user's existing elevated ONLOGON task without popping UAC during startup.
+            // Preserve user's existing elevated ONLOGON task without popping UAC during startup,
+            // while still pruning any stale HKCU\Run entries that could race PT3S at t=0s.
+            cleanup_legacy_run_entries(false);
+            let stale_path = prev_xml
+                .as_deref()
+                .map(|x| !exe_path.is_empty() && !autostart_task_points_to_exe(x, &exe_path))
+                .unwrap_or(false);
             return AutostartUpdateResult {
                 ok: true,
                 enabled: prev_enabled,
                 elevated: true,
                 canceled: None,
-                message: None,
+                message: stale_path.then(|| {
+                    "检测到管理员开机自启任务指向旧版路径，请在设置中重新关闭再开启一次「管理员权限静默开机自启」".into()
+                }),
             };
         }
-
-        let exe_path = std::env::current_exe()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
 
         if enabled {
             if exe_path.is_empty() {
@@ -479,6 +559,7 @@ mod platform {
             if !interactive {
                 if let Some(ref existing_xml) = prev_xml {
                     if autostart_task_matches(existing_xml, &exe_path, elevated) {
+                        cleanup_legacy_run_entries(false);
                         return AutostartUpdateResult {
                             ok: true,
                             enabled: true,
@@ -744,8 +825,17 @@ mod tests {
         assert!(elev_xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));
         assert!(elev_xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
         assert!(elev_xml.contains("Lume &amp; Dock\\Lume Dock.exe"));
+        assert!(elev_xml.contains("<WorkingDirectory>C:\\Program Files\\Lume &amp; Dock</WorkingDirectory>"));
         assert!(elev_xml.contains("<UserId>MYPC\\张三</UserId>"));
         assert_eq!(parse_autostart_task_xml(&elev_xml), (true, true));
+        assert!(autostart_task_points_to_exe(
+            &elev_xml,
+            "C:\\Program Files\\Lume & Dock\\Lume Dock.exe"
+        ));
+        assert!(!autostart_task_points_to_exe(
+            &elev_xml,
+            "D:\\OldPortable\\Lume Dock.exe"
+        ));
         assert!(autostart_task_matches(
             &elev_xml,
             "C:\\Program Files\\Lume & Dock\\Lume Dock.exe",
@@ -761,10 +851,19 @@ mod tests {
             "C:\\Program Files\\Lume & Dock\\Lume Dock.exe",
             true
         ));
+        assert!(!autostart_task_matches(
+            &elev_xml.replace(
+                "<WorkingDirectory>C:\\Program Files\\Lume &amp; Dock</WorkingDirectory>",
+                ""
+            ),
+            "C:\\Program Files\\Lume & Dock\\Lume Dock.exe",
+            true
+        ));
 
         let lim_xml = build_autostart_task_xml("D:\\LumeDock\\Lume Dock.exe", false, None);
         assert!(lim_xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
         assert!(lim_xml.contains("<Delay>PT3S</Delay>"));
+        assert!(lim_xml.contains("<WorkingDirectory>D:\\LumeDock</WorkingDirectory>"));
         assert!(!lim_xml.contains("<UserId>"));
         assert_eq!(parse_autostart_task_xml(&lim_xml), (true, false));
         assert!(autostart_task_matches(&lim_xml, "D:\\LumeDock\\Lume Dock.exe", false));

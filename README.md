@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.14`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.15`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.14-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.14-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.15-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.15-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.14）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.15）</strong></summary>
+
+- **`v0.35.15`（修复开机自启托盘退回旧样/固定隐藏列表重置、自启旧键抢跑清理与冷启动托盘收敛）**：① **开机自启残留清理与路径自动同步**：主程序开启「开机自动运行」启动时静默同步 `LumeDockAutoStart` 计划任务至当前 `exe` 路径，并无条件清理 `HKCU\Run` 下遗留的 `Lume Dock / LumeDock / com.lumedock.app / electron.app.Lume Dock` 旧项以防止 `t=0s` 旧版抢跑单实例锁；为 Task Scheduler 1.2 XML 补全 `<WorkingDirectory>` 避免从 `System32` 启动，并在高权限任务指向旧路径时给出无打扰提示；② **冷启动托盘固定/隐藏精准匹配**：在 `tray-status-popovers-ui.js` 新增 `trayEntryMatchInfo` 与 `trayStoredKeyMatchesEntry`，当开机早期 UIA 托盘按钮尚未解析出 `target` 路径时仍可通过 `.exe` 词干、标题分词、中英品牌别名组及本地应用列表准确命中 `pinnedTrayApps` / `hiddenTrayApps`（彻底消除冷启动出现无数字 `⌃` 或隐藏项集体回弹，同时避免 `qq.exe` 误匹配 `QQ音乐`），并修复切换托盘布局时未同步 `data-tray-full-size` 的问题；③ **冷启动缓存防锁定与阶梯收敛**：应用候选少于 8 项时缓存 TTL 缩短为 `5s`（常态 `45s`），托盘含未解析 `target`/`icon` 时缓存 TTL 缩短为 `700ms`（常态 `2200ms`），前端启动新增 `2.5s / 6s / 12s / 22s` 一次性收敛刷新并联动窗口去重与图标就绪自动升级高清图标。
 
 - **`v0.35.14`（灵动岛自由拖拽与一键隐藏、Win11 26H2 隐形边框补偿/防速览/系统强调色与透明降级、120Hz 热路径零回流、设置页全量英文与搜索快捷词、前后端再拆 2 大模块）**：① **灵动岛交互胶囊全面可移不挡视线**：支持鼠标左键直接按住灵动岛自由拖拽至任意位置并持久记忆（拖动自动抑制误触展开）、双击或点击 `↺` 复位默认位置；右侧新增 `×` 一键隐藏按钮并支持右键直接秒关；在灵动岛本体补齐滚轮上下微调系统音量与中键静音；并在「模块与启动台 → 灵动岛」新增 **靠左侧 / 居中 / 靠右侧** 停靠位置预设与「复位位置」按钮；② **Win11 24H2–26H2 DWM 深度适配**：在 `win_snap.rs` 与 `win_workspace_ops.rs` 接入 `DWMWA_EXTENDED_FRAME_BOUNDS` 隐形 7px 边框自动补偿（钳制 0–24px），分屏与工作区排版边缘严丝合缝零缝隙；为主 Dock、主/副屏顶栏与桌面小组件启用 `DWMWA_EXCLUDED_FROM_PEEK`，悬停「显示桌面 / Peek」时不再闪烁变透明；扩展 `SystemThemeState` 读取 `DWM\AccentColor` 与 `Personalize\EnableTransparency`，外观页新增「系统强调色」一键同步按钮并支持 `prefers-reduced-transparency: reduce` 透明降级；③ **120Hz 高频热路径压榨**：`paintRunningIndicators()` 引入缓存节点映射与脏检查、`measureRestingDockMetrics()` 新增静止单趟快速路径免去逐图标 `getComputedStyle()`、`positionFloatClock()` 升级为先读后写加样式脏检查消除强制同步回流；④ **设置页体验与全量英文打磨**：补齐设置页全部 6 个页签的剩余标题、按钮、34 条设置项（含紧凑开关瓷贴）、38 条滑块与 13 组下拉选项英文翻译（完整保留 `#addArgsField` 输入框）；搜索框聚焦弹出高对比度快捷词胶囊（`透明 / 任务栏 / 快捷键 / 托盘 / 启动台`）并新增 `.is-modified` 标题悬停高亮提示；⑤ **前后端继续模块化**：前端抽离 `renderer/window-popover-ui.js`（`app.js` 降至 `12,262` 行），Rust 抽离 `src-tauri/src/win_net_tools.rs`（`win_desktop.rs` 降至 `1,712` 行，继续保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 

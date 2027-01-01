@@ -26,6 +26,20 @@ pub struct TrayProxyItem {
     pub running_hidden: bool,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn app_candidates_cache_ttl_secs(cached_count: usize) -> u64 {
+    if cached_count < 8 { 5 } else { 45 }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn tray_list_cache_ttl_ms(items: &[TrayProxyItem]) -> u64 {
+    let incomplete = items.is_empty()
+        || items
+            .iter()
+            .any(|it| it.target.is_none() || it.icon.is_none());
+    if incomplete { 700 } else { 2200 }
+}
+
 fn normalize_match_token(raw: &str) -> String {
     raw.trim()
         .to_ascii_lowercase()
@@ -742,7 +756,12 @@ mod platform {
         let cache = APP_CANDIDATES_CACHE.get_or_init(|| std::sync::Mutex::new(None));
         if let Ok(g) = cache.lock() {
             if let Some((at, ref list)) = *g {
-                if at.elapsed() < std::time::Duration::from_secs(45) {
+                // On cold Windows boot, Start Menu / registry I/O may briefly yield sparse
+                // results; keep a short 5s TTL until a healthy app catalog is populated.
+                let ttl = std::time::Duration::from_secs(super::app_candidates_cache_ttl_secs(
+                    list.len(),
+                ));
+                if at.elapsed() < ttl {
                     return list.clone();
                 }
             }
@@ -765,7 +784,10 @@ mod platform {
         let cache = TRAY_LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
         let cached_now = cache.lock().ok().and_then(|g| g.clone());
         if let Some((at, ref res)) = cached_now {
-            if at.elapsed() < std::time::Duration::from_millis(2200) {
+            // Keep cache short (700ms) while cold-boot tray entries are still missing
+            // resolved targets or icons so boot-settling refreshes converge quickly.
+            let ttl = std::time::Duration::from_millis(super::tray_list_cache_ttl_ms(&res.items));
+            if at.elapsed() < ttl {
                 return res.clone();
             }
         }
@@ -1778,5 +1800,41 @@ mod tests {
             "QQ",
             Some("C:\\Program Files\\Tencent\\QQNT\\QQ.exe")
         ));
+    }
+
+    #[test]
+    fn cold_boot_tray_and_app_cache_ttls_stay_short_until_populated() {
+        assert_eq!(app_candidates_cache_ttl_secs(0), 5);
+        assert_eq!(app_candidates_cache_ttl_secs(7), 5);
+        assert_eq!(app_candidates_cache_ttl_secs(8), 45);
+
+        assert_eq!(tray_list_cache_ttl_ms(&[]), 700);
+        let unresolved = vec![TrayProxyItem {
+            id: "uia:1".into(),
+            name: "雷神网游加速器".into(),
+            source: "overflow".into(),
+            x: 0,
+            y: 0,
+            icon: None,
+            target: None,
+            hwnd: None,
+            pid: None,
+            running_hidden: false,
+        }];
+        assert_eq!(tray_list_cache_ttl_ms(&unresolved), 700);
+
+        let resolved = vec![TrayProxyItem {
+            id: "uia:2".into(),
+            name: "Steam".into(),
+            source: "overflow".into(),
+            x: 0,
+            y: 0,
+            icon: Some("data:image/png;base64,AA==".into()),
+            target: Some("C:\\Program Files (x86)\\Steam\\steam.exe".into()),
+            hwnd: None,
+            pid: Some(4242),
+            running_hidden: false,
+        }];
+        assert_eq!(tray_list_cache_ttl_ms(&resolved), 2200);
     }
 }
