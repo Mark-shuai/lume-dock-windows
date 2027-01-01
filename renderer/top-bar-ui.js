@@ -175,9 +175,12 @@
             const batEl = document.querySelector('#tbBatteryChip');
             if (batEl) {
               const batPct = Number.isFinite(bat?.level) ? bat.level : (Number.isFinite(bat?.percent) ? bat.percent : NaN);
-              if (bat && Number.isFinite(batPct)) {
+              if (bat && bat.hasBattery !== false && Number.isFinite(batPct)) {
                 batEl.hidden = false;
                 batEl.textContent = `${bat.charging ? '⚡' : ''}${Math.round(batPct)}%`;
+                batEl.title = bat.energySaver
+                  ? (activeLocale() === 'en-US' ? `Battery ${Math.round(batPct)}% · Energy Saver` : `电量 ${Math.round(batPct)}% · 节能模式`)
+                  : '';
               } else {
                 batEl.hidden = true;
               }

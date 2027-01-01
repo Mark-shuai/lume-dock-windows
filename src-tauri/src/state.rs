@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Poison-safe mutex helper so a panic on any background worker can never
 /// trigger cascading `panic = "abort"` crashes on unrelated lock acquisitions.
@@ -884,12 +884,16 @@ impl AutoHidePolicy {
             }
             DockPosition::Top => {
                 let within_x = cursor.x >= bounds.x - span_pad && cursor.x < bounds.x + bounds.width + span_pad;
-                let hard_screen_edge = on_display && cursor.y <= display.y + 2;
+                // On Windows 11 26H2 with Microsoft's native Top Taskbar (`work_area.y > display.y + 4`),
+                // the physical top edge `display.y..work_area.y` belongs to `Shell_TrayWnd`. Trigger reveal
+                // cleanly along the work-area top edge within the dock span instead of fighting the Top Taskbar.
+                let has_top_inset = work_area.y > display.y + 4;
+                let hard_screen_edge = !has_top_inset && on_display && cursor.y <= display.y + 2;
                 let edge = hard_screen_edge
                     || (on_display
                         && within_x
                         && ((cursor.y - work_area.y).abs() <= self.edge_size
-                            || cursor.y <= display.y + self.edge_size));
+                            || (!has_top_inset && cursor.y <= display.y + self.edge_size)));
                 let ret = visible
                     && on_display
                     && cursor.x >= bounds.x - self.side_slop
@@ -1046,7 +1050,7 @@ pub struct RuntimeState {
     pub drop_notch_enabled: bool,
     pub dodge_occluded: bool,
     pub fullscreen_hide: bool,
-    pub dodge_exclude_apps: Vec<String>,
+    pub dodge_exclude_apps: Arc<Vec<String>>,
     pub context_menu_open: bool,
     pub settings_open: bool,
     pub settings_focused: bool,
@@ -1917,7 +1921,6 @@ pub fn resolve_snap_zone_hit(
 #[cfg(test)]
 mod lock_tests {
     use super::*;
-    use std::sync::Arc;
 
     #[test]
     fn mutex_ext_lock_ok_recovers_from_poisoned_mutex_without_panicking() {
@@ -1931,5 +1934,58 @@ mod lock_tests {
         .join();
         assert!(m.is_poisoned());
         assert_eq!(*m.lock_ok(), 42);
+    }
+
+    #[test]
+    fn top_autohide_yields_screen_edge_to_win11_26h2_native_top_taskbar() {
+        let display = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+        let work_top_tb = Rect { x: 0, y: 48, width: 1920, height: 1032 };
+        let bounds = Rect { x: 660, y: 56, width: 600, height: 96 };
+        let mut policy = AutoHidePolicy::default();
+
+        // Cursor hovering native Win11 Top Taskbar at top-left (Start button) must NOT pop top Dock open
+        assert!(!policy.update(
+            Point { x: 40, y: 1 },
+            bounds,
+            display,
+            work_top_tb,
+            false,
+            1000,
+            DockPosition::Top,
+        ));
+        // Cursor hovering native Top Taskbar directly above center must also NOT fire hard_screen_edge
+        assert!(!policy.update(
+            Point { x: 960, y: 2 },
+            bounds,
+            display,
+            work_top_tb,
+            false,
+            1100,
+            DockPosition::Top,
+        ));
+        // Crossing work_area.y (y = 48) within dock horizontal span reveals top Dock cleanly
+        assert!(policy.update(
+            Point { x: 960, y: 48 },
+            bounds,
+            display,
+            work_top_tb,
+            false,
+            1200,
+            DockPosition::Top,
+        ));
+
+        // Without native Top Taskbar (work_area.y == display.y), hard screen top edge still reveals
+        let mut normal_policy = AutoHidePolicy::default();
+        let work_normal = Rect { x: 0, y: 0, width: 1920, height: 1032 };
+        let bounds_normal = Rect { x: 660, y: 8, width: 600, height: 96 };
+        assert!(normal_policy.update(
+            Point { x: 40, y: 1 },
+            bounds_normal,
+            display,
+            work_normal,
+            false,
+            1000,
+            DockPosition::Top,
+        ));
     }
 }

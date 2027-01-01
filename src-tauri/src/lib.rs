@@ -42,6 +42,7 @@ mod win_watchdog;
 mod win_window_layout;
 mod win_windhawk;
 mod win_windows;
+mod win_workspace_ops;
 
 use context_menu::{build_context_menu, popup_menu, ContextMenuDescriptor, ContextMenuResult};
 use folder_stack::{list_folder_stack, FolderStackOptions, FolderStackResult};
@@ -1525,6 +1526,7 @@ async fn cmd_show_window_preview(
         });
         if let Some(w) = built {
             win_monitor::register_window_hwnd(&w);
+            let _ = win_backdrop::apply_rounded_corners(&w);
             let still_open = shared_build
                 .state
                 .lock()
@@ -1764,7 +1766,7 @@ async fn cmd_set_dodge_exclude_apps(
         .collect();
     let reveal = {
         let mut g = shared.state.lock_ok();
-        g.dodge_exclude_apps = clean;
+        g.dodge_exclude_apps = Arc::new(clean);
         g.dodge_occluded = false;
         g.fullscreen_policy.update(false);
         g.dock_immersive.update(false);

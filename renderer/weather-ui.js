@@ -102,7 +102,7 @@
         if (windEl) windEl.textContent = '-- km/h';
         if (updEl) updEl.textContent = '按需低频刷新';
       }
-      updateDockWidgetVisuals?.();
+      updateDockWidgetVisuals?.(['weather']);
       getDesktopWidgetsCtrl?.()?.renderWeather?.(matched);
     }
 

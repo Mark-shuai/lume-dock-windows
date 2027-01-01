@@ -73,16 +73,16 @@ body[data-dock-position="top"]:not(.topbar-window) .dynamic-island {
 .island-meter { width: 100%; height: 5px; margin-top: 3px; border-radius: 999px; background: rgb(255 255 255 / .16); overflow: hidden; }
 .island-meter-fill { display: block; height: 100%; width: 50%; border-radius: inherit; background: linear-gradient(90deg, var(--primary), #64d2ff); transition: width 120ms ease; }
 .island-eq { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 16px; flex: none; padding: 0 2px; }
-.island-eq span { width: 2.5px; height: 5px; border-radius: 999px; background: var(--primary); transition: height 95ms ease-out; }
+.island-eq span { width: 2.5px; height: 15px; border-radius: 999px; background: var(--primary); transform-origin: bottom center; transform: scaleY(.33); transition: transform 95ms ease-out; will-change: transform; }
 .dynamic-island.is-media-playing:not(.is-audio-reactive) .island-eq span { animation: eq-bounce 780ms ease-in-out infinite alternate; }
 .dynamic-island.is-media-playing:not(.is-audio-reactive) .island-eq span:nth-child(2) { animation-delay: 140ms; }
 .dynamic-island.is-media-playing:not(.is-audio-reactive) .island-eq span:nth-child(3) { animation-delay: 280ms; }
 .dynamic-island.is-media-playing:not(.is-audio-reactive) .island-eq span:nth-child(4) { animation-delay: 420ms; }
-.dynamic-island.is-audio-reactive .island-eq span:nth-child(1) { height: var(--eq1, 28%); }
-.dynamic-island.is-audio-reactive .island-eq span:nth-child(2) { height: var(--eq2, 52%); }
-.dynamic-island.is-audio-reactive .island-eq span:nth-child(3) { height: var(--eq3, 44%); }
-.dynamic-island.is-audio-reactive .island-eq span:nth-child(4) { height: var(--eq4, 30%); }
-@keyframes eq-bounce { 0% { height: 4px; opacity: .65; } 100% { height: 15px; opacity: 1; } }
+.dynamic-island.is-audio-reactive .island-eq span:nth-child(1) { transform: scaleY(var(--eq-s1, .28)); }
+.dynamic-island.is-audio-reactive .island-eq span:nth-child(2) { transform: scaleY(var(--eq-s2, .52)); }
+.dynamic-island.is-audio-reactive .island-eq span:nth-child(3) { transform: scaleY(var(--eq-s3, .44)); }
+.dynamic-island.is-audio-reactive .island-eq span:nth-child(4) { transform: scaleY(var(--eq-s4, .30)); }
+@keyframes eq-bounce { 0% { transform: scaleY(.27); opacity: .65; } 100% { transform: scaleY(1); opacity: 1; } }
 .island-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .island-btn { width: 24px; height: 24px; border: 0; border-radius: 50%; background: rgb(255 255 255 / .12); color: #fff; font-size: 11px; cursor: pointer; display: grid; place-items: center; transition: background .12s ease; }
 .island-btn:hover { background: rgb(255 255 255 / .26); }

@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.12`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.13`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.12-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.12-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.13-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.13-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.12）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.13）</strong></summary>
+
+- **`v0.35.13`（设置页全局联动修复与重置补齐、Win11 26H2 COM 壁纸/节能降频/预览窗原生圆角与顶栏协同、全库零布局 CSS 动画与按需小组件渲染、托盘浮窗与工作区模块拆离）**：① **设置页逻辑彻底收口**：将已修改蓝点与分页重置计数统一收口至 `commitPreferencesNow()`，一次修复 41 个独立开关/下拉监听器的延迟同步问题；扩展 `TAB_RESET_GROUPS` 补全行为、外观、动效与模块设置覆盖（同时保护语言、开机自启、城市与自定义快捷数据不被误重置）；修复边框/标签/指示器 3 组复合颜色选择器与 `#snapZonesToggle` 的键位映射、「已修改」筛选视图紧凑磁贴展示与双击取色恢复默认；② **Win11 24H2–26H2 深度适配**：壁纸取色接入官方 COM `IDesktopWallpaper` 主屏壁纸读取与第 4 层 DWM `Progman`/`WorkerW` 抓取，全面兼容 Windows 聚焦、多屏独立壁纸与 HDR `.jxr` 壁纸；解析 `SYSTEM_POWER_STATUS.SystemStatusFlag` 识别 Win11 26H2 节能模式（含插电台式机场景不误显假电量），节能开启时自动降频音频频谱、系统监控与时钟小组件轮询；为独立预览窗启用 Win11 原生 `DWMWCP_ROUND` 圆角，并优化顶部 Dock 自动隐藏逻辑在存在原生顶部任务栏时沿 `work_area.y` 顺滑呼出不抢焦点；③ **120Hz 流畅度与零克隆**：将最后一处布局动画 `@keyframes eq-bounce` 及音频律动条升级为纯 GPU 合成 `transform: scaleY(...)` 实现全库 **0 布局 CSS 动画**；`updateDockWidgetVisuals(onlyKinds)` 引入缓存 Map 按需局部重绘（1Hz 时钟仅重绘时钟图标，减少 ~85% 无关 SVG 重建）；Rust `dodge_exclude_apps` 切换为 `Arc<Vec<String>>` 消除前景探测热路径堆克隆；④ **前后端再拆 2 大模块**：前端抽离 `tray-status-popovers-ui.js`（顺手修复暂存架外部拖放辅助函数，`app.js` 降至 `12,824` 行），Rust 抽离 `win_workspace_ops.rs`（`win_windows.rs` 降至 `3,489` 行，保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
 - **`v0.35.12`（Windows 11 26H2 原生顶置任务栏深度适配与防抢权、120Hz 热区与滑块压榨、设置页跨页直达与滚动记忆、前后端再拆 4 大模块）**：① **最新 Win11 24H2–26H2 顶置任务栏与 TranslucentTB 零冲突**：检测到 Win11 XAML 任务栏后自动跳过 `SetWindowCompositionAttribute` 写入及 600ms 周期覆盖，彻底避免与 TranslucentTB 抢权闪烁；Drop Notch 拖放感应带锚定至主屏物理工作区 `work_phys`，适配 26H2 原生顶置任务栏下沿不再误撞系统栏；新增原生任务栏停靠边（`top/bottom/left/right`）自动识别，当系统任务栏位于顶部且同时开启 Lume 独立顶部状态栏时自动提示并提供一键隐藏原生任务栏按钮；设置窗原生材质新增 Win11 官方 **深色云母（Mica Alt / `DWMSBT_TABBEDWINDOW`）** 并完整联动蓝色已修改圆点与按页重置；② **120Hz 流畅度与零回流压榨**：重构 `reportHitRectsNow()`，以 `.isConnected` 缓存替代每次 23 次 `querySelector` 并将 `#dockRow` 改为 O(1) 首尾端点测量；连续拖动滑块期间跳过 60–120fps 全量 136 行 DOM 扫描并于松手/失焦一次刷回；为中转架、玻璃开始菜单与可移动磁盘 SVG 接入有界缓存并给动态图标定时器增加签名去重；③ **设置页交互细节打磨**：在「已修改」筛选视图中调回默认不再让该行原地消失，仅同步刷新计数与蓝点；进出跨页搜索或已修改筛选自动记忆并恢复原分栏 `scrollTop`；搜索与已修改卡片右上角新增可点击页签直达胶囊（如 `位置与行为 ↗`），点击一键清除筛选、切入原页签并高亮定位；④ **前后端持续模块化**：前端从 `app.js` 拆出 `group-ui.js` 与 `dynamic-island-ui.js`（净减 `999` 行，降至 `13,656` 行）；Rust 后端从 `win_windows.rs` 与 `lib.rs` 拆出 `win_taskbar_uia.rs` 与 `cmd_config_io.rs`（合计净减 `1,280` 行，继续保持 0 同步命令、0 非测试 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 

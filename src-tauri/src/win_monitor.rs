@@ -1838,7 +1838,7 @@ pub fn spawn_background_monitor(
                         (
                             g.layout.clone(),
                             g.current_display_id.clone(),
-                            g.dodge_exclude_apps.clone(),
+                            Arc::clone(&g.dodge_exclude_apps),
                         )
                     };
                     if let Some(disp) = select_display(&display_mode, displays, None, current_id.as_deref()) {
@@ -1883,7 +1883,7 @@ pub fn spawn_background_monitor(
                             std::process::id(),
                             target_pt,
                             dodge_rect,
-                            &exclude_apps,
+                            exclude_apps.as_slice(),
                         );
                         let mut need_show = false;
                         let mut need_hide = false;
@@ -2339,13 +2339,13 @@ pub fn spawn_background_monitor(
                             };
                             let m_excludes = state
                                 .lock()
-                                .map(|g| g.dodge_exclude_apps.clone())
-                                .unwrap_or_default();
+                                .map(|g| Arc::clone(&g.dodge_exclude_apps))
+                                .unwrap_or_else(|_| Arc::new(Vec::new()));
                             let outcome = platform::probe_foreground_and_dodge(
                                 std::process::id(),
                                 target_pt,
                                 dodge_rect,
-                                &m_excludes,
+                                m_excludes.as_slice(),
                             );
                             let mut m_need_show = false;
                             let mut m_need_hide = false;

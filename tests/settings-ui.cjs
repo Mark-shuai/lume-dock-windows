@@ -1944,6 +1944,78 @@ app.whenReady().then(async () => {
     assert.equal(opqrRes.pillsClearedAfterJump, true, 'Q3: clicking jump pill must remove temporary .search-tab-jump-pill buttons');
     assert.equal(opqrRes.r1Loaded, true, 'R1: extracted group-ui.js & dynamic-island-ui.js controllers must be loaded');
 
+    stage = 'route-stuv-ux';
+    const stuvRes = await prefs(`(async () => {
+      // S1: Changing a previously-unsynced listener (#themeSelect) must live-update .is-modified dot & reset badge
+      document.querySelector('#settingsTabBar button[data-tab="appearance"]').click();
+      const themeSel = document.querySelector('#themeSelect');
+      const themeRow = themeSel.closest('.setting-row');
+      const prevTheme = settings.theme;
+      themeSel.value = defaultSettings.theme;
+      themeSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const themeModAtDefault = themeRow.classList.contains('is-modified');
+      themeSel.value = defaultSettings.theme === 'light' ? 'dark' : 'light';
+      themeSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const themeModAfterChange = themeRow.classList.contains('is-modified');
+      const resetBtnTextAfterTheme = document.querySelector('#resetActiveTabBtn')?.textContent || '';
+      themeSel.value = prevTheme;
+      themeSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // S3: Composite color row (#dockBorderColorMode + #dockBorderColorPicker) marks .is-modified and resets via dblclick
+      const borderMode = document.querySelector('#dockBorderColorMode');
+      const borderPicker = document.querySelector('#dockBorderColorPicker');
+      const borderRow = borderMode.closest('.setting-row');
+      const prevBorder = settings.dockBorderColor;
+      borderMode.value = 'custom';
+      borderMode.dispatchEvent(new Event('change', { bubbles: true }));
+      borderPicker.value = '#ff3399';
+      borderPicker.dispatchEvent(new Event('input', { bubbles: true }));
+      const borderModAfterCustom = borderRow.classList.contains('is-modified');
+      borderRow.querySelector('strong').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const borderAfterDblReset = settings.dockBorderColor;
+      const borderModAfterDblReset = borderRow.classList.contains('is-modified');
+      if (settings.dockBorderColor !== prevBorder) {
+        settings.dockBorderColor = prevBorder;
+        syncPreferenceControls();
+        persistPreferences({ immediate: true });
+      }
+
+      // S2: #snapZonesToggle maps to snapZonesEnabled and highlights .is-modified
+      document.querySelector('#settingsTabBar button[data-tab="position"]').click();
+      const snapTog = document.querySelector('#snapZonesToggle');
+      const snapRow = snapTog.closest('.setting-row');
+      const prevSnap = settings.snapZonesEnabled;
+      snapTog.checked = !prevSnap;
+      snapTog.dispatchEvent(new Event('change', { bubbles: true }));
+      const snapModOnToggle = snapRow.classList.contains('is-modified');
+      snapTog.checked = prevSnap;
+      snapTog.dispatchEvent(new Event('change', { bubbles: true }));
+
+      // V1: Extracted tray-status-popovers-ui.js loaded & functional
+      const v1Loaded = Boolean(
+        window.lumeTrayStatusPopoversUI?.createTrayStatusPopoversUI
+        && window.lumeTrayStatusPopoversUI.trayIconAliasGroupOf('雷神加速器') === 'leigod'
+      );
+      return {
+        themeModAtDefault,
+        themeModAfterChange,
+        hasResetCount: /\\(\\d+\\)/.test(resetBtnTextAfterTheme),
+        borderModAfterCustom,
+        borderAfterDblReset,
+        borderModAfterDblReset,
+        snapModOnToggle,
+        v1Loaded,
+      };
+    })()`);
+    assert.equal(stuvRes.themeModAtDefault, false, 'S1: setting #themeSelect to factory default must clear .is-modified');
+    assert.equal(stuvRes.themeModAfterChange, true, 'S1: #themeSelect change must immediately add .is-modified dot via centralized commitPreferencesNow sync');
+    assert.equal(stuvRes.hasResetCount, true, 'S1: #resetActiveTabBtn must immediately reflect modified count after #themeSelect change');
+    assert.equal(stuvRes.borderModAfterCustom, true, 'S3: #dockBorderColorMode/Picker composite row must show .is-modified when customized');
+    assert.equal(stuvRes.borderAfterDblReset, 'auto', 'S3: double-clicking modified composite color row title must reset dockBorderColor to default auto');
+    assert.equal(stuvRes.borderModAfterDblReset, false, 'S3: double-click reset must clear .is-modified on composite color row');
+    assert.equal(stuvRes.snapModOnToggle, true, 'S2: #snapZonesToggle must map to snapZonesEnabled and toggle .is-modified');
+    assert.equal(stuvRes.v1Loaded, true, 'V1: extracted tray-status-popovers-ui.js module must be loaded and working');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);

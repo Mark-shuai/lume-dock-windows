@@ -358,7 +358,7 @@
         let paneHits = 0;
         const blocks = [...pane.querySelectorAll(':scope > .panel-column > .material-section, :scope > .panel-column > .adv-fold, :scope > .panel-column > .profile-section')];
         blocks.forEach((block) => {
-          const rows = [...block.querySelectorAll('.setting-row, .range-row')];
+          const rows = [...block.querySelectorAll('.setting-row, .range-row, .compact-switch-tile')];
           let blockHits = 0;
           rows.forEach((row) => {
             const controls = [...row.querySelectorAll('input[id], select[id], textarea[id]')];
@@ -693,6 +693,9 @@
             resetAny = true;
           } else {
             ctrl.value = String(defVal);
+            if (ctrl.type === 'color') {
+              ctrl.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             ctrl.dispatchEvent(new Event('change', { bubbles: true }));
             resetAny = true;
           }

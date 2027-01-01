@@ -33,11 +33,43 @@ pub struct RecycleBinInfo {
     pub supported: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatteryState {
     pub level: u8,
     pub charging: bool,
+    pub energy_saver: bool,
+    pub has_battery: bool,
+}
+
+/// Parses Win32 `SYSTEM_POWER_STATUS` fields including Windows 11 24H2–26H2 Energy Saver
+/// (`SystemStatusFlag == 1`), which can be enabled even on plugged-in desktops without a battery.
+pub fn parse_power_status(
+    ac_line_status: u8,
+    battery_flag: u8,
+    battery_life_percent: u8,
+    system_status_flag: u8,
+) -> Option<BatteryState> {
+    let energy_saver = system_status_flag == 1;
+    let has_battery = battery_flag != 128 && battery_life_percent != 255;
+    if !has_battery {
+        return if energy_saver {
+            Some(BatteryState {
+                level: 0,
+                charging: true,
+                energy_saver: true,
+                has_battery: false,
+            })
+        } else {
+            None
+        };
+    }
+    Some(BatteryState {
+        level: battery_life_percent.min(100),
+        charging: ac_line_status == 1 || (battery_flag & 8) != 0,
+        energy_saver,
+        has_battery: true,
+    })
 }
 
 
@@ -1217,13 +1249,12 @@ mod platform {
             if GetSystemPowerStatus(&mut st).is_err() {
                 return None;
             }
-            if st.BatteryFlag == 128 || st.BatteryLifePercent == 255 {
-                return None;
-            }
-            Some(BatteryState {
-                level: st.BatteryLifePercent.min(100),
-                charging: st.ACLineStatus == 1 || (st.BatteryFlag & 8) != 0,
-            })
+            parse_power_status(
+                st.ACLineStatus,
+                st.BatteryFlag,
+                st.BatteryLifePercent,
+                st.SystemStatusFlag,
+            )
         }
     }
 
@@ -1643,6 +1674,42 @@ mod tests {
         assert!(!arke_api_response_succeeded("{\"v\":1,\"ok\":false,\"error\":\"nope\"}"));
         assert!(!arke_api_response_succeeded(""));
         assert!(!arke_api_response_succeeded("not json"));
+    }
+
+    #[test]
+    fn parse_power_status_supports_laptop_and_win11_26h2_desktop_energy_saver() {
+        // Plugged-in desktop without battery & Energy Saver OFF -> None
+        assert_eq!(parse_power_status(1, 128, 255, 0), None);
+        // Win11 24H2–26H2 plugged-in desktop with Energy Saver ON -> has_battery: false, energy_saver: true
+        assert_eq!(
+            parse_power_status(1, 128, 255, 1),
+            Some(BatteryState {
+                level: 0,
+                charging: true,
+                energy_saver: true,
+                has_battery: false,
+            })
+        );
+        // Laptop discharging with Energy Saver ON
+        assert_eq!(
+            parse_power_status(0, 2, 42, 1),
+            Some(BatteryState {
+                level: 42,
+                charging: false,
+                energy_saver: true,
+                has_battery: true,
+            })
+        );
+        // Laptop charging normally
+        assert_eq!(
+            parse_power_status(1, 9, 88, 0),
+            Some(BatteryState {
+                level: 88,
+                charging: true,
+                energy_saver: false,
+                has_battery: true,
+            })
+        );
     }
 
 }

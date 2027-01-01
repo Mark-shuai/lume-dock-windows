@@ -20,6 +20,7 @@
       getDesktopWidgetsCtrl,
       getLauncher,
       isForegroundActive,
+      isEnergySaverActive = () => false,
       activeLocale,
       lyricsLines,
       hasOpenStatusFlyout,
@@ -81,7 +82,10 @@
       const hud = document.querySelector('#dynamicIslandHud');
       if (hud) {
         hud.classList.remove('is-audio-reactive');
-        for (let i = 1; i <= 4; i++) hud.style.removeProperty(`--eq${i}`);
+        for (let i = 1; i <= 4; i++) {
+          hud.style.removeProperty(`--eq${i}`);
+          hud.style.removeProperty(`--eq-s${i}`);
+        }
       }
       document.querySelectorAll('.dock-item.is-media-spinning').forEach(el => {
         el.style.setProperty('--media-beat', '0');
@@ -108,6 +112,7 @@
           for (let i = 0; i < 4; i++) {
             const pct = Math.max(16, Math.min(100, Math.round(Number(snap.bars[i]) || 20)));
             hud.style.setProperty(`--eq${i + 1}`, `${pct}%`);
+            hud.style.setProperty(`--eq-s${i + 1}`, (pct / 100).toFixed(2));
           }
         }
         const beat = Math.max(0, Math.min(1, Number(snap.peak) || 0));
@@ -148,7 +153,8 @@
         return;
       }
       void pollAudioMeterTick();
-      audioMeterTimer = setInterval(() => void pollAudioMeterTick(), 130);
+      const pollMs = isEnergySaverActive() ? 360 : 130;
+      audioMeterTimer = setInterval(() => void pollAudioMeterTick(), pollMs);
     }
 
     function getCurrentSyncedLyricPair() {

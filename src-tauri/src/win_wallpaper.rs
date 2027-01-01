@@ -411,6 +411,13 @@ pub fn resolve_preview_image_near_file(file_path: &str) -> Option<std::path::Pat
     None
 }
 
+/// Returns true for Windows 11 24H2–26H2 HDR desktop wallpaper formats (JPEG XR `.jxr`/`.wdp`/`.hdp`)
+/// that are not decoded by standard SDR image decoders and should fall back to DWM desktop capture.
+pub fn is_hdr_jxr_wallpaper(path: &str) -> bool {
+    let lower = path.trim().to_ascii_lowercase();
+    lower.ends_with(".jxr") || lower.ends_with(".wdp") || lower.ends_with(".hdp")
+}
+
 /// Decodes any JPG/PNG/BMP image (including extensionless Windows `TranscodedWallpaper`) into a
 /// compact 48×48 RGB pixel buffer using magic-byte format detection.
 pub fn decode_image_file_rgb_48(path: &std::path::Path) -> Option<Vec<[u8; 3]>> {
@@ -443,20 +450,28 @@ pub fn derive_wallpaper_surface_tint(accent_hex: &str) -> Option<String> {
 mod platform {
     use super::{
         decode_image_file_rgb_48, derive_wallpaper_surface_tint, extract_wallpaper_palette_from_rgb,
-        has_meaningful_frame_pixels, is_ignored_desktop_child, is_known_live_wallpaper_exe,
-        parse_lively_wallpaper_info_path, parse_wallpaper_engine_selected_file,
-        resolve_preview_image_near_file, WallpaperAccentResult,
+        has_meaningful_frame_pixels, is_hdr_jxr_wallpaper, is_ignored_desktop_child,
+        is_known_live_wallpaper_exe, parse_lively_wallpaper_info_path,
+        parse_wallpaper_engine_selected_file, resolve_preview_image_near_file,
+        WallpaperAccentResult,
     };
     use crate::win_common::wide_nul;
     use crate::win_desktop::process_exe_path_by_pid;
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{
+        BOOL, HWND, LPARAM, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
         GetDC, ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO,
         BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, HGDIOBJ, SRCCOPY,
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_LOCAL_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumChildWindows, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW,
         GetSystemMetrics, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
@@ -791,7 +806,146 @@ mod platform {
         None
     }
 
+    struct ComInitGuard(bool);
+    impl Drop for ComInitGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct CoTaskPwstr(PWSTR);
+    impl CoTaskPwstr {
+        fn as_pcwstr(&self) -> PCWSTR {
+            PCWSTR(self.0 .0 as *const u16)
+        }
+        fn to_string_lossy(&self) -> String {
+            if self.0.is_null() {
+                String::new()
+            } else {
+                unsafe { String::from_utf16_lossy(self.0.as_wide()) }
+            }
+        }
+    }
+    impl Drop for CoTaskPwstr {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CoTaskMemFree(Some(self.0 .0 as *const std::ffi::c_void)) };
+            }
+        }
+    }
+
+    /// Queries the official Windows 10/11 COM `IDesktopWallpaper` interface for the primary
+    /// monitor's active wallpaper path. Unlike legacy `SPI_GETDESKWALLPAPER`, this works accurately
+    /// with Win11 24H2–26H2 Windows Spotlight, per-monitor wallpapers, and HDR `.jxr` wallpapers.
+    fn resolve_com_desktop_wallpaper_path() -> Option<String> {
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let should_uninit = hr == S_OK || hr == S_FALSE;
+            if !should_uninit && hr != RPC_E_CHANGED_MODE {
+                return None;
+            }
+            let _com_guard = ComInitGuard(should_uninit);
+            let wp: IDesktopWallpaper =
+                CoCreateInstance(&DesktopWallpaper, None, CLSCTX_LOCAL_SERVER).ok()?;
+            let count = wp.GetMonitorDevicePathCount().unwrap_or(0).min(16);
+            let mut fallback_path: Option<String> = None;
+            for idx in 0..count {
+                let Ok(raw_id) = wp.GetMonitorDevicePathAt(idx) else {
+                    continue;
+                };
+                let mon_id = CoTaskPwstr(raw_id);
+                if mon_id.0.is_null() {
+                    continue;
+                }
+                let is_primary = wp
+                    .GetMonitorRECT(mon_id.as_pcwstr())
+                    .map(|rc| rc.left == 0 && rc.top == 0)
+                    .unwrap_or(idx == 0);
+                if let Ok(raw_wp) = wp.GetWallpaper(mon_id.as_pcwstr()) {
+                    let wp_str = CoTaskPwstr(raw_wp).to_string_lossy().trim().to_string();
+                    if !wp_str.is_empty() && std::path::Path::new(&wp_str).is_file() {
+                        if is_primary {
+                            return Some(wp_str);
+                        }
+                        if fallback_path.is_none() {
+                            fallback_path = Some(wp_str);
+                        }
+                    }
+                }
+            }
+            if fallback_path.is_some() {
+                return fallback_path;
+            }
+            if let Ok(raw_wp) = wp.GetWallpaper(PCWSTR::null()) {
+                let wp_str = CoTaskPwstr(raw_wp).to_string_lossy().trim().to_string();
+                if !wp_str.is_empty() && std::path::Path::new(&wp_str).is_file() {
+                    return Some(wp_str);
+                }
+            }
+            None
+        }
+    }
+
+    /// Tier-4 fallback for Win11 24H2–26H2 HDR `.jxr` wallpapers, Spotlight, or formats
+    /// unsupported by `image`: captures the DWM desktop wallpaper host (`Progman` / clean `WorkerW`).
+    fn capture_desktop_wallpaper_host_rgb_48() -> Option<Vec<[u8; 3]>> {
+        let mut hosts: Vec<HWND> = Vec::new();
+        let progman_cls = wide_nul("Progman");
+        let worker_cls = wide_nul("WorkerW");
+        if let Ok(progman) = unsafe { FindWindowW(PCWSTR(progman_cls.as_ptr()), PCWSTR::null()) } {
+            if !progman.0.is_null() {
+                let mut child = HWND::default();
+                for _ in 0..8 {
+                    let Ok(next) = (unsafe {
+                        FindWindowExW(progman, child, PCWSTR(worker_cls.as_ptr()), PCWSTR::null())
+                    }) else {
+                        break;
+                    };
+                    if next.0.is_null() {
+                        break;
+                    }
+                    if !workerw_has_shell_defview(next) {
+                        hosts.push(next);
+                    }
+                    child = next;
+                }
+                hosts.push(progman);
+            }
+        }
+        let mut top_w = HWND::default();
+        for _ in 0..16 {
+            let Ok(next) = (unsafe {
+                FindWindowExW(
+                    HWND::default(),
+                    top_w,
+                    PCWSTR(worker_cls.as_ptr()),
+                    PCWSTR::null(),
+                )
+            }) else {
+                break;
+            };
+            if next.0.is_null() {
+                break;
+            }
+            if !workerw_has_shell_defview(next) && !hosts.contains(&next) {
+                hosts.push(next);
+            }
+            top_w = next;
+        }
+        for host in hosts {
+            if let Some(pixels) = capture_hwnd_rgb_48(host) {
+                return Some(pixels);
+            }
+        }
+        None
+    }
+
     fn resolve_static_wallpaper_path() -> Option<String> {
+        if let Some(com_path) = resolve_com_desktop_wallpaper_path() {
+            return Some(com_path);
+        }
         let mut buf = vec![0u16; 520];
         let ok = unsafe {
             SystemParametersInfoW(
@@ -874,8 +1028,23 @@ mod platform {
                 }
             }
         }
-        // Tier 3: Standard Windows static wallpaper (`SPI_GETDESKWALLPAPER` or `TranscodedWallpaper`).
-        let Some(wp_path) = resolve_static_wallpaper_path() else {
+        // Tier 3: Standard Windows static / Spotlight / per-monitor wallpaper via COM IDesktopWallpaper,
+        // SPI_GETDESKWALLPAPER, or TranscodedWallpaper.
+        let wp_path = resolve_static_wallpaper_path();
+        let sig = wp_path.as_deref().and_then(wallpaper_file_signature);
+        if let Some(ref path_str) = wp_path {
+            if !is_hdr_jxr_wallpaper(path_str) {
+                if let Some(pixels) = decode_image_file_rgb_48(std::path::Path::new(path_str)) {
+                    return build_wallpaper_accent_ok(&pixels, sig);
+                }
+            }
+        }
+        // Tier 4: Win11 24H2–26H2 HDR `.jxr` / Windows Spotlight / undecodable static wallpaper ->
+        // capture the DWM desktop wallpaper host directly (zero injection).
+        if let Some(pixels) = capture_desktop_wallpaper_host_rgb_48() {
+            return build_wallpaper_accent_ok(&pixels, sig);
+        }
+        if wp_path.is_none() {
             return WallpaperAccentResult {
                 ok: false,
                 accent: None,
@@ -884,19 +1053,15 @@ mod platform {
                 palette: Vec::new(),
                 message: Some("当前桌面未设置图片壁纸（可能是纯色背景）".into()),
             };
-        };
-        let sig = wallpaper_file_signature(&wp_path);
-        let Some(pixels) = decode_image_file_rgb_48(std::path::Path::new(&wp_path)) else {
-            return WallpaperAccentResult {
-                ok: false,
-                accent: None,
-                surface_tint: None,
-                signature: sig,
-                palette: Vec::new(),
-                message: Some("壁纸格式暂不支持取色（支持 JPG/PNG/BMP）".into()),
-            };
-        };
-        build_wallpaper_accent_ok(&pixels, sig)
+        }
+        WallpaperAccentResult {
+            ok: false,
+            accent: None,
+            surface_tint: None,
+            signature: sig,
+            palette: Vec::new(),
+            message: Some("壁纸格式暂不支持取色（支持 JPG/PNG/BMP 与 Win11 HDR/聚焦桌面抓取）".into()),
+        }
     }
 }
 
@@ -1045,5 +1210,10 @@ mod tests {
             .expect("must resolve preview.jpg from project.json");
         assert_eq!(resolved, prev);
         let _ = std::fs::remove_dir_all(&dir);
+
+        // Win11 24H2–26H2 HDR JPEG XR wallpaper detection
+        assert!(is_hdr_jxr_wallpaper(r"C:\Users\Demo\Pictures\hdr_bg.JXR"));
+        assert!(is_hdr_jxr_wallpaper(r"C:\Windows\Web\Wallpaper\hdr.wdp"));
+        assert!(!is_hdr_jxr_wallpaper(r"C:\Windows\Web\Wallpaper\img0.jpg"));
     }
 }

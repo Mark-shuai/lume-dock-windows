@@ -55,9 +55,37 @@ pub fn apply_settings_backdrop(win: &WebviewWindow, backdrop: &str, dark: bool) 
     }
 }
 
+#[cfg(windows)]
+pub fn apply_rounded_corners(win: &WebviewWindow) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+
+    let Ok(raw_hwnd) = win.hwnd() else {
+        return false;
+    };
+    let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+    let corner: i32 = DWMWCP_ROUND.0;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const i32 as *const _,
+            std::mem::size_of::<i32>() as u32,
+        )
+        .is_ok()
+    }
+}
+
 #[cfg(not(windows))]
 pub fn apply_settings_backdrop(_win: &WebviewWindow, backdrop: &str, _dark: bool) -> bool {
     let _ = normalize_backdrop(backdrop);
+    false
+}
+
+#[cfg(not(windows))]
+pub fn apply_rounded_corners(_win: &WebviewWindow) -> bool {
     false
 }
 

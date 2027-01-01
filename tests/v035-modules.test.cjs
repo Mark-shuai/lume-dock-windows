@@ -212,7 +212,8 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(appJs, /pinnedTrayApps:\s*\[\]/);
   assert.match(appJs, /function setDockTrayLayout\b/);
   assert.match(appJs, /function setTrayEntryDockVisible\b/);
-  assert.match(appJs, /tray-dock-toggle/);
+  const trayStatusPopoversJs = fs.readFileSync(path.join(ROOT, 'renderer/tray-status-popovers-ui.js'), 'utf8');
+  assert.match(trayStatusPopoversJs, /tray-dock-toggle/);
   assert.match(ctxRs, /ctx:toggle-tray-dock-pin/);
   assert.match(ctxRs, /ctx:tray-layout:\{lk\}/);
   assert.match(ctxRs, /\("horizontal",\s*"横向排列/);
@@ -702,4 +703,87 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     }
   }
   assert.equal(/#\[tauri::command\]\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+/.test(cmdConfigIoRs), false, 'cmd_config_io.rs must have 0 synchronous #[tauri::command]');
+
+  // 26. Routes S + T + U + V (v0.35.13): Centralized modified-indicator sync + expanded TAB_RESET_GROUPS + composite color overrides, Win11 26H2 COM IDesktopWallpaper & Energy Saver & preview DWMWCP_ROUND & top-taskbar AutoHide, zero-layout GPU eq-bounce + targeted widget cache + Arc<Vec<String>>, tray/status popovers & win_workspace_ops extraction
+  assert.match(appJs, /writeSharedState\(updates\);\s*\n\s*if \(settingsPanel\?\.dataset\?\.pruned !== '1'\)/);
+  for (const [tab, expectedKeys] of [
+    ['appearance', ['glassNotifications', 'glassStartMenu', 'glassAltTab', 'windhawkGlassPreset']],
+    ['motion', ['notificationBadges']],
+    ['position', ['displayMode', 'showSettingsInDock', 'taskbarMode', 'taskbarAppearance', 'bossKey', 'winSnapHotkeys']],
+    ['modules', ['clipboardHistory', 'mediaBar', 'lyricsBar', 'desktopWidgetClock', 'weatherUnit', 'autoProfileSwitch']],
+  ]) {
+    const keys = schema.TAB_RESET_GROUPS[tab].keys;
+    for (const k of expectedKeys) {
+      assert.ok(keys.includes(k), `TAB_RESET_GROUPS.${tab} must include ${k}`);
+    }
+  }
+  const allResetKeys = new Set(Object.values(schema.TAB_RESET_GROUPS).flatMap((g) => g.keys));
+  for (const excluded of ['language', 'launch', 'launchElevated', 'dodgeExcludeApps', 'weatherCity', 'customSearchEngines', 'quickBookmarks', 'quickSnippets', 'customActions']) {
+    assert.equal(allResetKeys.has(excluded), false, `TAB_RESET_GROUPS must NOT reset personal/OS key ${excluded}`);
+  }
+  for (const [cid, expectedKey] of [
+    ['dockBorderColorMode', 'dockBorderColor'],
+    ['dockBorderColorPicker', 'dockBorderColor'],
+    ['labelColorMode', 'labelColor'],
+    ['labelColorPicker', 'labelColor'],
+    ['indicatorColorMode', 'indicatorColor'],
+    ['indicatorColorPicker', 'indicatorColor'],
+    ['snapZonesToggle', 'snapZonesEnabled'],
+  ]) {
+    assert.equal(schema.CONTROL_ID_KEY_OVERRIDES[cid], expectedKey, `CONTROL_ID_KEY_OVERRIDES.${cid} must map to ${expectedKey}`);
+  }
+
+  const winWallpaperRs = fs.readFileSync(path.join(srcDir, 'win_wallpaper.rs'), 'utf8');
+  assert.match(winWallpaperRs, /IDesktopWallpaper/);
+  assert.match(winWallpaperRs, /fn resolve_com_desktop_wallpaper_path\b/);
+  assert.match(winWallpaperRs, /fn capture_desktop_wallpaper_host_rgb_48\b/);
+  assert.match(winWallpaperRs, /pub fn is_hdr_jxr_wallpaper\b/);
+  assert.match(shellRs, /pub energy_saver:\s*bool/);
+  assert.match(shellRs, /pub has_battery:\s*bool/);
+  assert.match(shellRs, /pub fn parse_power_status\b/);
+  assert.match(winBackdropRs, /pub fn apply_rounded_corners\b/);
+  assert.match(libRs, /win_backdrop::apply_rounded_corners/);
+  const stateRs = fs.readFileSync(path.join(srcDir, 'state.rs'), 'utf8');
+  assert.match(stateRs, /let has_top_inset = work_area\.y > display\.y \+ 4/);
+  assert.match(appJs, /(?:let|var) energySaverActive = false/);
+  assert.match(topBarUiJs, /bat\.hasBattery !== false/);
+  const dynamicIslandUiJs = fs.readFileSync(path.join(ROOT, 'renderer/dynamic-island-ui.js'), 'utf8');
+  assert.match(dynamicIslandUiJs, /isEnergySaverActive\(\)\s*\?\s*360\s*:\s*130/);
+
+  assert.match(overlaysCss, /@keyframes eq-bounce\s*\{\s*0%\s*\{\s*transform:\s*scaleY/);
+  for (const cssFile of fs.readdirSync(path.join(ROOT, 'renderer')).filter((f) => f.endsWith('.css'))) {
+    const cssText = fs.readFileSync(path.join(ROOT, 'renderer', cssFile), 'utf8');
+    const kfMatches = [...cssText.matchAll(/@keyframes\s+[\w-]+\s*\{([\s\S]*?)\n?\}/g)];
+    for (const m of kfMatches) {
+      assert.equal(
+        /(?:^|[;{\s])(?:height|width|top|left|right|bottom|margin|padding)\s*:/i.test(m[1]),
+        false,
+        `${cssFile} @keyframes must be GPU-composited with zero layout properties: ${m[0].slice(0, 80)}`,
+      );
+    }
+  }
+  assert.match(appJs, /(?:let|var) dockWidgetNodeCache = null/);
+  assert.match(appJs, /function updateDockWidgetVisuals\(onlyKinds = null\)/);
+  assert.match(appJs, /updateDockWidgetVisuals\(\['clock'\]\)/);
+  assert.match(stateRs, /pub dodge_exclude_apps:\s*Arc<Vec<String>>/);
+  assert.match(winMonitorRs, /Arc::clone\(&g\.dodge_exclude_apps\)/);
+
+  const trayPopoversMod = require(path.join(ROOT, 'renderer/tray-status-popovers-ui.js'));
+  assert.equal(typeof trayPopoversMod.createTrayStatusPopoversUI, 'function');
+  assert.equal(trayPopoversMod.trayIconAliasGroupOf('雷神加速器'), 'leigod');
+  assert.equal(trayPopoversMod.exeStemOf('C:\\Program Files\\WeChat\\WeChat.exe'), 'wechat');
+  assert.match(trayPopoversMod.buildSparkPoints([0, 512, 1024], 1024, 240, 50), /^0\.0,/);
+  const trayScriptPos = html.indexOf('./tray-status-popovers-ui.js');
+  assert.ok(trayScriptPos > 0 && trayScriptPos < appIdx, 'index.html must load ./tray-status-popovers-ui.js before app.js');
+  assert.ok(appJs.split('\n').length < 13000, `renderer/app.js should stay <13000 lines after Route V1 extraction, got ${appJs.split('\n').length}`);
+
+  const winWorkspaceOpsRs = fs.readFileSync(path.join(srcDir, 'win_workspace_ops.rs'), 'utf8');
+  assert.match(libRs, /^mod win_workspace_ops;/m, 'lib.rs must declare mod win_workspace_ops');
+  assert.match(winWinRs, /pub use crate::win_workspace_ops::/);
+  assert.ok(winWinRs.split('\n').length < 3600, `win_windows.rs should stay <3600 lines after Route V2 extraction, got ${winWinRs.split('\n').length}`);
+  const winWsProd = winWorkspaceOpsRs.split('#[cfg(test)]')[0];
+  assert.equal(/\.lock\(\)\.unwrap\(\)/.test(winWsProd), false, 'win_workspace_ops.rs must have 0 non-test .lock().unwrap()');
+  for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+    assert.equal(winWorkspaceOpsRs.includes(banned), false, `win_workspace_ops.rs must never contain injection API ${banned}`);
+  }
 });
