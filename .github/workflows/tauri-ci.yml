@@ -28,10 +28,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22 (for prebuilt @tauri-apps/cli)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -117,7 +117,7 @@ jobs:
           Write-Host "::notice title=Tauri Build Summary::setup=$setupName ($setupBytes bytes) | portable=$zipName ($zipBytes bytes) | exe=$exeBytes bytes | sha=$($lines -join ' ; ')"
 
       - name: Upload Tauri Windows x64 artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lume-dock-tauri-windows-x64
           path: |
