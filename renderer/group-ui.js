@@ -821,6 +821,8 @@
       moveItemToGroup,
       ejectFromGroup,
       ungroupItem,
+      reorderGroupChild,
+      makeGroupMember,
       getPopoverState: () => groupPopoverState,
       getDialogState: () => groupDialogState,
       isDraggingGroupChild: () => Boolean(draggingGroupChildId),

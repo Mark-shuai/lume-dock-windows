@@ -8261,6 +8261,8 @@ function renameGroup(groupId, nextName, members, coverIcon) { return Boolean(gro
 function moveItemToGroup(itemId, groupId) { return Boolean(groupCtrl?.moveItemToGroup?.(itemId, groupId)); }
 function ejectFromGroup(groupId, childId) { return Boolean(groupCtrl?.ejectFromGroup?.(groupId, childId)); }
 function ungroupItem(groupId) { return Boolean(groupCtrl?.ungroupItem?.(groupId)); }
+function reorderGroupChild(groupId, fromChildId, toChildId) { return Boolean(groupCtrl?.reorderGroupChild?.(groupId, fromChildId, toChildId)); }
+function makeGroupMember(entry) { return groupCtrl?.makeGroupMember?.(entry) || null; }
 function refreshGroupPopoverRunning() { groupCtrl?.refreshGroupPopoverRunning?.(); }
 function renderGroupPopover() { groupCtrl?.renderGroupPopover?.(); }
 function applyGroupPopoverMode(groupId) { groupCtrl?.applyGroupPopoverMode?.(groupId); }
