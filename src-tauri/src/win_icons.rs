@@ -3,13 +3,18 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
-#[cfg(windows)]
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_ICON_CACHE: usize = 480;
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(15);
+const DISK_CACHE_MAX_FILES: usize = 360;
+const DISK_CACHE_MAX_BYTES: u64 = 12 * 1024 * 1024;
+const DISK_CACHE_VIRTUAL_TTL_SECS: u64 = 7 * 24 * 3600;
+const PNG_DATA_URL_PREFIX: &str = "data:image/png;base64,";
+const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
 enum CacheEntry {
     Hit(String),
@@ -59,7 +64,248 @@ impl IconCache {
     }
 }
 
+type InFlightSlot = Arc<(Mutex<Option<Option<String>>>, Condvar)>;
+
 static ICON_CACHE: OnceLock<Mutex<IconCache>> = OnceLock::new();
+static IN_FLIGHT_ICONS: OnceLock<Mutex<HashMap<String, InFlightSlot>>> = OnceLock::new();
+static DISK_CACHE_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+static DISK_CACHE_WRITES: AtomicU64 = AtomicU64::new(0);
+
+pub fn init_disk_cache_dir(dir: PathBuf) {
+    let _ = std::fs::create_dir_all(&dir);
+    let slot = DISK_CACHE_DIR.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(dir);
+    }
+}
+
+fn current_disk_cache_dir() -> Option<PathBuf> {
+    let slot = DISK_CACHE_DIR.get()?;
+    slot.lock().ok().and_then(|g| g.clone())
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+pub fn compute_disk_cache_filename(
+    target: &str,
+    file_mtime_secs: Option<u64>,
+    file_size: Option<u64>,
+) -> String {
+    let norm = target.trim().to_ascii_lowercase();
+    let mut key = String::with_capacity(norm.len() + 36);
+    key.push_str("v1:");
+    key.push_str(&norm);
+    key.push('|');
+    if let Some(m) = file_mtime_secs {
+        key.push_str(&m.to_string());
+    }
+    key.push('|');
+    if let Some(sz) = file_size {
+        key.push_str(&sz.to_string());
+    }
+    format!("{:016x}.png", fnv1a_64(key.as_bytes()))
+}
+
+fn stat_target_fingerprint(target: &str) -> (Option<u64>, Option<u64>, bool) {
+    let trimmed = target.trim().trim_matches('"');
+    let looks_fs = trimmed.starts_with("\\\\")
+        || trimmed.starts_with('/')
+        || (trimmed.len() >= 3
+            && trimmed.as_bytes()[0].is_ascii_alphabetic()
+            && trimmed.as_bytes()[1] == b':');
+    if !looks_fs {
+        return (None, None, true);
+    }
+    if let Ok(meta) = std::fs::metadata(Path::new(trimmed)) {
+        if meta.is_file() {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+            return (mtime, Some(meta.len()), false);
+        }
+    }
+    (None, None, true)
+}
+
+fn read_disk_cached_icon(dir: &Path, filename: &str, is_virtual: bool) -> Option<String> {
+    let path = dir.join(filename);
+    if is_virtual {
+        let meta = std::fs::metadata(&path).ok()?;
+        let age_secs = meta
+            .modified()
+            .ok()
+            .and_then(|m| SystemTime::now().duration_since(m).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(u64::MAX);
+        if age_secs > DISK_CACHE_VIRTUAL_TTL_SECS {
+            let _ = std::fs::remove_file(&path);
+            return None;
+        }
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    if bytes.len() < 24 || bytes.len() > 131_072 || !bytes.starts_with(PNG_MAGIC) {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Some(format!("{PNG_DATA_URL_PREFIX}{b64}"))
+}
+
+fn prune_disk_cache_dir(dir: &Path, max_files: usize, max_bytes: u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(PathBuf, u64, u64)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("png") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if !meta.is_file() {
+                continue;
+            }
+            let len = meta.len();
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            total_bytes = total_bytes.saturating_add(len);
+            entries.push((p, mtime, len));
+        }
+    }
+    if entries.len() <= max_files && total_bytes <= max_bytes {
+        return;
+    }
+    entries.sort_by_key(|e| e.1);
+    let mut count = entries.len();
+    for (p, _, len) in entries {
+        if count <= max_files && total_bytes <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            count = count.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}
+
+fn write_disk_cached_icon(dir: &Path, filename: &str, data_url: &str) {
+    let Some(b64) = data_url.strip_prefix(PNG_DATA_URL_PREFIX) else {
+        return;
+    };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else {
+        return;
+    };
+    if bytes.len() < 24 || bytes.len() > 131_072 || !bytes.starts_with(PNG_MAGIC) {
+        return;
+    }
+    let final_path = dir.join(filename);
+    let tmp_path = dir.join(format!("{filename}.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp_path, &bytes).is_ok() {
+        if std::fs::rename(&tmp_path, &final_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        } else {
+            let n = DISK_CACHE_WRITES.fetch_add(1, Ordering::Relaxed);
+            if n % 24 == 23 {
+                prune_disk_cache_dir(dir, DISK_CACHE_MAX_FILES, DISK_CACHE_MAX_BYTES);
+            }
+        }
+    }
+}
+
+fn run_singleflight<F>(key: &str, work: F) -> Option<String>
+where
+    F: FnOnce() -> Option<String>,
+{
+    let map = IN_FLIGHT_ICONS.get_or_init(|| Mutex::new(HashMap::new()));
+    let (slot, is_leader) = {
+        let Ok(mut guard) = map.lock() else {
+            return work();
+        };
+        if let Some(existing) = guard.get(key) {
+            (existing.clone(), false)
+        } else {
+            let created: InFlightSlot = Arc::new((Mutex::new(None), Condvar::new()));
+            guard.insert(key.to_string(), created.clone());
+            (created, true)
+        }
+    };
+
+    if !is_leader {
+        let (lock, cvar) = &*slot;
+        if let Ok(mut guard) = lock.lock() {
+            let deadline = Instant::now() + Duration::from_secs(6);
+            while guard.is_none() {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                match cvar.wait_timeout(guard, rem) {
+                    Ok((g, _)) => guard = g,
+                    Err(_) => return None,
+                }
+            }
+            if let Some(res) = guard.as_ref() {
+                return res.clone();
+            }
+        }
+        return None;
+    }
+
+    struct LeaderGuard<'a> {
+        map: &'a Mutex<HashMap<String, InFlightSlot>>,
+        key: String,
+        slot: InFlightSlot,
+        published: bool,
+    }
+    impl<'a> LeaderGuard<'a> {
+        fn publish(&mut self, val: Option<String>) {
+            let (lock, cvar) = &*self.slot;
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(val);
+                cvar.notify_all();
+            }
+            self.published = true;
+        }
+    }
+    impl Drop for LeaderGuard<'_> {
+        fn drop(&mut self) {
+            if let Ok(mut g) = self.map.lock() {
+                g.remove(&self.key);
+            }
+            if !self.published {
+                let (lock, cvar) = &*self.slot;
+                if let Ok(mut g) = lock.lock() {
+                    *g = Some(None);
+                    cvar.notify_all();
+                }
+            }
+        }
+    }
+
+    let mut guard = LeaderGuard {
+        map,
+        key: key.to_string(),
+        slot,
+        published: false,
+    };
+    let result = work();
+    guard.publish(result.clone());
+    result
+}
 
 pub fn clear_negative_cache() {
     if let Some(lock) = ICON_CACHE.get() {
@@ -928,11 +1174,36 @@ pub fn get_icon_cached(target: &str) -> Option<String> {
             return hit;
         }
     }
-    let extracted = extract_windows_icon_uncached(target);
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(key, extracted.clone());
-    }
-    extracted
+    run_singleflight(&key, || {
+        if let Ok(guard) = cache.lock() {
+            if let Some(hit) = guard.get(&key) {
+                return hit;
+            }
+        }
+        let disk_info = current_disk_cache_dir().map(|dir| {
+            let (mtime, size, is_virtual) = stat_target_fingerprint(target);
+            let filename = compute_disk_cache_filename(target, mtime, size);
+            (dir, filename, is_virtual)
+        });
+        if let Some((ref dir, ref filename, is_virtual)) = disk_info {
+            if let Some(hit) = read_disk_cached_icon(dir, filename, is_virtual) {
+                if let Ok(mut guard) = cache.lock() {
+                    guard.insert(key.clone(), Some(hit.clone()));
+                }
+                return Some(hit);
+            }
+        }
+        let extracted = extract_windows_icon_uncached(target);
+        if let Some(ref data_url) = extracted {
+            if let Some((ref dir, ref filename, _)) = disk_info {
+                write_disk_cached_icon(dir, filename, data_url);
+            }
+        }
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(key.clone(), extracted.clone());
+        }
+        extracted
+    })
 }
 
 #[cfg(test)]
@@ -1072,5 +1343,66 @@ mod tests {
         let url = encode_image_data_url_bytes(b"\x89PNG\r\n\x1a\n\x00").unwrap();
         assert!(url.starts_with("data:image/png;base64,"));
         assert!(encode_image_data_url_bytes(b"hello world").is_err());
+    }
+
+    #[test]
+    fn disk_cache_roundtrip_invalidation_and_pruning() {
+        let f1 = compute_disk_cache_filename("C:\\Apps\\Chrome.exe", Some(1000), Some(2048));
+        let f2 = compute_disk_cache_filename("c:\\apps\\chrome.exe", Some(1000), Some(2048));
+        let f3 = compute_disk_cache_filename("C:\\Apps\\Chrome.exe", Some(1001), Some(2048));
+        assert_eq!(f1, f2, "cache key must be case-insensitive");
+        assert_ne!(f1, f3, "mtime change must invalidate cached icon filename");
+
+        let dir = std::env::temp_dir().join(format!(
+            "lume-icon-cache-test-{}-{}",
+            std::process::id(),
+            fnv1a_64(f1.as_bytes())
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let data_url =
+            encode_rgba_png_data_url(2, 2, vec![10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255])
+                .unwrap();
+        write_disk_cached_icon(&dir, &f1, &data_url);
+        let read_back = read_disk_cached_icon(&dir, &f1, false).expect("cached icon should read back");
+        assert_eq!(read_back, data_url);
+
+        // Write 2 more distinct files and prune down to max 2 files
+        let f4 = compute_disk_cache_filename("C:\\Apps\\Edge.exe", Some(1), Some(1));
+        let f5 = compute_disk_cache_filename("C:\\Apps\\Code.exe", Some(2), Some(2));
+        write_disk_cached_icon(&dir, &f4, &data_url);
+        write_disk_cached_icon(&dir, &f5, &data_url);
+        prune_disk_cache_dir(&dir, 2, DISK_CACHE_MAX_BYTES);
+        let remaining = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("png"))
+            .count();
+        assert!(remaining <= 2, "prune must enforce max_files bound, got {remaining}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn singleflight_deduplicates_concurrent_icon_work() {
+        use std::sync::atomic::AtomicUsize;
+        let runs = Arc::new(AtomicUsize::new(0));
+        let key = format!("sf-test-{}", std::process::id());
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let r = runs.clone();
+            let k = key.clone();
+            handles.push(std::thread::spawn(move || {
+                run_singleflight(&k, || {
+                    r.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(30));
+                    Some("data:image/png;base64,AAAA".to_string())
+                })
+            }));
+        }
+        for h in handles {
+            assert_eq!(h.join().unwrap().as_deref(), Some("data:image/png;base64,AAAA"));
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "concurrent callers must share exactly 1 extraction");
     }
 }

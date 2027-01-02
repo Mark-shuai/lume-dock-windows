@@ -1302,12 +1302,16 @@ ipcMain.handle('system-info:monitor', async () => {
   catch { return empty; }
 });
 
-ipcMain.handle('dock:set-height', (_event, height) => {
+ipcMain.handle('dock:set-height', (_event, height, opts) => {
   if (_event?.sender && _event.sender === settingsWin?.webContents) return;
   if (!win || win.isDestroyed()) return;
   expanded = Number(height) >= 300;
   popoverOpen = false;
-  if (!expanded) layout = { ...layout, launcherFullscreen: false };
+  if (!expanded) {
+    layout = { ...layout, launcherFullscreen: false };
+  } else if (opts && typeof opts === 'object' && typeof opts.launcherFullscreen === 'boolean') {
+    layout = { ...layout, launcherFullscreen: opts.launcherFullscreen };
+  }
   syncAutoHideTimer();
   syncMediaMonitor();
   panelHeight = Math.min(Math.max(Number(height) || 600, 300), 920);

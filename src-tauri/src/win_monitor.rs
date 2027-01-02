@@ -343,6 +343,7 @@ pub fn spawn_background_monitor(
         let mut snap_last_zones: Vec<Rect> = Vec::new();
         #[cfg(not(windows))]
         let mut last_media_state = crate::win_shell::MediaState::default();
+        let mut display_mode = String::with_capacity(16);
         loop {
             std::thread::sleep(Duration::from_millis(next_sleep_ms));
             let Some(_win) = app.get_webview_window("main") else {
@@ -365,14 +366,15 @@ pub fn spawn_background_monitor(
                 _auto_hide,
                 dodge,
                 fs_hide,
-                display_mode,
                 media_enabled,
                 top_bar_enabled,
                 hit_version,
-                _taskbar_mode,
-                _taskbar_appearance,
+                taskbar_full_hide,
+                taskbar_custom_appearance,
             ) = {
                 let g = state.lock_ok();
+                display_mode.clear();
+                display_mode.push_str(&g.display_mode);
                 (
                     g.power_paused,
                     g.boss_hidden,
@@ -387,12 +389,11 @@ pub fn spawn_background_monitor(
                     g.auto_hide,
                     g.dodge_window,
                     g.fullscreen_hide,
-                    g.display_mode.clone(),
                     g.media_enabled,
                     g.top_bar_enabled,
                     g.hit_rects_version,
-                    g.taskbar_mode.clone(),
-                    g.taskbar_appearance.clone(),
+                    g.taskbar_mode == "full-hide",
+                    g.taskbar_appearance != "default",
                 )
             };
             if last_keep_awake.elapsed() >= Duration::from_millis(900) {
@@ -572,11 +573,11 @@ pub fn spawn_background_monitor(
                 last_activity_at.elapsed().as_millis() as u64,
             );
             #[cfg(not(windows))]
-            let _ = preview_open;
+            let _ = (preview_open, taskbar_full_hide, taskbar_custom_appearance);
 
             #[cfg(windows)]
             {
-                if _taskbar_mode == "full-hide"
+                if taskbar_full_hide
                     && last_taskbar_guard.elapsed() >= Duration::from_millis(350)
                 {
                     last_taskbar_guard = Instant::now();
@@ -584,8 +585,8 @@ pub fn spawn_background_monitor(
                         apply_all_dock_bounds(&app, &state);
                     }
                 }
-                if _taskbar_appearance != "default"
-                    && _taskbar_mode != "full-hide"
+                if taskbar_custom_appearance
+                    && !taskbar_full_hide
                     && last_tb_appearance_guard.elapsed() >= Duration::from_millis(600)
                 {
                     last_tb_appearance_guard = Instant::now();
@@ -1700,7 +1701,7 @@ pub fn spawn_background_monitor(
                     _auto_hide,
                     dodge,
                     fs_hide,
-                    display_mode,
+                    &display_mode,
                     media_enabled,
                     top_bar_enabled,
                     expanded,

@@ -373,6 +373,11 @@ app.whenReady().then(async () => {
 
     await js('document.querySelector("#closeLauncher").click()');
     await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'close button hides launcher');
+    // Route AE E2E: warm reopen preserves cached catalog and renders app cards immediately
+    await js('document.querySelector("#appsButton").click()');
+    await until(() => js('document.querySelector("#launcherPanel").hidden === false && document.querySelectorAll("#appGrid .app-cell").length > 0'), 'warm reopen renders launcher cards immediately');
+    await js('document.querySelector("#closeLauncher").click()');
+    await until(() => js('document.querySelector("#launcherPanel").hidden === true'), 'close after warm reopen hides launcher');
     assert.deepEqual(errors, []);
     console.log('Launcher UI passed: button, grid, density modes (standard/compact/list), Chinese/English/pinyin search, usage boost, quick calc & commands, v0.32.0 macOS zoom-back close/elevated/reveal/audio/json/regex/scene, persistence, 720px layout, and fullscreen Launchpad');
     app.exit(0);

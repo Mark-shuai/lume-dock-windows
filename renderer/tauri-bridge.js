@@ -95,7 +95,11 @@
     getBattery: () => invoke('cmd_get_battery'),
     getSystemMonitor: () => invoke('cmd_get_system_monitor'),
     adjustVolume: (delta, mute = false) => invoke('cmd_adjust_volume', { delta: Number(delta) || 0, mute: mute === true }),
-    setHeight: (height) => invoke('cmd_set_height', { height: Number(height) || 188 }),
+    setHeight: (height, opts) => invoke('cmd_set_height', {
+      height: Number(height) || 188,
+      launcherOpen: typeof opts?.launcherOpen === 'boolean' ? opts.launcherOpen : null,
+      launcherFullscreen: typeof opts?.launcherFullscreen === 'boolean' ? opts.launcherFullscreen : null,
+    }),
     setPopoverOpen: (open) => invoke('cmd_set_popover_open', { open: open === true }),
     showWindowPreview: (request) => invoke('cmd_show_window_preview', { request }),
     hideWindowPreview: () => invoke('cmd_hide_window_preview').catch(() => {}),

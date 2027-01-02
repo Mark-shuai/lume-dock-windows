@@ -60,6 +60,8 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
   const ICON_CACHE_LIMIT = 256;
   const ICON_MAX_DATA_URL_LENGTH = 128 * 1024;
   const ICON_CACHE_BYTES = 4 * 1024 * 1024;
+  const WARM_CLOSE_ICON_LIMIT = 72;
+  const WARM_CLOSE_ICON_BYTES = 1800 * 1024;
   const ICON_MISS_COOLDOWN_MS = 10_000;
   let iconCacheBytes = 0;
   let activeIcons = 0;
@@ -1032,15 +1034,32 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     iconGeneration++;
   }
 
+  function trimWarmIconCache(maxEntries, maxBytes) {
+    if (maxEntries <= 0 || maxBytes <= 0) {
+      iconCache.clear();
+      iconMissUntil.clear();
+      iconCacheBytes = 0;
+      return;
+    }
+    while (iconCache.size > maxEntries || iconCacheBytes > maxBytes) {
+      const oldest = iconCache.keys().next().value;
+      if (oldest === undefined) break;
+      iconCacheBytes -= (iconCache.get(oldest)?.length || 0) * 2;
+      iconCache.delete(oldest);
+    }
+    if (iconCacheBytes < 0) iconCacheBytes = 0;
+  }
+
   function flushDeferredCloseCleanup() {
     deferredCleanupTimer = null;
     if (!panel.hidden || opening || closing) return;
     grid.replaceChildren();
     if (quickBar) { quickBar.replaceChildren(); quickBar.hidden = true; }
     iconPending.clear();
-    iconCache.clear();
     iconMissUntil.clear();
-    iconCacheBytes = 0;
+    // Keep a bounded warm LRU slice of recently viewed HD icons so reopening
+    // All Apps renders crisp icons on frame 0 without re-fetching over IPC.
+    trimWarmIconCache(WARM_CLOSE_ICON_LIMIT, WARM_CLOSE_ICON_BYTES);
   }
 
   function cancelPendingClose() {
@@ -1069,10 +1088,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     syncModeHeaderButton();
     document.querySelector('#dock').inert = true;
     document.querySelector('#settingsPanel').inert = true;
-    try { await onLauncherVisibility?.(true); } catch {}
-    try { await onFullscreenChange?.(fs); } catch {}
+    // Update JS state synchronously and commit ONE atomic native expand IPC
+    // (replaces 3 sequential setLayout + setLayout + setHeight round-trips).
+    try { onLauncherVisibility?.(true, { deferLayout: true }); } catch {}
+    try { onFullscreenChange?.(fs, { deferLayout: true }); } catch {}
     const targetHeight = fs ? 900 : Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
-    try { await window.dockAPI?.setHeight?.(targetHeight); }
+    try { await window.dockAPI?.setHeight?.(targetHeight, { launcherOpen: true, launcherFullscreen: fs }); }
     catch { notify('启动台窗口调整失败，请重试'); }
     if (seq !== openSeq || closing) {
       opening = false;
@@ -1134,8 +1155,6 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     activeQuick = { calc: null, actions: [], hasResults: false };
     filtered = [];
     entryIndex = null;
-    catalog = [];
-    identities.clear();
     loaded = false;
     document.querySelector('#dock').inert = false;
     // Defer heavy DOM subtree destruction & 4MB iconCache GC until after the Dock has
@@ -1212,6 +1231,12 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
       queuedIconKeys.clear();
       iconGeneration++;
       iconPending.clear();
+      if (panel.hidden) {
+        catalog = [];
+        identities.clear();
+        entryIndex = null;
+        trimWarmIconCache(0, 0);
+      }
       return;
     }
     // Drop cached misses before re-observing visible cells so interrupted loads recover cleanly.
@@ -1469,9 +1494,9 @@ window.createLauncher = function createLauncher({ getPinned, getLibrary = () => 
     const fs = isFullscreenMode();
     panel.classList.toggle('is-fullscreen', fs);
     syncModeHeaderButton();
-    try { await onFullscreenChange?.(fs); } catch {}
+    try { onFullscreenChange?.(fs, { deferLayout: true }); } catch {}
     const targetHeight = fs ? 900 : Math.max(440, Math.min(900, Number(getLauncherHeight?.()) || 740));
-    try { await window.dockAPI?.setHeight?.(targetHeight); } catch {}
+    try { await window.dockAPI?.setHeight?.(targetHeight, { launcherOpen: true, launcherFullscreen: fs }); } catch {}
     if (!panel.hidden) {
       renderGrid(true);
       requestAnimationFrame(() => { if (!panel.hidden) renderGrid(true); });

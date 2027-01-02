@@ -1371,7 +1371,10 @@ app.whenReady().then(async () => {
     await prefs('document.querySelector(\'[data-preset="macos-light"]\').click()');
     await until(() => js('document.documentElement.dataset.theme === "light" && settings.dockShape === "pill" && settings.iconReflection === false'), 'restored macos-light cleanly before screenshot');
 
-    // v0.33.2: Built-in Windhawk Styler Glass Config panel defaults OFF & renders live Win11 Start Menu + Notification/Calendar YAML/JSON
+    // v0.33.2 + Route AF: Built-in Windhawk Styler Glass Config panel defaults OFF, lazy-loads windhawk-styler.js on expand, & renders live Win11 Start Menu + Notification/Calendar YAML/JSON
+    assert.equal(await prefs('typeof window.windhawkStyler'), 'undefined', 'Settings boot must lazy-load windhawk-styler.js until #windhawkFold is expanded');
+    await prefs('(() => { const f = document.querySelector("#windhawkFold"); if (f) f.open = true; })()');
+    await until(() => prefs('Boolean(window.windhawkStyler?.buildWindhawkBundle) && (document.querySelector("#windhawkConfigPreview")?.textContent || "").includes("Border#AcrylicBorder")'), 'expanding #windhawkFold lazy-loads windhawk-styler.js and renders YAML preview');
     const whInitial = await prefs(`(() => ({
       startChecked: document.querySelector('#windhawkStartMenuSyncToggle')?.checked,
       notifChecked: document.querySelector('#windhawkNotifCenterSyncToggle')?.checked,
@@ -1396,7 +1399,7 @@ app.whenReady().then(async () => {
     const whNotifJsonRaw = await prefs('document.querySelector("#windhawkConfigPreview").textContent');
     const whNotifJson = JSON.parse(whNotifJsonRaw);
     assert.equal(whNotifJson['controlStyles[0].target'], 'Grid#NotificationCenterGrid', 'Windhawk JSON tab outputs valid flat Windhawk Advanced JSON');
-    await prefs('document.querySelector("#windhawkFmtYaml").click(); document.querySelector("#windhawkTabStart").click();');
+    await prefs('document.querySelector("#windhawkFmtYaml").click(); document.querySelector("#windhawkTabStart").click(); const f = document.querySelector("#windhawkFold"); if (f) f.open = false;');
 
     // v0.33.3: GitHub update acceleration channel defaults to auto and syncs between Settings & Update Dialog
     await prefs('window.selectSettingsTab("position")');
@@ -2367,6 +2370,23 @@ app.whenReady().then(async () => {
     assert.ok(clockScaleRes.at36.font < clockScaleRes.at64.font && clockScaleRes.at36.w < clockScaleRes.at64.w, `clock font and width must scale down proportionally: ${JSON.stringify(clockScaleRes)}`);
     assert.equal(clockScaleRes.at28Max.insidePill, true, `even maxed 84px clockHeight at 28px iconSize + 4px padY must never protrude out of glass pill: ${JSON.stringify(clockScaleRes)}`);
 
+    // Route AF E2E: .dock.is-hovering class (zero hot :has())
+    stage = 'route-af-hover';
+    const hoverClsRes = await js(`(() => {
+      const row = document.querySelector('#dockRow');
+      const dockEl = document.querySelector('#dock');
+      const cell = row?.querySelector('.dock-item:not(.dock-separator)');
+      if (!row || !dockEl || !cell) return { skipped: true };
+      const r = cell.getBoundingClientRect();
+      row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      const onHover = dockEl.classList.contains('is-hovering');
+      row.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }));
+      const afterLeave = dockEl.classList.contains('is-hovering');
+      return { onHover, afterLeave };
+    })()`);
+    assert.equal(hoverClsRes.onHover, true, 'dock-motion must set .dock.is-hovering on pointermove');
+    assert.equal(hoverClsRes.afterLeave, false, 'dock-motion must clear .dock.is-hovering on pointerleave');
+
     panel.setBounds({ width: 620, height: 360 }); await pause(250);
     assert.equal(await prefs('document.querySelector(".panel-body").scrollHeight>document.querySelector(".panel-body").clientHeight'), true);
     assert.equal(await prefs('document.querySelector("#closeSettings").getBoundingClientRect().bottom<innerHeight'), true);
@@ -2396,6 +2416,16 @@ app.whenReady().then(async () => {
     assert.equal(await js('settings.iconSize'), 48);
     assert.equal(await js('recentItems[0]?.target'), 'C:/Apps/FromDock.exe');
     assert.equal(await js('items.some(item=>item.target==="C:/Apps/FromSettings.exe")'), false);
+    // Route AF cold-boot E2E: none of the 4 heavy non-boot scripts load eagerly, and toggleCalendarFlyout lazy-loads lunar-calendar.js
+    stage = 'route-af-cold-lazy';
+    assert.equal(await js('typeof window.windhawkStyler'), 'undefined', 'cold dock boot must not eagerly load windhawk-styler.js');
+    assert.equal(await js('typeof window.lumeCalendar'), 'undefined', 'cold dock boot must not eagerly load lunar-calendar.js');
+    assert.equal(await js('typeof window.lumeDesktopWidgets'), 'undefined', 'cold dock boot must not eagerly load desktop-widgets.js');
+    assert.equal(await js('typeof window.lumeSoundFx'), 'undefined', 'cold dock boot must not eagerly load sound-fx.js');
+    await js('void toggleCalendarFlyout()');
+    await until(() => js('Boolean(window.lumeCalendar) && !document.querySelector("#calendarPopover").hidden && document.querySelectorAll("#calGrid .cal-cell").length >= 28'), 'toggleCalendarFlyout lazy-loads lunar-calendar.js on demand from cold boot');
+    await js('closeAllStatusFlyouts()');
+    await until(() => js('document.querySelector("#calendarPopover").hidden === true'), 'calendar popover closes cleanly');
     assert.deepEqual(errors, []);
     console.log('Floating settings passed: movable/resizable native window, live Dock preview, auto-hide suspension, shared items/preferences/recent state, single polling owner, close/reopen and persisted reload.');
     app.exit(0);

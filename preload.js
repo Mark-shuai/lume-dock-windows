@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld('dockAPI', {
   importConfig: () => ipcRenderer.invoke('config:import'),
   getBattery: () => ipcRenderer.invoke('system-info:battery'),
   getSystemMonitor: () => ipcRenderer.invoke('system-info:monitor'),
-  setHeight: (height) => ipcRenderer.invoke('dock:set-height', height),
+  setHeight: (height, opts) => ipcRenderer.invoke('dock:set-height', height, opts),
   setPopoverOpen: (open) => ipcRenderer.invoke('dock:set-popover-open', open === true),
   setLayout: (layout) => ipcRenderer.invoke('dock:set-layout', layout),
   setFullscreenHide: (enabled) => ipcRenderer.invoke('dock:set-fullscreen-hide', enabled),

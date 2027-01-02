@@ -655,6 +655,9 @@
     }
 
     async function toggleCalendarFlyout() {
+      if (!globalScope.lumeCalendar && typeof globalScope.lumeLoadScript === 'function') {
+        try { await globalScope.lumeLoadScript('./lunar-calendar.js'); } catch {}
+      }
       const now = new Date();
       calViewYear = now.getFullYear();
       calViewMonth = now.getMonth();

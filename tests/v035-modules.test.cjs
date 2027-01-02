@@ -586,9 +586,10 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(dockIslandsJs, /const childRects = new Array/);
   assert.match(launcherJs, /function scheduleLocalFileQuickItems\b/);
 
+  const appearancePresetsUiJs = fs.readFileSync(path.join(ROOT, 'renderer/appearance-presets-ui.js'), 'utf8');
   assert.match(appJs, /function restoreVisualSnapshot\b/);
-  assert.match(appJs, /const miniDock = \$pref\('#settingsMiniDock'\)/);
-  assert.match(appJs, /setCssVar\(miniDock, '--mini-radius'/);
+  assert.match(appearancePresetsUiJs, /const miniDock = \$pref\('#settingsMiniDock'\)/);
+  assert.match(appearancePresetsUiJs, /setCssVar\(miniDock, '--mini-radius'/);
   assert.match(settingsUiJs, /range-label-text/);
   assert.match(settingsUiJs, /SEARCH_COALESCE_MS\s*=\s*45/);
   assert.match(settingsUiJs, /function scheduleSettingsSearchFilter\b/);
@@ -635,7 +636,8 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(html, /id="taskbarXamlNotice"/);
   assert.match(html, /Win11 22H2–26H2 XAML/);
   assert.match(i18nJs, /#taskbarXamlNotice/);
-  assert.match(appJs, /setPrefHidden\('#taskbarXamlNotice'/);
+  const healthImportUiJs = fs.readFileSync(path.join(ROOT, 'renderer/health-import-ui.js'), 'utf8');
+  assert.match(healthImportUiJs, /setPrefHidden\('#taskbarXamlNotice'/);
 
   // 25. Routes O + P + Q + R (v0.35.12): Win11 26H2 top-taskbar & TranslucentTB anti-flicker & Mica Alt, O(1) hit-rects & drag-throttle & SVG memoization, modified-filter anti-jump & scroll restore & search tab-jump pills, frontend + Rust modularization
   const winBackdropRs = fs.readFileSync(path.join(srcDir, 'win_backdrop.rs'), 'utf8');
@@ -656,7 +658,7 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(appJs, /const hitRectDomCache = new Map/);
   assert.match(appJs, /function getHitRectEl\b/);
   assert.match(appJs, /let deferredDragUiSync = false/);
-  assert.match(appJs, /let cachedPresetButtons = null/);
+  assert.match(appearancePresetsUiJs, /let cachedPresetButtons = null/);
   assert.match(appJs, /var lastDynamicItemsSig = ''/);
   assert.match(settingsUiJs, /function getModFilterRefs\b/);
   assert.match(iconsJs, /function memoizeSvgUrl\b/);
@@ -743,7 +745,8 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
   assert.match(shellRs, /pub has_battery:\s*bool/);
   assert.match(shellRs, /pub fn parse_power_status\b/);
   assert.match(winBackdropRs, /pub fn apply_rounded_corners\b/);
-  assert.match(libRs, /win_backdrop::apply_rounded_corners/);
+  const cmdDockRs = fs.readFileSync(path.join(srcDir, 'cmd_dock.rs'), 'utf8');
+  assert.match(cmdDockRs, /win_backdrop::apply_rounded_corners/);
   const stateRs = fs.readFileSync(path.join(srcDir, 'state.rs'), 'utf8');
   assert.match(stateRs, /let has_top_inset = work_area\.y > display\.y \+ 4/);
   assert.match(appJs, /(?:let|var) energySaverActive = false/);
@@ -763,9 +766,10 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
       );
     }
   }
-  assert.match(appJs, /(?:let|var) dockWidgetNodeCache = null/);
+  const dockWidgetsUiJs = fs.readFileSync(path.join(ROOT, 'renderer/dock-widgets-ui.js'), 'utf8');
+  assert.match(dockWidgetsUiJs, /(?:let|var) dockWidgetNodeCache = null/);
   assert.match(appJs, /function updateDockWidgetVisuals\(onlyKinds = null\)/);
-  assert.match(appJs, /updateDockWidgetVisuals\(\['clock'\]\)/);
+  assert.match(dockWidgetsUiJs, /updateDockWidgetVisuals\(\['clock'\]\)/);
   assert.match(stateRs, /pub dodge_exclude_apps:\s*Arc<Vec<String>>/);
   assert.match(winMonitorRs, /Arc::clone\(&g\.dodge_exclude_apps\)/);
 
@@ -1090,5 +1094,125 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     assert.match(launcherJs32, /addEventListener\('animationend',\s*closeAnimHandler\)/);
     assert.match(appJs, /function schedulePostResizeRefresh\b/);
     assert.match(appJs, /is-dock-revealing/);
+  }
+
+  // 33. Routes AE + AF + AG + AH: Atomic Launcher IPC + bounded warm LRU icon cache, lazy-loaded non-boot scripts + zero hot :has() selectors, Rust icon disk cache + singleflight + zero-alloc 22Hz monitor loop, and breaking lib.rs / win_windows.rs / app.js (<10k lines)
+  {
+    const tauriBridgeJs = fs.readFileSync(path.join(ROOT, 'renderer/tauri-bridge.js'), 'utf8');
+    const preloadJs = fs.readFileSync(path.join(ROOT, 'preload.js'), 'utf8');
+    const mainJs = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const launcherJs33 = fs.readFileSync(path.join(ROOT, 'renderer/launcher.js'), 'utf8');
+    const windhawkUiJs = fs.readFileSync(path.join(ROOT, 'renderer/windhawk-ui.js'), 'utf8');
+    const trayPopoversJs = fs.readFileSync(path.join(ROOT, 'renderer/tray-status-popovers-ui.js'), 'utf8');
+    const winIconsRs = fs.readFileSync(path.join(srcDir, 'win_icons.rs'), 'utf8');
+    const cmdShortcutsRs = fs.readFileSync(path.join(srcDir, 'cmd_shortcuts.rs'), 'utf8');
+    const winWindowOpsRs = fs.readFileSync(path.join(srcDir, 'win_window_ops.rs'), 'utf8');
+
+    // AE: Atomic single-IPC Launcher open + bounded warm LRU icon cache
+    assert.match(cmdDockRs, /launcher_open:\s*Option<bool>/);
+    assert.match(cmdDockRs, /launcher_fullscreen:\s*Option<bool>/);
+    assert.match(tauriBridgeJs, /setHeight:\s*\(height,\s*opts\)/);
+    assert.match(preloadJs, /setHeight:\s*\(height,\s*opts\)/);
+    assert.match(mainJs, /ipcMain\.handle\('dock:set-height',\s*\(_event,\s*height,\s*opts\)/);
+    assert.match(launcherJs33, /const WARM_CLOSE_ICON_LIMIT\s*=\s*72/);
+    assert.match(launcherJs33, /const WARM_CLOSE_ICON_BYTES\s*=\s*1800 \* 1024/);
+    assert.match(launcherJs33, /function trimWarmIconCache\b/);
+    assert.match(launcherJs33, /deferLayout:\s*true/);
+    assert.match(launcherJs33, /launcherOpen:\s*true,\s*launcherFullscreen:\s*fs/);
+
+    // AF: Lazy-load 4 heavy non-boot scripts + eliminate hot :has() selectors
+    for (const lazySrc of ['./windhawk-styler.js', './desktop-widgets.js', './lunar-calendar.js', './sound-fx.js']) {
+      assert.equal(html.includes(`src="${lazySrc}"`), false, `index.html must lazy-load ${lazySrc} instead of blocking boot`);
+    }
+    assert.match(windhawkUiJs, /lumeLoadScript\(['"]\.\/windhawk-styler\.js['"]\)/);
+    assert.match(trayPopoversJs, /lumeLoadScript\(['"]\.\/lunar-calendar\.js['"]\)/);
+    assert.match(appJs, /lumeLoadScript\(['"]\.\/sound-fx\.js['"]\)/);
+    assert.match(appJs, /lumeLoadScript\(['"]\.\/desktop-widgets\.js['"]\)/);
+    assert.equal(stylesCss.includes('.dock:has(.dock-item:hover)'), false, 'styles.css must replace hot .dock:has(.dock-item:hover) with .dock.is-hovering');
+    assert.equal(stylesCss.includes('.dock:has(.dock-row.is-scrollable)'), false, 'styles.css must replace hot .dock:has(.dock-row.is-scrollable) with .dock.is-scrollable');
+    assert.match(stylesCss, /\.dock\.is-hovering\b/);
+    assert.match(stylesCss, /\.dock\.is-scrollable\b/);
+    assert.match(dockMotionJs, /is-hovering/);
+    assert.match(dockMotionJs, /is-scrollable/);
+
+    // AG: Rust icon disk cache + singleflight dedup + PID path cache + stack buffer + zero-alloc monitor loop
+    assert.match(winIconsRs, /pub fn init_disk_cache_dir\b/);
+    assert.match(winIconsRs, /fn compute_disk_cache_filename\b/);
+    assert.match(winIconsRs, /fn run_singleflight\b/);
+    assert.match(winIconsRs, /fn prune_disk_cache_dir\b/);
+    assert.match(libRs, /win_icons::init_disk_cache_dir/);
+    assert.match(libRs, /icon-cache-v1/);
+    assert.match(winWinRs, /static PID_PATH_CACHE\b/);
+    assert.match(winWinRs, /\[0u16;\s*520\]/);
+    assert.match(winMonitorRs, /taskbar_full_hide/);
+    assert.match(winMonitorRs, /taskbar_custom_appearance/);
+
+    // AH: Rust splits (cmd_shortcuts, cmd_dock, win_window_ops) & Frontend app.js < 10,000 lines
+    for (const modName of ['cmd_shortcuts', 'cmd_dock', 'win_window_ops']) {
+      assert.match(libRs, new RegExp(`^mod ${modName};`, 'm'), `lib.rs must declare mod ${modName}`);
+    }
+    assert.ok(libRs.split('\n').length < 2100, `lib.rs must stay <2100 lines after Route AH split, got ${libRs.split('\n').length}`);
+    assert.ok(winWinRs.split('\n').length < 3200, `win_windows.rs must stay <3200 lines after Route AH split, got ${winWinRs.split('\n').length}`);
+    assert.ok(appJs.split('\n').length < 10000, `renderer/app.js must break below 10,000 lines after Route AH split, got ${appJs.split('\n').length}`);
+
+    for (const [label, src] of [
+      ['win_icons.rs', winIconsRs],
+      ['cmd_shortcuts.rs', cmdShortcutsRs],
+      ['cmd_dock.rs', cmdDockRs],
+      ['win_window_ops.rs', winWindowOpsRs],
+    ]) {
+      const prod = src.split('#[cfg(test)]')[0];
+      assert.equal(/\.lock\(\)\.unwrap\(\)/.test(prod), false, `${label} must have 0 non-test .lock().unwrap()`);
+      for (const banned of ['CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'LoadLibraryW']) {
+        assert.equal(src.includes(banned), false, `${label} must never contain injection API ${banned}`);
+      }
+      if (label.startsWith('cmd_')) {
+        assert.equal(/#\[tauri::command\]\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+/.test(src), false, `${label} must have 0 synchronous #[tauri::command]`);
+      }
+    }
+
+    const newFrontendModules = [
+      './appearance-presets-ui.js',
+      './dock-tray-ui.js',
+      './dock-widgets-ui.js',
+      './updater-ui.js',
+      './drop-shelf-ui.js',
+      './health-import-ui.js',
+    ];
+    for (const scriptSrc of newFrontendModules) {
+      const pos = html.indexOf(scriptSrc);
+      assert.ok(pos > 0 && pos < appIdx, `index.html must load ${scriptSrc} before app.js`);
+    }
+
+    const presetsMod = require(path.join(ROOT, 'renderer/appearance-presets-ui.js'));
+    assert.equal(typeof presetsMod.createAppearancePresetsUI, 'function');
+    assert.ok(presetsMod.APPEARANCE_PRESETS['liquid-glass']);
+    const snap = presetsMod.extractVisualSnapshot({ theme: 'dark', glassBlur: 32, unrelatedKey: 'drop-me' });
+    assert.deepEqual(snap, { theme: 'dark', glassBlur: 32 });
+
+    const dockTrayMod = require(path.join(ROOT, 'renderer/dock-tray-ui.js'));
+    assert.equal(dockTrayMod.isTrayTwoRowStackActive({ dockTrayLayout: 'vertical', dockTrayIconSize: 36 }), true);
+    assert.equal(dockTrayMod.isTrayTwoRowStackActive({ dockTrayLayout: 'vertical', dockTrayIconSize: 48 }), false);
+    assert.equal(dockTrayMod.getEffectiveTrayInlineLimit({ dockTrayLayout: 'horizontal', dockTrayIconSize: 52 }), 5);
+    assert.equal(dockTrayMod.trayEntryHideKey({ target: 'C:\\Apps\\Steam\\steam.exe', name: 'Steam' }), 'steam.exe');
+    assert.equal(dockTrayMod.trayNormalizeTitleToken('雷神加速器 - 加速中'), '雷神加速器');
+
+    const widgetsMod = require(path.join(ROOT, 'renderer/dock-widgets-ui.js'));
+    assert.equal(widgetsMod.formatCompactRate(512), '512B');
+    assert.equal(widgetsMod.formatCompactRate(2048), '2K');
+    assert.equal(widgetsMod.formatCompactRate(5 * 1024 * 1024), '5.0M');
+
+    const updaterMod = require(path.join(ROOT, 'renderer/updater-ui.js'));
+    assert.equal(updaterMod.formatUpdateBytes(0), '');
+    assert.equal(updaterMod.formatUpdateBytes(5 * 1048576), '5.00 MiB');
+
+    const dropShelfMod = require(path.join(ROOT, 'renderer/drop-shelf-ui.js'));
+    assert.equal(dropShelfMod.canAcceptDroppedFiles({ target: 'C:\\Apps\\Code.exe' }), true);
+    assert.equal(dropShelfMod.canAcceptDroppedFiles({ type: 'separator' }), false);
+    assert.equal(dropShelfMod.canAcceptDroppedFiles({ target: 'https://example.com' }), false);
+    assert.equal(dropShelfMod.usageTodayKey(new Date(2027, 0, 2)), '2027-01-02');
+
+    const healthImportMod = require(path.join(ROOT, 'renderer/health-import-ui.js'));
+    assert.equal(typeof healthImportMod.createHealthImportUI, 'function');
   }
 });

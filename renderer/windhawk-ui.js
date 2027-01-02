@@ -32,6 +32,14 @@
     let windhawkAutoSyncTimer = null;
     let lastWindhawkSyncedSig = '';
 
+    async function ensureWindhawkStyler() {
+      if (window.windhawkStyler?.buildWindhawkBundle) return true;
+      if (typeof window.lumeLoadScript === 'function') {
+        try { await window.lumeLoadScript('./windhawk-styler.js'); } catch {}
+      }
+      return Boolean(window.windhawkStyler?.buildWindhawkBundle);
+    }
+
     function getActiveWindhawkBundle() {
       if (!window.windhawkStyler?.buildWindhawkBundle) return null;
       const settings = getSettings();
@@ -87,6 +95,12 @@
       const previewEl = document.querySelector('#windhawkConfigPreview');
       const metaEl = document.querySelector('#windhawkPaletteMeta');
       if (!previewEl && !metaEl) return;
+      const fold = document.querySelector('#windhawkFold');
+      if (fold && !fold.open && !window.windhawkStyler?.buildWindhawkBundle) return;
+      if (!window.windhawkStyler?.buildWindhawkBundle) {
+        void ensureWindhawkStyler().then((ok) => { if (ok) refreshPreview(); });
+        return;
+      }
       const bundle = getActiveWindhawkBundle();
       const targetCfg = getActiveWindhawkTargetConfig(bundle);
       if (!bundle || !targetCfg) return;
@@ -163,6 +177,7 @@
     }
 
     async function applyForTarget(which, { silent = false } = {}) {
+      await ensureWindhawkStyler();
       const bundle = getActiveWindhawkBundle();
       if (!bundle) return { ok: false };
       const targetCfg = which === 'notif' ? bundle.notificationCenter : bundle.startMenu;
@@ -205,6 +220,7 @@
       if (!windhawkStatusCache?.canWriteDirectly) return;
       clearTimeout(windhawkAutoSyncTimer);
       windhawkAutoSyncTimer = setTimeout(async () => {
+        await ensureWindhawkStyler();
         const s = getSettings();
         const bundle = getActiveWindhawkBundle();
         if (!bundle) return;
@@ -288,6 +304,7 @@
       }
     });
     document.querySelector('#windhawkCopyBtn')?.addEventListener('click', async () => {
+      await ensureWindhawkStyler();
       const targetCfg = getActiveWindhawkTargetConfig();
       if (!targetCfg) return;
       const text = windhawkFormat === 'json' ? targetCfg.json : targetCfg.yaml;
@@ -305,6 +322,7 @@
       await applyForTarget(windhawkTarget, { silent: false });
     });
     document.querySelector('#windhawkExportBtn')?.addEventListener('click', async () => {
+      await ensureWindhawkStyler();
       const targetCfg = getActiveWindhawkTargetConfig();
       if (!targetCfg) return;
       const ext = windhawkFormat === 'json' ? 'json' : 'yaml';
@@ -333,17 +351,29 @@
     });
     document.querySelector('#windhawkRestoreBtn')?.addEventListener('click', async () => {
       if (!window.dockAPI?.restoreWindhawkModSettings) return;
+      await ensureWindhawkStyler();
       const modId = windhawkTarget === 'notif'
-        ? window.windhawkStyler.NOTIF_CENTER_MOD_ID
-        : window.windhawkStyler.START_MENU_MOD_ID;
+        ? (window.windhawkStyler?.NOTIF_CENTER_MOD_ID || 'windows-11-notification-center-styler')
+        : (window.windhawkStyler?.START_MENU_MOD_ID || 'windows-11-start-menu-styler');
       const res = await window.dockAPI.restoreWindhawkModSettings(modId).catch(() => null);
       await detectLocalStatus({ silent: true });
       showToast(res?.message || '已恢复 Windhawk 原始配置');
     });
 
-    if (document.querySelector('#windhawkConfigPreview')) {
-      refreshPreview();
-      setTimeout(() => void detectLocalStatus({ silent: true }), 180);
+    const whFold = document.querySelector('#windhawkFold');
+    whFold?.addEventListener('toggle', () => {
+      if (whFold.open) {
+        void ensureWindhawkStyler().then(() => {
+          refreshPreview();
+          void detectLocalStatus({ silent: true });
+        });
+      }
+    });
+    if (document.querySelector('#windhawkConfigPreview') && (!whFold || whFold.open)) {
+      void ensureWindhawkStyler().then(() => {
+        refreshPreview();
+        setTimeout(() => void detectLocalStatus({ silent: true }), 180);
+      });
     }
 
     return {

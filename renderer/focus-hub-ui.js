@@ -183,7 +183,10 @@
           clearInterval(pomoTimer);
           pomoTimer = null;
           paintPomoUI();
-          globalScope.lumeSoundFx?.playChime?.();
+          if (globalScope.lumeSoundFx?.playChime) globalScope.lumeSoundFx.playChime();
+          else if (typeof globalScope.lumeLoadScript === 'function') {
+            void globalScope.lumeLoadScript('./sound-fx.js').then(() => globalScope.lumeSoundFx?.playChime?.()).catch(() => {});
+          }
           showToast('🍅 专注倒计时完成！起来活动放松一下吧');
           showDynamicIsland({
             mode: 'focus',

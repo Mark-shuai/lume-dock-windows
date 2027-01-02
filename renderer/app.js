@@ -659,20 +659,8 @@ const groupSelectedCount = document.querySelector('#groupSelectedCount');
 const groupMemberSearch = document.querySelector('#groupMemberSearch');
 const groupMemberList = document.querySelector('#groupMemberList');
 const groupMemberEmpty = document.querySelector('#groupMemberEmpty');
-const desktopImportDialog = document.querySelector('#desktopImportDialog');
-const desktopImportForm = document.querySelector('#desktopImportForm');
-const desktopImportHint = document.querySelector('#desktopImportHint');
-const desktopImportSearch = document.querySelector('#desktopImportSearch');
-const desktopImportSelectAll = document.querySelector('#desktopImportSelectAll');
-const desktopImportSelectNone = document.querySelector('#desktopImportSelectNone');
-const desktopImportList = document.querySelector('#desktopImportList');
-const desktopImportEmpty = document.querySelector('#desktopImportEmpty');
-const desktopImportError = document.querySelector('#desktopImportError');
-const desktopImportCount = document.querySelector('#desktopImportCount');
-const desktopImportSubmit = document.querySelector('#desktopImportSubmit');
 const GROUP_MEMBER_LIMIT = 32;
 let groupDialogState = { mode: 'create', groupId: null, initialItemId: null, selected: new Map(), members: [] };
-let desktopImportState = { items: [], selected: new Set(), loading: false, failed: false };
 let addDialogGroupId = null;
 const legacyMigrationBanner = document.querySelector('#legacyMigrationBanner');
 const legacyMigrationMeta = document.querySelector('#legacyMigrationMeta');
@@ -1668,440 +1656,49 @@ function applyDockPreferences({ forceLayout = false, deferLayout = false } = {})
   if (typeof updateMiniDockPreview === 'function') updateMiniDockPreview();
   scheduleReportHitRects();
 }
-const APPEARANCE_PRESETS = {
-  'macos-dark': { label: '默认深灰', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 35, glassBlur: 28, glassHighlight: 65, glassShadow: 24 },
-  'macos-light': { label: '银灰浅色', theme: 'light', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 22, glassOpacity: 46, glassBlur: 32, glassHighlight: 82, glassShadow: 18 },
-  'liquid-glass': { label: '液态玻璃', theme: 'system', glassStyle: 'liquid', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#64D2FF', glassRadius: 28, glassOpacity: 20, glassBlur: 38, glassHighlight: 90, glassShadow: 16 },
-  'win11-acrylic': { label: 'Win11 亚克力', theme: 'light', glassStyle: 'acrylic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 20, glassOpacity: 44, glassBlur: 32, glassHighlight: 72, glassShadow: 18 },
-  'acrylic-dark': { label: '深邃亚克力', theme: 'dark', glassStyle: 'acrylic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#64D2FF', glassRadius: 20, glassOpacity: 44, glassBlur: 32, glassHighlight: 58, glassShadow: 28 },
-  'aurora-glass': { label: '极光液态', theme: 'dark', glassStyle: 'liquid', glassTexture: 'aurora', hideDockBackground: false, iconReflection: false, accentColor: '#BF5AF2', glassRadius: 28, glassOpacity: 24, glassBlur: 40, glassHighlight: 88, glassShadow: 22 },
-  'crisp-contrast': { label: '沉稳高对比', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#0A84FF', glassRadius: 16, glassOpacity: 62, glassBlur: 14, glassHighlight: 42, glassShadow: 36 },
-  'floating-reflection': { label: '浮空倒影', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: true, iconReflection: true, accentColor: '#64D2FF', glassRadius: 22, glassOpacity: 0, glassBlur: 0, glassHighlight: 0, glassShadow: 0 },
-  'minimal-clear': { label: '透明极简', theme: 'dark', glassStyle: 'liquid', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#E2E8F0', glassRadius: 26, glassOpacity: 10, glassBlur: 18, glassHighlight: 52, glassShadow: 10 },
-  'cyber-neon': { label: '赛博霓虹', theme: 'dark', glassStyle: 'liquid', glassTexture: 'cyber', hideDockBackground: false, iconReflection: false, accentColor: '#FF375F', glassRadius: 18, glassOpacity: 36, glassBlur: 24, glassHighlight: 86, glassShadow: 32 },
-  'warm-paper': { label: '暖白纸感', theme: 'light', glassStyle: 'classic', glassTexture: 'paper', hideDockBackground: false, iconReflection: false, accentColor: '#D97706', glassRadius: 20, glassOpacity: 62, glassBlur: 18, glassHighlight: 72, glassShadow: 16 },
-  'deep-ocean': { label: '深海磨砂', theme: 'dark', glassStyle: 'liquid', glassTexture: 'ocean', hideDockBackground: false, iconReflection: false, accentColor: '#38BDF8', glassRadius: 24, glassOpacity: 40, glassBlur: 34, glassHighlight: 78, glassShadow: 26 },
-  'shelf-3d-glass': { label: '3D 立体台面', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: true, accentColor: '#64D2FF', glassRadius: 14, glassOpacity: 34, glassBlur: 22, glassHighlight: 80, glassShadow: 36, dockShape: 'shelf-3d', separatorStyle: 'glow', indicatorStyle: 'glow-bar' },
-  'mono-minimal': { label: '极简单色', theme: 'dark', glassStyle: 'classic', glassTexture: 'none', hideDockBackground: false, iconReflection: false, accentColor: '#E2E8F0', glassRadius: 20, glassOpacity: 42, glassBlur: 26, glassHighlight: 48, glassShadow: 18, dockShape: 'pill', iconColorize: 'mono', separatorStyle: 'dot', indicatorStyle: 'bar' },
-  'neon-full-bar': { label: '流光贴边条', theme: 'dark', glassStyle: 'liquid', glassTexture: 'cyber', hideDockBackground: false, iconReflection: false, accentColor: '#38BDF8', glassRadius: 18, glassOpacity: 46, glassBlur: 30, glassHighlight: 88, glassShadow: 28, dockShape: 'bar', dockBorderWidth: 2, dockBorderColor: 'accent', separatorStyle: 'glow', indicatorStyle: 'glow-bar' },
-};
-const PRESET_KEYS = ['theme', 'glassStyle', 'glassTexture', 'hideDockBackground', 'iconReflection', 'accentColor', 'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow'];
-const PRESET_EXTRAS = { dockShape: 'pill', dockBorderWidth: 1, dockBorderColor: 'auto', iconColorize: 'none', separatorStyle: 'line', indicatorStyle: 'dot' };
-let cachedPresetButtons = null;
-function syncPresetButtons({ force = false } = {}) {
-  if (!force && continuousTrustedInputDepth > 0) {
-    scheduleDeferredDragUiSync();
-    return;
-  }
-  if (!cachedPresetButtons || (cachedPresetButtons.length && !cachedPresetButtons[0]?.isConnected)) {
-    cachedPresetButtons = [...document.querySelectorAll('[data-preset]')];
-  }
-  for (let i = 0; i < cachedPresetButtons.length; i++) {
-    const button = cachedPresetButtons[i];
-    const preset = APPEARANCE_PRESETS[button.dataset.preset];
-    const active = Boolean(preset)
-      && PRESET_KEYS.every(key => settings[key] === preset[key])
-      && Object.entries(PRESET_EXTRAS).every(([k, defVal]) => (settings[k] ?? defVal) === (preset[k] ?? defVal));
-    const nextPressed = String(active);
-    if (button.getAttribute('aria-pressed') !== nextPressed) button.setAttribute('aria-pressed', nextPressed);
-  }
-}
-function applyAppearancePreset(id, { silent = false, skipPersist = false } = {}) {
-  const preset = APPEARANCE_PRESETS[id];
-  if (!preset) return false;
-  const prevVisual = !silent ? extractVisualSnapshot(settings) : null;
-  if (!silent && !skipPersist && typeof recordTimeMachineAuto === 'function') recordTimeMachineAuto(`切换「${preset.label}」前`);
-  for (const key of PRESET_KEYS) settings[key] = preset[key];
-  for (const [key, defVal] of Object.entries(PRESET_EXTRAS)) settings[key] = preset[key] !== undefined ? preset[key] : defVal;
-  if (id === 'floating-reflection' && settings.clickEffect === 'off') settings.clickEffect = 'ripple';
-  if (themeSelect) themeSelect.value = settings.theme;
-  for (const [controlId, outputId, unit] of glassControls) {
-    const ctrl = $pref(`#${controlId}`);
-    const out = $pref(`#${outputId}`);
-    if (ctrl) ctrl.value = settings[controlId];
-    if (out) out.textContent = `${settings[controlId]}${unit}`;
-  }
-  applyTheme();
-  applyGlassSettings();
-  applyDockPreferences();
-  syncPreferenceControls();
-  if (!skipPersist) persistPreferences();
-  if (!silent) {
-    const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
-    showToast(
-      isEn ? `Applied preset: ${preset.label}` : `已应用外观预设：${preset.label}`,
-      prevVisual ? {
-        actionLabel: isEn ? 'Undo' : '撤销',
-        durationMs: 5200,
-        onAction: () => {
-          restoreVisualSnapshot(prevVisual, { skipPersist });
-          showToast(isEn ? 'Restored previous appearance' : '已撤销外观预设切换');
-        },
-      } : null,
-    );
-  }
-  return true;
-}
-
-const SAVED_THEME_VISUAL_KEYS = [
-  'theme', 'glassStyle', 'glassTexture', 'dockGradStart', 'dockGradEnd', 'dockGradAngle',
-  'dockShape', 'dockBorderWidth', 'dockBorderColor', 'dockPaddingX', 'dockPaddingY', 'separatorStyle',
-  'hideDockBackground', 'iconReflection', 'reflectionOpacity', 'reflectionHeight', 'reflectionGap',
-  'accentColor', 'glassRadius', 'glassOpacity', 'glassBlur', 'glassHighlight', 'glassShadow',
-  'iconSize', 'iconGap', 'iconShape', 'iconCornerRadius', 'iconShadow', 'iconColorize', 'iconSaturation', 'iconBrightness',
-  'labelMode', 'labelFontSize', 'labelColor', 'labelBgOpacity', 'indicatorStyle', 'indicatorColor', 'indicatorSize',
-  'hoverEffect', 'clickEffect',
-];
-
-function extractVisualSnapshot(source = settings) {
-  const out = {};
-  for (const key of SAVED_THEME_VISUAL_KEYS) {
-    if (source[key] !== undefined) out[key] = source[key];
-  }
-  return out;
-}
-
-function restoreVisualSnapshot(snapshot, { skipPersist = false } = {}) {
-  if (!snapshot) return false;
-  const clean = normalizeSettings({ ...settings, ...snapshot });
-  for (const key of SAVED_THEME_VISUAL_KEYS) {
-    if (snapshot[key] !== undefined) settings[key] = clean[key];
-  }
-  if (themeSelect) themeSelect.value = settings.theme;
-  for (const [controlId, outputId, unit] of glassControls) {
-    const ctrl = $pref(`#${controlId}`);
-    const out = $pref(`#${outputId}`);
-    if (ctrl) ctrl.value = settings[controlId];
-    if (out) out.textContent = `${settings[controlId]}${unit}`;
-  }
-  applyTheme();
-  applyGlassSettings();
-  applyDockPreferences({ forceLayout: true });
-  syncPreferenceControls({ forceHeavy: true });
-  if (!skipPersist) persistPreferences({ immediate: true });
-  return true;
-}
-
-function updateMiniDockPreview(overridePatch = null, overrideLabel = '') {
-  const miniDock = $pref('#settingsMiniDock');
-  const summaryEl = $pref('#miniPreviewSummary');
-  const hintEl = $pref('#miniPreviewCompareHint');
-  if (!miniDock) return;
-  const s = overridePatch ? { ...settings, ...overridePatch } : settings;
-  const isLight = s.theme === 'light' || (s.theme === 'system' && Boolean(systemTheme?.matches));
-  const floating = Boolean(s.hideDockBackground);
-  const shape = s.dockShape || 'pill';
-  const setCls = (cls, on) => { if (miniDock.classList.contains(cls) !== on) miniDock.classList.toggle(cls, on); };
-  setCls('is-floating', floating);
-  setCls('is-islands', !floating && shape === 'islands');
-  setCls('is-bar', !floating && shape === 'bar');
-  setCls('is-shelf3d', !floating && shape === 'shelf-3d');
-  setCls('has-reflection', Boolean(s.iconReflection));
-  setDataset(miniDock, 'sep', s.separatorStyle || 'line');
-  setDataset(miniDock, 'ind', s.indicatorStyle || 'dot');
-  const radius = Math.max(0, Math.min(28, Math.round((Number(s.glassRadius) || 22) * 0.72)));
-  const op = Math.max(0, Math.min(85, Number(s.glassOpacity) || 35)) / 100;
-  const bw = Math.max(0, Math.min(4, Math.round(Number(s.dockBorderWidth ?? 1))));
-  const bc = s.dockBorderColor === 'accent'
-    ? (s.accentColor || '#0A84FF')
-    : (s.dockBorderColor && s.dockBorderColor !== 'auto' ? s.dockBorderColor : (isLight ? 'rgb(255 255 255 / .72)' : 'rgb(255 255 255 / .28)'));
-  const texBgMap = {
-    aurora: 'linear-gradient(125deg, rgb(56 189 248 / .48), rgb(168 85 247 / .44), rgb(244 114 182 / .38))',
-    sunset: 'linear-gradient(125deg, rgb(251 146 60 / .52), rgb(244 63 94 / .48), rgb(168 85 247 / .42))',
-    ocean: 'linear-gradient(130deg, rgb(14 116 144 / .58), rgb(30 58 138 / .58))',
-    cyber: 'linear-gradient(125deg, rgb(236 72 153 / .45), rgb(15 23 42 / .78), rgb(6 182 212 / .48))',
-    paper: 'linear-gradient(180deg, rgb(250 245 235 / .86), rgb(241 232 216 / .84))',
-    custom: `linear-gradient(${Number(s.dockGradAngle ?? 135)}deg, ${s.dockGradStart || '#38BDF8'}, ${s.dockGradEnd || '#A855F7'})`,
-  };
-  const baseGlass = isLight
-    ? `rgb(248 250 255 / ${Math.max(0.18, Math.min(0.88, op + 0.24)).toFixed(2)})`
-    : `rgb(28 32 42 / ${Math.max(0.14, Math.min(0.86, op + 0.16)).toFixed(2)})`;
-  const miniBg = texBgMap[s.glassTexture] || baseGlass;
-  const iconR = s.iconShape === 'circle' ? '50%' : s.iconShape === 'squircle' ? '26%' : s.iconShape === 'custom' ? `${Number(s.iconCornerRadius ?? 22)}%` : '7px';
-  const filterParts = [];
-  if (s.iconColorize === 'mono') filterParts.push('grayscale(1) contrast(1.06)');
-  else if (s.iconColorize === 'warm') filterParts.push('sepia(.55) saturate(1.25)');
-  else if (s.iconColorize === 'cyber') filterParts.push('sepia(.45) saturate(2) hue-rotate(155deg)');
-  else if (s.iconColorize === 'accent') filterParts.push('sepia(.8) saturate(2)');
-  if (Number(s.iconSaturation ?? 100) !== 100) filterParts.push(`saturate(${(Number(s.iconSaturation) / 100).toFixed(2)})`);
-  if (Number(s.iconBrightness ?? 100) !== 100) filterParts.push(`brightness(${(Number(s.iconBrightness) / 100).toFixed(2)})`);
-  setCssVar(miniDock, '--mini-radius', `${radius}px`);
-  setCssVar(miniDock, '--mini-border-w', `${bw}px`);
-  setCssVar(miniDock, '--mini-border-c', bc);
-  setCssVar(miniDock, '--mini-bg', miniBg);
-  setCssVar(miniDock, '--mini-icon-r', iconR);
-  setCssVar(miniDock, '--mini-icon-filter', filterParts.length ? filterParts.join(' ') : 'none');
-  setCssVar(miniDock, '--mini-ind-color', s.indicatorColor && s.indicatorColor !== 'accent' ? s.indicatorColor : (s.accentColor || '#0A84FF'));
-  const isEn = activeLocale() === 'en-US';
-  if (summaryEl) {
-    let nextSummary;
-    if (overrideLabel) {
-      nextSummary = isEn ? `Preview: ${overrideLabel}` : `对比预览：${overrideLabel}`;
-    } else {
-      const shapeLabels = isEn
-        ? { pill: 'Floating Pill', islands: 'Glass Islands', bar: 'Edge Bar', 'shelf-3d': '3D Shelf' }
-        : { pill: '悬浮胶囊', islands: '分段浮岛', bar: '贴边通栏', 'shelf-3d': '3D 台面' };
-      const glassLabels = isEn
-        ? { classic: 'Classic Glass', acrylic: 'Win11 Acrylic', liquid: 'Liquid Glass' }
-        : { classic: '经典磨砂', acrylic: 'Win11 亚克力', liquid: '液态玻璃' };
-      const parts = [floating ? (isEn ? 'Frameless Floating' : '纯图标浮空') : (shapeLabels[shape] || (isEn ? 'Floating Pill' : '悬浮胶囊'))];
-      if (!floating) parts.push(glassLabels[s.glassStyle] || (isEn ? 'Classic Glass' : '经典磨砂'));
-      if (s.iconReflection) parts.push(isEn ? 'Reflection' : '倒影');
-      nextSummary = parts.join(' · ');
-    }
-    if (summaryEl.textContent !== nextSummary) summaryEl.textContent = nextSummary;
-  }
-  if (hintEl) {
-    const nextHint = overrideLabel
-      ? (isEn ? 'Move pointer away to restore' : '移开鼠标恢复当前方案')
-      : (isEn ? 'Hover any preset below to compare live' : '悬停下方预设即可瞬时对比');
-    if (hintEl.textContent !== nextHint) hintEl.textContent = nextHint;
-  }
-}
-
-function persistSavedThemes() {
-  writeSharedState([[SAVED_THEMES_KEY, JSON.stringify(savedThemes)]]);
-}
-
-function applySavedThemeEntry(entry, { silent = false, skipPersist = false } = {}) {
-  if (!entry?.settings) return false;
-  const prevVisual = !silent ? extractVisualSnapshot(settings) : null;
-  const clean = normalizeSettings({ ...settings, ...entry.settings });
-  for (const key of SAVED_THEME_VISUAL_KEYS) {
-    if (entry.settings[key] !== undefined) settings[key] = clean[key];
-  }
-  if (themeSelect) themeSelect.value = settings.theme;
-  for (const [controlId, outputId, unit] of glassControls) {
-    const inp = $pref(`#${controlId}`);
-    const out = $pref(`#${outputId}`);
-    if (inp) inp.value = settings[controlId];
-    if (out) out.textContent = `${settings[controlId]}${unit}`;
-  }
-  applyTheme();
-  applyGlassSettings();
-  applyDockPreferences();
-  syncPreferenceControls();
-  if (!skipPersist) persistPreferences();
-  if (!silent) {
-    const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
-    showToast(
-      isEn ? `Applied saved theme: ${entry.name}` : `已应用收藏主题：${entry.name}`,
-      prevVisual ? {
-        actionLabel: isEn ? 'Undo' : '撤销',
-        durationMs: 5200,
-        onAction: () => {
-          restoreVisualSnapshot(prevVisual, { skipPersist });
-          showToast(isEn ? 'Restored previous appearance' : '已撤销收藏主题切换');
-        },
-      } : null,
-    );
-  }
-  return true;
-}
-
-function populateDayNightThemeSelects() {
-  const selects = [document.querySelector('#dayThemeIdSelect'), document.querySelector('#nightThemeIdSelect')].filter(Boolean);
-  if (!selects.length) return;
-  for (const sel of selects) {
-    const targetVal = sel.id === 'dayThemeIdSelect' ? (settings.dayThemeId || 'macos-light') : (settings.nightThemeId || 'macos-dark');
-    sel.replaceChildren();
-    const builtInGroup = document.createElement('optgroup');
-    builtInGroup.label = '内置外观预设';
-    for (const [id, preset] of Object.entries(APPEARANCE_PRESETS)) {
-      const opt = document.createElement('option');
-      opt.value = id;
-      opt.textContent = preset.label;
-      builtInGroup.appendChild(opt);
-    }
-    sel.appendChild(builtInGroup);
-    if (savedThemes.length) {
-      const customGroup = document.createElement('optgroup');
-      customGroup.label = '我的收藏主题';
-      for (const entry of savedThemes) {
-        const opt = document.createElement('option');
-        opt.value = `saved:${entry.id}`;
-        opt.textContent = `★ ${entry.name}`;
-        customGroup.appendChild(opt);
-      }
-      sel.appendChild(customGroup);
-    }
-    const valid = [...sel.options].some(o => o.value === targetVal);
-    sel.value = valid ? targetVal : (sel.id === 'dayThemeIdSelect' ? 'macos-light' : 'macos-dark');
-  }
-}
-
-function renderSavedThemes() {
-  const listEl = document.querySelector('#savedThemesList');
-  const emptyEl = document.querySelector('#savedThemesEmpty');
-  if (!listEl) return;
-  if (listEl.querySelector('.saved-theme-rename-input') && document.activeElement?.classList?.contains('saved-theme-rename-input')) return;
-  listEl.replaceChildren();
-  if (emptyEl) emptyEl.hidden = savedThemes.length > 0;
-  for (const entry of savedThemes) {
-    const card = document.createElement('div');
-    card.className = 'saved-theme-card';
-    card.setAttribute('role', 'listitem');
-    card.dataset.savedThemeId = entry.id;
-    const applyBtn = document.createElement('button');
-    applyBtn.type = 'button';
-    applyBtn.className = 'saved-theme-apply';
-    applyBtn.title = `应用收藏主题“${entry.name}”`;
-    const swatch = document.createElement('span');
-    swatch.className = 'saved-theme-swatch';
-    const baseBg = entry.settings.theme === 'light' ? '#eef2ff' : '#1e2433';
-    swatch.style.background = `linear-gradient(135deg, ${entry.settings.accentColor || '#0A84FF'}, ${baseBg})`;
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'saved-theme-name';
-    nameSpan.textContent = entry.name;
-    applyBtn.append(swatch, nameSpan);
-    applyBtn.addEventListener('click', () => applySavedThemeEntry(entry));
-    applyBtn.addEventListener('mouseenter', () => updateMiniDockPreview(entry.settings, entry.name));
-    applyBtn.addEventListener('mouseleave', () => updateMiniDockPreview());
-    const actions = document.createElement('div');
-    actions.className = 'saved-theme-actions';
-    const renameBtn = document.createElement('button');
-    renameBtn.type = 'button';
-    renameBtn.className = 'saved-theme-act';
-    renameBtn.dataset.themeAct = 'rename';
-    renameBtn.textContent = '✎';
-    renameBtn.title = '重命名收藏主题';
-    renameBtn.setAttribute('aria-label', `重命名 ${entry.name}`);
-    renameBtn.addEventListener('click', () => {
-      if (card.querySelector('.saved-theme-rename-input')) return;
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'saved-theme-rename-input';
-      input.value = entry.name;
-      input.maxLength = 28;
-      nameSpan.replaceWith(input);
-      input.focus();
-      input.select();
-      let done = false;
-      const commit = (save) => {
-        if (done) return;
-        done = true;
-        const nextName = boundedString(input.value, 28);
-        if (save && nextName && nextName !== entry.name) {
-          savedThemes = savedThemes.map(t => t.id === entry.id ? { ...t, name: nextName, updatedAt: Date.now() } : t);
-          persistSavedThemes();
-          showToast(`已重命名为「${nextName}」`);
-        }
-        renderSavedThemes();
-        populateDayNightThemeSelects();
-      };
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); commit(true); }
-        else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
-      });
-      input.addEventListener('blur', () => commit(true));
-    });
-    const shareBtn = document.createElement('button');
-    shareBtn.type = 'button';
-    shareBtn.className = 'saved-theme-act';
-    shareBtn.dataset.themeAct = 'share';
-    shareBtn.textContent = '⧉';
-    shareBtn.title = '复制该方案的主题分享码';
-    shareBtn.setAttribute('aria-label', `复制 ${entry.name} 主题分享码`);
-    shareBtn.addEventListener('click', async () => {
-      const code = window.lumeThemeShare?.encodeThemeCode?.(entry.settings);
-      if (!code) { showToast('主题码生成失败'); return; }
-      try {
-        if (window.dockAPI?.writeClipboard) await window.dockAPI.writeClipboard(code);
-        else await navigator.clipboard.writeText(code);
-        showToast(`已复制「${entry.name}」主题分享码`);
-      } catch { showToast('复制失败，请重试'); }
-    });
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'saved-theme-act is-danger';
-    delBtn.dataset.themeAct = 'delete';
-    delBtn.textContent = '×';
-    delBtn.title = '删除收藏主题';
-    delBtn.setAttribute('aria-label', `删除 ${entry.name}`);
-    delBtn.addEventListener('click', () => {
-      savedThemes = savedThemes.filter(t => t.id !== entry.id);
-      persistSavedThemes();
-      renderSavedThemes();
-      populateDayNightThemeSelects();
-      showToast(`已删除收藏主题「${entry.name}」`);
-    });
-    actions.append(renameBtn, shareBtn, delBtn);
-    card.append(applyBtn, actions);
-    listEl.appendChild(card);
-  }
-}
-
-function saveCurrentCustomTheme() {
-  if (savedThemes.length >= 16) {
-    showToast('最多可收藏 16 套自定义主题，请先删除旧方案');
-    return null;
-  }
-  const matchedPreset = Object.values(APPEARANCE_PRESETS).find(p => PRESET_KEYS.every(k => settings[k] === p[k]));
-  const baseLabel = matchedPreset ? `${matchedPreset.label} 收藏` : '我的桌搭';
-  let idx = savedThemes.length + 1;
-  let name = `${baseLabel} #${idx}`;
-  while (savedThemes.some(t => t.name === name)) { idx++; name = `${baseLabel} #${idx}`; }
-  const entry = {
-    id: `theme-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-    name: boundedString(name, 28),
-    updatedAt: Date.now(),
-    settings: extractVisualSnapshot(settings),
-  };
-  savedThemes = [entry, ...savedThemes].slice(0, 16);
-  persistSavedThemes();
-  renderSavedThemes();
-  populateDayNightThemeSelects();
-  showToast(`已收藏为「${entry.name}」，点击 ✎ 可自定义名称`);
-  return entry;
-}
-
-let dayNightTimer = null;
-let lastAppliedDayNightKey = '';
-
-function isDaytimeNow() {
-  if (settings.dayNightMode === 'schedule') {
-    const h = new Date().getHours();
-    const ds = Number.isFinite(Number(settings.dayStartHour)) ? Number(settings.dayStartHour) : 7;
-    const ns = Number.isFinite(Number(settings.nightStartHour)) ? Number(settings.nightStartHour) : 19;
-    return ds < ns ? (h >= ds && h < ns) : (h >= ds || h < ns);
-  }
-  return Boolean(systemTheme?.matches);
-}
-
-function applyThemeById(themeId, { silent = true, skipPersist = false } = {}) {
-  if (!themeId) return false;
-  if (themeId.startsWith('saved:')) {
-    const target = savedThemes.find(t => t.id === themeId.slice(6));
-    return target ? applySavedThemeEntry(target, { silent, skipPersist }) : false;
-  }
-  return applyAppearancePreset(themeId, { silent, skipPersist });
-}
-
-function evaluateDayNightTheme({ force = false, persist = true } = {}) {
-  if (!settings.autoDayNightTheme) {
-    lastAppliedDayNightKey = '';
-    return false;
-  }
-  const day = isDaytimeNow();
-  const targetId = day ? (settings.dayThemeId || 'macos-light') : (settings.nightThemeId || 'macos-dark');
-  const key = `${day ? 'day' : 'night'}:${targetId}`;
-  if (!force && lastAppliedDayNightKey === key) return false;
-  lastAppliedDayNightKey = key;
-  return applyThemeById(targetId, { silent: true, skipPersist: !persist });
-}
-
-function syncDayNightTimer() {
-  clearInterval(dayNightTimer);
-  dayNightTimer = null;
-  if (!settings.autoDayNightTheme || isTopBarWindow || isMirrorDock) return;
-  if (settings.dayNightMode === 'schedule') {
-    dayNightTimer = setInterval(() => {
-      if (settings.autoDayNightTheme && settings.dayNightMode === 'schedule') {
-        evaluateDayNightTheme({ force: false, persist: !isSettingsWindow });
-      }
-    }, 60_000);
-  }
-}
+var { APPEARANCE_PRESETS, PRESET_KEYS, PRESET_EXTRAS } = window.lumeAppearancePresetsUI;
+var appearancePresetsCtrl = window.lumeAppearancePresetsUI.createAppearancePresetsUI({
+  getSettings: () => settings,
+  getSavedThemes: () => savedThemes,
+  setSavedThemes: (next) => { savedThemes = next; },
+  getSavedThemesKey: () => SAVED_THEMES_KEY,
+  getContinuousTrustedInputDepth: () => continuousTrustedInputDepth,
+  scheduleDeferredDragUiSync,
+  getThemeSelect: () => themeSelect,
+  getGlassControls: () => glassControls,
+  getSystemTheme: () => systemTheme,
+  isSettingsWindow,
+  isTopBarWindow,
+  isMirrorDock,
+  $pref,
+  setCssVar,
+  setDataset,
+  normalizeSettings,
+  applyTheme: () => applyTheme(),
+  applyGlassSettings: () => applyGlassSettings(),
+  applyDockPreferences: (opts) => applyDockPreferences(opts),
+  syncPreferenceControls: (opts) => syncPreferenceControls(opts),
+  persistPreferences: (opts) => persistPreferences(opts),
+  writeSharedState: (entries) => writeSharedState(entries),
+  boundedString,
+  activeLocale: () => activeLocale(),
+  showToast: (msg, opts) => showToast(msg, opts),
+  recordTimeMachineAuto: (label) => (typeof recordTimeMachineAuto === 'function' ? recordTimeMachineAuto(label) : undefined),
+});
+function syncPresetButtons(opts) { return appearancePresetsCtrl?.syncPresetButtons?.(opts); }
+function applyAppearancePreset(id, opts) { return appearancePresetsCtrl ? appearancePresetsCtrl.applyAppearancePreset(id, opts) : false; }
+function extractVisualSnapshot(source = settings) { return appearancePresetsCtrl ? appearancePresetsCtrl.extractVisualSnapshot(source) : window.lumeAppearancePresetsUI.extractVisualSnapshot(source); }
+function restoreVisualSnapshot(snapshot, opts) { return appearancePresetsCtrl ? appearancePresetsCtrl.restoreVisualSnapshot(snapshot, opts) : false; }
+function updateMiniDockPreview(overridePatch = null, overrideLabel = '') { return appearancePresetsCtrl?.updateMiniDockPreview?.(overridePatch, overrideLabel); }
+function persistSavedThemes() { return appearancePresetsCtrl?.persistSavedThemes?.(); }
+function applySavedThemeEntry(entry, opts) { return appearancePresetsCtrl ? appearancePresetsCtrl.applySavedThemeEntry(entry, opts) : false; }
+function populateDayNightThemeSelects() { return appearancePresetsCtrl?.populateDayNightThemeSelects?.(); }
+function renderSavedThemes() { return appearancePresetsCtrl?.renderSavedThemes?.(); }
+function saveCurrentCustomTheme() { return appearancePresetsCtrl ? appearancePresetsCtrl.saveCurrentCustomTheme() : null; }
+function isDaytimeNow() { return appearancePresetsCtrl ? appearancePresetsCtrl.isDaytimeNow() : false; }
+function applyThemeById(themeId, opts) { return appearancePresetsCtrl ? appearancePresetsCtrl.applyThemeById(themeId, opts) : false; }
+function evaluateDayNightTheme(opts) { return appearancePresetsCtrl ? appearancePresetsCtrl.evaluateDayNightTheme(opts) : false; }
+function syncDayNightTimer() { return appearancePresetsCtrl?.syncDayNightTimer?.(); }
 function renderDisplayOptions(displays = knownDisplays) {
   if (!displayModeSelect) return;
   const list = Array.isArray(displays) ? displays : [];
@@ -3146,413 +2743,64 @@ function parseDodgeExcludeList(raw) {
     .slice(0, 64);
 }
 
-const DOCK_TRAY_INLINE_LIMIT = 8;
-const DOCK_TRAY_STACK_MAX_ICON_SIZE = 36;
-function isTrayTwoRowStackActive(cfg = settings) {
-  const layout = cfg?.dockTrayLayout || 'horizontal';
-  const sz = Number(cfg?.dockTrayIconSize) || 36;
-  return layout === 'vertical' && sz <= DOCK_TRAY_STACK_MAX_ICON_SIZE;
-}
-function getEffectiveTrayInlineLimit(cfg = settings) {
-  if (isTrayTwoRowStackActive(cfg)) return DOCK_TRAY_INLINE_LIMIT;
-  const sz = Number(cfg?.dockTrayIconSize) || 36;
-  if (sz >= 48) return 5;
-  if (sz >= 40) return 6;
-  return DOCK_TRAY_INLINE_LIMIT;
-}
-let settingsTrayCache = [];
-let settingsTrayRefreshPending = false;
-
-function trayEntryHideKey(entry) {
-  const target = String(entry?.target || '').trim();
-  if (target) {
-    const base = target.replace(/\//g, '\\').split('\\').pop()?.trim().toLowerCase() || '';
-    if (base) return base;
-  }
-  return String(entry?.name || '').trim().toLowerCase();
-}
-
-function trayEntryMatchInfo(entry) {
-  return window.lumeTrayStatusPopoversUI?.trayEntryMatchInfo?.(entry, {
-    libraryItems,
-    pinnedApps: flattenPinnedApps(items),
-  }) || { tokens: new Set([trayEntryHideKey(entry)].filter(Boolean)), words: new Set(), compacts: new Set(), aliases: new Set() };
-}
-
-function trayStoredKeyMatchesEntry(storedKey, entry, info = null) {
-  if (window.lumeTrayStatusPopoversUI?.trayStoredKeyMatchesEntry) {
-    return window.lumeTrayStatusPopoversUI.trayStoredKeyMatchesEntry(storedKey, entry, {
-      info,
-      libraryItems,
-      pinnedApps: flattenPinnedApps(items),
-    });
-  }
-  const raw = String(storedKey || '').trim().toLowerCase();
-  const key = trayEntryHideKey(entry);
-  const nameKey = String(entry?.name || '').trim().toLowerCase();
-  return Boolean(raw) && (raw === key || raw === nameKey);
-}
-
-function isTrayEntryHidden(entry) {
-  const hiddenList = Array.isArray(settings.hiddenTrayApps) ? settings.hiddenTrayApps : [];
-  if (!hiddenList.length) return false;
-  const info = trayEntryMatchInfo(entry);
-  return hiddenList.some(k => trayStoredKeyMatchesEntry(k, entry, info));
-}
-
-function isTrayEntryPinned(entry) {
-  const pinnedList = Array.isArray(settings.pinnedTrayApps) ? settings.pinnedTrayApps : [];
-  if (!pinnedList.length) return false;
-  const info = trayEntryMatchInfo(entry);
-  return pinnedList.some(k => trayStoredKeyMatchesEntry(k, entry, info));
-}
-
-function isTrayEntryShownOnDock(entry, visibleList = null) {
-  const mode = settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded');
-  if (mode === 'off' || isTrayEntryHidden(entry)) return false;
-  if (mode === 'collapsed') return isTrayEntryPinned(entry);
-  const list = Array.isArray(visibleList) ? visibleList : computeVisibleDockTrayItems(dockTrayItems, { respectMode: false });
-  const key = trayEntryHideKey(entry);
-  const pid = Number(entry?.pid) || 0;
-  let idx = list.findIndex(e => trayEntryHideKey(e) === key && (Number(e?.pid) || 0) === pid);
-  if (idx < 0) idx = list.findIndex(e => trayEntryHideKey(e) === key || trayStoredKeyMatchesEntry(key, e));
-  return idx >= 0 ? idx < getEffectiveTrayInlineLimit() : true;
-}
-
-function syncTrayProxyLayoutUi() {
-  if (!trayProxyPopover) return;
-  const layout = ['horizontal', 'vertical', 'grid'].includes(settings.dockTrayLayout) ? settings.dockTrayLayout : 'horizontal';
-  trayProxyPopover.dataset.trayLayout = layout;
-  const isEn = activeLocale() === 'en-US';
-  trayProxyPopover.querySelectorAll('[data-tray-layout-btn]').forEach(btn => {
-    const active = btn.dataset.trayLayoutBtn === layout;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-pressed', String(active));
-  });
-  const hintEl = document.querySelector('#trayProxyHint');
-  if (hintEl) {
-    hintEl.textContent = isEn
-      ? 'Click to open app · Toggle switch to show on Dock'
-      : '点击唤起应用 · 右侧开关控制是否显示在 Dock';
-    const hasItems = Boolean(trayProxyList && trayProxyList.children.length > 0);
-    hintEl.hidden = layout !== 'vertical' || !hasItems;
-  }
-}
-
-function setDockTrayLayout(nextLayout, { silent = false } = {}) {
-  const layout = ['horizontal', 'vertical', 'grid'].includes(nextLayout) ? nextLayout : 'horizontal';
-  if (settings.dockTrayLayout === layout) {
-    syncTrayProxyLayoutUi();
-    return layout;
-  }
-  settings.dockTrayLayout = layout;
-  persistPreferences();
-  syncPreferenceControls();
-  applyDockPreferences();
-  renderDock();
-  syncTrayProxyLayoutUi();
-  if (!trayProxyPopover?.hidden) {
-    if (isTopBarWindow) {
-      const topH = layout === 'vertical' ? 404 : (layout === 'horizontal' ? 160 : 340);
-      void window.dockAPI?.setTopBarHeight?.(topH);
-    }
-    if (trayProxyList) {
-      trayProxyList.classList.toggle('has-scroll', trayProxyList.scrollHeight > trayProxyList.clientHeight + 2);
-    }
-    positionTrayProxyPopover();
-    requestAnimationFrame(() => {
-      if (trayProxyList) {
-        trayProxyList.classList.toggle('has-scroll', trayProxyList.scrollHeight > trayProxyList.clientHeight + 2);
-      }
-      positionTrayProxyPopover();
-      scheduleReportHitRects();
-    });
-  }
-  if (!silent) {
-    const isEn = activeLocale() === 'en-US';
-    const labels = isEn
-      ? { horizontal: 'Horizontal glass bar', vertical: 'Vertical list & 2-row stack', grid: 'Compact 4-column grid' }
-      : { horizontal: '横向排列（单行玻璃胶囊）', vertical: '竖向排列（双行竖叠 / 开关列表）', grid: '紧凑宫格（4 列图标）' };
-    showToast(isEn ? `Tray layout: ${labels[layout]}` : `托盘按钮已切换为${labels[layout]}`);
-  }
-  return layout;
-}
-
-function setTrayEntryDockVisible(entry, show, { silent = false } = {}) {
-  const key = trayEntryHideKey(entry);
-  if (!key) return false;
-  const info = trayEntryMatchInfo(entry);
-  const mode = settings.dockTrayMode || (settings.showDockTray === false ? 'off' : 'expanded');
-  const curHidden = Array.isArray(settings.hiddenTrayApps) ? [...settings.hiddenTrayApps] : [];
-  const curPinned = Array.isArray(settings.pinnedTrayApps) ? [...settings.pinnedTrayApps] : [];
-  if (show) {
-    settings.hiddenTrayApps = curHidden.filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
-    settings.pinnedTrayApps = [key, ...curPinned.filter(k => !trayStoredKeyMatchesEntry(k, entry, info))].slice(0, 64);
-  } else {
-    settings.pinnedTrayApps = curPinned.filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
-    if (mode === 'expanded') {
-      settings.hiddenTrayApps = [...new Set([...curHidden.filter(k => !trayStoredKeyMatchesEntry(k, entry, info)), key])].slice(0, 64);
-      if (!trayProxyPopover?.hidden) trayProxyShowHidden = true;
-    }
-  }
-  persistPreferences();
-  syncPreferenceControls();
-  renderDock();
-  if (!trayProxyPopover?.hidden) void refreshTrayProxyList();
-  if (!silent) {
-    const isEn = activeLocale() === 'en-US';
-    showToast(show
-      ? (isEn ? `Showing "${entry.name}" on Dock` : `已将「${entry.name}」显示在程序坞上`)
-      : (isEn ? `Moved "${entry.name}" to tray drawer` : `已将「${entry.name}」收起至托盘抽屉`));
-  }
-  return show;
-}
-
-function renderSettingsTrayAppsList(sourceList = null) {
-  const container = document.querySelector('#settingsTrayAppsList');
-  const countEl = document.querySelector('#settingsTrayAppsCount');
-  const summaryTitle = document.querySelector('#settingsTrayAppsSummaryTitle');
-  if (!container) return;
-  const isEn = activeLocale() === 'en-US';
-  if (summaryTitle) {
-    summaryTitle.textContent = isEn ? 'Choose Tray Apps Shown on Dock' : '自选显示到 Dock 的后台托盘任务';
-  }
-  const raw = Array.isArray(sourceList)
-    ? sourceList
-    : (settingsTrayCache.length ? settingsTrayCache : dockTrayItems);
-  const activeTray = computeVisibleDockTrayItems(raw, { respectMode: false });
-  const seenKeys = new Set(activeTray.map(e => `${trayEntryHideKey(e)}|${Number(e?.pid) || 0}`));
-  const hiddenOnly = (Array.isArray(raw) ? raw : []).filter(e => {
-    if (!e?.name || !isTrayEntryHidden(e)) return false;
-    const k = `${trayEntryHideKey(e)}|${Number(e?.pid) || 0}`;
-    if (seenKeys.has(k)) return false;
-    seenKeys.add(k);
-    return true;
-  });
-  const merged = [...activeTray, ...hiddenOnly];
-  const shownCount = merged.filter(e => isTrayEntryShownOnDock(e, activeTray)).length;
-  if (countEl) {
-    countEl.textContent = merged.length > 0 ? `${shownCount}/${merged.length}` : '0';
-  }
-  container.replaceChildren();
-  if (!merged.length) {
-    const empty = document.createElement('p');
-    empty.className = 'settings-tray-apps-empty';
-    empty.textContent = isEn
-      ? 'No background tray apps detected yet. You can also toggle each app directly inside the Dock tray popover (Vertical view).'
-      : '当前未检测到额外后台托盘任务；也可直接在程序坞托盘浮窗切至「竖向排列」逐项开关。';
-    container.appendChild(empty);
-    return;
-  }
-  for (const entry of merged) {
-    const row = document.createElement('label');
-    row.className = 'settings-tray-app-row';
-    const iconWrap = document.createElement('span');
-    iconWrap.className = 'settings-tray-app-icon';
-    const iconSrc = resolveLocalTrayIcon(entry);
-    if (iconSrc) {
-      const img = document.createElement('img');
-      img.src = iconSrc;
-      img.alt = '';
-      iconWrap.appendChild(img);
-    } else {
-      const badge = document.createElement('span');
-      badge.className = 'settings-tray-app-badge';
-      badge.textContent = (entry.name || '?').slice(0, 1).toUpperCase();
-      iconWrap.appendChild(badge);
-    }
-    const nameEl = document.createElement('span');
-    nameEl.className = 'settings-tray-app-name';
-    nameEl.textContent = entry.name;
-    const sw = document.createElement('input');
-    sw.type = 'checkbox';
-    sw.className = 'switch';
-    sw.checked = isTrayEntryShownOnDock(entry, activeTray);
-    sw.setAttribute('aria-label', isEn ? `Show ${entry.name} on Dock` : `在程序坞显示 ${entry.name}`);
-    sw.addEventListener('change', () => {
-      setTrayEntryDockVisible(entry, sw.checked);
-    });
-    row.appendChild(iconWrap);
-    row.appendChild(nameEl);
-    row.appendChild(sw);
-    container.appendChild(row);
-  }
-}
-
-async function refreshSettingsTrayApps() {
-  if (settingsTrayRefreshPending || !window.dockAPI?.listSystemTrayIcons) {
-    renderSettingsTrayAppsList();
-    return;
-  }
-  settingsTrayRefreshPending = true;
-  try {
-    const res = await window.dockAPI.listSystemTrayIcons();
-    settingsTrayCache = Array.isArray(res?.items) ? res.items.slice(0, 24) : [];
-    renderSettingsTrayAppsList(settingsTrayCache);
-  } catch {
-    renderSettingsTrayAppsList();
-  } finally {
-    settingsTrayRefreshPending = false;
-  }
-}
-
-function toggleHideTrayEntry(entry) {
-  const key = trayEntryHideKey(entry);
-  if (!key) return false;
-  const info = trayEntryMatchInfo(entry);
-  const cur = Array.isArray(settings.hiddenTrayApps) ? [...settings.hiddenTrayApps] : [];
-  const already = cur.some(k => trayStoredKeyMatchesEntry(k, entry, info));
-  if (already) {
-    settings.hiddenTrayApps = cur.filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
-    persistPreferences();
-    syncPreferenceControls();
-    renderDock();
-    if (!trayProxyPopover?.hidden) void refreshTrayProxyList();
-    showToast(`已取消隐藏「${entry.name}」`);
-    return false;
-  }
-  settings.hiddenTrayApps = [...new Set([...cur.filter(k => !trayStoredKeyMatchesEntry(k, entry, info)), key])].slice(0, 64);
-  settings.pinnedTrayApps = (Array.isArray(settings.pinnedTrayApps) ? settings.pinnedTrayApps : []).filter(k => !trayStoredKeyMatchesEntry(k, entry, info));
-  persistPreferences();
-  syncPreferenceControls();
-  renderDock();
-  if (!trayProxyPopover?.hidden) void refreshTrayProxyList();
-  showToast(`已从托盘区隐藏「${entry.name}」，可在设置中一键恢复`);
-  return true;
-}
-
-function trayNormalizeTitleToken(raw) {
-  return String(raw || '')
-    .trim()
-    .split(/\r?\n/)[0]
-    .split(/\s[-—·|]\s|\s*\(|\s*（|[:：]/)[0]
-    .trim()
-    .toLowerCase();
-}
-
-function isTrayEntryAlreadyOnDock(entry) {
-  const rawTarget = String(entry?.target || '').trim();
-  const targetExe = rawTarget ? targetKey(rawTarget) : '';
-  const targetBase = rawTarget ? exeBasename(rawTarget) : '';
-  const targetDir = rawTarget ? appInstallDirPrefix(rawTarget) : '';
-  if (targetExe) {
-    if (hasPinnedTarget(rawTarget) || openWindowsByExe.has(targetExe)) return true;
-    if (targetBase && targetBase.endsWith('.exe') && !GENERIC_SHARED_EXES.has(targetBase) && openWindowsByBase.has(targetBase)) {
-      return true;
-    }
-    const pinnedList = flattenPinnedApps(items);
-    for (const pinned of pinnedList) {
-      if (!pinned?.target) continue;
-      const pk = targetKey(pinned.target);
-      const resolved = resolvedTargetExes.get(pk) || '';
-      if (resolved && resolved === targetExe) return true;
-      const idKeys = pinnedIdentityKeys.get(pk);
-      if (idKeys && idKeys.has(`exe:${targetExe}`)) return true;
-      const pinnedExe = resolved || (/\.exe$/i.test(pinned.target) ? pinned.target : '');
-      const pinnedBase = exeBasename(pinnedExe || pinned.target);
-      if (targetBase && targetBase.endsWith('.exe') && !GENERIC_SHARED_EXES.has(targetBase) && pinnedBase === targetBase) {
-        return true;
-      }
-      if (targetDir && pinnedExe) {
-        const pinnedDir = appInstallDirPrefix(pinnedExe);
-        if (pinnedDir && pinnedDir === targetDir) return true;
-      }
-    }
-  }
-  const cleanName = trayNormalizeTitleToken(entry?.name);
-  if (!targetExe && cleanName && cleanName.length >= 2) {
-    for (const pinned of flattenPinnedApps(items)) {
-      const pn = trayNormalizeTitleToken(pinned?.name);
-      if (pn && pn === cleanName) return true;
-    }
-    for (const group of openWindowsByExe.values()) {
-      const gn = trayNormalizeTitleToken(group?.appName);
-      if (gn && gn === cleanName) return true;
-    }
-  }
-  return false;
-}
-
-function computeVisibleDockTrayItems(sourceList = dockTrayItems, { respectMode = true } = {}) {
-  if (respectMode && (!settings.showDockTray || settings.dockTrayMode === 'off')) return [];
-  const raw = Array.isArray(sourceList) ? sourceList : [];
-  if (!raw.length) return [];
-
-  // Count total live instances (open desktop PIDs + tray entries) per multi-account chat exe
-  // so 2–3 simultaneously logged-in QQ / WeChat accounts stay individually visible in the tray,
-  // while single-account users still enjoy duplicate-free deduplication against pinned Dock icons.
-  const openPids = new Set(openWindows.map(w => Number(w?.pid) || 0).filter(p => p > 0));
-  const multiInstanceCountByBase = new Map();
-  const countBase = (base, token) => {
-    if (!base || !MULTI_ACCOUNT_EXES.has(base)) return;
-    if (!multiInstanceCountByBase.has(base)) multiInstanceCountByBase.set(base, new Set());
-    multiInstanceCountByBase.get(base).add(token);
-  };
-  for (const w of openWindows) {
-    const b = exeBasename(w?.exe || '');
-    if (b && MULTI_ACCOUNT_EXES.has(b)) countBase(b, `pid:${Number(w.pid) || w.hwnd}`);
-  }
-  for (const entry of raw) {
-    if (!entry?.name || isTrayEntryHidden(entry)) continue;
-    const b = entry.target ? exeBasename(entry.target) : '';
-    if (b && MULTI_ACCOUNT_EXES.has(b)) {
-      const tok = Number(entry.pid) > 0
-        ? `pid:${entry.pid}`
-        : (entry.hwnd ? `hwnd:${entry.hwnd}` : `name:${entry.name.trim().toLowerCase()}`);
-      countBase(b, tok);
-    }
-  }
-
-  const visible = [];
-  const seenKeys = new Set();
-  for (const entry of raw) {
-    if (!entry?.name) continue;
-    if (isTrayEntryHidden(entry)) continue;
-    const base = entry.target ? exeBasename(entry.target) : '';
-    const isMultiNow = Boolean(base && (multiInstanceCountByBase.get(base)?.size || 0) > 1);
-    if (isMultiNow) {
-      // Only skip if THIS specific account PID already owns a visible desktop window.
-      if (Number(entry.pid) > 0 && openPids.has(Number(entry.pid))) continue;
-    } else if (isTrayEntryAlreadyOnDock(entry)) {
-      continue;
-    }
-    const dedup = isMultiNow
-      ? (Number(entry.pid) > 0
-        ? `pid:${entry.pid}`
-        : (entry.hwnd ? `hwnd:${entry.hwnd}` : `multi:${base}:${entry.name.trim().toLowerCase()}`))
-      : ((base && base.endsWith('.exe') && !GENERIC_SHARED_EXES.has(base))
-        ? `exe:${base}`
-        : `name:${trayNormalizeTitleToken(entry.name) || entry.name.trim().toLowerCase()}`);
-    if (seenKeys.has(dedup)) continue;
-    seenKeys.add(dedup);
-    visible.push(entry);
-  }
-  const pinnedList = Array.isArray(settings.pinnedTrayApps) ? settings.pinnedTrayApps : [];
-  if (pinnedList.length && visible.length > 1) {
-    const pinRank = (entry) => {
-      const info = trayEntryMatchInfo(entry);
-      const idx = pinnedList.findIndex(k => trayStoredKeyMatchesEntry(k, entry, info));
-      return idx >= 0 ? idx : 9999;
-    };
-    visible.sort((a, b) => pinRank(a) - pinRank(b));
-  }
-  return visible;
-}
-async function refreshDockTray(force = false) {
-  if (isSettingsWindow || (!force && (!settings.showDockTray || !isForegroundActive())) || dockTrayPending || !window.dockAPI?.listSystemTrayIcons) return;
-  dockTrayPending = true;
-  try {
-    const res = await window.dockAPI.listSystemTrayIcons();
-    const next = settings.showDockTray && Array.isArray(res?.items) ? res.items.slice(0, 24) : [];
-    const sig = next.map(t => `${t.name}|${t.source}|${t.target || ''}|${t.runningHidden ? 1 : 0}|${t.icon ? 1 : 0}|${resolveLocalTrayIcon(t) ? 1 : 0}|${isTrayEntryPinned(t) ? 1 : 0}|${isTrayEntryHidden(t) ? 1 : 0}`).join(';');
-    if (sig !== dockTraySignature) {
-      dockTrayItems = next;
-      dockTraySignature = sig;
-      renderDock();
-    }
-  } catch {}
-  finally { dockTrayPending = false; }
-}
+var { DOCK_TRAY_INLINE_LIMIT, DOCK_TRAY_STACK_MAX_ICON_SIZE } = window.lumeDockTrayUI;
+var dockTrayCtrl = window.lumeDockTrayUI.createDockTrayUI({
+  isSettingsWindow,
+  isTopBarWindow,
+  getSettings: () => settings,
+  getItems: () => items,
+  getLibraryItems: () => libraryItems,
+  getDockTrayItems: () => dockTrayItems,
+  setDockTrayItems: (next) => { dockTrayItems = next; },
+  getDockTraySignature: () => dockTraySignature,
+  setDockTraySignature: (next) => { dockTraySignature = next; },
+  getDockTrayPending: () => dockTrayPending,
+  setDockTrayPending: (next) => { dockTrayPending = next; },
+  getTrayProxyPopover: () => trayProxyPopover,
+  getTrayProxyList: () => trayProxyList,
+  setTrayProxyShowHidden: (next) => { trayProxyShowHidden = next; },
+  getOpenWindows: () => openWindows,
+  getOpenWindowsByExe: () => openWindowsByExe,
+  getOpenWindowsByBase: () => openWindowsByBase,
+  getResolvedTargetExes: () => resolvedTargetExes,
+  getPinnedIdentityKeys: () => pinnedIdentityKeys,
+  getGenericSharedExes: () => GENERIC_SHARED_EXES,
+  getMultiAccountExes: () => MULTI_ACCOUNT_EXES,
+  flattenPinnedApps,
+  hasPinnedTarget,
+  targetKey,
+  exeBasename,
+  appInstallDirPrefix,
+  resolveLocalTrayIcon: (entry) => resolveLocalTrayIcon(entry),
+  positionTrayProxyPopover: () => positionTrayProxyPopover(),
+  refreshTrayProxyList: () => refreshTrayProxyList(),
+  persistPreferences: (opts) => persistPreferences(opts),
+  syncPreferenceControls: (opts) => syncPreferenceControls(opts),
+  applyDockPreferences: (opts) => applyDockPreferences(opts),
+  renderDock: () => renderDock(),
+  scheduleReportHitRects: () => scheduleReportHitRects(),
+  isForegroundActive: () => isForegroundActive(),
+  activeLocale: () => activeLocale(),
+  showToast: (msg, opts) => showToast(msg, opts),
+});
+function isTrayTwoRowStackActive(cfg = settings) { return dockTrayCtrl ? dockTrayCtrl.isTrayTwoRowStackActive(cfg) : window.lumeDockTrayUI.isTrayTwoRowStackActive(cfg); }
+function getEffectiveTrayInlineLimit(cfg = settings) { return dockTrayCtrl ? dockTrayCtrl.getEffectiveTrayInlineLimit(cfg) : window.lumeDockTrayUI.getEffectiveTrayInlineLimit(cfg); }
+function trayEntryHideKey(entry) { return dockTrayCtrl ? dockTrayCtrl.trayEntryHideKey(entry) : window.lumeDockTrayUI.trayEntryHideKey(entry); }
+function trayEntryMatchInfo(entry) { return dockTrayCtrl?.trayEntryMatchInfo?.(entry) || { tokens: new Set(), words: new Set(), compacts: new Set(), aliases: new Set() }; }
+function trayStoredKeyMatchesEntry(storedKey, entry, info = null) { return dockTrayCtrl ? dockTrayCtrl.trayStoredKeyMatchesEntry(storedKey, entry, info) : false; }
+function isTrayEntryHidden(entry) { return dockTrayCtrl ? dockTrayCtrl.isTrayEntryHidden(entry) : false; }
+function isTrayEntryPinned(entry) { return dockTrayCtrl ? dockTrayCtrl.isTrayEntryPinned(entry) : false; }
+function isTrayEntryShownOnDock(entry, visibleList = null) { return dockTrayCtrl ? dockTrayCtrl.isTrayEntryShownOnDock(entry, visibleList) : false; }
+function syncTrayProxyLayoutUi() { return dockTrayCtrl?.syncTrayProxyLayoutUi?.(); }
+function setDockTrayLayout(nextLayout, opts) { return dockTrayCtrl?.setDockTrayLayout?.(nextLayout, opts); }
+function setTrayEntryDockVisible(entry, show, opts) { return dockTrayCtrl ? dockTrayCtrl.setTrayEntryDockVisible(entry, show, opts) : false; }
+function renderSettingsTrayAppsList(sourceList = null) { return dockTrayCtrl?.renderSettingsTrayAppsList?.(sourceList); }
+async function refreshSettingsTrayApps() { return dockTrayCtrl?.refreshSettingsTrayApps?.(); }
+function toggleHideTrayEntry(entry) { return dockTrayCtrl ? dockTrayCtrl.toggleHideTrayEntry(entry) : false; }
+function trayNormalizeTitleToken(raw) { return dockTrayCtrl ? dockTrayCtrl.trayNormalizeTitleToken(raw) : window.lumeDockTrayUI.trayNormalizeTitleToken(raw); }
+function isTrayEntryAlreadyOnDock(entry) { return dockTrayCtrl ? dockTrayCtrl.isTrayEntryAlreadyOnDock(entry) : false; }
+function computeVisibleDockTrayItems(sourceList = dockTrayItems, opts) { return dockTrayCtrl ? dockTrayCtrl.computeVisibleDockTrayItems(sourceList, opts) : []; }
+async function refreshDockTray(force = false) { return dockTrayCtrl?.refreshDockTray?.(force); }
 let windowsDirtyTimer = null;
 let lastDirtyWindowsAt = 0;
 let lastDirtyRunningAt = 0;
@@ -4242,227 +3490,41 @@ async function refreshBattery() {
 }
 
 const sysMonitorStatus = document.querySelector('#sysMonitorStatus');
-let sysMonitorTimer = null;
-let sysMonitorPending = false;
-
-function formatCompactRate(bps) {
-  const n = Math.max(0, Number(bps) || 0);
-  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1)}G`;
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)}M`;
-  if (n >= 1024) return `${Math.round(n / 1024)}K`;
-  return `${Math.round(n)}B`;
-}
-
-function hasAnySystemWidget() {
-  return Boolean(settings.dockWidgetCpu || settings.dockWidgetRam || settings.dockWidgetNet || settings.dockWidgetDisk || (settings.desktopWidgets && settings.desktopWidgetPerf));
-}
-
-function dockWidgetVisualPayload(kind) {
-  const style = settings.dockWidgetStyle || 'ring';
-  const dark = document.documentElement.dataset.theme !== 'light';
-  const snap = recordPerfSample._lastSnap;
-  const hist = recordPerfSample._history || [];
-  if (kind === 'cpu') {
-    const pct = Math.max(0, Math.min(100, Math.round(Number(snap?.cpuPercent) || 0)));
-    return {
-      src: window.dockIcons?.widgetCpuDataUrl?.({ percent: pct, style, dark }) || '',
-      label: `CPU ${pct}%`,
-      title: `CPU 占用 ${pct}%（左键查看性能曲线 / 右键更多操作）`,
-    };
-  }
-  if (kind === 'ram') {
-    const pct = Math.max(0, Math.min(100, Math.round(Number(snap?.memPercent) || 0)));
-    const detail = snap?.memTotalGb ? `${snap.memUsedGb}/${snap.memTotalGb} GB` : `${pct}%`;
-    return {
-      src: window.dockIcons?.widgetRamDataUrl?.({ percent: pct, style, dark }) || '',
-      label: `内存 ${pct}%`,
-      title: `物理内存 ${detail} (${pct}%)（左键查看性能曲线 / 右键更多操作）`,
-    };
-  }
-  if (kind === 'net') {
-    const down = formatCompactRate(snap?.netDownBps || 0);
-    const up = formatCompactRate(snap?.netUpBps || 0);
-    return {
-      src: window.dockIcons?.widgetNetDataUrl?.({ downText: down, upText: up, history: hist, style, dark }) || '',
-      label: `↓${down} ↑${up}`,
-      title: `实时网速：下载 ${down}/s · 上传 ${up}/s（左键查看实时曲线 / 右键更多操作）`,
-    };
-  }
-  if (kind === 'disk') {
-    const pct = Math.max(0, Math.min(100, Math.round(Number(snap?.diskPercent) || 0)));
-    const drive = snap?.diskDrive || 'C:';
-    const freeGb = Number(snap?.diskFreeGb) || 0;
-    const totalGb = Number(snap?.diskTotalGb) || 0;
-    return {
-      src: window.dockIcons?.widgetDiskDataUrl?.({ percent: pct, freeGb, totalGb, drive, style, dark }) || '',
-      label: `${drive} ${pct}%`,
-      title: totalGb > 0
-        ? `${drive} 磁盘已用 ${pct}% · 剩余 ${freeGb}/${totalGb} GB（左键打开磁盘 / 右键更多）`
-        : `${drive} 磁盘空间（左键打开磁盘 / 右键更多）`,
-    };
-  }
-  if (kind === 'battery') {
-    const supported = Boolean(lastBatterySnap);
-    const level = lastBatterySnap?.level ?? 100;
-    const charging = Boolean(lastBatterySnap?.charging);
-    return {
-      src: window.dockIcons?.widgetBatteryDataUrl?.({ level, charging, supported, style, dark }) || '',
-      label: supported ? (charging ? `⚡${level}%` : `电量 ${level}%`) : '电源',
-      title: supported
-        ? `电池电量 ${level}%${charging ? '（正在充电）' : ''}（左键电源设置 / 右键更多）`
-        : '交流电源 / 电池状态（左键电源设置 / 右键更多）',
-    };
-  }
-  if (kind === 'volume') {
-    const vol = typeof currentVolumeState !== 'undefined' && currentVolumeState ? currentVolumeState : { percent: 50, muted: false };
-    const pct = Math.max(0, Math.min(100, Math.round(Number(vol.percent) || 0)));
-    const muted = Boolean(vol.muted);
-    return {
-      src: window.dockIcons?.widgetVolumeDataUrl?.({ percent: pct, muted, style, dark }) || '',
-      label: muted ? '静音' : `音量 ${pct}%`,
-      title: muted
-        ? '系统已静音（滚轮调音量 / 中键取消静音 / 左键音量面板）'
-        : `系统音量 ${pct}%（滚轮调音量 / 中键静音 / 左键音量面板）`,
-    };
-  }
-  if (kind === 'clock') {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    const ss = String(now.getSeconds()).padStart(2, '0');
-    return {
-      src: window.dockIcons?.widgetClockDataUrl?.({ now, style, dark }) || '',
-      label: `${hh}:${mm}`,
-      title: `实时时钟 ${hh}:${mm}:${ss}（左键展开月历 / 右键更多）`,
-    };
-  }
-  const city = String(settings.weatherCity || '').trim();
-  const cached = weatherCtrl?.getLastSnap?.() || (typeof readCachedWeather === 'function' ? readCachedWeather() : null);
-  const matched = city && cached && cached.queryCity && cached.queryCity.toLowerCase() === city.toLowerCase() ? cached : null;
-  const tempText = matched ? formatWeatherTemp(matched.tempC) : '--°';
-  const wIcon = matched?.icon || '⛅';
-  const cityShort = matched?.city || city;
-  return {
-    src: window.dockIcons?.widgetWeatherDataUrl?.({ tempText, icon: wIcon, city: cityShort, style, dark }) || '',
-    label: matched ? `${cityShort} ${tempText}` : (city ? `${city} 天气` : '天气（点此配置）'),
-    title: matched
-      ? `${matched.city} · ${matched.condition} · ${tempText}（左键看详情 / 右键刷新）`
-      : (city ? `${city} · 左键查看或刷新实时天气` : '未配置城市 · 点击填写城市开启实时天气'),
-  };
-}
-
-function buildDockWidgetsMarkup() {
-  const active = [];
-  if (settings.dockWidgetCpu) active.push('cpu');
-  if (settings.dockWidgetRam) active.push('ram');
-  if (settings.dockWidgetNet) active.push('net');
-  if (settings.dockWidgetDisk) active.push('disk');
-  if (settings.dockWidgetBattery) active.push('battery');
-  if (settings.dockWidgetVolume) active.push('volume');
-  if (settings.dockWidgetClock) active.push('clock');
-  if (settings.dockWidgetWeather) active.push('weather');
-  if (!active.length) return '';
-  const itemsMarkup = active.map((kind) => {
-    const info = dockWidgetVisualPayload(kind);
-    return `<article class="dock-item dock-widget-item" data-widget-kind="${kind}" title="${escapeHtml(info.title)}">
-    <button class="dock-icon" type="button" aria-label="${escapeHtml(info.title)}"><img src="${escapeHtml(info.src)}" alt="" draggable="false" /></button>
-    <span class="dock-label">${escapeHtml(info.label)}</span>
-  </article>`;
-  }).join('');
-  return `<article class="dock-item dock-separator dock-widget-divider" data-sep-role="widget" role="separator" aria-label="实时仪表盘分隔线"><span></span></article>` + itemsMarkup;
-}
-
-var dockWidgetNodeCache = null;
-function getDockWidgetNodeMap() {
-  if (!dockRow) return null;
-  if (dockWidgetNodeCache && dockWidgetNodeCache.size > 0) {
-    const first = dockWidgetNodeCache.values().next().value;
-    if (first?.node?.isConnected) return dockWidgetNodeCache;
-  }
-  const nodes = dockRow.querySelectorAll('.dock-widget-item[data-widget-kind]');
-  if (!nodes.length) {
-    dockWidgetNodeCache = null;
-    return null;
-  }
-  const map = new Map();
-  for (const node of nodes) {
-    const kind = node.dataset.widgetKind;
-    if (!kind) continue;
-    const btn = node.querySelector('.dock-icon');
-    map.set(kind, {
-      node,
-      btn,
-      img: btn?.querySelector('img') || null,
-      lbl: node.querySelector('.dock-label'),
-    });
-  }
-  dockWidgetNodeCache = map;
-  return map;
-}
-
-function updateDockWidgetVisuals(onlyKinds = null) {
-  if (isSettingsWindow || isTopBarWindow || isWidgetsWindow || isSnapZonesWindow || !dockRow) return;
-  const map = getDockWidgetNodeMap();
-  if (!map || map.size === 0) return;
-  const targetKinds = Array.isArray(onlyKinds)
-    ? onlyKinds
-    : (typeof onlyKinds === 'string' ? [onlyKinds] : null);
-  const iter = targetKinds ? targetKinds : map.keys();
-  for (const kind of iter) {
-    const entry = map.get(kind);
-    if (!entry) continue;
-    const info = dockWidgetVisualPayload(kind);
-    if (entry.node.title !== info.title) entry.node.title = info.title;
-    if (entry.btn && entry.btn.getAttribute('aria-label') !== info.title) {
-      entry.btn.setAttribute('aria-label', info.title);
-    }
-    if (entry.img && info.src && entry.img.src !== info.src) entry.img.src = info.src;
-    if (entry.lbl && entry.lbl.textContent !== info.label) entry.lbl.textContent = info.label;
-  }
-}
-
-function renderSystemMonitor(snap) {
-  if (snap?.supported) recordPerfSample(snap);
-  updateDockWidgetVisuals(['cpu', 'ram', 'net', 'disk']);
-  if (!sysMonitorStatus) return;
-  const visible = Boolean(!isSettingsWindow && settings.showSystemMonitor && snap?.supported);
-  sysMonitorStatus.hidden = !visible;
-  const hadSysmon = dockShell.classList.contains('has-sysmon');
-  dockShell.classList.toggle('has-sysmon', visible);
-  if (hadSysmon !== visible && !settings.topBar) scheduleSyncDockTightSpan();
-  if (!visible) return;
-  const down = formatCompactRate(snap.netDownBps);
-  const up = formatCompactRate(snap.netUpBps);
-  sysMonitorStatus.textContent = `CPU ${snap.cpuPercent}% · MEM ${snap.memPercent}% · ↓${down} ↑${up}`;
-  sysMonitorStatus.title = `CPU ${snap.cpuPercent}% | 内存 ${snap.memUsedGb}/${snap.memTotalGb} GB (${snap.memPercent}%) | 下载 ${down}/s · 上传 ${up}/s（点击展开实时性能小卡）`;
-  scheduleReportHitRects();
-}
-
-async function refreshSystemMonitor() {
-  const needsMonitor = settings.showSystemMonitor || hasAnySystemWidget();
-  if (isSettingsWindow || isTopBarWindow || isSnapZonesWindow || !needsMonitor || !isForegroundActive() || sysMonitorPending || !window.dockAPI?.getSystemMonitor) return;
-  sysMonitorPending = true;
-  try {
-    const snap = await window.dockAPI.getSystemMonitor();
-    if ((settings.showSystemMonitor || hasAnySystemWidget()) && isForegroundActive()) renderSystemMonitor(snap);
-  } catch {}
-  finally { sysMonitorPending = false; }
-}
-
-function syncSystemMonitorTimer() {
-  clearInterval(sysMonitorTimer);
-  sysMonitorTimer = null;
-  const needsMonitor = settings.showSystemMonitor || hasAnySystemWidget();
-  if (isSettingsWindow || isTopBarWindow || isSnapZonesWindow || !needsMonitor || !isForegroundActive() || !window.dockAPI?.getSystemMonitor) {
-    if (sysMonitorStatus) sysMonitorStatus.hidden = true;
-    const hadSysmon = dockShell.classList.contains('has-sysmon');
-    dockShell.classList.remove('has-sysmon');
-    if (hadSysmon && !settings.topBar) scheduleSyncDockTightSpan();
-    return;
-  }
-  void refreshSystemMonitor();
-  sysMonitorTimer = setInterval(() => void refreshSystemMonitor(), energySaverActive ? 5_000 : 2_000);
-}
+var dockWidgetsCtrl = window.lumeDockWidgetsUI.createDockWidgetsUI({
+  isSettingsWindow,
+  isTopBarWindow,
+  isWidgetsWindow,
+  isSnapZonesWindow,
+  getSettings: () => settings,
+  getDockRow: () => dockRow,
+  getDockShell: () => dockShell,
+  getSysMonitorStatus: () => sysMonitorStatus,
+  getLastBatterySnap: () => lastBatterySnap,
+  getCurrentVolumeState: () => (typeof currentVolumeState !== 'undefined' ? currentVolumeState : null),
+  getEnergySaverActive: () => energySaverActive,
+  getWeatherCtrl: () => weatherCtrl,
+  readCachedWeather: () => (typeof readCachedWeather === 'function' ? readCachedWeather() : null),
+  formatWeatherTemp: (tempC) => formatWeatherTemp(tempC),
+  recordPerfSample: (snap) => recordPerfSample(snap),
+  getPerfLastSnap: () => recordPerfSample._lastSnap,
+  getPerfHistory: () => recordPerfSample._history || [],
+  escapeHtml,
+  isForegroundActive: () => isForegroundActive(),
+  scheduleSyncDockTightSpan: () => scheduleSyncDockTightSpan(),
+  scheduleReportHitRects: () => scheduleReportHitRects(),
+  refreshSystemVolumeUI: () => (typeof refreshSystemVolumeUI === 'function' ? refreshSystemVolumeUI() : undefined),
+});
+function formatCompactRate(bps) { return dockWidgetsCtrl ? dockWidgetsCtrl.formatCompactRate(bps) : window.lumeDockWidgetsUI.formatCompactRate(bps); }
+function hasAnySystemWidget() { return dockWidgetsCtrl ? dockWidgetsCtrl.hasAnySystemWidget() : false; }
+function dockWidgetVisualPayload(kind) { return dockWidgetsCtrl ? dockWidgetsCtrl.dockWidgetVisualPayload(kind) : { src: '', label: '', title: '' }; }
+function buildDockWidgetsMarkup() { return dockWidgetsCtrl ? dockWidgetsCtrl.buildDockWidgetsMarkup() : ''; }
+function getDockWidgetNodeMap() { return dockWidgetsCtrl?.getDockWidgetNodeMap?.() || null; }
+function updateDockWidgetVisuals(onlyKinds = null) { return dockWidgetsCtrl?.updateDockWidgetVisuals?.(onlyKinds); }
+function renderSystemMonitor(snap) { return dockWidgetsCtrl?.renderSystemMonitor?.(snap); }
+async function refreshSystemMonitor() { return dockWidgetsCtrl?.refreshSystemMonitor?.(); }
+function syncSystemMonitorTimer() { return dockWidgetsCtrl?.syncSystemMonitorTimer?.(); }
+function syncWidgetClockTimer() { return dockWidgetsCtrl?.syncWidgetClockTimer?.(); }
+function handleVolumeWheel(event) { return dockWidgetsCtrl?.handleVolumeWheel?.(event); }
 
 sysMonitorStatus?.addEventListener('click', () => void togglePerfFlyout());
 
@@ -4473,16 +3535,6 @@ var dynamicIslandCtrl = null;
 var focusHubCtrl = null;
 var weatherCtrl = null;
 var topBarCtrl = null;
-
-var widgetClockTimer = null;
-function syncWidgetClockTimer() {
-  clearInterval(widgetClockTimer);
-  widgetClockTimer = null;
-  if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && isForegroundActive() && settings.dockWidgetClock) {
-    updateDockWidgetVisuals(['clock']);
-    widgetClockTimer = setInterval(() => updateDockWidgetVisuals(['clock']), energySaverActive ? 5_000 : 1_000);
-  }
-}
 
 function syncSystemInfoTimers() {
   clearInterval(timeTimer);
@@ -4521,25 +3573,11 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('beforeunload', () => {
   clearInterval(timeTimer);
   clearInterval(batteryTimer);
-  clearInterval(widgetClockTimer);
-  clearInterval(dayNightTimer);
-  clearInterval(sysMonitorTimer);
+  dockWidgetsCtrl.dispose();
+  appearancePresetsCtrl.clearDayNightTimer();
   clearInterval(lyricsTimer);
   dynamicIslandCtrl?.dispose?.();
 });
-let lastVolumeWheelAt = 0;
-function handleVolumeWheel(event) {
-  if (!window.dockAPI?.adjustVolume && !window.dockAPI?.setSystemVolume) return;
-  const now = Date.now();
-  if (now - lastVolumeWheelAt < 70) return;
-  lastVolumeWheelAt = now;
-  event.preventDefault();
-  event.stopPropagation();
-  const delta = event.deltaY < 0 ? 1 : -1;
-  if (window.dockAPI?.adjustVolume) {
-    void Promise.resolve(window.dockAPI.adjustVolume(delta, false)).then(() => void refreshSystemVolumeUI());
-  }
-}
 const soundStatusEl = document.querySelector('#soundStatus');
 soundStatusEl.addEventListener('click', () => void toggleVolumeFlyout());
 soundStatusEl.addEventListener('wheel', handleVolumeWheel, { passive: false });
@@ -5159,271 +4197,30 @@ let updateInstalling = false;
 let pendingUpdateUrl = '';
 let pendingUpdateInfo = null;
 
-const updateDialog = document.querySelector('#updateDialog');
-const updateVersionBadge = document.querySelector('#updateVersionBadge');
-const updateMetaInfo = document.querySelector('#updateMetaInfo');
-const updateNotes = document.querySelector('#updateNotes');
-const updateProgressWrap = document.querySelector('#updateProgressWrap');
-const updateProgressText = document.querySelector('#updateProgressText');
-const updateProgressPct = document.querySelector('#updateProgressPct');
-const updateProgressBar = document.querySelector('#updateProgressBar');
-const updateProgressFill = document.querySelector('#updateProgressFill');
-const updateError = document.querySelector('#updateError');
-const updateManualButton = document.querySelector('#updateManualButton');
-const updateCancelButton = document.querySelector('#updateCancelButton');
-const updateInstallButton = document.querySelector('#updateInstallButton');
-const closeUpdateDialogButton = document.querySelector('#closeUpdateDialog');
-
-function formatUpdateBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n <= 0) return '';
-  return `${(n / 1048576).toFixed(2)} MiB`;
-}
-
-function setUpdateProgressUI({ percent = 0, message = '' } = {}) {
-  const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
-  if (updateProgressWrap) updateProgressWrap.hidden = false;
-  if (updateProgressFill) updateProgressFill.style.width = `${pct}%`;
-  if (updateProgressPct) updateProgressPct.textContent = `${pct}%`;
-  if (updateProgressBar) updateProgressBar.setAttribute('aria-valuenow', String(pct));
-  if (updateProgressText && message) updateProgressText.textContent = message;
-}
-
-function syncUpdateMirrorControls() {
-  const mode = ['auto', 'mirror', 'direct', 'custom'].includes(settings.updateMirrorMode) ? settings.updateMirrorMode : 'auto';
-  const custom = settings.updateCustomMirror || '';
-  const sSel = document.querySelector('#settingsUpdateMirrorSelect');
-  const sRow = document.querySelector('#settingsUpdateCustomMirrorRow');
-  const sInp = document.querySelector('#settingsUpdateCustomMirrorInput');
-  const dSel = document.querySelector('#updateMirrorSelect');
-  const dInp = document.querySelector('#updateCustomMirrorInput');
-  if (sSel) sSel.value = mode;
-  if (sRow) sRow.hidden = mode !== 'custom';
-  if (sInp && document.activeElement !== sInp) sInp.value = custom;
-  if (dSel) dSel.value = mode;
-  if (dInp) {
-    dInp.hidden = mode !== 'custom';
-    if (document.activeElement !== dInp) dInp.value = custom;
-  }
-}
-
-function updateMirrorPreference(nextMode, nextCustom) {
-  if (typeof nextMode === 'string') {
-    settings.updateMirrorMode = ['auto', 'mirror', 'direct', 'custom'].includes(nextMode) ? nextMode : 'auto';
-  }
-  if (typeof nextCustom === 'string') {
-    const trimmed = nextCustom.trim();
-    settings.updateCustomMirror = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[^\s?#]*)?$/i.test(trimmed) ? trimmed : '';
-  }
-  syncUpdateMirrorControls();
-  persistPreferences();
-}
-
-document.querySelector('#settingsUpdateMirrorSelect')?.addEventListener('change', (event) => {
-  updateMirrorPreference(event.currentTarget.value);
+var updaterCtrl = window.lumeUpdaterUI.createUpdaterUI({
+  getSettings: () => settings,
+  getUpdateCheckPending: () => updateCheckPending,
+  setUpdateCheckPending: (v) => { updateCheckPending = v; },
+  getUpdateInstalling: () => updateInstalling,
+  setUpdateInstalling: (v) => { updateInstalling = v; },
+  getPendingUpdateUrl: () => pendingUpdateUrl,
+  setPendingUpdateUrl: (v) => { pendingUpdateUrl = v; },
+  getPendingUpdateInfo: () => pendingUpdateInfo,
+  setPendingUpdateInfo: (v) => { pendingUpdateInfo = v; },
+  persistPreferences: (opts) => persistPreferences(opts),
+  tr,
+  activeLocale: () => activeLocale(),
+  showToast: (msg, opts) => showToast(msg, opts),
 });
-document.querySelector('#settingsUpdateCustomMirrorInput')?.addEventListener('change', (event) => {
-  const raw = event.currentTarget.value.trim();
-  if (raw && !/^https:\/\/[a-z0-9.-]+/i.test(raw)) {
-    showToast('加速前缀需以 https:// 开头（例如 https://gh-proxy.com/）');
-    return;
-  }
-  updateMirrorPreference(undefined, raw);
-});
-document.querySelector('#updateMirrorSelect')?.addEventListener('change', (event) => {
-  updateMirrorPreference(event.currentTarget.value);
-});
-document.querySelector('#updateCustomMirrorInput')?.addEventListener('change', (event) => {
-  const raw = event.currentTarget.value.trim();
-  if (raw && !/^https:\/\/[a-z0-9.-]+/i.test(raw)) {
-    showToast('加速前缀需以 https:// 开头（例如 https://gh-proxy.com/）');
-    return;
-  }
-  updateMirrorPreference(undefined, raw);
-});
-syncUpdateMirrorControls();
-
-function openUpdateDialog(info) {
-  if (!updateDialog || !info) return;
-  if (updateVersionBadge) updateVersionBadge.textContent = `v${info.currentVersion} → v${info.latestVersion}`;
-  const sourceBadge = document.querySelector('#updateSourceBadge');
-  if (sourceBadge) {
-    const srcText = typeof info.sourceLabel === 'string' ? info.sourceLabel.trim() : '';
-    sourceBadge.textContent = srcText ? (activeLocale() === 'en-US' ? `Route: ${srcText}` : `通道：${srcText}`) : '';
-    sourceBadge.hidden = !srcText;
-  }
-  syncUpdateMirrorControls();
-  if (updateMetaInfo) {
-    const sizeLabel = formatUpdateBytes(info.assetSize) || '—';
-    updateMetaInfo.textContent = info.installKind === 'portable'
-      ? tr('update.metaPortable', { size: sizeLabel })
-      : tr('update.metaInstaller', { size: sizeLabel });
-  }
-  if (updateNotes) {
-    const notesText = typeof info.releaseNotes === 'string' ? info.releaseNotes.trim() : '';
-    updateNotes.textContent = notesText;
-    updateNotes.hidden = !notesText;
-  }
-  if (updateError) updateError.textContent = '';
-  if (!updateInstalling) {
-    if (updateProgressWrap) updateProgressWrap.hidden = true;
-    if (updateProgressFill) updateProgressFill.style.width = '0%';
-    if (updateProgressPct) updateProgressPct.textContent = '0%';
-    if (updateInstallButton) {
-      updateInstallButton.disabled = false;
-      updateInstallButton.textContent = tr('update.installNow');
-    }
-    if (updateCancelButton) {
-      updateCancelButton.disabled = false;
-      updateCancelButton.textContent = tr('update.later');
-    }
-    if (closeUpdateDialogButton) closeUpdateDialogButton.disabled = false;
-  }
-  if (updateManualButton) updateManualButton.hidden = !info.releaseUrl;
-  if (!updateDialog.open) updateDialog.showModal();
-}
-
-async function startInAppUpdate() {
-  if (updateInstalling || !pendingUpdateInfo || !window.dockAPI?.installUpdate) return;
-  const dialogCustomInp = document.querySelector('#updateCustomMirrorInput');
-  if (dialogCustomInp && settings.updateMirrorMode === 'custom') {
-    updateMirrorPreference('custom', dialogCustomInp.value);
-  }
-  updateInstalling = true;
-  if (updateError) updateError.textContent = '';
-  if (updateInstallButton) {
-    updateInstallButton.disabled = true;
-    updateInstallButton.textContent = tr('update.installing');
-  }
-  if (updateCancelButton) updateCancelButton.textContent = tr('update.cancelDownload');
-  if (closeUpdateDialogButton) closeUpdateDialogButton.disabled = true;
-  setUpdateProgressUI({ percent: 0, message: '正在连接更新通道并获取 SHA-256 校验文件…' });
-  try {
-    const res = await window.dockAPI.installUpdate({
-      version: pendingUpdateInfo.latestVersion,
-      installKind: pendingUpdateInfo.installKind,
-      assetName: pendingUpdateInfo.assetName,
-      assetUrl: pendingUpdateInfo.assetUrl,
-      assetSize: pendingUpdateInfo.assetSize,
-      checksumsUrl: pendingUpdateInfo.checksumsUrl,
-      mirrorMode: settings.updateMirrorMode || 'auto',
-      customMirror: settings.updateCustomMirror || null,
-      preferMirror: Boolean(pendingUpdateInfo.usedMirror),
-    });
-    if (res?.ok && res?.restarting) {
-      setUpdateProgressUI({ percent: 100, message: res.message || '校验通过，正在自动安装并重启…' });
-      if (updateCancelButton) updateCancelButton.disabled = true;
-      showToast(res.message || '正在更新并自动重启 Lume Dock…');
-      return;
-    }
-    if (res?.canceled) {
-      if (updateProgressWrap) updateProgressWrap.hidden = true;
-      showToast('已取消更新');
-    } else {
-      if (updateError) updateError.textContent = res?.message || '自动更新失败，可切换更新通道重试或点击左下角浏览器手动下载';
-    }
-  } catch {
-    if (updateError) updateError.textContent = '自动更新发生异常，可切换更新通道重试或点击左下角浏览器手动下载';
-  } finally {
-    if (!updateCancelButton?.disabled) {
-      updateInstalling = false;
-      if (updateInstallButton) {
-        updateInstallButton.disabled = false;
-        updateInstallButton.textContent = tr('update.retry');
-      }
-      if (updateCancelButton) updateCancelButton.textContent = tr('update.later');
-      if (closeUpdateDialogButton) closeUpdateDialogButton.disabled = false;
-    }
-  }
-}
-
-window.dockAPI?.onUpdateProgress?.((payload) => {
-  if (!payload || typeof payload !== 'object') return;
-  setUpdateProgressUI({ percent: payload.percent, message: payload.message });
-});
-updateInstallButton?.addEventListener('click', () => void startInAppUpdate());
-updateManualButton?.addEventListener('click', () => {
-  if (pendingUpdateInfo?.releaseUrl) void window.dockAPI?.openTarget?.(pendingUpdateInfo.releaseUrl);
-});
-function handleCancelOrCloseUpdate() {
-  if (updateInstalling) {
-    void window.dockAPI?.cancelUpdate?.();
-    return;
-  }
-  updateDialog?.close();
-}
-updateCancelButton?.addEventListener('click', handleCancelOrCloseUpdate);
-closeUpdateDialogButton?.addEventListener('click', handleCancelOrCloseUpdate);
-updateDialog?.addEventListener('cancel', (event) => {
-  if (updateInstalling) {
-    event.preventDefault();
-    void window.dockAPI?.cancelUpdate?.();
-  }
-});
-
-async function checkForUpdates() {
-  const button = document.querySelector('#checkUpdateButton');
-  if (pendingUpdateInfo?.canAutoUpdate && typeof window.dockAPI?.installUpdate === 'function') {
-    openUpdateDialog(pendingUpdateInfo);
-    return;
-  }
-  if (pendingUpdateUrl) {
-    void window.dockAPI?.openTarget?.(pendingUpdateUrl);
-    return;
-  }
-  if (updateCheckPending) return;
-  if (!window.dockAPI?.checkForUpdates) { showToast('请在 Lume Dock 应用中检查更新'); return; }
-  updateCheckPending = true;
-  if (button) { button.disabled = true; button.textContent = '检查中…'; }
-  try {
-    let timeoutId = null;
-    const result = await Promise.race([
-      window.dockAPI.checkForUpdates({
-        mirrorMode: settings.updateMirrorMode || 'auto',
-        customMirror: settings.updateCustomMirror || '',
-      }),
-      new Promise(resolve => {
-        timeoutId = setTimeout(() => resolve({ ok: false, message: '检查更新超时，建议在「设置 → 位置与行为」切为「国内镜像优先」后重试' }), 28000);
-      }),
-    ]).finally(() => { if (timeoutId !== null) clearTimeout(timeoutId); });
-    const hasNew = Boolean(result?.hasUpdate || result?.updateAvailable);
-    if (!result?.ok) {
-      showToast(result?.message || '检查更新失败，请稍后重试');
-      if (button) button.textContent = '检查更新';
-    } else if (hasNew) {
-      pendingUpdateUrl = result.releaseUrl || '';
-      if (result.canAutoUpdate && typeof window.dockAPI?.installUpdate === 'function') {
-        pendingUpdateInfo = result;
-        if (button) button.textContent = tr('update.buttonAvailable', { version: result.latestVersion });
-        openUpdateDialog(result);
-      } else {
-        pendingUpdateInfo = null;
-        if (button) button.textContent = tr('update.buttonManual', { version: result.latestVersion });
-        showToast(`发现新版本 v${result.latestVersion}（当前 v${result.currentVersion}），再点按钮打开下载页`);
-      }
-    } else {
-      pendingUpdateInfo = null;
-      pendingUpdateUrl = '';
-      if (button) {
-        button.textContent = '已是最新';
-        clearTimeout(checkForUpdates._resetTimer);
-        checkForUpdates._resetTimer = setTimeout(() => {
-          if (!updateCheckPending && !pendingUpdateInfo && !pendingUpdateUrl && button.textContent === '已是最新') {
-            button.textContent = '检查更新';
-          }
-        }, 4000);
-      }
-      const via = result.sourceLabel ? ` · ${result.sourceLabel}` : '';
-      showToast(`当前已是最新版本（v${result.currentVersion}${via}）`);
-    }
-  } catch {
-    showToast('检查更新失败，请检查网络连接');
-    if (button) button.textContent = '检查更新';
-  } finally {
-    updateCheckPending = false;
-    if (button) button.disabled = false;
-  }
-}
+updaterCtrl.bindEvents();
+function formatUpdateBytes(bytes) { return updaterCtrl ? updaterCtrl.formatUpdateBytes(bytes) : window.lumeUpdaterUI.formatUpdateBytes(bytes); }
+function setUpdateProgressUI(opts) { return updaterCtrl?.setUpdateProgressUI?.(opts); }
+function syncUpdateMirrorControls() { return updaterCtrl?.syncUpdateMirrorControls?.(); }
+function updateMirrorPreference(nextMode, nextCustom) { return updaterCtrl?.updateMirrorPreference?.(nextMode, nextCustom); }
+function openUpdateDialog(info) { return updaterCtrl?.openUpdateDialog?.(info); }
+async function startInAppUpdate() { return updaterCtrl?.startInAppUpdate?.(); }
+function handleCancelOrCloseUpdate() { return updaterCtrl?.handleCancelOrCloseUpdate?.(); }
+async function checkForUpdates() { return updaterCtrl?.checkForUpdates?.(); }
 
 document.querySelector('#exportConfigButton').addEventListener('click', () => void exportConfig());
 document.querySelector('#checkUpdateButton')?.addEventListener('click', () => void checkForUpdates());
@@ -5437,240 +4234,53 @@ sponsorDialog?.addEventListener('click', (event) => {
   if (event.target === sponsorDialog) sponsorDialog.close();
 });
 
-const DEFAULT_DROP_HINT = '释放以添加到程序坞';
-
-function canAcceptDroppedFiles(item) {
-  if (!item || item.type === 'separator' || typeof item.target !== 'string') return false;
-  const target = item.target.trim();
-  return /^(?:[a-z]:[\\/]|\\\\|\/).+\.(?:exe|lnk)$/i.test(target) || /^(?:notepad|notepad\.exe|wt|wt\.exe|code|code\.exe)$/i.test(target);
-}
-
-// === v0.28.0: Local Daily App Usage Duration Tracker & Drop Shelf ===
-let lastUsageSampleAt = 0;
-function usageTodayKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-function recordActiveAppUsage(activeWin) {
-  if (isSettingsWindow || isTopBarWindow || isMirrorDock || !activeWin?.appName) return;
-  const now = Date.now();
-  const elapsedSec = lastUsageSampleAt ? Math.round((now - lastUsageSampleAt) / 1000) : 0;
-  lastUsageSampleAt = now;
-  if (elapsedSec < 1 || elapsedSec > 20) return;
-  try {
-    const store = readJSON(USAGE_STATS_KEY, {});
-    const today = usageTodayKey();
-    const bucket = (store && typeof store[today] === 'object' && store[today]) ? store[today] : {};
-    const key = String(activeWin.exeKey || activeWin.appName).toLowerCase().slice(0, 160);
-    const cur = bucket[key] || { name: boundedString(activeWin.appName, 40) || '应用', seconds: 0 };
-    cur.seconds = (Number(cur.seconds) || 0) + elapsedSec;
-    cur.name = boundedString(activeWin.appName, 40) || cur.name;
-    bucket[key] = cur;
-    const pruned = {};
-    const keys = Object.keys(store || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-6);
-    for (const k of keys) pruned[k] = store[k];
-    pruned[today] = bucket;
-    localStorage.setItem(USAGE_STATS_KEY, JSON.stringify(pruned));
-  } catch {}
-}
-function readTodayUsageStats() {
-  try {
-    const store = readJSON(USAGE_STATS_KEY, {});
-    const bucket = store?.[usageTodayKey()];
-    if (!bucket || typeof bucket !== 'object') return [];
-    return Object.values(bucket).filter(v => v && v.seconds > 0).sort((a, b) => b.seconds - a.seconds).slice(0, 12);
-  } catch { return []; }
-}
-
-function readDropShelfItems() {
-  const raw = readJSON(DROP_SHELF_KEY, []);
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set();
-  return raw.map(entry => {
-    if (!entry || typeof entry !== 'object') return null;
-    const target = safeTarget(entry.path || entry.target);
-    if (!target) return null;
-    const k = targetKey(target);
-    if (seen.has(k)) return null;
-    seen.add(k);
-    return { path: target, name: boundedString(entry.name || targetName(target), 64) || '文件' };
-  }).filter(Boolean).slice(0, 32);
-}
-let dropShelfItems = readDropShelfItems();
-function saveDropShelfItems(next) {
-  dropShelfItems = Array.isArray(next) ? next.slice(0, 32) : [];
-  try { localStorage.setItem(DROP_SHELF_KEY, JSON.stringify(dropShelfItems)); } catch {}
-  updateDropShelfIcon();
-  renderDropShelfPopover();
-}
-function updateDropShelfIcon() {
-  const art = dockRow?.querySelector('[data-system-id="drop-shelf"]');
-  if (!art) return;
-  const dark = document.documentElement.dataset.theme !== 'light';
-  const img = art.querySelector('.dock-icon img');
-  const lbl = art.querySelector('.dock-label');
-  const src = window.dockIcons?.dropShelfDataUrl?.(dropShelfItems.length, dark) || '';
-  if (img && src) img.src = src;
-  if (lbl) lbl.textContent = dropShelfItems.length ? `暂存架 (${dropShelfItems.length})` : '文件暂存架';
-}
-function addPathsToDropShelf(paths) {
-  if (!Array.isArray(paths) || !paths.length) return 0;
-  const seen = new Set(dropShelfItems.map(i => targetKey(i.path)));
-  const added = [];
-  for (const raw of paths) {
-    const clean = safeTarget(raw);
-    if (!clean) continue;
-    const k = targetKey(clean);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    added.push({ path: clean, name: boundedString(targetName(clean), 64) || clean });
-  }
-  if (!added.length) { showToast('这些文件已在暂存架中'); return 0; }
-  saveDropShelfItems([...added, ...dropShelfItems].slice(0, 32));
-  showToast(`已暂存 ${added.length} 个文件到中转架`);
-  return added.length;
-}
-function renderDropShelfPopover() {
-  const listEl = document.querySelector('#dropShelfList');
-  const emptyEl = document.querySelector('#dropShelfEmpty');
-  if (!listEl) return;
-  listEl.replaceChildren();
-  if (emptyEl) emptyEl.hidden = dropShelfItems.length > 0;
-  for (const entry of dropShelfItems) {
-    const row = document.createElement('div');
-    row.className = 'shelf-row';
-    row.setAttribute('role', 'listitem');
-    const main = document.createElement('button');
-    main.type = 'button';
-    main.className = 'shelf-row-main';
-    main.title = entry.path;
-    const nSpan = document.createElement('span');
-    nSpan.className = 'shelf-row-name';
-    nSpan.textContent = entry.name;
-    const pSpan = document.createElement('span');
-    pSpan.className = 'shelf-row-path';
-    pSpan.textContent = entry.path;
-    main.append(nSpan, pSpan);
-    main.addEventListener('click', () => void window.dockAPI?.openTarget?.(entry.path));
-    const revBtn = document.createElement('button');
-    revBtn.type = 'button';
-    revBtn.className = 'shelf-row-btn';
-    revBtn.textContent = '📂';
-    revBtn.title = '在文件夹中定位';
-    revBtn.addEventListener('click', () => void window.dockAPI?.revealTarget?.(entry.path));
-    const cpBtn = document.createElement('button');
-    cpBtn.type = 'button';
-    cpBtn.className = 'shelf-row-btn';
-    cpBtn.textContent = '⧉';
-    cpBtn.title = '复制文件路径';
-    cpBtn.addEventListener('click', async () => {
-      try {
-        if (window.dockAPI?.copyClipboardText) await window.dockAPI.copyClipboardText(entry.path);
-        else await navigator.clipboard.writeText(entry.path);
-        showToast('已复制文件路径');
-      } catch {}
-    });
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'shelf-row-btn';
-    delBtn.textContent = '×';
-    delBtn.title = '从暂存架移除';
-    delBtn.addEventListener('click', () => saveDropShelfItems(dropShelfItems.filter(it => it.path !== entry.path)));
-    row.append(main, revBtn, cpBtn, delBtn);
-    listEl.appendChild(row);
-  }
-}
-async function toggleDropShelfPopover() {
-  const pop = document.querySelector('#dropShelfPopover');
-  if (!pop) return;
-  if (!pop.hidden) { closeAllStatusFlyouts(); return; }
-  renderDropShelfPopover();
-  await openStatusFlyout(pop, 320);
-}
-
-function resolveDropIntent(eventTarget) {
-  const islandHud = document.querySelector('#dynamicIslandHud');
-  if (islandHud && !islandHud.hidden && eventTarget?.closest?.('#dynamicIslandHud')) {
-    return { mode: 'drop-notch', article: null, dropPopover: islandHud, hint: '释放以存入灵动岛文件托盘', dropEffect: 'copy' };
-  }
-  const shelfPop = document.querySelector('#dropShelfPopover');
-  if (shelfPop && !shelfPop.hidden && eventTarget?.closest?.('#dropShelfPopover')) {
-    return { mode: 'drop-shelf', article: null, dropPopover: shelfPop, hint: '释放以暂存到文件中转架', dropEffect: 'copy' };
-  }
-  const gp = document.querySelector('#groupPopover');
-  if (gp && !gp.hidden && groupPopoverState && eventTarget?.closest?.('#groupPopover')) {
-    const group = items.find((entry) => entry.id === groupPopoverState.groupId && entry.type === 'group');
-    if (group) {
-      const card = eventTarget.closest('.group-app-card[data-child-id]');
-      if (card) {
-        const child = (group.children || []).find((c) => c.id === card.dataset.childId);
-        if (child && canAcceptDroppedFiles(child)) {
-          return { mode: 'open-with', article: null, dropCard: card, item: child, hint: `用 ${child.name} 打开`, dropEffect: 'link' };
-        }
-      }
-      return { mode: 'add-to-group', article: null, dropPopover: gp, item: group, hint: `释放以添加到分组“${group.name}”`, dropEffect: 'copy' };
-    }
-  }
-  const article = eventTarget?.closest?.('.dock-item');
-  if (article?.dataset.systemId === 'drop-shelf') {
-    return { mode: 'drop-shelf', article, hint: '释放以暂存到文件中转架', dropEffect: 'copy' };
-  }
-  if (article?.dataset.systemId === 'recycle-bin') {
-    return { mode: 'trash', article, hint: '释放以移入回收站', dropEffect: 'move' };
-  }
-  if (article?.dataset.runningExe) {
-    const group = openWindowsByExe.get(article.dataset.runningExe);
-    if (group?.exe) {
-      const virtualItem = { id: `running:${group.exeKey}`, name: group.appName, target: group.exe };
-      if (canAcceptDroppedFiles(virtualItem)) {
-        return { mode: 'open-with', article, item: virtualItem, hint: `用 ${group.appName} 打开`, dropEffect: 'link' };
-      }
-    }
-  }
-  if (article?.dataset.id) {
-    const item = items.find((entry) => entry.id === article.dataset.id);
-    if (item?.type === 'group') {
-      return { mode: 'add-to-group', article, item, hint: `释放以添加到分组“${item.name}”`, dropEffect: 'copy' };
-    }
-    if (canAcceptDroppedFiles(item)) {
-      return { mode: 'open-with', article, item, hint: `用 ${item.name} 打开`, dropEffect: 'link' };
-    }
-  }
-  return { mode: 'pin', article: null, hint: DEFAULT_DROP_HINT, dropEffect: 'copy' };
-}
-
-function clearDropHover() {
-  dockRow.querySelectorAll('.dock-item.is-drop-hover, .dock-item.is-drop-danger').forEach((node) => {
-    node.classList.remove('is-drop-hover', 'is-drop-danger');
-  });
-  const gp = document.querySelector('#groupPopover');
-  if (gp) {
-    gp.classList.remove('is-external-drop');
-    gp.querySelectorAll('.group-app-card.is-drop-target').forEach((node) => node.classList.remove('is-drop-target'));
-  }
-}
-
-function applyDropVisual(intent) {
-  clearDropHover();
-  if (intent.article) {
-    intent.article.classList.add('is-drop-hover');
-    if (intent.mode === 'trash') intent.article.classList.add('is-drop-danger');
-  }
-  if (intent.dropPopover) intent.dropPopover.classList.add('is-external-drop');
-  if (intent.dropCard) intent.dropCard.classList.add('is-drop-target');
-  dockShell.classList.toggle('is-drop-target', intent.mode === 'pin');
-  dropHint.classList.toggle('is-danger', intent.mode === 'trash');
-  dropHint.textContent = intent.hint;
-  dropHint.hidden = false;
-}
-
-function resetDropHint() {
-  clearDropHover();
-  dockShell.classList.remove('is-drop-target');
-  dropHint.classList.remove('is-danger');
-  dropHint.textContent = DEFAULT_DROP_HINT;
-  dropHint.hidden = true;
-}
+var dropShelfItems = [];
+var dropShelfCtrl = window.lumeDropShelfUI.createDropShelfUI({
+  isSettingsWindow,
+  isTopBarWindow,
+  isMirrorDock,
+  USAGE_STATS_KEY,
+  DROP_SHELF_KEY,
+  getDockShell: () => dockShell,
+  getDockRow: () => dockRow,
+  getDropHint: () => dropHint,
+  getItems: () => items,
+  getOpenWindowsByExe: () => openWindowsByExe,
+  getGroupPopoverState: () => groupPopoverState,
+  getV034Ctrl: () => (typeof v034Ctrl !== 'undefined' ? v034Ctrl : null),
+  getIconEditor: () => (typeof iconEditor !== 'undefined' ? iconEditor : null),
+  readJSON,
+  safeTarget,
+  targetKey,
+  targetName,
+  boundedString,
+  openStatusFlyout: (pop, h) => openStatusFlyout(pop, h),
+  closeAllStatusFlyouts: () => closeAllStatusFlyouts(),
+  pulseDockArticle: (article) => pulseDockArticle(article),
+  pulseDockItem: (id) => pulseDockItem(id),
+  recordRecent: (item) => recordRecent(item),
+  refreshRecycleBinState: (force) => refreshRecycleBinState(force),
+  addDroppedTargets: (paths) => addDroppedTargets(paths),
+  addDroppedTargetsToGroup: (groupId, paths) => addDroppedTargetsToGroup(groupId, paths),
+  handleDockBgImagePathDrop: (paths) => handleDockBgImagePathDrop(paths),
+  showToast: (msg, opts) => showToast(msg, opts),
+  onItemsChange: (list) => { dropShelfItems = list; },
+});
+function canAcceptDroppedFiles(item) { return dropShelfCtrl ? dropShelfCtrl.canAcceptDroppedFiles(item) : window.lumeDropShelfUI.canAcceptDroppedFiles(item); }
+function usageTodayKey() { return dropShelfCtrl ? dropShelfCtrl.usageTodayKey() : window.lumeDropShelfUI.usageTodayKey(); }
+function recordActiveAppUsage(activeWin) { return dropShelfCtrl?.recordActiveAppUsage?.(activeWin); }
+function readTodayUsageStats() { return dropShelfCtrl ? dropShelfCtrl.readTodayUsageStats() : []; }
+function readDropShelfItems() { return dropShelfCtrl ? dropShelfCtrl.readDropShelfItems() : []; }
+function saveDropShelfItems(next) { return dropShelfCtrl?.saveDropShelfItems?.(next); }
+function updateDropShelfIcon() { return dropShelfCtrl?.updateDropShelfIcon?.(); }
+function addPathsToDropShelf(paths) { return dropShelfCtrl ? dropShelfCtrl.addPathsToDropShelf(paths) : 0; }
+function renderDropShelfPopover() { return dropShelfCtrl?.renderDropShelfPopover?.(); }
+async function toggleDropShelfPopover() { return dropShelfCtrl?.toggleDropShelfPopover?.(); }
+function resolveDropIntent(eventTarget) { return dropShelfCtrl?.resolveDropIntent?.(eventTarget); }
+function clearDropHover() { return dropShelfCtrl?.clearDropHover?.(); }
+function applyDropVisual(intent) { return dropShelfCtrl?.applyDropVisual?.(intent); }
+function resetDropHint() { return dropShelfCtrl?.resetDropHint?.(); }
+async function handleExternalFileDrop(eventTarget, paths) { return dropShelfCtrl?.handleExternalFileDrop?.(eventTarget, paths); }
 
 function clearLaunchAnimations() {
   dockRow.querySelectorAll('.dock-item.is-launching').forEach((node) => {
@@ -5679,10 +4289,17 @@ function clearLaunchAnimations() {
   });
 }
 
+function ensureSoundFxLoaded() {
+  if (window.lumeSoundFx) return Promise.resolve(window.lumeSoundFx);
+  if (typeof window.lumeLoadScript !== 'function') return Promise.resolve(null);
+  return window.lumeLoadScript('./sound-fx.js').then(() => window.lumeSoundFx || null).catch(() => null);
+}
+
 function pulseDockArticle(article) {
   if (!article || isSettingsWindow || !isForegroundActive()) return;
   if (settings.clickSound && settings.clickSound !== 'off') {
-    window.lumeSoundFx?.play?.(settings.clickSound, settings.customClickSoundData || '');
+    if (window.lumeSoundFx?.play) window.lumeSoundFx.play(settings.clickSound, settings.customClickSoundData || '');
+    else void ensureSoundFxLoaded().then(fx => fx?.play?.(settings.clickSound, settings.customClickSoundData || ''));
   }
   if (settings.clickEffect === 'off') return;
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
@@ -5704,7 +4321,8 @@ dockRow?.addEventListener('pointerover', (event) => {
   const cell = event.target?.closest?.('.dock-item:not(.dock-separator)');
   if (!cell || cell === lastHoveredSoundCell) return;
   lastHoveredSoundCell = cell;
-  window.lumeSoundFx?.playHover?.(settings.hoverSound, settings.customHoverSoundData || '');
+  if (window.lumeSoundFx?.playHover) window.lumeSoundFx.playHover(settings.hoverSound, settings.customHoverSoundData || '');
+  else void ensureSoundFxLoaded().then(fx => fx?.playHover?.(settings.hoverSound, settings.customHoverSoundData || ''));
 });
 dockRow?.addEventListener('pointerleave', () => { lastHoveredSoundCell = null; });
 
@@ -5713,122 +4331,9 @@ function pulseDockItem(id) {
   pulseDockArticle(article);
 }
 
-resetDropHint();
-window.addEventListener('dragend', resetDropHint);
-window.addEventListener('blur', resetDropHint);
+dropShelfCtrl.bindEvents();
 document.addEventListener('visibilitychange', () => { if (document.hidden) { resetDropHint(); clearLaunchAnimations(); } });
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { resetDropHint(); finishDockReorder({ commit: false }); } });
-
-dockShell.addEventListener('dragenter', (event) => {
-  if (![...event.dataTransfer?.types || []].includes('Files')) return;
-  event.preventDefault();
-  applyDropVisual(resolveDropIntent(event.target));
-});
-dockShell.addEventListener('dragover', (event) => {
-  if (![...event.dataTransfer?.types || []].includes('Files')) return;
-  event.preventDefault();
-  const intent = resolveDropIntent(event.target);
-  event.dataTransfer.dropEffect = intent.dropEffect;
-  applyDropVisual(intent);
-});
-dockShell.addEventListener('dragleave', (event) => {
-  if (event.relatedTarget && dockShell.contains(event.relatedTarget)) return;
-  resetDropHint();
-});
-async function handleExternalFileDrop(eventTarget, paths) {
-  const intent = resolveDropIntent(eventTarget);
-  resetDropHint();
-  if (!Array.isArray(paths) || !paths.length) return;
-  if (intent.mode === 'drop-notch') {
-    if (typeof v034Ctrl !== 'undefined' && v034Ctrl?.openDropNotch) {
-      v034Ctrl.openDropNotch({ droppedPaths: paths, force: true });
-    } else {
-      addPathsToDropShelf(paths);
-    }
-    return;
-  }
-  if (intent.mode === 'drop-shelf') {
-    if (addPathsToDropShelf(paths) > 0) {
-      pulseDockArticle(dockRow?.querySelector('[data-system-id="drop-shelf"]'));
-    }
-    return;
-  }
-  if (intent.mode === 'trash') {
-    if (!window.dockAPI?.trashFiles) { showToast('请在 Windows 应用中使用回收站'); return; }
-    try {
-      const result = await window.dockAPI.trashFiles(paths);
-      if (result.ok) {
-        pulseDockArticle(dockRow.querySelector('[data-system-id="recycle-bin"]'));
-        setTimeout(() => void refreshRecycleBinState(true), 250);
-        const extra = [];
-        if (result.skipped) extra.push(`${result.skipped} 个受保护路径已跳过`);
-        if (result.failed) extra.push(`${result.failed} 个未能移入`);
-        showToast(`已将 ${result.trashed} 个项目移入回收站${extra.length ? `（${extra.join('，')}）` : ''}`);
-      } else {
-        showToast(result.message || '移入回收站失败');
-      }
-    } catch { showToast('移入回收站失败，请重试'); }
-    return;
-  }
-  if (intent.mode === 'open-with' && intent.item) {
-    if (!window.dockAPI?.openTargetWith) { showToast('请在桌面应用中使用拖入打开文件'); return; }
-    try {
-      const result = await window.dockAPI.openTargetWith(intent.item.target, paths);
-      if (result.ok) {
-        pulseDockItem(intent.item.id);
-        recordRecent(intent.item);
-        showToast(`已用 ${intent.item.name} 打开 ${result.count || paths.length} 个项目`);
-      } else {
-        showToast(result.message || `无法用 ${intent.item.name} 打开文件`);
-      }
-    } catch { showToast(`无法用 ${intent.item.name} 打开文件，请重试`); }
-    return;
-  }
-  if (intent.mode === 'add-to-group' && intent.item) {
-    addDroppedTargetsToGroup(intent.item.id, paths);
-    return;
-  }
-  addDroppedTargets(paths);
-}
-
-window.__lumeExternalDrag = {
-  over: (target) => {
-    if (typeof iconEditor !== 'undefined' && iconEditor?.isOpen?.()) {
-      iconEditor.setDropActive?.(true);
-      return;
-    }
-    const bgDrop = target?.closest?.('#dockBgImageDropZone');
-    document.querySelector('#dockBgImageDropZone')?.classList.toggle('is-drop-ready', Boolean(bgDrop));
-    if (bgDrop || isSettingsWindow) return;
-    applyDropVisual(resolveDropIntent(target));
-  },
-  leave: () => {
-    if (typeof iconEditor !== 'undefined') iconEditor?.setDropActive?.(false);
-    document.querySelector('#dockBgImageDropZone')?.classList.remove('is-drop-ready');
-    resetDropHint();
-  },
-  drop: async (target, paths) => {
-    document.querySelector('#dockBgImageDropZone')?.classList.remove('is-drop-ready');
-    if (typeof iconEditor !== 'undefined' && iconEditor?.isOpen?.()) {
-      await iconEditor.handleExternalDrop?.(paths);
-      return;
-    }
-    if (target?.closest?.('#dockBgImageDropZone')) {
-      await handleDockBgImagePathDrop(paths);
-      return;
-    }
-    if (isSettingsWindow) return;
-    await handleExternalFileDrop(target, paths);
-  },
-};
-
-dockShell.addEventListener('drop', async (event) => {
-  const hasFiles = [...event.dataTransfer?.types || []].includes('Files');
-  const paths = hasFiles ? [...(event.dataTransfer?.files || [])].map((file) => window.dockAPI?.getPathForFile?.(file) || file.path || '').filter(Boolean) : [];
-  if (!hasFiles) { resetDropHint(); return; }
-  event.preventDefault();
-  await handleExternalFileDrop(event.target, paths);
-});
 
 function iconContent(item) {
   if (item?.type === 'group') {
@@ -5975,9 +4480,10 @@ function renderDock() {
     else dockClockRightSection = dividerMarkup + tileMarkup;
   }
   const nativeDragAttr = window.__TAURI__?.core?.invoke ? 'draggable="false"' : 'draggable="true"';
+  const dropShelfCount = dropShelfCtrl.getItems().length;
   const dropShelfSection = settings.showDropShelf ? `<article class="dock-item drop-shelf-item" data-system-id="drop-shelf" title="文件暂存中转架（拖入文件暂存，点击展开复制/打包 ZIP）">
-    <button class="dock-icon" id="dropShelfButton" type="button" aria-label="文件暂存中转架"><img src="${escapeHtml(window.dockIcons?.dropShelfDataUrl?.(dropShelfItems.length, document.documentElement.dataset.theme !== 'light') || '')}" alt="" draggable="false" /></button>
-    <span class="dock-label">${escapeHtml(dropShelfItems.length ? `暂存架 (${dropShelfItems.length})` : '文件暂存架')}</span>
+    <button class="dock-icon" id="dropShelfButton" type="button" aria-label="文件暂存中转架"><img src="${escapeHtml(window.dockIcons?.dropShelfDataUrl?.(dropShelfCount, document.documentElement.dataset.theme !== 'light') || '')}" alt="" draggable="false" /></button>
+    <span class="dock-label">${escapeHtml(dropShelfCount ? `暂存架 (${dropShelfCount})` : '文件暂存架')}</span>
   </article>` : '';
   const recycleBinSection = settings.showRecycleBin ? `<article class="dock-item recycle-bin-item" data-system-id="recycle-bin">
     <button class="dock-icon" id="recycleBinButton" type="button" aria-label="${escapeHtml(recycleBinCount > 0 ? tr('dock.openRecycleCountAria', { count: recycleBinCount }) : tr('dock.openRecycleAria'))}">${iconContent({ id: 'recycle-bin', name: tr('dock.recycleBin'), full: recycleBinCount > 0 })}</button>
@@ -6008,7 +4514,7 @@ function renderDock() {
     } else {
       dockRow.innerHTML = fullMarkup;
     }
-    dockWidgetNodeCache = null;
+    dockWidgetsCtrl?.invalidateNodeCache?.();
     dockIndicatorNodeCache = null;
     dockMotion.refresh({ preservePointer: Boolean(dockRow?.matches?.(':hover')) || Boolean(dockMotion.hasPointer?.()) });
   }
@@ -7232,6 +5738,7 @@ groupCtrl = window.lumeGroupUI?.createGroupUI?.({
   getLauncher: () => launcher,
   getIconEditor: () => iconEditor,
   onPopoverStateChange: (next) => { groupPopoverState = next; },
+  onDialogStateChange: (next) => { groupDialogState = next; },
   bumpFloatingRevealSeq: () => { floatingRevealSeq++; },
   safeTarget,
   boundedString,
@@ -8055,190 +6562,54 @@ function restoreLauncherEntry(item) {
   return true;
 }
 
-function desktopImportPinnedKeys() {
-  return new Set(flattenPinnedApps(items).map(entry => entry.target ? targetKey(entry.target) : '').filter(Boolean));
-}
-
-function syncDesktopImportControls() {
-  const state = desktopImportState;
-  if (desktopImportCount) desktopImportCount.textContent = `已选 ${state.selected.size} 个`;
-  if (desktopImportSubmit) desktopImportSubmit.disabled = state.loading || state.selected.size === 0;
-  if (desktopImportSelectNone) desktopImportSelectNone.disabled = state.loading || state.selected.size === 0;
-  if (desktopImportSelectAll) {
-    const pinnedKeys = desktopImportPinnedKeys();
-    const selectable = state.items.some(entry => !pinnedKeys.has(entry.key));
-    desktopImportSelectAll.disabled = state.loading || !selectable;
-  }
-}
-
-let desktopImportIconGen = 0;
-
-async function hydrateDesktopImportIcons(gen, entries) {
-  if (powerPaused || !window.dockAPI?.getIcon || !desktopImportList || !desktopImportDialog?.open) return;
-  const pending = entries.filter(entry => entry.target && !window.dockIcons.preferred(entry) && !dockIconCache.has(entry.key));
-  if (!pending.length) return;
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < pending.length) {
-      if (gen !== desktopImportIconGen || powerPaused || !desktopImportDialog?.open) return;
-      const entry = pending[cursor++];
-      try {
-        const icon = await window.dockAPI.getIcon(entry.target);
-        if (gen !== desktopImportIconGen || powerPaused || !icon) continue;
-        rememberDockIcon(entry.target, icon);
-        const row = [...desktopImportList.querySelectorAll('.import-item')].find(el => el.dataset.key === entry.key);
-        const img = row?.querySelector('.import-item-art img');
-        if (img && img.isConnected) img.src = icon;
-      } catch {}
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(6, pending.length) }, worker));
-}
-
-function renderDesktopImportList() {
-  if (!desktopImportList) return;
-  const state = desktopImportState;
-  const query = (desktopImportSearch?.value || '').trim().toLowerCase();
-  const list = state.items.filter(entry => !query || entry.name.toLowerCase().includes(query) || entry.target.toLowerCase().includes(query));
-  const pinnedKeys = desktopImportPinnedKeys();
-  if (desktopImportEmpty) {
-    desktopImportEmpty.hidden = state.loading || list.length > 0;
-    desktopImportEmpty.textContent = state.failed ? '读取桌面快捷方式失败，请稍后重试' : state.items.length ? '没有匹配的快捷方式' : '桌面上没有可导入的快捷方式';
-  }
-  desktopImportList.innerHTML = state.loading ? '' : list.map((entry) => {
-    const isPinned = pinnedKeys.has(entry.key);
-    const checked = !isPinned && state.selected.has(entry.key);
-    const icon = window.dockIcons.preferred(entry) || dockIconCache.get(entry.key) || window.dockIcons.fallback(entry);
-    const tag = isPinned ? '已固定' : hiddenTargets.has(entry.key) ? '已隐藏' : '桌面快捷方式';
-    return `<label class="import-item${isPinned ? ' is-disabled' : ''}${checked ? ' is-selected' : ''}" data-key="${escapeHtml(entry.key)}"><input type="checkbox" ${checked ? 'checked' : ''} ${isPinned ? 'disabled' : ''} /><span class="import-item-art"><img src="${escapeHtml(icon)}" alt="" draggable="false" /></span><span class="import-item-name" title="${escapeHtml(entry.name)}">${escapeHtml(entry.name)}</span><span class="import-item-tag${isPinned ? ' is-pinned' : ''}">${tag}</span></label>`;
-  }).join('');
-  syncDesktopImportControls();
-  const gen = ++desktopImportIconGen;
-  if (!state.loading && list.length) void hydrateDesktopImportIcons(gen, list);
-}
-
-async function openDesktopImportDialog() {
-  if (!desktopImportDialog) return;
-  if (!window.dockAPI?.scanDesktop) { showToast('请在程序坞应用中读取桌面快捷方式'); return; }
-  desktopImportState = { items: [], selected: new Set(), loading: true, failed: false };
-  if (desktopImportSearch) desktopImportSearch.value = '';
-  if (desktopImportError) desktopImportError.textContent = '';
-  if (desktopImportHint) desktopImportHint.textContent = '正在读取桌面上的快捷方式…';
-  if (!desktopImportDialog.open) desktopImportDialog.showModal();
-  renderDesktopImportList();
-  try {
-    const result = await window.dockAPI.scanDesktop();
-    const seen = new Set();
-    const entries = [];
-    for (const raw of result?.items || []) {
-      const target = safeTarget(raw?.target);
-      if (!target) continue;
-      const key = targetKey(target);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const name = boundedString(raw?.name || targetName(target), 40) || targetName(target);
-      entries.push({ key, name, target, glyph: boundedString(raw?.glyph || name, 4), color: allowedColors.has(raw?.color) ? raw.color : 'blue' });
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-    desktopImportState = { items: entries, selected: new Set(), loading: false, failed: false };
-    if (desktopImportHint) desktopImportHint.textContent = entries.length
-      ? `桌面共 ${entries.length} 个快捷方式，勾选后一键固定到程序坞${result?.warnings?.length ? '（部分桌面未能读取）' : ''}。`
-      : '没有在桌面上找到快捷方式。';
-  } catch (error) {
-    try { window.dockAPI?.reportRuntimeError?.('import-desktop-dialog', error?.message || String(error)); } catch {}
-    desktopImportState = { items: [], selected: new Set(), loading: false, failed: true };
-    if (desktopImportHint) desktopImportHint.textContent = '读取桌面快捷方式失败，可关闭后重试。';
-  }
-  if (!desktopImportDialog.open) return;
-  renderDesktopImportList();
-}
-
-desktopImportDialog?.addEventListener('close', () => {
-  desktopImportState = { items: [], selected: new Set(), loading: false, failed: false };
-  if (desktopImportError) desktopImportError.textContent = '';
+const desktopImportDialog = document.querySelector('#desktopImportDialog');
+const desktopImportList = document.querySelector('#desktopImportList');
+var desktopImportState = { items: [], selected: new Set(), loading: false, failed: false };
+var healthImportCtrl = window.lumeHealthImportUI.createHealthImportUI({
+  getSettings: () => settings,
+  getItems: () => items,
+  getDismissedTargets: () => dismissedTargets,
+  getHiddenTargets: () => hiddenTargets,
+  getAllowedColors: () => allowedColors,
+  getDockIconCache: () => dockIconCache,
+  getPowerPaused: () => powerPaused,
+  getSettingsPanel: () => settingsPanel,
+  getLauncher: () => launcher,
+  getTaskbarModeSelect: () => taskbarModeSelect,
+  getHideTaskbarHint: () => hideTaskbarHint,
+  getTaskbarAppearanceSelect: () => taskbarAppearanceSelect,
+  getTaskbarAppearanceHint: () => taskbarAppearanceHint,
+  flattenPinnedApps,
+  targetKey,
+  targetName,
+  safeTarget,
+  boundedString,
+  escapeHtml,
+  rememberDockIcon,
+  programIdentityIndex,
+  commitItems,
+  refreshPinnedIdentityKeys: () => refreshPinnedIdentityKeys(),
+  renderDock: () => renderDock(),
+  renderManageList: () => renderManageList(),
+  syncPreferenceControls: (opts) => syncPreferenceControls(opts),
+  persistPreferences: (opts) => persistPreferences(opts),
+  setPrefHidden,
+  dismissWelcomeTaskbarTip: () => dismissWelcomeTaskbarTip(),
+  exportDiagnostics: () => exportDiagnostics(),
+  activeLocale: () => activeLocale(),
+  showToast: (msg, opts) => showToast(msg, opts),
+  onDesktopImportStateChange: (st) => { desktopImportState = st; },
 });
-desktopImportSearch?.addEventListener('input', () => renderDesktopImportList());
-desktopImportList?.addEventListener('change', (event) => {
-  const input = event.target.closest('input[type="checkbox"]');
-  const row = input?.closest('.import-item');
-  if (!row || input.disabled) return;
-  if (input.checked) desktopImportState.selected.add(row.dataset.key);
-  else desktopImportState.selected.delete(row.dataset.key);
-  if (desktopImportError) desktopImportError.textContent = '';
-  row.classList.toggle('is-selected', input.checked);
-  syncDesktopImportControls();
-});
-desktopImportSelectAll?.addEventListener('click', () => {
-  const query = (desktopImportSearch?.value || '').trim().toLowerCase();
-  const pinnedKeys = desktopImportPinnedKeys();
-  for (const entry of desktopImportState.items) {
-    if (pinnedKeys.has(entry.key)) continue;
-    if (query && !entry.name.toLowerCase().includes(query) && !entry.target.toLowerCase().includes(query)) continue;
-    desktopImportState.selected.add(entry.key);
-  }
-  renderDesktopImportList();
-});
-desktopImportSelectNone?.addEventListener('click', () => {
-  desktopImportState.selected.clear();
-  renderDesktopImportList();
-});
-desktopImportForm?.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const state = desktopImportState;
-  if (state.loading) return;
-  if (!state.selected.size) {
-    if (desktopImportError) desktopImportError.textContent = '请先勾选要导入的快捷方式';
-    return;
-  }
-  const pinnedKeys = desktopImportPinnedKeys();
-  const remaining = Math.max(0, 500 - items.length);
-  if (remaining === 0) {
-    if (desktopImportError) desktopImportError.textContent = '程序坞已满（最多 500 个入口），请先移除一些入口';
-    return;
-  }
-  const nextDismissed = new Set(dismissedTargets);
-  const nextHidden = new Set(hiddenTargets);
-  const added = [];
-  let skippedPinned = 0;
-  let skippedLimit = 0;
-  const queue = state.items.filter(entry => state.selected.has(entry.key) && !pinnedKeys.has(entry.key));
-  const identityTargets = [...new Set([...flattenPinnedApps(items).map(entry => entry.target), ...queue.map(entry => entry.target)].filter(Boolean))];
-  const identities = await programIdentityIndex(identityTargets);
-  if (desktopImportState !== state || !desktopImportDialog?.open) return;
-  const takenKeys = new Set();
-  for (const existing of flattenPinnedApps(items)) for (const k of identities.get(targetKey(existing.target)) || []) takenKeys.add(k);
-  for (const entry of state.items) {
-    if (!state.selected.has(entry.key)) continue;
-    if (pinnedKeys.has(entry.key)) { skippedPinned++; continue; }
-    const keys = identities.get(targetKey(entry.target)) || [];
-    if (keys.some(k => takenKeys.has(k))) { skippedPinned++; continue; }
-    if (added.length >= remaining) { skippedLimit++; continue; }
-    for (const k of keys) takenKeys.add(k);
-    pinnedKeys.add(entry.key);
-    nextDismissed.delete(entry.key);
-    nextHidden.delete(entry.key);
-    const name = boundedString(entry.name, 40) || targetName(entry.target);
-    added.push({
-      id: `imported-desktop-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-      name, target: entry.target, glyph: boundedString(entry.glyph || name, 4),
-      color: allowedColors.has(entry.color) ? entry.color : 'blue', pinned: true, collectedFrom: entry.target,
-    });
-  }
-  if (!added.length) {
-    if (desktopImportError) desktopImportError.textContent = skippedLimit ? '程序坞已满（最多 500 个入口），请先移除一些入口' : '所选快捷方式已在程序坞中';
-    return;
-  }
-  if (!commitItems([...items, ...added], nextDismissed, nextHidden)) {
-    if (desktopImportError) desktopImportError.textContent = '保存失败，请检查存储空间后重试';
-    return;
-  }
-  void refreshPinnedIdentityKeys();
-  renderDock();
-  if (settingsPanel.classList.contains('is-open')) renderManageList();
-  if (launcher.isOpen()) launcher.render({ preserveScroll: true });
-  desktopImportDialog.close();
-  showToast(`已导入 ${added.length} 个桌面快捷方式到程序坞${skippedLimit ? `，${skippedLimit} 个因程序坞已满未导入` : ''}${skippedPinned ? `，${skippedPinned} 个已固定` : ''}`);
-});
+healthImportCtrl.bindEvents();
+function desktopImportPinnedKeys() { return healthImportCtrl ? healthImportCtrl.desktopImportPinnedKeys() : new Set(); }
+function syncDesktopImportControls() { return healthImportCtrl?.syncDesktopImportControls?.(); }
+function renderDesktopImportList() { return healthImportCtrl?.renderDesktopImportList?.(); }
+async function openDesktopImportDialog() { return healthImportCtrl?.openDesktopImportDialog?.(); }
+async function runHealthCheckWizard() { return healthImportCtrl?.runHealthCheckWizard?.(); }
+function syncTopBarDualNotice() { return healthImportCtrl?.syncTopBarDualNotice?.(); }
+async function loadTaskbarStatus(api = window.dockAPI) { return healthImportCtrl?.loadTaskbarStatus?.(api); }
+async function applyTaskbarAppearancePreference(desiredMode, api = window.dockAPI) { return healthImportCtrl?.applyTaskbarAppearancePreference?.(desiredMode, api); }
+async function applyTaskbarModePreference(desiredMode) { return healthImportCtrl?.applyTaskbarModePreference?.(desiredMode); }
 
 function dismissFloatingSurfaces() {
   if (isSettingsWindow) return false;
@@ -8310,16 +6681,18 @@ var launcher = window.createLauncher({
     else if (act === 'open-clipboard-popover') void openClipboardPopover();
     else if (act === 'toggle-presentation-mode') togglePresentationMode();
   },
-  onLauncherVisibility: (active) => {
+  onLauncherVisibility: (active, opts = {}) => {
     launcherOpenState = active === true;
     if (isSettingsWindow) return;
     lastAppliedLayoutKey = '';
+    if (opts?.deferLayout) return;
     applyDockPreferences({ forceLayout: true });
   },
-  onFullscreenChange: async (active) => {
+  onFullscreenChange: async (active, opts = {}) => {
     const next = active === true;
     launcherFullscreenActive = next;
     lastAppliedLayoutKey = '';
+    if (opts?.deferLayout) return;
     if (!isSettingsWindow) {
       await window.dockAPI?.setLayout?.({
         iconSize: settings.iconSize,
@@ -9358,19 +7731,19 @@ document.querySelector('#clickSoundSelect')?.addEventListener('change', event =>
   settings.clickSound = val;
   syncPreferenceControls();
   persistPreferences();
-  if (val !== 'off') window.lumeSoundFx?.play?.(val, settings.customClickSoundData || '');
+  if (val !== 'off') void ensureSoundFxLoaded().then(fx => fx?.play?.(val, settings.customClickSoundData || ''));
 });
 document.querySelector('#hoverSoundSelect')?.addEventListener('change', event => {
   const val = ['off', 'tick', 'bubble', 'wood', 'click', 'custom'].includes(event.currentTarget.value) ? event.currentTarget.value : 'off';
   settings.hoverSound = val;
   syncPreferenceControls();
   persistPreferences();
-  if (val !== 'off') window.lumeSoundFx?.play?.(val, settings.customHoverSoundData || '', 0.65);
+  if (val !== 'off') void ensureSoundFxLoaded().then(fx => fx?.playHover?.(val, settings.customHoverSoundData || '', 0.65));
 });
 function bindCustomAudioPicker(kind, dataKey) {
   document.querySelector(`#custom${kind}SoundBtn`)?.addEventListener('click', () => document.querySelector(`#custom${kind}SoundFile`)?.click());
   document.querySelector(`#custom${kind}SoundTestBtn`)?.addEventListener('click', () => {
-    window.lumeSoundFx?.play?.('custom', settings[dataKey] || '');
+    void ensureSoundFxLoaded().then(fx => fx?.play?.('custom', settings[dataKey] || ''));
   });
   document.querySelector(`#custom${kind}SoundClearBtn`)?.addEventListener('click', () => {
     settings[dataKey] = '';
@@ -9383,12 +7756,13 @@ function bindCustomAudioPicker(kind, dataKey) {
     if (!file) return;
     if (file.size > 262144) { showToast('音频文件不能超过 256 KB，请使用短提示音'); return; }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const uri = String(reader.result || '').trim();
-      if (!window.lumeSoundFx?.isSafeAudioDataUri?.(uri)) { showToast('不支持该音频格式，请选择 .wav / .mp3 / .ogg'); return; }
+      const fx = await ensureSoundFxLoaded();
+      if (!fx?.isSafeAudioDataUri?.(uri)) { showToast('不支持该音频格式，请选择 .wav / .mp3 / .ogg'); return; }
       settings[dataKey] = uri;
       syncPreferenceControls(); persistPreferences();
-      window.lumeSoundFx?.play?.('custom', uri);
+      fx.play('custom', uri);
       showToast('已导入自定义音效');
     };
     reader.readAsDataURL(file);
@@ -10080,236 +8454,6 @@ document.querySelector('#resetAllCustomIconsBtn')?.addEventListener('click', asy
   }
 });
 
-// === v0.28.0: One-Click Environment Health Check Wizard ===
-const healthCheckDialog = document.querySelector('#healthCheckDialog');
-const healthCheckSummary = document.querySelector('#healthCheckSummary');
-const healthCheckList = document.querySelector('#healthCheckList');
-async function runHealthCheckWizard() {
-  if (!healthCheckDialog || !healthCheckList) return;
-  if (healthCheckSummary) healthCheckSummary.textContent = '正在检测本机运行环境、多屏 DPI 与任务栏状态…';
-  healthCheckList.replaceChildren();
-  if (!healthCheckDialog.open) healthCheckDialog.showModal();
-  const res = await window.dockAPI?.runHealthCheck?.().catch(() => null);
-  const checks = Array.isArray(res?.checks) ? [...res.checks] : [
-    { id: 'engine', status: 'info', title: '浏览器预览模式', detail: '当前未连接到桌面宿主管线，仅执行本地配置检测。' },
-  ];
-  const pinnedCount = flattenPinnedApps(items).length;
-  checks.push({
-    id: 'fullscreen-guard',
-    status: settings.hideOnFullscreen ? 'ok' : 'warn',
-    title: settings.hideOnFullscreen ? '全屏防误弹护盾已开启' : '未开启全屏游戏/视频防误弹',
-    detail: settings.hideOnFullscreen
-      ? '打游戏或全屏看视频时，光标贴边不会误弹出程序坞。'
-      : '建议开启全屏防误弹，防止全屏游戏往下拉视角时误触弹出程序坞。',
-    fixAction: settings.hideOnFullscreen ? null : 'enable-fullscreen-hide',
-    fixLabel: settings.hideOnFullscreen ? null : '立即开启护盾',
-  });
-  checks.push({
-    id: 'storage-health',
-    status: pinnedCount > 0 ? 'ok' : 'warn',
-    title: `本机配置与图标库正常（已固定 ${pinnedCount} 个入口）`,
-    detail: `主题：${settings.theme} · 材质：${settings.glassStyle} · 顶栏：${settings.topBar ? (settings.topBarStyle === 'floating' ? '悬浮分段' : '经典通栏') : '关闭'}`,
-    fixAction: 'export-diagnostics',
-    fixLabel: '导出诊断报告',
-  });
-  const warnCount = checks.filter(c => c.status === 'warn').length;
-  if (healthCheckSummary) {
-    healthCheckSummary.textContent = warnCount === 0
-      ? `✅ 全部 ${checks.length} 项环境检查健康通过，运行状态极佳！`
-      : `⚠ 共检测 ${checks.length} 项，发现 ${warnCount} 项可一键优化项：`;
-  }
-  healthCheckList.replaceChildren();
-  for (const c of checks) {
-    const row = document.createElement('div');
-    row.className = 'health-row';
-    row.setAttribute('role', 'listitem');
-    const dot = document.createElement('span');
-    dot.className = `health-dot is-${c.status === 'warn' ? 'warn' : (c.status === 'info' ? 'info' : 'ok')}`;
-    const copy = document.createElement('div');
-    copy.className = 'health-copy';
-    const title = document.createElement('strong');
-    title.textContent = c.title || '';
-    const detail = document.createElement('small');
-    detail.textContent = c.detail || '';
-    copy.append(title, detail);
-    row.append(dot, copy);
-    if (c.fixAction && c.fixLabel) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'health-fix-btn';
-      btn.textContent = c.fixLabel;
-      btn.addEventListener('click', async () => {
-        if (c.fixAction === 'taskbar-full-hide') {
-          await applyTaskbarModePreference('full-hide');
-          void runHealthCheckWizard();
-        } else if (c.fixAction === 'taskbar-restore') {
-          await applyTaskbarModePreference('off');
-          void runHealthCheckWizard();
-        } else if (c.fixAction === 'enable-fullscreen-hide') {
-          settings.hideOnFullscreen = true;
-          syncPreferenceControls();
-          persistPreferences();
-          void window.dockAPI?.setFullscreenHide?.(true);
-          showToast('已开启全屏游戏/视频防误弹护盾');
-          void runHealthCheckWizard();
-        } else if (c.fixAction === 'autostart-clean-sync') {
-          if (window.dockAPI?.configureLoginItem) {
-            const up = await window.dockAPI.configureLoginItem(Boolean(settings.launch), Boolean(settings.launchElevated), true).catch(() => null);
-            showToast(up?.message || '已完成开机自启校准与旧项清理');
-          }
-          void runHealthCheckWizard();
-        } else if (c.fixAction === 'export-diagnostics') {
-          await exportDiagnostics();
-        }
-      });
-      row.appendChild(btn);
-    }
-    healthCheckList.appendChild(row);
-  }
-}
-document.querySelector('#runHealthCheckBtn')?.addEventListener('click', () => void runHealthCheckWizard());
-document.querySelector('#healthRecheckBtn')?.addEventListener('click', () => void runHealthCheckWizard());
-let nativeTaskbarEdge = 'bottom';
-function syncTopBarDualNotice() {
-  const showDual = nativeTaskbarEdge === 'top' && settings.topBar === true && (settings.taskbarMode || 'off') === 'off';
-  setPrefHidden('#topBarDualNotice', !showDual);
-}
-document.querySelector('#topBarHideNativeTaskbarBtn')?.addEventListener('click', () => {
-  void applyTaskbarModePreference('full-hide');
-});
-async function loadTaskbarStatus(api = window.dockAPI) {
-  if (!taskbarModeSelect && !taskbarAppearanceSelect) return;
-  if (!api?.taskbarStatus) {
-    if (taskbarModeSelect) taskbarModeSelect.disabled = true;
-    if (hideTaskbarHint) hideTaskbarHint.textContent = '仅在 Windows Tauri 精简版中支持系统任务栏联动';
-    if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = true;
-    if (taskbarAppearanceHint) taskbarAppearanceHint.textContent = '仅在 Windows Tauri 精简版中支持原生任务栏亚克力材质';
-    return;
-  }
-  try {
-    const st = await api.taskbarStatus();
-    if (typeof st?.taskbarEdge === 'string' && ['top', 'bottom', 'left', 'right'].includes(st.taskbarEdge)) {
-      nativeTaskbarEdge = st.taskbarEdge;
-    }
-    if (taskbarModeSelect) {
-      taskbarModeSelect.disabled = !st?.supported;
-      taskbarModeSelect.value = settings.taskbarMode || 'off';
-    }
-    if (hideTaskbarHint && !st?.supported) {
-      hideTaskbarHint.textContent = st?.message || '仅在 Windows 环境下支持系统任务栏联动';
-    }
-    if (taskbarAppearanceSelect) {
-      taskbarAppearanceSelect.disabled = !st?.supported || typeof api?.setTaskbarAppearance !== 'function';
-      taskbarAppearanceSelect.value = settings.taskbarAppearance || 'default';
-    }
-    if (taskbarAppearanceHint && !st?.supported) {
-      taskbarAppearanceHint.textContent = '仅在 Windows 环境下支持原生任务栏亚克力材质';
-    }
-    setPrefHidden('#taskbarXamlNotice', !st?.xamlTaskbar);
-    syncTopBarDualNotice();
-  } catch {
-    if (taskbarModeSelect) taskbarModeSelect.disabled = false;
-    if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = false;
-  }
-}
-async function applyTaskbarAppearancePreference(desiredMode, api = window.dockAPI) {
-  const prevMode = settings.taskbarAppearance || 'default';
-  const nextMode = ['default', 'acrylic', 'blur', 'clear'].includes(desiredMode) ? desiredMode : 'default';
-  settings.taskbarAppearance = nextMode;
-  if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = nextMode;
-  persistPreferences();
-  if (typeof api?.setTaskbarAppearance !== 'function') return;
-  if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = true;
-  try {
-    const dark = document.documentElement.dataset.theme !== 'light';
-    const res = await api.setTaskbarAppearance(nextMode, dark);
-    if (typeof res?.xamlTaskbar === 'boolean') {
-      setPrefHidden('#taskbarXamlNotice', !res.xamlTaskbar);
-    }
-    if (!res?.ok) {
-      settings.taskbarAppearance = prevMode;
-      if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = prevMode;
-      persistPreferences();
-      showToast(res?.message || '设置原生任务栏材质失败');
-    } else if (res.supported) {
-      const isEn = typeof activeLocale === 'function' && activeLocale() === 'en-US';
-      if (res.xamlTaskbar && nextMode !== 'default') {
-        showToast(
-          isEn
-            ? 'Win11 XAML taskbar overrides zero-injection transparency (not a bug) — pair with TranslucentTB or Lume Transparent Top Bar'
-            : (res.message || '当前 Win11 XAML 任务栏会覆盖零注入透明接口（并非 Bug），建议搭配 TranslucentTB 或 Lume 透明顶栏'),
-          { durationMs: 5000 },
-        );
-      } else {
-        const labels = isEn
-          ? {
-            default: 'Restored default Windows native taskbar material',
-            acrylic: 'Applied Acrylic frost to Windows native taskbar (auto-restores on exit)',
-            blur: 'Applied Soft Blur to Windows native taskbar (auto-restores on exit)',
-            clear: 'Applied Minimal Clear to Windows native taskbar (auto-restores on exit)',
-          }
-          : {
-            default: '已恢复 Windows 原生任务栏默认材质',
-            acrylic: '已为 Windows 任务栏开启亚克力磨砂（退出软件自动恢复）',
-            blur: '已为 Windows 任务栏开启柔和高斯模糊（退出软件自动恢复）',
-            clear: '已为 Windows 任务栏开启极简全透明（退出软件自动恢复）',
-          };
-        showToast(labels[nextMode] || labels.default);
-      }
-    }
-  } catch {
-    settings.taskbarAppearance = prevMode;
-    if (taskbarAppearanceSelect) taskbarAppearanceSelect.value = prevMode;
-    persistPreferences();
-    showToast('设置原生任务栏材质失败');
-  } finally {
-    if (taskbarAppearanceSelect) taskbarAppearanceSelect.disabled = false;
-    const tbToggle = document.querySelector('#transparentTaskbarToggle');
-    if (tbToggle) tbToggle.checked = settings.taskbarAppearance === 'clear';
-  }
-}
-taskbarAppearanceSelect?.addEventListener('change', () => void applyTaskbarAppearancePreference(taskbarAppearanceSelect.value));
-async function applyTaskbarModePreference(desiredMode) {
-  const prevMode = settings.taskbarMode || 'off';
-  const nextMode = ['off', 'auto-hide', 'full-hide'].includes(desiredMode) ? desiredMode : 'off';
-  settings.taskbarMode = nextMode;
-  settings.hideTaskbar = nextMode !== 'off';
-  if (taskbarModeSelect) taskbarModeSelect.value = nextMode;
-  syncTopBarDualNotice();
-  persistPreferences();
-  if (nextMode !== 'off') dismissWelcomeTaskbarTip();
-  const applyFn = window.dockAPI?.setTaskbarMode
-    ? () => window.dockAPI.setTaskbarMode(nextMode)
-    : (window.dockAPI?.setTaskbarAutoHide ? () => window.dockAPI.setTaskbarAutoHide(nextMode !== 'off') : null);
-  if (!applyFn) return;
-  if (taskbarModeSelect) taskbarModeSelect.disabled = true;
-  try {
-    const res = await applyFn();
-    if (!res?.ok) {
-      settings.taskbarMode = prevMode;
-      settings.hideTaskbar = prevMode !== 'off';
-      if (taskbarModeSelect) taskbarModeSelect.value = prevMode;
-      persistPreferences();
-      showToast(res?.message || '切换系统任务栏模式失败');
-    } else if (res.supported) {
-      const msg = nextMode === 'full-hide'
-        ? '已彻底隐藏 Windows 任务栏（贴边不冲突，右键设置图标或退出软件可随时恢复）'
-        : (nextMode === 'auto-hide' ? '已自动隐藏 Windows 任务栏（退出后将自动恢复）' : '已恢复显示 Windows 原生任务栏');
-      showToast(msg);
-    }
-  } catch {
-    settings.taskbarMode = prevMode;
-    settings.hideTaskbar = prevMode !== 'off';
-    if (taskbarModeSelect) taskbarModeSelect.value = prevMode;
-    persistPreferences();
-    showToast('切换系统任务栏模式失败');
-  } finally {
-    if (taskbarModeSelect) taskbarModeSelect.disabled = false;
-    syncTopBarDualNotice();
-  }
-}
-taskbarModeSelect?.addEventListener('change', () => void applyTaskbarModePreference(taskbarModeSelect.value));
-
 for (const key of ['dodgeWindow', 'runningIndicators', 'notificationBadges', 'showRunningApps', 'showRemovableDrives', 'windowFocusOnClick', 'hideOnFullscreen', 'showSystemMonitor', 'trashCollectedShortcuts']) {
   document.querySelector(`#${key}Toggle`)?.addEventListener('change', event => {
     settings[key] = event.currentTarget.checked; persistPreferences();
@@ -10621,7 +8765,7 @@ if (document.fonts?.ready && !isSettingsWindow && !isTopBarWindow && !isWidgetsW
 dockRow.addEventListener('scroll', () => { syncDockIslandsLayout({ deferred: true }); scheduleReportHitRects(); }, { passive: true });
 dockRow.addEventListener('pointermove', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout({ deferred: true }); }, { passive: true });
 dockRow.addEventListener('pointerleave', () => { if (settings.dockShape === 'islands') syncDockIslandsLayout({ deferred: true }); }, { passive: true });
-window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(dockTrayTimer); clearInterval(recycleBinTimer); clearInterval(sysMonitorTimer); clearTimeout(runningLaunchTimer); clearTimeout(windowsDirtyTimer); clearTimeout(dockTrayDirtyTimer); clearTimeout(trayBadgeUpgradeTimer); while (bootTraySettleTimers.length) clearTimeout(bootTraySettleTimers.pop()); });
+window.addEventListener('beforeunload', () => { clearInterval(runningTimer); clearInterval(windowsTimer); clearInterval(dockTrayTimer); clearInterval(recycleBinTimer); dockWidgetsCtrl?.dispose?.(); clearTimeout(runningLaunchTimer); clearTimeout(windowsDirtyTimer); clearTimeout(dockTrayDirtyTimer); clearTimeout(trayBadgeUpgradeTimer); while (bootTraySettleTimers.length) clearTimeout(bootTraySettleTimers.pop()); });
 applyDockPreferences({ forceLayout: true }); syncPreferenceControls(); syncRunningTimer();
 if (!isSettingsWindow && !isTopBarWindow && !isWidgetsWindow && !isSnapZonesWindow && !isMirrorDock) {
   scheduleBootTraySettleRefresh();
@@ -10717,7 +8861,7 @@ function scheduleSharedStateSync(hint = null) {
 }
 window.addEventListener('storage', event => {
   if (event.key === WEATHER_CACHE_KEY) { paintWeatherUI(readCachedWeather()); return; }
-  if (event.key === DROP_SHELF_KEY) { dropShelfItems = readDropShelfItems(); updateDropShelfIcon(); renderDropShelfPopover(); return; }
+  if (event.key === DROP_SHELF_KEY) { dropShelfCtrl?.reloadFromStorage?.(); return; }
   if (event.key === WINDOW_SNAPSHOTS_KEY) { renderWindowSnapshots(); return; }
   if (event.key === (window.lumeWorkspaceScenes?.SCENES_KEY || 'lume-dock-workspace-scenes-v1')) { renderWorkspaceScenes(); return; }
   if (event.key === QUICK_NOTES_KEY) { renderQuickNotes(); renderDesktopWidgetsNotes(); return; }
@@ -11319,12 +9463,12 @@ var trayStatusPopoversCtrl = window.lumeTrayStatusPopoversUI?.createTrayStatusPo
   setDockTrayItems: (v) => { dockTrayItems = v; },
   getDockTraySignature: () => dockTraySignature,
   setDockTraySignature: (v) => { dockTraySignature = v; },
-  getSettingsTrayCache: () => settingsTrayCache,
+  getSettingsTrayCache: () => dockTrayCtrl?.getSettingsTrayCache?.() || [],
   getTrayProxyShowHidden: () => trayProxyShowHidden,
   setTrayProxyShowHidden: (v) => { trayProxyShowHidden = Boolean(v); },
   getCurrentVolumeState: () => currentVolumeState,
   setCurrentVolumeState: (v) => { currentVolumeState = v; },
-  getDropShelfItems: () => dropShelfItems,
+  getDropShelfItems: () => dropShelfCtrl?.getItems?.() || [],
   isContextMenuPending: () => contextMenuPending,
   getLauncher: () => launcher,
   getDockMotion: () => dockMotion,
@@ -11439,7 +9583,7 @@ var v034Ctrl = window.lumeV034Controller?.createV034Controller?.({
   isEn: () => activeLocale() === 'en-US',
   showToast,
   addPathsToDropShelf,
-  getDropShelfCount: () => dropShelfItems.length,
+  getDropShelfCount: () => dropShelfCtrl?.getItems?.().length || 0,
   applyIslandPosition: () => dynamicIslandCtrl?.applyIslandPosition?.(),
   openDropShelf: () => void toggleDropShelfPopover(),
   packDropShelfZip: () => document.querySelector('#dropShelfPackZipBtn')?.click(),
@@ -11504,7 +9648,9 @@ function reportDesktopWidgetsHitRects() {
     scheduleReportHitRects();
   }
 }
-if (!isSettingsWindow && !isTopBarWindow && !isSnapZonesWindow && window.lumeDesktopWidgets?.createDesktopWidgetsController) {
+function initDesktopWidgetsControllerIfReady() {
+  if (desktopWidgetsCtrl || isSettingsWindow || isTopBarWindow || isSnapZonesWindow) return desktopWidgetsCtrl;
+  if (!window.lumeDesktopWidgets?.createDesktopWidgetsController) return null;
   desktopWidgetsCtrl = window.lumeDesktopWidgets.createDesktopWidgetsController({
     layerEl: document.querySelector('#desktopWidgetsLayer'),
     getSettings: () => settings,
@@ -11530,6 +9676,21 @@ if (!isSettingsWindow && !isTopBarWindow && !isSnapZonesWindow && window.lumeDes
     onOpenWeather: () => { if (!isWidgetsWindow) void toggleWeatherFlyout(); },
     onHitRectsChanged: reportDesktopWidgetsHitRects,
   });
+  return desktopWidgetsCtrl;
+}
+function ensureDesktopWidgetsLoaded() {
+  if (isSettingsWindow || isTopBarWindow || isSnapZonesWindow) return Promise.resolve(null);
+  if (window.__TAURI__ && !isWidgetsWindow) return Promise.resolve(null);
+  if (desktopWidgetsCtrl) return Promise.resolve(desktopWidgetsCtrl);
+  if (window.lumeDesktopWidgets?.createDesktopWidgetsController) return Promise.resolve(initDesktopWidgetsControllerIfReady());
+  if (typeof window.lumeLoadScript !== 'function') return Promise.resolve(null);
+  return window.lumeLoadScript('./desktop-widgets.js').then(() => initDesktopWidgetsControllerIfReady()).catch(() => null);
+}
+if (!window.__TAURI__ && settings.desktopWidgets) {
+  void ensureDesktopWidgetsLoaded().then((ctrl) => ctrl?.renderAll?.());
+}
+if ((settings.clickSound && settings.clickSound !== 'off') || (settings.hoverSound && settings.hoverSound !== 'off')) {
+  void ensureSoundFxLoaded();
 }
 
 function renderDesktopWidgetsNotes() {
@@ -11554,7 +9715,13 @@ function renderDesktopWidgets() {
     return;
   }
   updateSystemTime();
-  desktopWidgetsCtrl?.render?.(settings);
+  if (!desktopWidgetsCtrl) {
+    void ensureDesktopWidgetsLoaded().then((ctrl) => {
+      if (ctrl && settings.desktopWidgets) ctrl.render(settings);
+    });
+    return;
+  }
+  desktopWidgetsCtrl.render(settings);
 }
 
 // === v0.19.0: Keep-Awake (Caffeine), Screen Pixel Eyedropper, and Pomodoro + Offline Quick Notes ===

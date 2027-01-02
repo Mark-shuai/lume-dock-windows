@@ -44,6 +44,13 @@ window.createDockMotion = function createDockMotion(row) {
     if (prev.l !== l) { prev.l = l; cell.style.setProperty('--dock-lift', l); }
     if (prev.r !== r) { prev.r = r; cell.style.setProperty('--icon-rise', r); }
   }
+  let lastHovering = false;
+  function setHovering(next) {
+    const v = Boolean(next);
+    if (v === lastHovering) return;
+    lastHovering = v;
+    dock?.classList?.toggle('is-hovering', v);
+  }
   function applyGlassExpansion(val) {
     if (lastGlassExpansion === val) return;
     lastGlassExpansion = val;
@@ -106,6 +113,7 @@ window.createDockMotion = function createDockMotion(row) {
       if (shellW > 0 && shellH > 0 && shellW > shellH + 20) {
         dock.style.height = '';
         row.classList.remove('is-scrollable');
+        dock?.classList?.remove('is-scrollable');
         if (row.scrollTop !== 0) row.scrollTop = 0;
       } else {
         const rawAvailH = shellH || dock.clientHeight || 0;
@@ -115,6 +123,7 @@ window.createDockMotion = function createDockMotion(row) {
         const scrollable = availH > 0 && contentSpan + sidePadTotal > availH + 1;
         dock.style.height = scrollable ? '100%' : `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.toggle('is-scrollable', scrollable);
+        dock?.classList?.toggle('is-scrollable', scrollable);
         if (!scrollable && row.scrollTop !== 0) row.scrollTop = 0;
       }
     } else {
@@ -122,6 +131,7 @@ window.createDockMotion = function createDockMotion(row) {
       if (shellW > 0 && shellH > 0 && shellH > shellW + 20) {
         dock.style.width = `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.remove('is-scrollable');
+        dock?.classList?.remove('is-scrollable');
         if (row.scrollLeft !== 0) row.scrollLeft = 0;
       } else {
         const availW = (Number.isFinite(dockMaxPrimary) && dockMaxPrimary > 0 && shellW > 0)
@@ -130,6 +140,7 @@ window.createDockMotion = function createDockMotion(row) {
         const scrollable = availW > 0 && contentSpan + sidePadTotal > availW + 1;
         dock.style.width = `${Math.ceil(contentSpan + sidePadTotal)}px`;
         row.classList.toggle('is-scrollable', scrollable);
+        dock?.classList?.toggle('is-scrollable', scrollable);
         if (!scrollable && row.scrollLeft !== 0) row.scrollLeft = 0;
       }
     }
@@ -277,6 +288,7 @@ window.createDockMotion = function createDockMotion(row) {
     if (frame !== null) cancelAnimationFrame(frame);
     if (overflowFrame !== null) cancelAnimationFrame(overflowFrame);
     frame = overflowFrame = lastTime = pointer = null;
+    setHovering(false);
     cells.forEach((cell, index) => {
       scales[index] = 1; velocities[index] = 0; offsets[index] = 0;
       applyCellVars(cell, index, '1', '0px', '0px', '0px');
@@ -289,14 +301,16 @@ window.createDockMotion = function createDockMotion(row) {
   document.addEventListener('visibilitychange', () => setVisible(nativeVisible));
   row.addEventListener('pointermove', (event) => {
     if (event.pointerType === 'touch') return;
+    setHovering(true);
     const coord = isVertical() ? event.clientY : event.clientX;
     if (pointer !== coord) { pointer = coord; schedule(); }
   });
-  row.addEventListener('pointerleave', () => { pointer = null; schedule(); });
+  row.addEventListener('pointerleave', () => { pointer = null; setHovering(false); schedule(); });
   row.addEventListener('focusin', (event) => {
     if (event.target?.matches && !event.target.matches(':focus-visible')) return;
     const cell = event.target.closest('.dock-item');
     if (cell) {
+      setHovering(true);
       const vertical = isVertical();
       if (row.classList.contains('is-scrollable')) {
         if (vertical) {
@@ -316,7 +330,7 @@ window.createDockMotion = function createDockMotion(row) {
       schedule();
     }
   });
-  row.addEventListener('focusout', () => { pointer = null; schedule(); });
+  row.addEventListener('focusout', () => { pointer = null; setHovering(false); schedule(); });
   let autoScrolling = false;
   row.addEventListener('scroll', () => { if (!autoScrolling) pointer = null; schedule(); }, { passive: true });
   const handleWheel = event => {
@@ -373,7 +387,7 @@ window.createDockMotion = function createDockMotion(row) {
       frame = null;
       lastTime = null;
       const keepHover = preservePointer && pointer !== null && isVertical() === lastVertical;
-      if (!keepHover) pointer = null;
+      if (!keepHover) { pointer = null; setHovering(false); }
       const nextCells = [...row.querySelectorAll('.dock-item')];
       const sameLength = keepHover && nextCells.length === cells.length;
       const prevScales = scales;
@@ -392,6 +406,6 @@ window.createDockMotion = function createDockMotion(row) {
     },
     syncOverflow,
     hasPointer() { return pointer !== null; },
-    reset() { pointer = null; schedule(); },
+    reset() { pointer = null; setHovering(false); schedule(); },
   };
 };

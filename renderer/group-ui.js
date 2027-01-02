@@ -76,6 +76,7 @@
       syncPreferenceControls,
       applyDockPreferences,
       openAddDialog,
+      onDialogStateChange,
     } = deps;
 
     let groupPopoverState = null;
@@ -88,6 +89,11 @@
       groupPopoverState = next;
       onPopoverStateChange?.(next);
     }
+    function setDialogState(next) {
+      groupDialogState = next;
+      onDialogStateChange?.(next);
+    }
+    onDialogStateChange?.(groupDialogState);
 
     function makeGroupMember(entry) {
       if (!entry) return null;
@@ -216,7 +222,7 @@
         known.add(key);
       }
       members.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-      groupDialogState = { mode, groupId, initialItemId, selected, members, coverIcon: existing?.coverIcon || '' };
+      setDialogState({ mode, groupId, initialItemId, selected, members, coverIcon: existing?.coverIcon || '' });
       groupDialogTitle.textContent = mode === 'rename' ? '编辑应用分组' : initialItemId ? '新建分组并移入' : '新建应用分组';
       groupNameInput.value = mode === 'rename' && existing ? existing.name : '';
       groupError.textContent = '';
@@ -643,7 +649,7 @@
     });
     groupDialog?.addEventListener('close', () => {
       const launcher = getLauncher();
-      groupDialogState = { mode: 'create', groupId: null, initialItemId: null, selected: new Map(), members: [], coverIcon: '' };
+      setDialogState({ mode: 'create', groupId: null, initialItemId: null, selected: new Map(), members: [], coverIcon: '' });
       if (!isSettingsWindow && !launcher?.isOpen?.() && !settingsPanel?.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden) && (!groupPopover || groupPopover.hidden)) {
         globalScope.dockAPI?.setHeight?.(collapsedHeight());
       }
