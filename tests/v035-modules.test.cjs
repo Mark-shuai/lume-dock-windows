@@ -1015,7 +1015,7 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     }
   }
 
-  // 31. Dock Clock proportional scaling with iconSize & strict glass-pill height clamping
+  // 31. Dock Clock preserves user's configured size when it fits & clamps proportionally only when exceeding the Dock pill
   {
     const clockMod = require(path.join(ROOT, 'renderer/dock-clock-menu.js'));
     assert.equal(typeof clockMod.computeEffectiveClockMetrics, 'function');
@@ -1027,7 +1027,7 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     assert.deepEqual(
       { width: at64.width, height: at64.height, fontSize: at64.fontSize, radius: at64.radius },
       { width: 84, height: 60, fontSize: 20, radius: 15 },
-      '64px baseline must preserve exact default clock dimensions',
+      '64px baseline must preserve exact configured clock dimensions',
     );
 
     const at48 = clockMod.computeEffectiveClockMetrics({
@@ -1036,16 +1036,16 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     });
     assert.deepEqual(
       { width: at48.width, height: at48.height, fontSize: at48.fontSize, radius: at48.radius },
-      { width: 63, height: 45, fontSize: 15, radius: 11 },
-      '48px iconSize must scale clock tile down to 75% proportionally',
+      { width: 84, height: 60, fontSize: 20, radius: 15 },
+      '48px iconSize + 12px padY (72px pill, 66px inner max) must keep user-configured 60px clock at 100% without unwanted shrinking',
     );
 
     const at36Slim = clockMod.computeEffectiveClockMetrics({
       iconSize: 36, dockPaddingY: 6, dockPosition: 'bottom', dockClockPosition: 'right',
       dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15,
     });
-    assert.equal(at36Slim.height, 34);
-    assert.ok(at36Slim.height < 36 + 6 * 2 - 4, '36px compact clock must stay comfortably inside glass pill');
+    assert.equal(at36Slim.height, 42);
+    assert.ok(at36Slim.height <= 36 + (6 - 3) * 2, '36px slim Dock must clamp 60px clock strictly inside 48px glass pill');
     assert.ok(at36Slim.width < at48.width && at36Slim.fontSize < at48.fontSize);
 
     const extremeMin = clockMod.computeEffectiveClockMetrics({
@@ -1059,24 +1059,30 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
     assert.ok(extremeMin.radius <= Math.floor(extremeMin.height / 2));
 
     const zeroRadius = clockMod.computeEffectiveClockMetrics({
-      iconSize: 48, dockPaddingY: 12, dockClockRadius: 0, dockClockWidth: 124, dockClockHeight: 72, dockClockFontSize: 28,
+      iconSize: 36, dockPaddingY: 6, dockClockRadius: 0, dockClockWidth: 124, dockClockHeight: 72, dockClockFontSize: 28,
     });
-    assert.equal(zeroRadius.radius, 0, 'explicit 0px square clock radius must remain 0px when scaled');
+    assert.equal(zeroRadius.radius, 0, 'explicit 0px square clock radius must remain 0px when clamped');
 
     const at96 = clockMod.computeEffectiveClockMetrics({
       iconSize: 96, dockPaddingY: 12, dockPosition: 'bottom', dockClockPosition: 'right',
       dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15,
     });
-    assert.equal(at96.height, 90);
-    assert.equal(at96.width, 126);
-    assert.equal(at96.fontSize, 30);
+    assert.equal(at96.height, 60, 'larger icons must preserve user-configured clock height instead of artificially bloating it');
+    assert.equal(at96.width, 84);
+    assert.equal(at96.fontSize, 20);
 
     const float48 = clockMod.computeEffectiveClockMetrics({
       iconSize: 48, dockPaddingY: 12, dockPosition: 'bottom', dockClockPosition: 'float-right',
       dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15, dockClockGap: 28,
     });
-    assert.equal(float48.height, 45);
+    assert.equal(float48.height, 60);
     assert.equal(float48.gap, 28);
+
+    const float36Slim = clockMod.computeEffectiveClockMetrics({
+      iconSize: 36, dockPaddingY: 6, dockPosition: 'bottom', dockClockPosition: 'float-right',
+      dockClockWidth: 84, dockClockHeight: 60, dockClockFontSize: 20, dockClockRadius: 15, dockClockGap: 28,
+    });
+    assert.equal(float36Slim.height, 48, 'floating clock must clamp to outer Dock pill height when Dock is shorter');
   }
 
   // 32. Smooth zero-jank Launcher close: single-segment GPU curve, no live backdrop-filter/drop-shadow during exit, deferred DOM/cache teardown, and coalesced resize/polling
@@ -1214,5 +1220,23 @@ test('v0.35.0 ships all 5 features with zero sync commands, zero .lock().unwrap(
 
     const healthImportMod = require(path.join(ROOT, 'renderer/health-import-ui.js'));
     assert.equal(typeof healthImportMod.createHealthImportUI, 'function');
+
+    // Release notes automation & bilingual structured updater dialog rendering
+    const releaseNotesScript = require(path.join(ROOT, 'scripts/build-release-notes.cjs'));
+    const notesV3517 = releaseNotesScript.buildReleaseNotes('v0.35.17', { rootDir: ROOT });
+    assert.match(notesV3517, /^### 本次更新内容（v0\.35\.17）/);
+    assert.match(notesV3517, /### Highlights \(v0\.35\.17\)/);
+    assert.ok(notesV3517.includes('`[u16; 520]`'), 'English clause splitter must never split semicolons inside inline code');
+    const zhBlocks = updaterMod.parseReleaseNotes(notesV3517, 'zh-CN');
+    const enBlocks = updaterMod.parseReleaseNotes(notesV3517, 'en-US');
+    assert.ok(zhBlocks.some(b => b.type === 'heading' && b.text.includes('本次更新内容')));
+    assert.equal(zhBlocks.some(b => b.type === 'heading' && b.text.includes('Highlights')), false, 'zh-CN updater must show only Chinese section when bilingual notes exist');
+    assert.ok(enBlocks.some(b => b.type === 'heading' && b.text.includes('Highlights')));
+    assert.equal(enBlocks.some(b => b.type === 'heading' && b.text.includes('本次更新内容')), false, 'en-US updater must show only English section when bilingual notes exist');
+    const strippedBoilerplate = updaterMod.parseReleaseNotes("## What's Changed\n* fix: demo by @u in https://github.com/Mark-shuai/lume-dock-windows/pull/4\n\n**Full Changelog**: https://github.com/Mark-shuai/lume-dock-windows/compare/v0.35.16...v0.35.17", 'zh-CN');
+    assert.equal(strippedBoilerplate.some(b => b.text.includes('Full Changelog') || b.text.includes('https://github.com')), false, 'parser must strip Full Changelog boilerplate and raw GitHub PR URLs');
+    const tauriCiYml = fs.readFileSync(path.join(ROOT, '.github/workflows/tauri-ci.yml'), 'utf8');
+    assert.match(tauriCiYml, /scripts\/build-release-notes\.cjs/);
+    assert.match(tauriCiYml, /--notes-file \$notesPath/);
   }
 });

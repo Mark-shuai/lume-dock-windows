@@ -7,6 +7,133 @@
     return `${(n / 1048576).toFixed(2)} MiB`;
   }
 
+  function cleanNoteLineText(raw) {
+    return String(raw || '')
+      .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, '$1')
+      .replace(/\s+in\s+https?:\/\/github\.com\/[^\s]+/gi, '')
+      .replace(/\s*https?:\/\/github\.com\/[^\s]+/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  function parseReleaseNotes(raw, locale = 'zh-CN') {
+    const text = String(raw || '').replace(/\r/g, '').trim();
+    if (!text) return [];
+    const rawSections = [];
+    let current = { heading: '', blocks: [] };
+    for (const rawLine of text.split('\n')) {
+      const line = rawLine.trim();
+      if (!line || /^<!--[\s\S]*-->$/.test(line)) continue;
+      if (/^\*\*Full Changelog\*\*/i.test(line)) continue;
+      const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+      if (headingMatch) {
+        if (current.heading || current.blocks.length) rawSections.push(current);
+        current = { heading: cleanNoteLineText(headingMatch[1]), blocks: [] };
+        continue;
+      }
+      if (/^>\s*/.test(line)) {
+        const cleaned = cleanNoteLineText(line.replace(/^>\s*/, ''));
+        if (cleaned) current.blocks.push({ type: 'summary', text: cleaned });
+        continue;
+      }
+      const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+      if (bulletMatch) {
+        const cleaned = cleanNoteLineText(bulletMatch[1]);
+        if (cleaned) current.blocks.push({ type: 'bullet', text: cleaned });
+        continue;
+      }
+      const cleaned = cleanNoteLineText(line);
+      if (cleaned) current.blocks.push({ type: 'paragraph', text: cleaned });
+    }
+    if (current.heading || current.blocks.length) rawSections.push(current);
+
+    const isZhHeading = (h) => /[\u4e00-\u9fff]/.test(h || '');
+    const isEnHeading = (h) => Boolean(h) && !isZhHeading(h) && /highlights|what's new|changes|release/i.test(h);
+    const hasZhSection = rawSections.some(s => isZhHeading(s.heading));
+    const hasEnSection = rawSections.some(s => isEnHeading(s.heading));
+    let selected = rawSections;
+    if (hasZhSection && hasEnSection) {
+      selected = locale === 'en-US'
+        ? rawSections.filter(s => isEnHeading(s.heading))
+        : rawSections.filter(s => isZhHeading(s.heading));
+    }
+
+    const out = [];
+    for (const sec of selected) {
+      if (sec.heading) out.push({ type: 'heading', text: sec.heading });
+      for (const blk of sec.blocks) out.push(blk);
+    }
+    return out;
+  }
+
+  function appendFormattedInline(parent, text) {
+    const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    let lastIdx = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > lastIdx) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      }
+      const tok = match[0];
+      if (tok.startsWith('**') && tok.endsWith('**')) {
+        const strong = document.createElement('strong');
+        strong.textContent = tok.slice(2, -2);
+        parent.appendChild(strong);
+      } else if (tok.startsWith('`') && tok.endsWith('`')) {
+        const code = document.createElement('code');
+        code.textContent = tok.slice(1, -1);
+        parent.appendChild(code);
+      }
+      lastIdx = match.index + tok.length;
+    }
+    if (lastIdx < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+  }
+
+  function renderReleaseNotes(container, raw, locale = 'zh-CN') {
+    if (!container) return false;
+    const blocks = parseReleaseNotes(raw, locale);
+    container.replaceChildren();
+    if (!blocks.length) {
+      container.hidden = true;
+      return false;
+    }
+    let activeList = null;
+    for (const blk of blocks) {
+      if (blk.type === 'bullet') {
+        if (!activeList) {
+          activeList = document.createElement('ul');
+          activeList.className = 'update-notes-list';
+          container.appendChild(activeList);
+        }
+        const li = document.createElement('li');
+        appendFormattedInline(li, blk.text);
+        activeList.appendChild(li);
+        continue;
+      }
+      activeList = null;
+      if (blk.type === 'heading') {
+        const h = document.createElement('p');
+        h.className = 'update-notes-title';
+        h.textContent = blk.text;
+        container.appendChild(h);
+      } else if (blk.type === 'summary') {
+        const s = document.createElement('p');
+        s.className = 'update-notes-summary';
+        appendFormattedInline(s, blk.text);
+        container.appendChild(s);
+      } else {
+        const p = document.createElement('p');
+        p.className = 'update-notes-para';
+        appendFormattedInline(p, blk.text);
+        container.appendChild(p);
+      }
+    }
+    container.hidden = false;
+    return true;
+  }
+
   function createUpdaterUI(deps = {}) {
     const {
       getSettings,
@@ -100,8 +227,7 @@
       }
       if (updateNotes) {
         const notesText = typeof info.releaseNotes === 'string' ? info.releaseNotes.trim() : '';
-        updateNotes.textContent = notesText;
-        updateNotes.hidden = !notesText;
+        renderReleaseNotes(updateNotes, notesText, activeLocale());
       }
       if (updateError) updateError.textContent = '';
       if (!getUpdateInstalling()) {
@@ -309,7 +435,7 @@
     };
   }
 
-  const api = { formatUpdateBytes, createUpdaterUI };
+  const api = { formatUpdateBytes, parseReleaseNotes, renderReleaseNotes, createUpdaterUI };
   if (typeof module === 'object' && module.exports) module.exports = api;
   globalScope.lumeUpdaterUI = api;
 })(typeof window !== 'undefined' ? window : globalThis);

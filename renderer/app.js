@@ -1026,8 +1026,11 @@ function effectiveClockMetrics(cfg = settings) {
     return window.lumeDockClockMenu.computeEffectiveClockMetrics(cfg);
   }
   const iconSize = Math.max(24, Math.min(128, Number(cfg?.iconSize) || 64));
-  const scale = iconSize / 64;
-  const height = Math.max(20, Math.round((Number(cfg?.dockClockHeight) || 60) * scale));
+  const padY = Number.isFinite(Number(cfg?.dockPaddingY)) ? Number(cfg.dockPaddingY) : 12;
+  const rawHeight = Number(cfg?.dockClockHeight) || 60;
+  const maxH = Math.max(20, iconSize + Math.max(0, (padY - 3) * 2));
+  const height = Math.max(20, Math.min(Math.round(rawHeight), maxH));
+  const scale = (rawHeight > 0 && height < rawHeight) ? (height / rawHeight) : 1;
   return {
     scale,
     width: Math.max(36, Math.round((Number(cfg?.dockClockWidth) || 84) * scale)),
@@ -1525,7 +1528,10 @@ function applyDockPreferences({ forceLayout = false, deferLayout = false } = {})
   setCssVar(rootEl, '--clock-opacity', (clockOpacity / 100).toFixed(2));
   setCssVar(rootEl, '--clock-gap', `${effClock.gap}px`);
   setCssVar(rootEl, '--clock-offset-y', `${effClock.offsetY}px`);
-  const nextClockCompactSig = `${effClock.width < 74 ? 1 : 0}|${effClock.height < 32 ? 1 : 0}`;
+  const visualClockWidth = (settings.dockClockStyle === 'time-seconds')
+    ? Math.max(effClock.width, Math.round(effClock.fontSize * 4.95 + Math.max(10, Math.min(22, effClock.fontSize * 1.1))))
+    : effClock.width;
+  const nextClockCompactSig = `${visualClockWidth < 74 ? 1 : 0}|${effClock.height < 32 ? 1 : 0}`;
   if (lastClockCompactSig && nextClockCompactSig !== lastClockCompactSig && settings.showDockClock && typeof updateSystemTime === 'function') {
     updateSystemTime();
   }
@@ -3274,11 +3280,13 @@ function formatDockClockParts(now = new Date()) {
     : `${now.getMonth() + 1}/${now.getDate()} ${weekdayZh}`;
   const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
   const effClock = effectiveClockMetrics();
-  const clockWidth = effClock.width;
+  const style = settings.dockClockStyle || 'time-date';
+  const clockWidth = style === 'time-seconds' && !vertical
+    ? Math.max(effClock.width, Math.round(effClock.fontSize * 4.95 + Math.max(10, Math.min(22, effClock.fontSize * 1.1))))
+    : effClock.width;
   const clockHeight = effClock.height;
   const compact = vertical || clockWidth < 74;
   const hideSubLine = !vertical && clockHeight < 32;
-  const style = settings.dockClockStyle || 'time-date';
   let timeText = hmText;
   let subText = '';
   let subIsSeconds = false;

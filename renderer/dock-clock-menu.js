@@ -42,35 +42,39 @@
     const style = c.dockClockStyle || 'time-date';
     const isFloat = pos === 'float-left' || pos === 'float-right';
     const isVertical = dockPos === 'left' || dockPos === 'right';
-    const scale = iconSize / CLOCK_BASE_ICON_SIZE;
+    // Preserve the user's configured clock size 1:1 whenever it fits inside the Dock glass pill;
+    // only scale down proportionally when shrinking iconSize / dockPaddingY makes the Dock shorter than the clock.
+    const pillOuterH = dockPos === 'top'
+      ? Math.max(24, iconSize + 28)
+      : Math.max(24, iconSize + Math.max(0, padY) * 2);
+    const pillInnerMax = dockPos === 'top'
+      ? Math.max(20, iconSize + 22)
+      : Math.max(20, iconSize + Math.max(0, (padY - 3) * 2));
 
-    let height = Math.max(20, Math.round(rawHeight * scale));
-    if (!isFloat && !isVertical) {
-      const pillInnerMax = dockPos === 'top'
-        ? Math.max(20, iconSize + 24)
-        : Math.max(20, iconSize + Math.max(0, (padY - 3) * 2));
-      const maxInlineH = Math.min(pillInnerMax, Math.max(20, Math.round(iconSize * 1.18)));
-      height = Math.min(height, maxInlineH);
+    let height = Math.max(20, Math.round(rawHeight));
+    if (!isVertical) {
+      const maxH = isFloat ? pillOuterH : pillInnerMax;
+      if (height > maxH) height = maxH;
     }
 
-    const effScale = rawHeight > 0 ? Math.min(scale, height / rawHeight) : scale;
-    const width = Math.max(36, Math.round(rawWidth * effScale));
+    const fitScale = (rawHeight > 0 && height < rawHeight) ? (height / rawHeight) : 1;
+    const width = Math.max(36, Math.round(rawWidth * fitScale));
     const radius = rawRadius <= 0
       ? 0
-      : Math.max(4, Math.min(Math.floor(height / 2), Math.round(rawRadius * effScale)));
+      : Math.max(4, Math.min(Math.floor(height / 2), Math.round(rawRadius * fitScale)));
     const compactSingleLine = !isVertical && style !== 'time-only' && height < 32;
     const maxFontForHeight = style === 'time-only'
       ? Math.max(10, Math.floor((height - 4) / 1.2))
       : (compactSingleLine
         ? Math.max(10, Math.floor((height - 4) / 1.25))
         : Math.max(8, Math.floor((height - 6) / 1.65)));
-    const scaledFont = Math.round(rawFont * effScale * (compactSingleLine ? 1.15 : 1));
+    const scaledFont = Math.round(rawFont * fitScale * (compactSingleLine ? 1.15 : 1));
     const minFont = compactSingleLine ? 11 : 9;
     const fontSize = Math.max(minFont, Math.min(maxFontForHeight, scaledFont));
-    const offsetY = Math.round(rawOffsetY * effScale);
+    const offsetY = Math.round(rawOffsetY * fitScale);
 
     return {
-      scale: effScale,
+      scale: fitScale,
       width,
       height,
       fontSize,

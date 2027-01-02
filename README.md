@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.17`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.18`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.17-x64.exe`（`~5.3 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.17-x64.zip`（`~4.0 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.18-x64.exe`（`~5.4 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.18-x64.zip`（`~4.1 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.17）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.18）</strong></summary>
+
+- **`v0.35.18`（应用内更新弹窗真实双语更新日志卡片 + 时间模块保留自调大小且防顶出）**：① **更新弹窗升级为真实结构化更新日志**：新增 `scripts/build-release-notes.cjs` 并接入 `.github/workflows/tauri-ci.yml`，每次发版自动从 README 提取对应版本的中英文真实更新说明写入 GitHub Release（不再仅显示 PR 列表）；`updater-ui.js` 升级为纯 DOM 安全渲染（零 `innerHTML`），按界面语言自动只展示中文或英文更新要点，渲染主题色摘要引条、圆点列表、加粗小标题与行内代码标签并自动过滤 `Full Changelog` 等杂讯，`win_updater.rs` 同步将更新说明上限提至 `4800` 字符防截断；② **时间模块按自调尺寸原样显示、仅超出程序坞才贴合收紧**：优化 `dock-clock-menu.js` 的 `computeEffectiveClockMetrics()`，只要你设定的时间模块高度不超过程序坞玻璃胶囊内高，宽高、字号、圆角全部 **100% 保持原大小**不擅自缩水；仅当图标尺寸或留白调得很小导致胶囊装不下时，才按溢出比例贴合收紧确保绝不顶出程序坞，并修复 `时:分:秒` 样式在胶囊够宽时误隐藏星期的问题。
 
 - **`v0.35.17`（启动台原子单 IPC 打开与热图标缓存、4 大非首屏模块按需懒加载与去 `:has()`、Rust 图标持久化磁盘缓存与 22Hz 零分配监控、`app.js` 首次跌破万行深度模块化）**：① **启动台原子单 IPC + 有界热 LRU 图标缓存**：扩展 `cmd_set_height` / `setHeight(height, opts)` 同步携带 `launcherOpen` 与 `launcherFullscreen`，打开全部应用由 3 次串行 IPC 缩减为 **1 次原子 IPC + 1 次窗口展开**；关闭时保留热应用目录与有界热 LRU 图标缓存（`72` 枚 / `1.8 MB` 上限，`setPaused(true)` 时彻底释放），二次呼出第 0 帧即显高清图标；② **冷启动再提速 + 彻底清除热点 `:has()` 回溯**：从首屏移除 `windhawk-styler.js`、`desktop-widgets.js`、`lunar-calendar.js`、`sound-fx.js` 4 个非首屏重模块（首屏同步解析直降 `~1,362` 行 JS），改为按需 `lumeLoadScript` 异步加载；在 `dock-motion.js` 用脏检查驱动的 `.dock.is-hovering` / `.dock.is-scrollable` 类取代 3 处高频 CSS `:has()` 回溯选择器；③ **Rust 原生热路径与持久化磁盘图标缓存**：在 `win_icons.rs` 新增持久化 PNG 磁盘缓存（`icon-cache-v1/`，基于路径 + `mtime` + 文件大小 FNV-1a 哈希自动失效，上限 `360` 文件 / `12 MB` 自动裁剪）与 `Condvar` + RAII `LeaderGuard` 的 `run_singleflight` 并发去重，冷启动免重复抽图；`win_windows.rs` 进程路径查询改用栈缓冲 `[u16; 520]` + `2.5s` 有界 `PID_PATH_CACHE` 并去除重复 `IsHungAppWindow` 调用；`win_monitor.rs` 22Hz 背景监控循环复用 `display_mode` 缓冲并以布尔标志消除每帧 `String::clone()`；④ **拆解最后 3 个巨石文件**：Rust 抽离 `cmd_shortcuts.rs`（625 行）、`cmd_dock.rs`（825 行）与 `win_window_ops.rs`（456 行），`lib.rs` 瘦身至 **`2,010` 行 (-40.6%)**、`win_windows.rs` 瘦身至 **`3,083` 行**；前端抽离 `appearance-presets-ui.js`、`dock-tray-ui.js`、`dock-widgets-ui.js`、`updater-ui.js`、`drop-shelf-ui.js` 与 `health-import-ui.js` 共 6 个独立可单测 UMD 模块，`renderer/app.js` 降至 **`9,966` 行（首次跌破 10,000 行）**，继续保持 0 同步命令、0 生产 `.lock().unwrap()`、0 DLL 注入与 0 编译警告。
 

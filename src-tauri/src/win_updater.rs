@@ -665,7 +665,7 @@ pub fn sanitize_release_notes(raw: &str) -> Option<String> {
     if cleaned.is_empty() {
         None
     } else {
-        Some(cleaned.chars().take(1200).collect())
+        Some(cleaned.chars().take(4800).collect())
     }
 }
 

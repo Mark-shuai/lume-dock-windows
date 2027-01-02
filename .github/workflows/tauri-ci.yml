@@ -140,12 +140,26 @@ jobs:
             (Resolve-Path "dist-tauri/Lume-Dock-Tauri-Portable-$version-x64.zip").Path,
             (Resolve-Path "dist-tauri/SHA256SUMS.txt").Path
           )
+          $notesPath = Join-Path (Resolve-Path "dist-tauri").Path "RELEASE_NOTES.md"
+          node scripts/build-release-notes.cjs "$tag" --out "$notesPath"
+          $hasNotes = (Test-Path $notesPath) -and ((Get-Item $notesPath).Length -gt 20)
           $isPrerelease = $tag -match '-'
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
+            if ($hasNotes) {
+              gh release edit $tag --notes-file $notesPath
+            }
           } elseif ($isPrerelease) {
-            gh release create $tag @assets --prerelease --title "Lume Dock $tag (Rust + Tauri v2 精简版)" --generate-notes
+            if ($hasNotes) {
+              gh release create $tag @assets --prerelease --title "Lume Dock $tag (Rust + Tauri v2 精简版)" --notes-file $notesPath
+            } else {
+              gh release create $tag @assets --prerelease --title "Lume Dock $tag (Rust + Tauri v2 精简版)" --generate-notes
+            }
           } else {
-            gh release create $tag @assets --latest --title "Lume Dock $tag" --generate-notes
+            if ($hasNotes) {
+              gh release create $tag @assets --latest --title "Lume Dock $tag" --notes-file $notesPath
+            } else {
+              gh release create $tag @assets --latest --title "Lume Dock $tag" --generate-notes
+            }
           }

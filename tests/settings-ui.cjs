@@ -327,11 +327,11 @@ app.whenReady().then(async () => {
         assetSize: 4437945,
         checksumsUrl: 'https://github.com/Mark-shuai/lume-dock-windows/releases/download/v0.14.3/SHA256SUMS.txt',
         releaseUrl: 'https://github.com/Mark-shuai/lume-dock-windows/releases/tag/v0.14.3',
-        releaseNotes: '- One-click in-app updater',
+        releaseNotes: ${JSON.stringify('### 本次更新内容（v0.14.3）\n\n> 正式版更新亮点\n\n- **一键应用内更新**：支持 `SHA-256` 自动校验与 <script>xss</script> 纯文本安全转义\n\n### Highlights (v0.14.3)\n\n- **One-click updater**: verified with `SHA-256`')},
       };
       openUpdateDialog(pendingUpdateInfo);
     })()`);
-    await until(() => prefs('document.querySelector("#updateDialog").open && document.querySelector("#updateVersionBadge").textContent.includes("0.14.3") && !document.querySelector("#updateNotes").hidden'), 'in-app update dialog opens with version & notes');
+    await until(() => prefs('document.querySelector("#updateDialog").open && document.querySelector("#updateVersionBadge").textContent.includes("0.14.3") && !document.querySelector("#updateNotes").hidden && document.querySelectorAll("#updateNotes .update-notes-list li").length === 1 && document.querySelectorAll("#updateNotes script").length === 0 && !document.querySelector("#updateNotes").textContent.includes("Highlights")'), 'in-app update dialog renders structured locale-matched release notes safely');
     panel.webContents.send('update:progress', { stage: 'downloading', downloaded: 2800000, total: 4437945, percent: 63, message: '正在下载更新包（2.67 / 4.23 MiB）…' });
     await until(() => prefs('document.querySelector("#updateProgressPct").textContent === "63%" && document.querySelector("#updateProgressFill").style.width === "63%"'), 'live update progress bar renders');
     await prefs('document.querySelector("#updateInstallButton").click()');
@@ -2341,6 +2341,13 @@ app.whenReady().then(async () => {
         renderDock();
         const at64 = measure();
 
+        settings.iconSize = 48;
+        settings.dockPaddingY = 12;
+        settings.dockClockHeight = 60;
+        applyDockPreferences();
+        renderDock();
+        const at48 = measure();
+
         settings.iconSize = 36;
         settings.dockPaddingY = 6;
         applyDockPreferences();
@@ -2353,7 +2360,7 @@ app.whenReady().then(async () => {
         applyDockPreferences();
         renderDock();
         const at28Max = measure();
-        return { at64, at36, at28Max };
+        return { at64, at48, at36, at28Max };
       } finally {
         settings.showDockClock = prevShow;
         settings.iconSize = prevIconSize;
@@ -2365,9 +2372,11 @@ app.whenReady().then(async () => {
       }
     })()`);
     assert.equal(clockScaleRes.at64.h, 60, `clock at 64px baseline must be 60px: ${JSON.stringify(clockScaleRes)}`);
-    assert.equal(clockScaleRes.at36.h, 34, `clock at 36px iconSize must scale down to 34px: ${JSON.stringify(clockScaleRes)}`);
+    assert.equal(clockScaleRes.at48.h, 60, `clock at 48px iconSize + 12px padY must preserve user-configured 60px height when it fits inside the 72px pill: ${JSON.stringify(clockScaleRes)}`);
+    assert.equal(clockScaleRes.at48.insidePill, true, `clock at 48px iconSize must stay strictly inside glass pill: ${JSON.stringify(clockScaleRes)}`);
+    assert.equal(clockScaleRes.at36.h, 42, `clock at 36px iconSize + 6px padY must clamp to 42px so it fills the slim pill without protruding: ${JSON.stringify(clockScaleRes)}`);
     assert.equal(clockScaleRes.at36.insidePill, true, `clock at 36px iconSize must stay strictly inside glass pill: ${JSON.stringify(clockScaleRes)}`);
-    assert.ok(clockScaleRes.at36.font < clockScaleRes.at64.font && clockScaleRes.at36.w < clockScaleRes.at64.w, `clock font and width must scale down proportionally: ${JSON.stringify(clockScaleRes)}`);
+    assert.ok(clockScaleRes.at36.font < clockScaleRes.at64.font && clockScaleRes.at36.w < clockScaleRes.at64.w, `overflowing clock font and width must scale down proportionally: ${JSON.stringify(clockScaleRes)}`);
     assert.equal(clockScaleRes.at28Max.insidePill, true, `even maxed 84px clockHeight at 28px iconSize + 4px padY must never protrude out of glass pill: ${JSON.stringify(clockScaleRes)}`);
 
     // Route AF E2E: .dock.is-hovering class (zero hot :has())
