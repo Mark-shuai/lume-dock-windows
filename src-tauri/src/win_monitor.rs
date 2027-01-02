@@ -22,10 +22,10 @@ pub(crate) use crate::win_monitor_probe::platform;
 
 #[allow(unused_imports)]
 pub use crate::win_window_layout::{
-    apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, hide_preview_window,
-    reassert_all_overlays_topmost, set_all_docks_visible, set_boss_hidden, set_top_bar_height,
-    sync_desktop_widgets_window, sync_mirror_dock_windows, sync_notifications_window,
-    sync_top_bar_window,
+    apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, hide_calendar_window,
+    hide_preview_window, reassert_all_overlays_topmost, set_all_docks_visible, set_boss_hidden,
+    set_top_bar_height, sync_desktop_widgets_window, sync_mirror_dock_windows,
+    sync_notifications_window, sync_top_bar_window,
 };
 #[cfg(windows)]
 use crate::win_window_layout::{apply_rect_to_window, reassert_all_overlays_topmost_inner};
@@ -362,6 +362,7 @@ pub fn spawn_background_monitor(
                 ctx_open,
                 pop_open,
                 preview_open,
+                calendar_open,
                 settings_open,
                 _auto_hide,
                 dodge,
@@ -385,6 +386,7 @@ pub fn spawn_background_monitor(
                     g.context_menu_open,
                     g.popover_open,
                     g.preview_open,
+                    g.calendar_open,
                     g.is_settings_preview_active(loop_now_ms),
                     g.auto_hide,
                     g.dodge_window,
@@ -558,6 +560,7 @@ pub fn spawn_background_monitor(
                 || ctx_open
                 || pop_open
                 || preview_open
+                || calendar_open
                 || settings_open
                 || _auto_hide
                 || dodge;
@@ -573,7 +576,7 @@ pub fn spawn_background_monitor(
                 last_activity_at.elapsed().as_millis() as u64,
             );
             #[cfg(not(windows))]
-            let _ = (preview_open, taskbar_full_hide, taskbar_custom_appearance);
+            let _ = (preview_open, calendar_open, taskbar_full_hide, taskbar_custom_appearance);
 
             #[cfg(windows)]
             {
@@ -856,11 +859,17 @@ pub fn spawn_background_monitor(
                 // Cursor check: pixel-accurate transparent click-through + cursor display switch + auto-hide.
                 // Settings is an independent native window, so keep it from suppressing click-through
                 // on the Dock's transparent headroom while still pausing auto-hide for live preview.
-                let modal_open = expanded || ctx_open || pop_open || preview_open || settings_open;
+                let modal_open =
+                    expanded || ctx_open || pop_open || preview_open || calendar_open || settings_open;
                 let click_modal_open = expanded || ctx_open || pop_open;
                 // Keep cursor-display switching active even while the floating Settings window is open
                 // so users immediately see multi-monitor cursor following take effect.
-                let cursor_switch_allowed = !expanded && !ctx_open && !pop_open && !preview_open && display_mode == "cursor";
+                let cursor_switch_allowed = !expanded
+                    && !ctx_open
+                    && !pop_open
+                    && !preview_open
+                    && !calendar_open
+                    && display_mode == "cursor";
                 let cursor_phys = platform::cursor_phys_point();
                 let lbutton = platform::is_left_mouse_down();
                 let cursor_moved = cursor_phys != last_cursor_phys;
@@ -888,6 +897,9 @@ pub fn spawn_background_monitor(
                 };
                 if immersive_hidden && preview_open {
                     hide_preview_window(&app, &state);
+                }
+                if immersive_hidden && calendar_open {
+                    hide_calendar_window(&app, &state, false);
                 }
                 if !modal_open && immersive_hidden && visible {
                     set_dock_visible(&win, false);

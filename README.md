@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.18`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.19`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.18-x64.exe`（`~5.4 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.18-x64.zip`（`~4.1 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.19-x64.exe`（`~5.4 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.19-x64.zip`（`~4.1 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.18）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.19）</strong></summary>
+
+- **`v0.35.19`（原生零漂移独立日历浮窗 + 彻底消除点击时间模块 Dock 漂移与弹出卡顿 + 内嵌浮窗宽度锁定）**：① **独立零漂移原生 `calendar` 日历浮窗**：在 `cmd_dock.rs`、`state.rs`、`win_window_layout.rs`、`win_monitor.rs`、`win_monitor_probe.rs` 与 `capabilities/default.json` 新增独立置顶透明日历窗口及异步命令 `cmd_show_calendar_popover` / `cmd_hide_calendar_popover` / `cmd_get_calendar_state` / `cmd_calendar_ready`，点击 Dock 时间模块时不再拉伸或移动主 Dock 窗口，彻底消除 Windows DWM + WebView2 窗口顶边上移引起的 Dock 漂移与重绘卡顿；新建 `renderer/calendar.html` 与 `renderer/calendar-page.js` 复用 `lunar-calendar.js` 农历引擎，自动同步当前深浅主题、玻璃质感（经典 / 液态 / 亚克力）、玻璃纹理、主色调与双语界面，冷启动先离屏渲染完成再显窗实现零白屏闪动，二次起复用常驻实例秒开，并支持失焦自动收起、再点防抖切换、`Esc` 关闭、滚轮与方向键翻月；② **顺带消除其他内嵌浮窗横向漂移并优化入场过渡**：优化 `state.rs` 的 `compute_dock_bounds()` 在展开普通内嵌浮窗（音量、性能、托盘等）时锁定当前紧凑宽度（仅超窄 Dock 扩至 `420px`），并在 `styles.css` 与 `tray-status-popovers-ui.js` 为 `.status-flyout` 增加纯 GPU 合成（`opacity` + `translate` + `scale`）入场动画与 1 帧布局稳定等待，继续保持 0 同步命令、0 生产 `.lock().unwrap()`、0 DLL 注入与 0 编译警告。
 
 - **`v0.35.18`（应用内更新弹窗真实双语更新日志卡片 + 时间模块保留自调大小且防顶出）**：① **更新弹窗升级为真实结构化更新日志**：新增 `scripts/build-release-notes.cjs` 并接入 `.github/workflows/tauri-ci.yml`，每次发版自动从 README 提取对应版本的中英文真实更新说明写入 GitHub Release（不再仅显示 PR 列表）；`updater-ui.js` 升级为纯 DOM 安全渲染（零 `innerHTML`），按界面语言自动只展示中文或英文更新要点，渲染主题色摘要引条、圆点列表、加粗小标题与行内代码标签并自动过滤 `Full Changelog` 等杂讯，`win_updater.rs` 同步将更新说明上限提至 `4800` 字符防截断；② **时间模块按自调尺寸原样显示、仅超出程序坞才贴合收紧**：优化 `dock-clock-menu.js` 的 `computeEffectiveClockMetrics()`，只要你设定的时间模块高度不超过程序坞玻璃胶囊内高，宽高、字号、圆角全部 **100% 保持原大小**不擅自缩水；仅当图标尺寸或留白调得很小导致胶囊装不下时，才按溢出比例贴合收紧确保绝不顶出程序坞，并修复 `时:分:秒` 样式在胶囊够宽时误隐藏星期的问题。
 

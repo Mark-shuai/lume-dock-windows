@@ -107,6 +107,36 @@ pub fn hide_preview_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
     }
 }
 
+pub fn hide_calendar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, from_blur: bool) {
+    let now = crate::win_monitor_probe::now_ms();
+    let was_open = if let Ok(mut g) = state.lock() {
+        if from_blur && g.calendar_open && now.saturating_sub(g.calendar_shown_ms) < 160 {
+            return;
+        }
+        let prev = g.calendar_open;
+        g.calendar_open = false;
+        if from_blur && prev {
+            g.calendar_last_blur_ms = now;
+        }
+        prev
+    } else {
+        false
+    };
+    if let Some(cwin) = app.get_webview_window("calendar") {
+        set_dock_visible(&cwin, false);
+    }
+    if was_open {
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.emit("calendar:state", false);
+        }
+        for (lbl, win) in app.webview_windows() {
+            if lbl.starts_with("dock-mirror-") {
+                let _ = win.emit("calendar:state", false);
+            }
+        }
+    }
+}
+
 pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, app: &AppHandle) {
     let label = win.label().to_string();
     let displays = enumerate_all_displays(app);
@@ -173,8 +203,11 @@ pub fn apply_dock_bounds(win: &WebviewWindow, state: &Arc<Mutex<RuntimeState>>, 
 
     let mut guard = state.lock_ok();
     #[cfg_attr(not(windows), allow(unused_variables))]
-    let allow_cursor =
-        !guard.expanded && !guard.context_menu_open && !guard.popover_open && !guard.preview_open;
+    let allow_cursor = !guard.expanded
+        && !guard.context_menu_open
+        && !guard.popover_open
+        && !guard.preview_open
+        && !guard.calendar_open;
     let display = {
         #[cfg(windows)]
         {
@@ -886,6 +919,7 @@ pub fn set_boss_hidden(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, hidden
     };
     if hidden {
         hide_preview_window(app, state);
+        hide_calendar_window(app, state, false);
         set_all_docks_visible(app, state, false);
         if let Some(tb) = app.get_webview_window("topbar") {
             set_dock_visible(&tb, false);

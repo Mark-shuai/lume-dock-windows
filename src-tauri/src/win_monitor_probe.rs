@@ -945,6 +945,7 @@ pub(crate) mod platform {
             || lbl.starts_with("topbar-")
             || lbl == "snapzones"
             || lbl == "preview"
+            || lbl == "calendar"
             || lbl == "notifications"
         {
             return crate::state::DockZOrder::Topmost;

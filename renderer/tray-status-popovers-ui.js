@@ -257,7 +257,7 @@
       return allFlyouts.some(el => el && !el.hidden);
     }
 
-    function closeAllStatusFlyouts({ restoreWindow = true } = {}) {
+    function closeAllStatusFlyouts({ restoreWindow = true, keepCalendar = false } = {}) {
       const wasOpen = hasOpenStatusFlyout();
       const wasStartExpanded = startMenuExpandedHeight;
       startMenuExpandedHeight = false;
@@ -266,6 +266,9 @@
       stopEyedropperPolling?.();
       for (const el of allFlyouts) {
         if (el) el.hidden = true;
+      }
+      if (!keepCalendar) {
+        void globalScope.dockAPI?.hideCalendarPopover?.();
       }
       getV034Ctrl?.()?.hideClipboardPreviewBox?.();
       clearInterval(perfFlyoutTimer);
@@ -295,6 +298,7 @@
         closeFolderStack({ restoreHeight: false });
         closeGroupPopover({ restoreHeight: false });
         await globalScope.dockAPI?.setPopoverOpen?.(true);
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
       }
       targetEl.hidden = false;
       scheduleReportHitRects();
@@ -654,7 +658,64 @@
       }
     }
 
-    async function toggleCalendarFlyout() {
+    function useStandaloneCalendarWindow() {
+      return Boolean(!isTopBarWindow && globalScope.__TAURI__ && typeof globalScope.dockAPI?.showCalendarPopover === 'function');
+    }
+
+    function findCalendarAnchor(anchorEl) {
+      const isVisibleRect = (el) => {
+        if (!el || !el.isConnected) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      if (isVisibleRect(anchorEl)) return anchorEl;
+      const candidates = document.querySelectorAll('#dockClockBtn, .dock-item[data-widget-kind="clock"], #systemTime, .dock');
+      for (const el of candidates) {
+        if (isVisibleRect(el)) return el;
+      }
+      return document.body;
+    }
+
+    function buildStandaloneCalendarRequest(anchorEl) {
+      const s = getSettings?.() || {};
+      const anchor = findCalendarAnchor(anchorEl);
+      const rect = anchor.getBoundingClientRect();
+      const resolvedTheme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+      return {
+        anchorLeft: Number(rect.left) || 0,
+        anchorTop: Number(rect.top) || 0,
+        anchorWidth: Math.max(24, Number(rect.width) || 64),
+        anchorHeight: Math.max(24, Number(rect.height) || 48),
+        width: 320,
+        height: 372,
+        payload: {
+          theme: resolvedTheme,
+          glassStyle: s.glassStyle || 'classic',
+          glassTexture: s.glassTexture || 'none',
+          accentColor: s.accentColor || '#0A84FF',
+          dockGradientStart: s.dockGradientStart || '#38BDF8',
+          dockGradientEnd: s.dockGradientEnd || '#A855F7',
+          dockGradientAngle: Number.isFinite(Number(s.dockGradientAngle)) ? Number(s.dockGradientAngle) : 135,
+          dockPosition: s.dockPosition || 'bottom',
+          lang: typeof activeLocale === 'function' ? activeLocale() : 'zh-CN',
+        },
+      };
+    }
+
+    async function toggleCalendarFlyout(anchorEl = null) {
+      if (useStandaloneCalendarWindow()) {
+        const hadInDomFlyout = hasOpenStatusFlyout();
+        closeAllStatusFlyouts({ restoreWindow: true, keepCalendar: true });
+        closeWindowPopover();
+        closeFolderStack({ restoreHeight: false });
+        closeGroupPopover({ restoreHeight: false });
+        await globalScope.dockAPI?.setPopoverOpen?.(false);
+        if (hadInDomFlyout) {
+          await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+        }
+        await globalScope.dockAPI.showCalendarPopover(buildStandaloneCalendarRequest(anchorEl));
+        return;
+      }
       if (!globalScope.lumeCalendar && typeof globalScope.lumeLoadScript === 'function') {
         try { await globalScope.lumeLoadScript('./lunar-calendar.js'); } catch {}
       }

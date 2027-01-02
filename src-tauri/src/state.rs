@@ -365,15 +365,16 @@ pub fn compute_dock_bounds(
         } else {
             base_dock_len
         };
+        let resting_len = layout
+            .dock_content_span
+            .filter(|&s| s >= 120)
+            .map(|s| s.clamp(120, resting_cap))
+            .unwrap_or(base_dock_len);
         let dock_len = if !is_popover {
-            layout
-                .dock_content_span
-                .filter(|&s| s >= 120)
-                .map(|s| s.clamp(120, resting_cap))
-                .unwrap_or(base_dock_len)
+            resting_len
         } else {
-            let content_need = layout.dock_content_span.unwrap_or(0).clamp(0, resting_cap);
-            base_dock_len.max(content_need)
+            let min_popover_len = 420.min(resting_cap);
+            resting_len.max(min_popover_len)
         };
         let pos_x = match layout.position {
             DockPosition::Left => (x + layout.bottom_gap).min(x + width - dock_thickness - 8),
@@ -426,12 +427,21 @@ pub fn compute_dock_bounds(
             let inner_width = shelf_width.max(720.min(max_shelf));
             (inner_width + DOCK_SIDE_GUTTER * 2).min(max_win_width)
         }
-    } else if !expanded && !is_popover {
-        layout
+    } else if !expanded {
+        let resting_span = layout
             .dock_content_span
             .filter(|&s| s >= 120)
             .map(|s| s.clamp(120, resting_cap))
-            .unwrap_or(collapsed_width)
+            .unwrap_or(collapsed_width);
+        if is_popover {
+            // Keep the Dock's horizontal width & X anchor unchanged when opening a popover
+            // (only expanding if an ultra-narrow Dock is narrower than a 420px flyout card),
+            // preventing sideways Dock drift and unnecessary wide WebView2 swapchain reallocations.
+            let min_popover_w = 420.min(resting_cap);
+            resting_span.max(min_popover_w)
+        } else {
+            resting_span
+        }
     } else {
         let content_need = layout.dock_content_span.unwrap_or(0).clamp(0, resting_cap);
         collapsed_width.max(content_need)
@@ -1017,6 +1027,13 @@ pub struct RuntimeState {
     /// True while the standalone `preview` window is visible so auto-hide & smart-dodge pause.
     pub preview_open: bool,
     pub last_preview_payload: Option<serde_json::Value>,
+    /// True while the standalone zero-drift `calendar` popover window is visible.
+    pub calendar_open: bool,
+    pub calendar_ready: bool,
+    pub calendar_shown_ms: u64,
+    pub calendar_last_blur_ms: u64,
+    pub calendar_rect: Option<(Rect, Rect)>,
+    pub last_calendar_payload: Option<serde_json::Value>,
     pub panel_height: i32,
     pub auto_hide: bool,
     pub dodge_window: bool,
@@ -1649,10 +1666,20 @@ mod tests {
         assert_eq!(idle.x, (2048 - 1120) / 2);
         assert_eq!(idle.y, 1152 - 124 - 8);
 
-        // When a click popover opens, width expands to full dock_width and height expands to 540+.
+        // When a click popover opens on a normal-width Dock (>=420px), width & X stay locked
+        // to the resting span (zero horizontal drift) while height expands to 540+.
         let pop = compute_dock_bounds(wa, &tight_layout, false, st.panel_height, true);
-        assert!(pop.width > idle.width);
+        assert_eq!(pop.width, idle.width);
+        assert_eq!(pop.x, idle.x);
         assert!(pop.height >= 540);
+
+        // An ultra-narrow Dock (<420px) still widens minimally to 420px so popover cards fit cleanly.
+        let narrow_layout = DockLayout {
+            dock_content_span: Some(260),
+            ..tight_layout.clone()
+        };
+        let narrow_pop = compute_dock_bounds(wa, &narrow_layout, false, st.panel_height, true);
+        assert_eq!(narrow_pop.width, 420);
 
         // Standalone hover preview overlay positions cleanly above/below/beside hovered icon and clamps inside work area.
         let p_bot = compute_preview_window_rect(

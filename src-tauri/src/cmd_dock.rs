@@ -8,8 +8,9 @@ use crate::state::{
 use crate::win_backdrop;
 use crate::win_monitor::{
     self, apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect,
-    get_displays_snapshot, hide_preview_window, schedule_zoom_reset, set_all_docks_visible,
-    set_click_through, set_dock_visible, show_dock_and_focus, sync_mirror_dock_windows,
+    get_displays_snapshot, hide_calendar_window, hide_preview_window, now_ms, schedule_zoom_reset,
+    set_all_docks_visible, set_click_through, set_dock_visible, show_dock_and_focus,
+    sync_mirror_dock_windows,
 };
 use crate::win_windows::{
     self, activate_window, capture_window_thumbnail, close_window, get_running_targets,
@@ -69,6 +70,7 @@ pub async fn cmd_set_height(
             let _ = set_click_through(&window, false);
             if h >= 300 {
                 hide_preview_window(&app, &shared_arc.state);
+                hide_calendar_window(&app, &shared_arc.state, false);
             }
             apply_dock_bounds(&window, &shared_arc.state, &app);
             if should_focus {
@@ -98,6 +100,7 @@ pub async fn cmd_set_height(
         }
         if h >= 300 {
             hide_preview_window(&app, &shared_arc.state);
+            hide_calendar_window(&app, &shared_arc.state, false);
         }
         if let Some(win) = app.get_webview_window("main") {
             let _ = set_click_through(&win, false);
@@ -150,6 +153,7 @@ pub async fn cmd_set_popover_open(
             if changed {
                 if open {
                     hide_preview_window(&app, &shared_arc.state);
+                    hide_calendar_window(&app, &shared_arc.state, false);
                     let _ = set_click_through(&window, false);
                 }
                 apply_dock_bounds(&window, &shared_arc.state, &app);
@@ -173,6 +177,7 @@ pub async fn cmd_set_popover_open(
         if changed {
             if open {
                 hide_preview_window(&app, &shared_arc.state);
+                hide_calendar_window(&app, &shared_arc.state, false);
             }
             if let Some(win) = app.get_webview_window("main") {
                 if open {
@@ -316,6 +321,7 @@ pub async fn cmd_show_window_preview(
         height: ph_dip,
     };
 
+    hide_calendar_window(&app, &shared_arc.state, false);
     if let Ok(mut g) = shared_arc.state.lock() {
         g.preview_open = true;
         g.last_preview_payload = Some(request.payload.clone());
@@ -424,6 +430,306 @@ pub async fn cmd_get_window_preview_state(
         .lock()
         .ok()
         .and_then(|g| g.last_preview_payload.clone()))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarPopoverRequest {
+    payload: serde_json::Value,
+    anchor_left: f64,
+    anchor_top: f64,
+    anchor_width: f64,
+    anchor_height: f64,
+    width: i32,
+    height: i32,
+}
+
+#[tauri::command]
+pub async fn cmd_show_calendar_popover(
+    app: AppHandle,
+    window: WebviewWindow,
+    shared: State<'_, Arc<SharedApp>>,
+    request: CalendarPopoverRequest,
+) -> Result<bool, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CALENDAR_CREATING: AtomicBool = AtomicBool::new(false);
+
+    let caller_label = window.label().to_string();
+    let shared_arc = shared.inner().clone();
+    let now = now_ms();
+    let (should_toggle_close, dock_bounds_phys, sf, dock_pos, target_disp_id) = {
+        let g = shared_arc.state.lock_ok();
+        let recently_blurred = now.saturating_sub(g.calendar_last_blur_ms) <= 260;
+        let toggle_close = g.calendar_open || recently_blurred;
+        let (db, s, dp, did) = if caller_label != "main" {
+            if let Some(m) = g.mirrors.get(&caller_label) {
+                (
+                    m.dock_bounds_phys,
+                    m.dock_scale_factor.max(0.5),
+                    g.layout.position,
+                    Some(m.display_id.clone()),
+                )
+            } else {
+                (
+                    g.dock_bounds_phys,
+                    g.dock_scale_factor.max(0.5),
+                    g.layout.position,
+                    g.current_display_id.clone(),
+                )
+            }
+        } else {
+            (
+                g.dock_bounds_phys,
+                g.dock_scale_factor.max(0.5),
+                g.layout.position,
+                g.current_display_id.clone(),
+            )
+        };
+        (toggle_close, db, s, dp, did)
+    };
+    if should_toggle_close {
+        let state_c = shared_arc.state.clone();
+        let app_c = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            hide_calendar_window(&app_c, &state_c, false);
+        })
+        .await;
+        return Ok(false);
+    }
+    let Some(db) = dock_bounds_phys else {
+        return Ok(false);
+    };
+    let displays = get_displays_snapshot(&app, &shared_arc.state).displays;
+    let display = target_disp_id
+        .as_deref()
+        .and_then(|id| displays.iter().find(|d| d.id == id))
+        .or_else(|| displays.iter().find(|d| d.primary))
+        .or_else(|| displays.first());
+    let work_phys = display
+        .and_then(|d| d.work_phys)
+        .or_else(|| {
+            display.map(|d| Rect {
+                x: (d.work_area.x as f64 * sf).round() as i32,
+                y: (d.work_area.y as f64 * sf).round() as i32,
+                width: (d.work_area.width as f64 * sf).round() as i32,
+                height: (d.work_area.height as f64 * sf).round() as i32,
+            })
+        })
+        .unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        });
+    let anchor_phys = Rect {
+        x: db.x + (request.anchor_left * sf).round() as i32,
+        y: db.y + (request.anchor_top * sf).round() as i32,
+        width: (request.anchor_width * sf).round().max(24.0) as i32,
+        height: (request.anchor_height * sf).round().max(24.0) as i32,
+    };
+    let cw_dip = request.width.clamp(280, 420);
+    let ch_dip = request.height.clamp(300, 460);
+    let cw_phys = ((cw_dip as f64) * sf).round() as i32;
+    let ch_phys = ((ch_dip as f64) * sf).round() as i32;
+    let gap_phys = (10.0 * sf).round() as i32;
+    let phys_rect = crate::state::compute_preview_window_rect(
+        work_phys,
+        anchor_phys,
+        cw_phys,
+        ch_phys,
+        dock_pos,
+        gap_phys,
+    );
+    let dip_rect = Rect {
+        x: (phys_rect.x as f64 / sf).round() as i32,
+        y: (phys_rect.y as f64 / sf).round() as i32,
+        width: cw_dip,
+        height: ch_dip,
+    };
+
+    hide_preview_window(&app, &shared_arc.state);
+    let shown_now = now_ms();
+    let is_ready = if let Ok(mut g) = shared_arc.state.lock() {
+        g.calendar_open = true;
+        g.calendar_shown_ms = shown_now;
+        g.calendar_last_blur_ms = 0;
+        g.calendar_rect = Some((dip_rect, phys_rect));
+        g.last_calendar_payload = Some(request.payload.clone());
+        g.calendar_ready
+    } else {
+        false
+    };
+
+    if let Some(w) = app.get_webview_window("calendar") {
+        let app_c = app.clone();
+        let payload_c = request.payload;
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            apply_preview_window_rect(&w, dip_rect, phys_rect);
+            let _ = w.emit("calendar:update", payload_c);
+            if is_ready {
+                show_dock_and_focus(&w);
+            }
+            if let Some(main_win) = app_c.get_webview_window("main") {
+                let _ = main_win.emit("calendar:state", true);
+            }
+            for (lbl, win) in app_c.webview_windows() {
+                if lbl.starts_with("dock-mirror-") {
+                    let _ = win.emit("calendar:state", true);
+                }
+            }
+        })
+        .await;
+        return Ok(true);
+    }
+
+    if CALENDAR_CREATING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(true);
+    }
+    let app_build = app.clone();
+    let shared_build = shared_arc.clone();
+    let payload_build = request.payload;
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        struct ResetGuard<'a>(&'a AtomicBool);
+        impl Drop for ResetGuard<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = ResetGuard(&CALENDAR_CREATING);
+        let built = app_build.get_webview_window("calendar").or_else(|| {
+            tauri::WebviewWindowBuilder::new(
+                &app_build,
+                "calendar",
+                tauri::WebviewUrl::App("calendar.html".into()),
+            )
+            .title("Lume Dock Calendar")
+            .position(dip_rect.x as f64, dip_rect.y as f64)
+            .inner_size(dip_rect.width as f64, dip_rect.height as f64)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .resizable(false)
+            .visible(false)
+            .build()
+            .ok()
+        });
+        if let Some(w) = built {
+            win_monitor::register_window_hwnd(&w);
+            let _ = win_backdrop::apply_rounded_corners(&w);
+            let _ = win_backdrop::apply_excluded_from_peek(&w);
+            let app_blur = app_build.clone();
+            let state_blur = shared_build.state.clone();
+            w.on_window_event(move |event| {
+                if let tauri::WindowEvent::Focused(false) = event {
+                    let app_h = app_blur.clone();
+                    let state_h = state_blur.clone();
+                    std::thread::spawn(move || {
+                        hide_calendar_window(&app_h, &state_h, true);
+                    });
+                }
+            });
+            let (still_open, already_ready) = shared_build
+                .state
+                .lock()
+                .map(|g| (g.calendar_open, g.calendar_ready))
+                .unwrap_or((false, false));
+            if !still_open {
+                set_dock_visible(&w, false);
+                return;
+            }
+            apply_preview_window_rect(&w, dip_rect, phys_rect);
+            let latest_payload = shared_build
+                .state
+                .lock()
+                .ok()
+                .and_then(|g| g.last_calendar_payload.clone())
+                .unwrap_or(payload_build);
+            let _ = w.emit("calendar:update", latest_payload);
+            if already_ready {
+                if let Ok(mut g) = shared_build.state.lock() {
+                    g.calendar_shown_ms = now_ms();
+                }
+                show_dock_and_focus(&w);
+                if let Some(main_win) = app_build.get_webview_window("main") {
+                    let _ = main_win.emit("calendar:state", true);
+                }
+                for (lbl, win) in app_build.webview_windows() {
+                    if lbl.starts_with("dock-mirror-") {
+                        let _ = win.emit("calendar:state", true);
+                    }
+                }
+            }
+        }
+    })
+    .await;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn cmd_calendar_ready(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+) -> Result<(), String> {
+    let (should_show, rect_pair) = if let Ok(mut g) = shared.state.lock() {
+        g.calendar_ready = true;
+        if g.calendar_open {
+            g.calendar_shown_ms = now_ms();
+            (true, g.calendar_rect)
+        } else {
+            (false, None)
+        }
+    } else {
+        (false, None)
+    };
+    if should_show {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(w) = app.get_webview_window("calendar") {
+                if let Some((dip_r, phys_r)) = rect_pair {
+                    apply_preview_window_rect(&w, dip_r, phys_r);
+                }
+                show_dock_and_focus(&w);
+            }
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.emit("calendar:state", true);
+            }
+            for (lbl, win) in app.webview_windows() {
+                if lbl.starts_with("dock-mirror-") {
+                    let _ = win.emit("calendar:state", true);
+                }
+            }
+        })
+        .await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_hide_calendar_popover(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+) -> Result<(), String> {
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        hide_calendar_window(&app, &state_c, false);
+    })
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_get_calendar_state(
+    shared: State<'_, Arc<SharedApp>>,
+) -> Result<Option<serde_json::Value>, String> {
+    Ok(shared
+        .state
+        .lock()
+        .ok()
+        .and_then(|g| g.last_calendar_payload.clone()))
 }
 
 #[derive(Debug, Clone, Serialize)]
