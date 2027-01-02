@@ -88,14 +88,14 @@ app.whenReady().then(async () => {
     await js(`settings.showDockClock = false; settings.dockClockPosition = 'right'; settings.iconSize = 64; settings.dockPaddingY = 12; applyDockPreferences(); renderDock();`);
     await pause(80);
     const clockAlign = { inline64, inline48, inline32, float48, float64 };
-    const expectedH = { inline64: 60, inline48: 45, inline32: 30, float48: 45, float64: 60 };
+    const expectedH = { inline64: 60, inline48: 60, inline32: 38, float48: 60, float64: 60 };
     for (const [label, m] of Object.entries(clockAlign)) {
       assert.ok(
         m.diffPill <= 1 && m.diffIcon <= 1 && m.h === expectedH[label] && (!label.startsWith('inline') || m.insidePill),
-        `clock tile (${label}) should scale proportionally (expected h=${expectedH[label]}), stay centered, and stay inside glass pill: ${JSON.stringify(clockAlign)}`,
+        `clock tile (${label}) should preserve user size when fitting or clamp cleanly inside glass pill (expected h=${expectedH[label]}): ${JSON.stringify(clockAlign)}`,
       );
     }
-    assert.ok(inline32.w < inline48.w && inline48.w < inline64.w, `clock width must shrink monotonically with iconSize: ${JSON.stringify(clockAlign)}`);
+    assert.ok(inline32.w < inline48.w && inline48.w === inline64.w, `clock width must stay at user width when fitting and shrink when clamped: ${JSON.stringify(clockAlign)}`);
     await win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
