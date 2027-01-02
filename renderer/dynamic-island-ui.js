@@ -355,26 +355,25 @@
       scheduleReportHitRects();
     }
 
-    function hideDynamicIsland({ immediate = false } = {}) {
-      clearTimeout(dynamicIslandTimer);
-      dynamicIslandTimer = null;
-      const v034 = getV034Ctrl?.();
-      if (immediate && v034?.dismissHub) {
-        v034.dismissHub();
+    let islandCloseTimer = null;
+    let islandCloseGen = 0;
+
+    function isReducedMotion() {
+      try {
+        return Boolean(globalScope.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+      } catch {
+        return false;
       }
-      const hud = document.querySelector('#dynamicIslandHud');
-      if (!hud || hud.hidden) return;
-      if (!immediate && hud.dataset.hubManaged === '1') return;
-      if (!immediate && (dynamicIslandHover || islandExpanded)) {
-        if (!islandExpanded) dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 1500);
-        return;
-      }
+    }
+
+    function finalizeHideDynamicIsland(hud) {
+      if (!hud) return;
       islandExpanded = false;
       const drawer = document.querySelector('#islandExpandedDrawer');
       if (drawer) drawer.hidden = true;
+      hud.classList.remove('is-closing', 'is-media-playing', 'is-expanded', 'is-audio-reactive', 'is-rich-card', 'is-otp-card');
       hud.hidden = true;
       hud.dataset.hubManaged = '0';
-      hud.classList.remove('is-media-playing', 'is-expanded', 'is-audio-reactive', 'is-rich-card', 'is-otp-card');
       const actionsRow = document.querySelector('#islandQuickActions');
       if (actionsRow) { actionsRow.hidden = true; actionsRow.replaceChildren(); }
       const otpPill = document.querySelector('#islandOtpBadge');
@@ -389,6 +388,36 @@
       scheduleReportHitRects();
     }
 
+    function hideDynamicIsland({ immediate = false } = {}) {
+      clearTimeout(dynamicIslandTimer);
+      dynamicIslandTimer = null;
+      const v034 = getV034Ctrl?.();
+      if (immediate && v034?.dismissHub) {
+        v034.dismissHub();
+      }
+      const hud = document.querySelector('#dynamicIslandHud');
+      if (!hud || hud.hidden) return;
+      if (!immediate && hud.dataset.hubManaged === '1') return;
+      if (!immediate && (dynamicIslandHover || islandExpanded)) {
+        if (!islandExpanded) dynamicIslandTimer = setTimeout(() => hideDynamicIsland(), 1500);
+        return;
+      }
+      if (!immediate && hud.classList.contains('is-closing')) return;
+      clearTimeout(islandCloseTimer);
+      islandCloseTimer = null;
+      const gen = ++islandCloseGen;
+      if (!immediate && !isReducedMotion()) {
+        hud.classList.add('is-closing');
+        islandCloseTimer = setTimeout(() => {
+          islandCloseTimer = null;
+          if (gen !== islandCloseGen) return;
+          finalizeHideDynamicIsland(hud);
+        }, 185);
+        return;
+      }
+      finalizeHideDynamicIsland(hud);
+    }
+
     function showDynamicIsland({ mode = 'info', title = '', sub = '', cover = '', glyph = '✦', playing = false, percent = null, durationMs = 3200 } = {}) {
       const settings = getSettings();
       if (isSettingsWindow || !settings.dynamicIsland || settings.presentationMode === true) return;
@@ -396,8 +425,11 @@
       if (getV034Ctrl?.()?.isHubHoldingIsland?.()) return;
       const hud = document.querySelector('#dynamicIslandHud');
       if (!hud) return;
+      clearTimeout(islandCloseTimer);
+      islandCloseTimer = null;
+      islandCloseGen++;
       hud.dataset.hubManaged = '0';
-      hud.classList.remove('is-rich-card', 'is-otp-card');
+      hud.classList.remove('is-closing', 'is-rich-card', 'is-otp-card');
       const actionsRow = document.querySelector('#islandQuickActions');
       if (actionsRow) { actionsRow.hidden = true; actionsRow.replaceChildren(); }
       const otpPill = document.querySelector('#islandOtpBadge');
@@ -663,9 +695,11 @@
 
     function dispose() {
       clearTimeout(dynamicIslandTimer);
+      clearTimeout(islandCloseTimer);
       clearInterval(audioMeterTimer);
       clearInterval(syncedLrcTicker);
       dynamicIslandTimer = null;
+      islandCloseTimer = null;
       audioMeterTimer = null;
       syncedLrcTicker = null;
       globalScope.removeEventListener?.('resize', onWindowResize);

@@ -4,6 +4,7 @@
   const invoke = (cmd, args) => window.__TAURI__?.core?.invoke?.(cmd, args);
   const eventApi = window.__TAURI__?.event;
 
+  const shellEl = document.querySelector('#calShell');
   const cardEl = document.querySelector('#calCard');
   const monthLabelEl = document.querySelector('#calMonthLabel');
   const lunarSummaryEl = document.querySelector('#calLunarSummary');
@@ -19,6 +20,17 @@
   let viewYear = new Date().getFullYear();
   let viewMonth = new Date().getMonth();
   let lastWheelAt = 0;
+  let enterRafId = 0;
+  let activeCloseGen = 0;
+  let closeTimerId = 0;
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    } catch {
+      return false;
+    }
+  }
 
   function pickContrastInk(hex) {
     const m = /^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(hex || ''));
@@ -30,7 +42,12 @@
     return lum > 0.62 ? '#111827' : '#ffffff';
   }
 
-  function applyTheme(payload) {
+  function clampNum(val, min, max, fallback) {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  }
+
+  function applyThemeAndOrigin(payload) {
     const p = payload && typeof payload === 'object' ? payload : {};
     const theme = p.theme === 'light' ? 'light' : 'dark';
     const glass = ['classic', 'liquid', 'acrylic'].includes(p.glassStyle) ? p.glassStyle : 'classic';
@@ -57,16 +74,86 @@
         root.style.setProperty('--dock-grad-angle', `${Math.max(0, Math.min(360, Math.round(angle)))}deg`);
       }
     }
+
+    // Bind exact transform-origin & elliptical pill launch proportions to the Dock clock anchor
+    const defaultOx = pos === 'left' ? 0 : pos === 'right' ? 100 : 50;
+    const defaultOy = pos === 'bottom' ? 100 : pos === 'top' ? 0 : 50;
+    const ox = clampNum(p.originX, 0, 100, defaultOx);
+    const oy = clampNum(p.originY, 0, 100, defaultOy);
+    const anchorW = clampNum(p.anchorWidth, 24, 320, 110);
+    const anchorH = clampNum(p.anchorHeight, 24, 220, 52);
+    const isSide = pos === 'left' || pos === 'right';
+    const fromSx = isSide
+      ? clampNum(anchorW / 308, 0.16, 0.34, 0.22)
+      : clampNum(anchorW / 308, 0.26, 0.52, 0.36);
+    const fromSy = isSide
+      ? clampNum(anchorH / 356, 0.18, 0.42, 0.26)
+      : clampNum(anchorH / 358, 0.13, 0.28, 0.18);
+    const slideX = pos === 'left' ? '-26px' : pos === 'right' ? '26px' : '0px';
+    const slideY = pos === 'bottom' ? '26px' : pos === 'top' ? '-26px' : '0px';
+
+    root.style.setProperty('--origin-x', `${ox.toFixed(1)}%`);
+    root.style.setProperty('--origin-y', `${oy.toFixed(1)}%`);
+    root.style.setProperty('--cal-from-x', slideX);
+    root.style.setProperty('--cal-from-y', slideY);
+    root.style.setProperty('--cal-from-sx', fromSx.toFixed(3));
+    root.style.setProperty('--cal-from-sy', fromSy.toFixed(3));
+
     document.body.dataset.dockPosition = pos;
     root.lang = p.lang === 'en-US' ? 'en-US' : 'zh-CN';
   }
 
-  function replayEnterAnimation() {
+  function cancelPendingMotion() {
+    if (enterRafId) {
+      cancelAnimationFrame(enterRafId);
+      enterRafId = 0;
+    }
+    if (closeTimerId) {
+      clearTimeout(closeTimerId);
+      closeTimerId = 0;
+    }
+    activeCloseGen = 0;
+  }
+
+  function primeClosedPose() {
     if (!cardEl) return;
-    cardEl.classList.remove('is-entering');
-    requestAnimationFrame(() => {
+    cardEl.classList.remove('is-entering', 'is-closing');
+    cardEl.classList.add('is-primed');
+  }
+
+  function playEnterAnimation() {
+    if (!cardEl) return;
+    cancelPendingMotion();
+    primeClosedPose();
+    // Flush primed compressed oval pose so the spring bloom always starts cleanly at 0%
+    void cardEl.offsetWidth;
+    enterRafId = requestAnimationFrame(() => {
+      enterRafId = 0;
+      cardEl.classList.remove('is-primed', 'is-closing');
       cardEl.classList.add('is-entering');
     });
+  }
+
+  function completeClose(gen) {
+    if (!gen || gen !== activeCloseGen) return;
+    cancelPendingMotion();
+    primeClosedPose();
+    void invoke('cmd_calendar_close_done', { animGen: gen })?.catch?.(() => {});
+  }
+
+  function playCloseAnimation(gen) {
+    const targetGen = Number(gen) || 0;
+    if (!cardEl) {
+      void invoke('cmd_calendar_close_done', { animGen: targetGen })?.catch?.(() => {});
+      return;
+    }
+    cancelPendingMotion();
+    activeCloseGen = targetGen;
+    cardEl.classList.remove('is-primed', 'is-entering');
+    void cardEl.offsetWidth;
+    cardEl.classList.add('is-closing');
+    const fallbackMs = prefersReducedMotion() ? 110 : 235;
+    closeTimerId = window.setTimeout(() => completeClose(targetGen), fallbackMs);
   }
 
   function renderCalendar() {
@@ -152,10 +239,29 @@
     if (payload && typeof payload === 'object') {
       state = { ...state, ...payload };
     }
-    applyTheme(state);
+    applyThemeAndOrigin(state);
     resetToToday();
-    if (animate) replayEnterAnimation();
+    if (animate) {
+      playEnterAnimation();
+    } else {
+      cancelPendingMotion();
+      primeClosedPose();
+    }
   }
+
+  cardEl?.addEventListener('animationend', (event) => {
+    if (event.target !== cardEl) return;
+    if (activeCloseGen && (event.animationName === 'cal-genie-out' || event.animationName === 'cal-fade-out')) {
+      completeClose(activeCloseGen);
+    }
+  });
+
+  // Clicking the transparent launch runway outside the card dismisses symmetrically back into the clock pill
+  shellEl?.addEventListener('pointerdown', (event) => {
+    if (event.target === shellEl) {
+      void invoke('cmd_hide_calendar_popover')?.catch?.(() => {});
+    }
+  });
 
   prevBtn?.addEventListener('click', () => shiftMonth(-1));
   nextBtn?.addEventListener('click', () => shiftMonth(1));
@@ -193,19 +299,27 @@
   async function init() {
     try {
       const initial = await invoke('cmd_get_calendar_state');
-      applyPayload(initial, true);
+      applyPayload(initial, false);
     } catch {
-      applyPayload(null, true);
+      applyPayload(null, false);
     }
     try {
       await eventApi?.listen?.('calendar:update', (ev) => {
         applyPayload(ev?.payload, true);
       });
     } catch {}
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        void invoke('cmd_calendar_ready')?.catch?.(() => {});
+    try {
+      await eventApi?.listen?.('calendar:closing', (ev) => {
+        playCloseAnimation(ev?.payload);
       });
+    } catch {}
+    requestAnimationFrame(async () => {
+      try {
+        const shouldPlay = await invoke('cmd_calendar_ready');
+        if (shouldPlay) playEnterAnimation();
+      } catch {
+        playEnterAnimation();
+      }
     });
   }
 

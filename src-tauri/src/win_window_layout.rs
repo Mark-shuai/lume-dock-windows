@@ -87,12 +87,14 @@ pub fn hide_preview_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
     let was_open = if let Ok(mut g) = state.lock() {
         let prev = g.preview_open;
         g.preview_open = false;
+        g.preview_anim_gen = g.preview_anim_gen.wrapping_add(1);
         g.last_preview_payload = None;
         prev
     } else {
         false
     };
     if let Some(pwin) = app.get_webview_window("preview") {
+        let _ = set_click_through(&pwin, false);
         set_dock_visible(&pwin, false);
     }
     if was_open {
@@ -107,6 +109,62 @@ pub fn hide_preview_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
     }
 }
 
+pub fn finish_preview_close(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, anim_gen: u64) {
+    let should_hide = state
+        .lock()
+        .map(|g| !g.preview_open && g.preview_anim_gen == anim_gen)
+        .unwrap_or(false);
+    if !should_hide {
+        return;
+    }
+    if let Some(pwin) = app.get_webview_window("preview") {
+        set_dock_visible(&pwin, false);
+        let _ = set_click_through(&pwin, false);
+    }
+}
+
+/// Dismisses the standalone window preview with a symmetric shrink-back into the hovered Dock icon.
+/// Sets click-through immediately so pointer interaction underneath is never blocked during exit.
+pub fn hide_preview_window_animated(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>) {
+    let (was_open, anim_gen, is_ready) = if let Ok(mut g) = state.lock() {
+        if !g.preview_open {
+            return;
+        }
+        g.preview_open = false;
+        g.preview_anim_gen = g.preview_anim_gen.wrapping_add(1);
+        g.last_preview_payload = None;
+        (true, g.preview_anim_gen, g.preview_ready)
+    } else {
+        (false, 0, false)
+    };
+    if !was_open {
+        return;
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.emit("preview:hover-state", "closed");
+    }
+    for (lbl, win) in app.webview_windows() {
+        if lbl.starts_with("dock-mirror-") {
+            let _ = win.emit("preview:hover-state", "closed");
+        }
+    }
+    if let Some(pwin) = app.get_webview_window("preview") {
+        if is_ready {
+            let _ = set_click_through(&pwin, true);
+            let _ = pwin.emit("preview:closing", anim_gen);
+            let app_fb = app.clone();
+            let state_fb = state.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(260));
+                finish_preview_close(&app_fb, &state_fb, anim_gen);
+            });
+        } else {
+            let _ = set_click_through(&pwin, false);
+            set_dock_visible(&pwin, false);
+        }
+    }
+}
+
 pub fn hide_calendar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, from_blur: bool) {
     let now = crate::win_monitor_probe::now_ms();
     let was_open = if let Ok(mut g) = state.lock() {
@@ -115,6 +173,7 @@ pub fn hide_calendar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, f
         }
         let prev = g.calendar_open;
         g.calendar_open = false;
+        g.calendar_anim_gen = g.calendar_anim_gen.wrapping_add(1);
         if from_blur && prev {
             g.calendar_last_blur_ms = now;
         }
@@ -123,6 +182,7 @@ pub fn hide_calendar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, f
         false
     };
     if let Some(cwin) = app.get_webview_window("calendar") {
+        let _ = set_click_through(&cwin, false);
         set_dock_visible(&cwin, false);
     }
     if was_open {
@@ -133,6 +193,73 @@ pub fn hide_calendar_window(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, f
             if lbl.starts_with("dock-mirror-") {
                 let _ = win.emit("calendar:state", false);
             }
+        }
+    }
+}
+
+pub fn finish_calendar_close(app: &AppHandle, state: &Arc<Mutex<RuntimeState>>, anim_gen: u64) {
+    let should_hide = state
+        .lock()
+        .map(|g| !g.calendar_open && g.calendar_anim_gen == anim_gen)
+        .unwrap_or(false);
+    if !should_hide {
+        return;
+    }
+    if let Some(cwin) = app.get_webview_window("calendar") {
+        set_dock_visible(&cwin, false);
+        let _ = set_click_through(&cwin, false);
+    }
+}
+
+/// Dismisses the standalone calendar window with a symmetric reverse morph back into the Dock
+/// clock pill. Makes the window click-through immediately so pointer interaction underneath is
+/// never blocked, and schedules a 290ms fallback timer so it can never remain stuck visible.
+pub fn hide_calendar_window_animated(
+    app: &AppHandle,
+    state: &Arc<Mutex<RuntimeState>>,
+    from_blur: bool,
+) {
+    let now = crate::win_monitor_probe::now_ms();
+    let (was_open, anim_gen, is_ready) = if let Ok(mut g) = state.lock() {
+        if from_blur && g.calendar_open && now.saturating_sub(g.calendar_shown_ms) < 160 {
+            return;
+        }
+        if !g.calendar_open {
+            return;
+        }
+        g.calendar_open = false;
+        g.calendar_anim_gen = g.calendar_anim_gen.wrapping_add(1);
+        if from_blur {
+            g.calendar_last_blur_ms = now;
+        }
+        (true, g.calendar_anim_gen, g.calendar_ready)
+    } else {
+        (false, 0, false)
+    };
+    if !was_open {
+        return;
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.emit("calendar:state", false);
+    }
+    for (lbl, win) in app.webview_windows() {
+        if lbl.starts_with("dock-mirror-") {
+            let _ = win.emit("calendar:state", false);
+        }
+    }
+    if let Some(cwin) = app.get_webview_window("calendar") {
+        if is_ready {
+            let _ = set_click_through(&cwin, true);
+            let _ = cwin.emit("calendar:closing", anim_gen);
+            let app_fb = app.clone();
+            let state_fb = state.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(290));
+                finish_calendar_close(&app_fb, &state_fb, anim_gen);
+            });
+        } else {
+            let _ = set_click_through(&cwin, false);
+            set_dock_visible(&cwin, false);
         }
     }
 }

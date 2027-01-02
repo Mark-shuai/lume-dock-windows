@@ -22,9 +22,10 @@ pub(crate) use crate::win_monitor_probe::platform;
 
 #[allow(unused_imports)]
 pub use crate::win_window_layout::{
-    apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, hide_calendar_window,
-    hide_preview_window, reassert_all_overlays_topmost, set_all_docks_visible, set_boss_hidden,
-    set_top_bar_height, sync_desktop_widgets_window, sync_mirror_dock_windows,
+    apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect, finish_calendar_close,
+    finish_preview_close, hide_calendar_window, hide_calendar_window_animated, hide_preview_window,
+    hide_preview_window_animated, reassert_all_overlays_topmost, set_all_docks_visible,
+    set_boss_hidden, set_top_bar_height, sync_desktop_widgets_window, sync_mirror_dock_windows,
     sync_notifications_window, sync_top_bar_window,
 };
 #[cfg(windows)]

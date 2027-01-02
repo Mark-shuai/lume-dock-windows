@@ -3,6 +3,7 @@
   const eventApi = window.__TAURI__?.event;
 
   const shellEl = document.querySelector('#previewShell');
+  const cardEl = document.querySelector('#previewCard');
   const titleEl = document.querySelector('#previewTitle');
   const countEl = document.querySelector('#previewCount');
   const tileBtn = document.querySelector('#previewTileBtn');
@@ -14,6 +15,9 @@
   let liveTimer = null;
   let liveInFlight = false;
   let kbIndex = -1;
+  let enterRafId = 0;
+  let activeCloseGen = 0;
+  let closeTimerId = 0;
   const thumbCache = new Map();
   const SVG_SPEAKER_ON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.9v9.4L5.1 9.8H2.5z" fill="currentColor"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8M12.9 3.9a5.8 5.8 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>';
   const SVG_SPEAKER_MUTE = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.9v9.4L5.1 9.8H2.5z" fill="currentColor"/><path d="M10.8 6l3.4 4m0-4-3.4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
@@ -78,14 +82,114 @@
     liveTimer = null;
   }
 
+  function prefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function clampNum(val, min, max, fallback) {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  }
+
+  function cancelPendingMotion() {
+    if (enterRafId) {
+      cancelAnimationFrame(enterRafId);
+      enterRafId = 0;
+    }
+    if (closeTimerId) {
+      clearTimeout(closeTimerId);
+      closeTimerId = 0;
+    }
+    activeCloseGen = 0;
+  }
+
+  function primeClosedPose() {
+    if (!cardEl) return;
+    cardEl.classList.remove('is-entering', 'is-switching', 'is-closing');
+    cardEl.classList.add('is-primed');
+  }
+
+  function playEnterAnimation(mode = 'enter') {
+    if (!cardEl) return;
+    cancelPendingMotion();
+    if (mode === 'switch') {
+      cardEl.classList.remove('is-primed', 'is-closing', 'is-entering', 'is-switching');
+      void cardEl.offsetWidth;
+      cardEl.classList.add('is-switching');
+      return;
+    }
+    primeClosedPose();
+    void cardEl.offsetWidth;
+    enterRafId = requestAnimationFrame(() => {
+      enterRafId = 0;
+      cardEl.classList.remove('is-primed', 'is-closing', 'is-switching');
+      cardEl.classList.add('is-entering');
+    });
+  }
+
+  function completeClose(gen) {
+    if (!gen || gen !== activeCloseGen) return;
+    cancelPendingMotion();
+    primeClosedPose();
+    void invoke('cmd_preview_close_done', { animGen: gen })?.catch?.(() => {});
+  }
+
+  function playCloseAnimation(gen) {
+    const targetGen = Number(gen) || 0;
+    stopLiveRefresh();
+    if (!cardEl) {
+      void invoke('cmd_preview_close_done', { animGen: targetGen })?.catch?.(() => {});
+      return;
+    }
+    cancelPendingMotion();
+    activeCloseGen = targetGen;
+    cardEl.classList.remove('is-primed', 'is-entering', 'is-switching');
+    void cardEl.offsetWidth;
+    cardEl.classList.add('is-closing');
+    const fallbackMs = prefersReducedMotion() ? 105 : 210;
+    closeTimerId = window.setTimeout(() => completeClose(targetGen), fallbackMs);
+  }
+
   function applyTheme(payload) {
-    const theme = payload?.theme === 'light' ? 'light' : 'dark';
-    const glass = payload?.glassStyle || 'classic';
-    const accent = /^#[a-f\d]{6}$/i.test(String(payload?.accentColor || '')) ? payload.accentColor : '#0A84FF';
-    const pos = payload?.dockPosition || 'bottom';
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.glassStyle = glass;
-    document.documentElement.style.setProperty('--primary', accent);
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const theme = p.theme === 'light' ? 'light' : 'dark';
+    const glass = ['classic', 'liquid', 'acrylic'].includes(p.glassStyle) ? p.glassStyle : 'classic';
+    const texture = ['none', 'aurora', 'sunset', 'ocean', 'cyber', 'paper', 'custom'].includes(p.glassTexture)
+      ? p.glassTexture
+      : 'none';
+    const accent = /^#[a-f\d]{6}$/i.test(String(p.accentColor || '')) ? p.accentColor : '#0A84FF';
+    const pos = ['bottom', 'top', 'left', 'right'].includes(p.dockPosition) ? p.dockPosition : 'bottom';
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.dataset.glassStyle = glass;
+    root.dataset.glassTexture = texture;
+    root.style.setProperty('--primary', accent);
+    if (texture === 'custom') {
+      if (/^#[a-f\d]{6}$/i.test(String(p.dockGradientStart || ''))) {
+        root.style.setProperty('--dock-grad-start', p.dockGradientStart);
+      }
+      if (/^#[a-f\d]{6}$/i.test(String(p.dockGradientEnd || ''))) {
+        root.style.setProperty('--dock-grad-end', p.dockGradientEnd);
+      }
+      const angle = Number(p.dockGradientAngle);
+      if (Number.isFinite(angle)) {
+        root.style.setProperty('--dock-grad-angle', `${Math.max(0, Math.min(360, Math.round(angle)))}deg`);
+      }
+    }
+    const defaultOx = pos === 'left' ? 0 : pos === 'right' ? 100 : 50;
+    const defaultOy = pos === 'bottom' ? 100 : pos === 'top' ? 0 : 50;
+    const ox = clampNum(p.originX, 0, 100, defaultOx);
+    const oy = clampNum(p.originY, 0, 100, defaultOy);
+    const slideX = pos === 'left' ? '-20px' : pos === 'right' ? '20px' : '0px';
+    const slideY = pos === 'bottom' ? '20px' : pos === 'top' ? '-20px' : '0px';
+    root.style.setProperty('--origin-x', `${ox.toFixed(1)}%`);
+    root.style.setProperty('--origin-y', `${oy.toFixed(1)}%`);
+    root.style.setProperty('--pv-from-x', slideX);
+    root.style.setProperty('--pv-from-y', slideY);
     document.body.dataset.dockPosition = pos;
   }
 
@@ -214,12 +318,13 @@
     }, periodMs);
   }
 
-  function render(payload) {
+  function render(payload, { animate = true } = {}) {
     if (!payload || !Array.isArray(payload.windows) || !payload.windows.length) {
       stopLiveRefresh();
       void invoke('cmd_hide_window_preview');
       return;
     }
+    const wasOpen = Boolean(payload.wasOpen) && Boolean(cardEl && !cardEl.classList.contains('is-primed') && !cardEl.classList.contains('is-closing'));
     state = payload;
     kbIndex = -1;
     applyTheme(payload);
@@ -255,8 +360,15 @@
           op.textContent = val < 100 ? `${val}%` : '◐';
         }
       }
+      if (animate && !wasOpen) playEnterAnimation('enter');
       if (!liveTimer && !document.hidden) startLiveRefresh(thumbGen);
       return;
+    }
+    if (animate) {
+      playEnterAnimation(wasOpen ? 'switch' : 'enter');
+    } else {
+      cancelPendingMotion();
+      primeClosedPose();
     }
 
     listEl.replaceChildren();
@@ -502,11 +614,37 @@
   window.addEventListener('blur', stopLiveRefresh);
   window.addEventListener('beforeunload', stopLiveRefresh);
 
-  eventApi?.listen?.('preview:update', (ev) => {
-    render(ev?.payload);
+  cardEl?.addEventListener('animationend', (event) => {
+    if (event.target !== cardEl) return;
+    if (activeCloseGen && (event.animationName === 'preview-genie-out' || event.animationName === 'preview-fade-out')) {
+      completeClose(activeCloseGen);
+    }
   });
 
-  invoke('cmd_get_window_preview_state')
-    .then((initial) => { if (initial) render(initial); })
-    .catch(() => {});
+  async function init() {
+    try {
+      const initial = await invoke('cmd_get_window_preview_state');
+      if (initial) render(initial, { animate: false });
+    } catch {}
+    try {
+      await eventApi?.listen?.('preview:update', (ev) => {
+        render(ev?.payload, { animate: true });
+      });
+    } catch {}
+    try {
+      await eventApi?.listen?.('preview:closing', (ev) => {
+        playCloseAnimation(ev?.payload);
+      });
+    } catch {}
+    requestAnimationFrame(async () => {
+      try {
+        const shouldPlay = await invoke('cmd_preview_ready');
+        if (shouldPlay) playEnterAnimation('enter');
+      } catch {
+        if (state?.windows?.length) playEnterAnimation('enter');
+      }
+    });
+  }
+
+  void init();
 })();

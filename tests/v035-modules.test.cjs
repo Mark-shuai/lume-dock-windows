@@ -1246,6 +1246,7 @@ test('standalone zero-drift calendar window & popover width stability', () => {
   const libRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/lib.rs'), 'utf8');
   const stateRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/state.rs'), 'utf8');
   const winMonitorProbeRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_monitor_probe.rs'), 'utf8');
+  const winWindowLayoutRs = fs.readFileSync(path.join(ROOT, 'src-tauri/src/win_window_layout.rs'), 'utf8');
   const capsJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'src-tauri/capabilities/default.json'), 'utf8'));
   const tauriBridgeJs = fs.readFileSync(path.join(ROOT, 'renderer/tauri-bridge.js'), 'utf8');
   const popoversUiJs = fs.readFileSync(path.join(ROOT, 'renderer/tray-status-popovers-ui.js'), 'utf8');
@@ -1257,20 +1258,27 @@ test('standalone zero-drift calendar window & popover width stability', () => {
     'cmd_hide_calendar_popover',
     'cmd_get_calendar_state',
     'cmd_calendar_ready',
+    'cmd_calendar_close_done',
   ]) {
     assert.match(cmdDockRs, new RegExp(`pub async fn ${cmd}\\b`), `${cmd} must be async in cmd_dock.rs`);
     assert.match(libRs, new RegExp(`cmd_dock::${cmd}\\b`), `${cmd} must be registered in lib.rs`);
   }
   assert.ok(capsJson.windows.includes('calendar'), 'capabilities/default.json must include "calendar" window');
   assert.match(winMonitorProbeRs, /lbl == "calendar"/, 'calendar window must be kept topmost in win_monitor_probe.rs');
+  assert.match(stateRs, /pub fn compute_calendar_origin_pct\b/, 'state.rs must compute exact clock anchor origin percentages');
+  assert.match(winWindowLayoutRs, /pub fn hide_calendar_window_animated\b/, 'win_window_layout.rs must support symmetric animated close');
+  assert.match(winWindowLayoutRs, /pub fn finish_calendar_close\b/, 'win_window_layout.rs must finish animated close via generation guard');
   assert.match(stateRs, /let min_popover_w = 420\.min\(resting_cap\);\s*resting_span\.max\(min_popover_w\)/, 'in-DOM popovers must preserve resting_span to prevent horizontal Dock drift');
 
   assert.match(tauriBridgeJs, /showCalendarPopover:\s*\(request\)\s*=>\s*invoke\('cmd_show_calendar_popover'/);
   assert.match(tauriBridgeJs, /hideCalendarPopover:\s*\(\)\s*=>\s*invoke\('cmd_hide_calendar_popover'/);
+  assert.match(tauriBridgeJs, /onCalendarState:\s*\(cb\)\s*=>\s*subscribe\('calendar:state'/);
 
   assert.match(calendarHtml, /<script src="\.\/lunar-calendar\.js"><\/script>/);
   assert.match(calendarHtml, /<script src="\.\/calendar-page\.js"><\/script>/);
-  assert.match(calendarHtml, /@keyframes cal-pop-in\b/);
+  assert.match(calendarHtml, /transform-origin:\s*var\(--origin-x\)\s+var\(--origin-y\)/);
+  assert.match(calendarHtml, /@keyframes cal-genie-in\b/);
+  assert.match(calendarHtml, /@keyframes cal-genie-out\b/);
   for (const m of calendarHtml.matchAll(/@keyframes\s+[\w-]+\s*\{([\s\S]*?)\n?\}/g)) {
     assert.equal(
       /(?:^|[;{\s])(?:height|width|top|left|right|bottom|margin|padding)\s*:/i.test(m[1]),
@@ -1281,9 +1289,46 @@ test('standalone zero-drift calendar window & popover width stability', () => {
   assert.match(calendarPageJs, /invoke\('cmd_get_calendar_state'\)/);
   assert.match(calendarPageJs, /invoke\('cmd_calendar_ready'\)/);
   assert.match(calendarPageJs, /invoke\('cmd_hide_calendar_popover'\)/);
+  assert.match(calendarPageJs, /invoke\('cmd_calendar_close_done'/);
+  assert.match(calendarPageJs, /listen\?\.\('calendar:closing'/);
   assert.equal(/\.innerHTML\s*=/.test(calendarPageJs), false, 'calendar-page.js must construct DOM safely without innerHTML');
 
   assert.match(popoversUiJs, /function useStandaloneCalendarWindow\(\)/);
   assert.match(popoversUiJs, /showCalendarPopover\(buildStandaloneCalendarRequest\(anchorEl\)\)/);
   assert.match(popoversUiJs, /if \(!keepCalendar\)\s*\{\s*void globalScope\.dockAPI\?\.hideCalendarPopover\?\.\(\);/);
+  assert.match(popoversUiJs, /function syncFlyoutAnchorOrigin\(/);
+
+  // Standalone Window Preview macOS origin morph + glass texture parity
+  const previewHtml = fs.readFileSync(path.join(ROOT, 'renderer/preview.html'), 'utf8');
+  const previewPageJs = fs.readFileSync(path.join(ROOT, 'renderer/preview-page.js'), 'utf8');
+  for (const cmd of ['cmd_preview_ready', 'cmd_preview_close_done']) {
+    assert.match(cmdDockRs, new RegExp(`pub async fn ${cmd}\\b`), `${cmd} must be async in cmd_dock.rs`);
+    assert.match(libRs, new RegExp(`cmd_dock::${cmd}\\b`), `${cmd} must be registered in lib.rs`);
+  }
+  assert.match(winWindowLayoutRs, /pub fn hide_preview_window_animated\b/);
+  assert.match(winWindowLayoutRs, /pub fn finish_preview_close\b/);
+  assert.match(previewHtml, /@keyframes preview-genie-in\b/);
+  assert.match(previewHtml, /@keyframes preview-genie-out\b/);
+  assert.match(previewHtml, /transform-origin:\s*var\(--origin-x\)\s+var\(--origin-y\)/);
+  assert.match(previewHtml, /data-glass-texture="aurora"/);
+  for (const m of previewHtml.matchAll(/@keyframes\s+[\w-]+\s*\{([\s\S]*?)\n?\}/g)) {
+    assert.equal(
+      /(?:^|[;{\s])(?:height|width|top|left|right|bottom|margin|padding)\s*:/i.test(m[1]),
+      false,
+      `preview.html @keyframes must be GPU-composited with zero layout properties: ${m[0].slice(0, 80)}`,
+    );
+  }
+  assert.match(previewPageJs, /invoke\('cmd_preview_ready'\)/);
+  assert.match(previewPageJs, /invoke\('cmd_preview_close_done'/);
+  assert.match(previewPageJs, /listen\?\.\('preview:closing'/);
+
+  // Folder stack, group popover & Dynamic Island symmetric reverse collapse
+  const folderStackJs = fs.readFileSync(path.join(ROOT, 'renderer/folder-stack-ui.js'), 'utf8');
+  const groupUiJs = fs.readFileSync(path.join(ROOT, 'renderer/group-ui.js'), 'utf8');
+  const islandUiJs = fs.readFileSync(path.join(ROOT, 'renderer/dynamic-island-ui.js'), 'utf8');
+  const overlaysCss = fs.readFileSync(path.join(ROOT, 'renderer/overlays.css'), 'utf8');
+  assert.match(folderStackJs, /function syncFolderStackOrigin\(/);
+  assert.match(groupUiJs, /--popover-origin-x/);
+  assert.match(islandUiJs, /finalizeHideDynamicIsland/);
+  assert.match(overlaysCss, /@keyframes island-dismiss\b/);
 });

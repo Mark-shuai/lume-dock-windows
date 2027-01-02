@@ -199,11 +199,11 @@
       const count = Math.max(1, wins.length);
       const shown = Math.min(count, vertical ? 3 : 4);
       const previewWidth = vertical
-        ? 264
-        : Math.min(920, Math.max(264, shown * 226 + Math.max(0, shown - 1) * 8 + 44));
+        ? 280
+        : Math.min(928, Math.max(272, shown * 226 + Math.max(0, shown - 1) * 8 + 52));
       const previewHeight = vertical
-        ? Math.min(540, Math.max(240, shown * 176 + Math.max(0, shown - 1) * 8 + 76))
-        : (count > 4 ? 258 : 246);
+        ? Math.min(548, Math.max(248, shown * 176 + Math.max(0, shown - 1) * 8 + 84))
+        : (count > 4 ? 274 : 262);
       const iconEl = article?.querySelector?.('.dock-icon') || article;
       const r = iconEl?.getBoundingClientRect?.() || { left: win.innerWidth / 2 - 32, top: 8, width: 64, height: 64 };
       const resolvedTheme = doc.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
@@ -221,7 +221,11 @@
           launchArgs: getState()?.launchArgs || '',
           theme: resolvedTheme,
           glassStyle: s.glassStyle || 'classic',
+          glassTexture: s.glassTexture || 'none',
           accentColor: s.accentColor || '#0A84FF',
+          dockGradientStart: s.dockGradientStart || '#38BDF8',
+          dockGradientEnd: s.dockGradientEnd || '#A855F7',
+          dockGradientAngle: Number.isFinite(Number(s.dockGradientAngle)) ? Number(s.dockGradientAngle) : 135,
           dockPosition: s.dockPosition || 'bottom',
           liveWindowPreview: s.liveWindowPreview !== false,
           lang: typeof activeLocale === 'function' ? activeLocale() : 'zh-CN',

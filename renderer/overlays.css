@@ -74,12 +74,32 @@ body[data-dock-position="top"]:not(.topbar-window) .dynamic-island:not(.is-custo
   top: calc(var(--row-height) + 14px);
 }
 @keyframes island-pop {
-  0% { opacity: 0; transform: translateX(-50%) translateY(6px) scale(.86); }
-  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  0% { opacity: 0; transform: translateX(-50%) translateY(8px) scale(.78, .72); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1, 1); }
 }
 @keyframes island-pop-edge {
-  0% { opacity: 0; transform: translateY(6px) scale(.88); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+  0% { opacity: 0; transform: translateY(8px) scale(.80, .74); }
+  100% { opacity: 1; transform: translateY(0) scale(1, 1); }
+}
+@keyframes island-dismiss {
+  0% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1, 1); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(8px) scale(.76, .70); }
+}
+@keyframes island-dismiss-edge {
+  0% { opacity: 1; transform: translateY(0) scale(1, 1); }
+  100% { opacity: 0; transform: translateY(8px) scale(.78, .72); }
+}
+.dynamic-island.is-closing {
+  pointer-events: none;
+  animation: island-dismiss 175ms cubic-bezier(.45, .02, .78, .22) forwards;
+}
+.dynamic-island[data-island-align="left"]:not(.is-custom-pos).is-closing,
+.dynamic-island[data-island-align="right"]:not(.is-custom-pos).is-closing,
+.dynamic-island.is-custom-pos.is-closing {
+  animation-name: island-dismiss-edge;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dynamic-island, .dynamic-island.is-closing { animation: none; }
 }
 .island-art-wrap {
   width: 34px;

@@ -77,10 +77,10 @@
 
 ## 下载与安装（Windows 10 / 11 x64）
 
-前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.19`** 正式版：
+前往 [GitHub Releases](https://github.com/Mark-shuai/lume-dock-windows/releases/latest) 下载最新 **`v0.35.20`** 正式版：
 
-- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.19-x64.exe`（`~5.4 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
-- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.19-x64.zip`（`~4.1 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
+- **推荐安装版**：`Lume-Dock-Tauri-Setup-0.35.20-x64.exe`（`~5.4 MiB`，含开始菜单快捷方式、WebView2 自动引导、应用内一键静默更新重启与卸载零残留钩子）
+- **免安装便携版**：`Lume-Dock-Tauri-Portable-0.35.20-x64.zip`（`~4.1 MiB`，解压运行 `Lume Dock.exe`，同样支持应用内一键原地更新）
 - **校验文件**：每次 Release 均附带 `SHA256SUMS.txt`，可在 PowerShell 中用 `Get-FileHash <文件> -Algorithm SHA256` 核对。
 - **🎨 主题分享码广场**：前往 [Lume Dock 主题分享码广场 (Issue #2)](https://github.com/Mark-shuai/lume-dock-windows/issues/2) 可直接复制 6 套官方精选 `LUME1:...` 桌搭分享码，也欢迎贴出你的桌面截图与分享码互相抄作业！
 
@@ -164,7 +164,9 @@ npm run test:drop
 ---
 
 <details>
-<summary><strong>查看历史版本演进（v0.12.1 – v0.35.19）</strong></summary>
+<summary><strong>查看历史版本演进（v0.12.1 – v0.35.20）</strong></summary>
+
+- **`v0.35.20`（全程序坞 macOS 级原点灵动动效：椭圆时间日历滑出放大与原路缩回 + 独立窗口预览窗滑出缩回与纹理同步 + 托盘/状态浮窗/文件夹栈/应用分组/灵动岛全域对称退场）**：① **时间日历浮窗「从椭圆滑出放大、原路缩回胶囊」**：在 `state.rs` 新增 `compute_calendar_origin_pct()` 精确反推时间模块在日历窗口中的相对原点（贴屏边裁切亦精准指回时钟中心，支持四边方向）并按实际时钟宽高定制起手椭圆缩放比例，靠近 Dock 侧预留 `28px` 透明滑行跑道防裁切；在 `calendar.html` / `calendar-page.js` / `win_window_layout.rs` / `cmd_dock.rs` 实现 `310ms` 苹果弹性曲线（`999px` 椭圆 -> `16px` 毛玻璃卡片 + 内容错峰浮现）与 `215ms` 对称加速回吸退场（`hide_calendar_window_animated` + `cmd_calendar_close_done` + 立即鼠标穿透与 `290ms` 兜底隐藏），并在 `tauri-bridge.js` / `styles.css` 联动 `#dockClockBtn` 轻压反馈与展开期间主题色微光边框；② **独立窗口悬停预览窗同步升级**：为 `preview` 独立窗口补齐 `cmd_preview_ready`、`cmd_preview_close_done` 与 `hide_preview_window_animated`，实现冷悬停零白屏、从悬停图标滑出放大（`265ms`）、应用间滑移无闪烁顺滑过渡与离开时对称缩回图标（`185ms`），同时完整同步 `data-glass-texture` 玻璃纹理、`acrylic` 与防速览 `DWMWA_EXCLUDED_FROM_PEEK`；③ **托盘抽屉、状态浮窗、文件夹栈、应用分组子坞条与灵动岛全域统一动效**：修复 `computeTrayProxyBasePosition()` 优先读取未缩放布局尺寸并实时计算指向触发按钮的 `transform-origin`，为全部 `.status-flyout`（音量控制中心、性能监控、天气、暂存架、专注、开始菜单等）、`.folder-stack`、`.group-popover`（含悬浮子坞条 `is-subdock`）与 `#dynamicIslandHud` 统一补齐锚点原点、纯 GPU 弹性展开与对称缩回退场，全程零布局 CSS 动画并完整遵循 `prefers-reduced-motion`（继续保持 0 同步命令、0 生产 `.lock().unwrap()`、0 DLL 注入与 0 编译警告）。
 
 - **`v0.35.19`（原生零漂移独立日历浮窗 + 彻底消除点击时间模块 Dock 漂移与弹出卡顿 + 内嵌浮窗宽度锁定）**：① **独立零漂移原生 `calendar` 日历浮窗**：在 `cmd_dock.rs`、`state.rs`、`win_window_layout.rs`、`win_monitor.rs`、`win_monitor_probe.rs` 与 `capabilities/default.json` 新增独立置顶透明日历窗口及异步命令 `cmd_show_calendar_popover` / `cmd_hide_calendar_popover` / `cmd_get_calendar_state` / `cmd_calendar_ready`，点击 Dock 时间模块时不再拉伸或移动主 Dock 窗口，彻底消除 Windows DWM + WebView2 窗口顶边上移引起的 Dock 漂移与重绘卡顿；新建 `renderer/calendar.html` 与 `renderer/calendar-page.js` 复用 `lunar-calendar.js` 农历引擎，自动同步当前深浅主题、玻璃质感（经典 / 液态 / 亚克力）、玻璃纹理、主色调与双语界面，冷启动先离屏渲染完成再显窗实现零白屏闪动，二次起复用常驻实例秒开，并支持失焦自动收起、再点防抖切换、`Esc` 关闭、滚轮与方向键翻月；② **顺带消除其他内嵌浮窗横向漂移并优化入场过渡**：优化 `state.rs` 的 `compute_dock_bounds()` 在展开普通内嵌浮窗（音量、性能、托盘等）时锁定当前紧凑宽度（仅超窄 Dock 扩至 `420px`），并在 `styles.css` 与 `tray-status-popovers-ui.js` 为 `.status-flyout` 增加纯 GPU 合成（`opacity` + `translate` + `scale`）入场动画与 1 帧布局稳定等待，继续保持 0 同步命令、0 生产 `.lock().unwrap()`、0 DLL 注入与 0 编译警告。
 

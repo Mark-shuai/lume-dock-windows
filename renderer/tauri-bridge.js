@@ -106,6 +106,7 @@
     onPreviewHoverState: (cb) => subscribe('preview:hover-state', (state) => cb(state === 'closed' ? 'closed' : state === true)),
     showCalendarPopover: (request) => invoke('cmd_show_calendar_popover', { request }),
     hideCalendarPopover: () => invoke('cmd_hide_calendar_popover').catch(() => {}),
+    onCalendarState: (cb) => subscribe('calendar:state', (open) => cb(open === true)),
     setHitRects: (rects) => {
       void invoke('cmd_set_hit_rects', { rects: Array.isArray(rects) ? rects : [] }).catch(() => {});
     },

@@ -8,9 +8,10 @@ use crate::state::{
 use crate::win_backdrop;
 use crate::win_monitor::{
     self, apply_all_dock_bounds, apply_dock_bounds, apply_preview_window_rect,
-    get_displays_snapshot, hide_calendar_window, hide_preview_window, now_ms, schedule_zoom_reset,
-    set_all_docks_visible, set_click_through, set_dock_visible, show_dock_and_focus,
-    sync_mirror_dock_windows,
+    finish_calendar_close, finish_preview_close, get_displays_snapshot, hide_calendar_window,
+    hide_calendar_window_animated, hide_preview_window, hide_preview_window_animated, now_ms,
+    schedule_zoom_reset, set_all_docks_visible, set_click_through, set_dock_visible,
+    show_dock_and_focus, sync_mirror_dock_windows,
 };
 use crate::win_windows::{
     self, activate_window, capture_window_thumbnail, close_window, get_running_targets,
@@ -302,10 +303,12 @@ pub async fn cmd_show_window_preview(
         height: (request.anchor_height * sf).round().max(24.0) as i32,
     };
     let pw_dip = request.preview_width.clamp(180, 960);
-    let ph_dip = request.preview_height.clamp(120, 560);
+    let ph_dip = request.preview_height.clamp(120, 580);
     let pw_phys = ((pw_dip as f64) * sf).round() as i32;
     let ph_phys = ((ph_dip as f64) * sf).round() as i32;
-    let gap_phys = (8.0 * sf).round() as i32;
+    // Overlap the 22px dock-facing animation runway 12px onto the hovered icon rim so the card
+    // rests cleanly 10px away while springing straight out of the icon with zero clipping.
+    let gap_phys = -(12.0 * sf).round() as i32;
     let phys_rect = crate::state::compute_preview_window_rect(
         work_phys,
         anchor_phys,
@@ -320,17 +323,42 @@ pub async fn cmd_show_window_preview(
         width: pw_dip,
         height: ph_dip,
     };
+    let (origin_x_pct, origin_y_pct) =
+        crate::state::compute_calendar_origin_pct(anchor_phys, phys_rect, dock_pos, sf);
 
     hide_calendar_window(&app, &shared_arc.state, false);
-    if let Ok(mut g) = shared_arc.state.lock() {
+    let mut enriched_payload = request.payload;
+    let is_ready = if let Ok(mut g) = shared_arc.state.lock() {
+        let was_open = g.preview_open;
         g.preview_open = true;
-        g.last_preview_payload = Some(request.payload.clone());
-    }
+        g.preview_anim_gen = g.preview_anim_gen.wrapping_add(1);
+        let gen = g.preview_anim_gen;
+        if let Some(obj) = enriched_payload.as_object_mut() {
+            obj.insert("originX".into(), serde_json::json!(origin_x_pct));
+            obj.insert("originY".into(), serde_json::json!(origin_y_pct));
+            obj.insert("anchorWidth".into(), serde_json::json!(request.anchor_width.max(24.0)));
+            obj.insert("anchorHeight".into(), serde_json::json!(request.anchor_height.max(24.0)));
+            obj.insert("wasOpen".into(), serde_json::json!(was_open));
+            obj.insert("animGen".into(), serde_json::json!(gen));
+        }
+        g.preview_rect = Some((dip_rect, phys_rect));
+        g.last_preview_payload = Some(enriched_payload.clone());
+        g.preview_ready
+    } else {
+        false
+    };
 
     if let Some(w) = app.get_webview_window("preview") {
-        apply_preview_window_rect(&w, dip_rect, phys_rect);
-        let _ = w.emit("preview:update", request.payload);
-        set_dock_visible(&w, true);
+        let payload_c = enriched_payload;
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = set_click_through(&w, false);
+            apply_preview_window_rect(&w, dip_rect, phys_rect);
+            let _ = w.emit("preview:update", payload_c);
+            if is_ready {
+                set_dock_visible(&w, true);
+            }
+        })
+        .await;
         return Ok(());
     }
 
@@ -342,7 +370,7 @@ pub async fn cmd_show_window_preview(
     }
     let app_build = app.clone();
     let shared_build = shared_arc.clone();
-    let payload_build = request.payload;
+    let payload_build = enriched_payload;
     let _ = tauri::async_runtime::spawn_blocking(move || {
         struct ResetGuard<'a>(&'a AtomicBool);
         impl Drop for ResetGuard<'_> {
@@ -358,6 +386,7 @@ pub async fn cmd_show_window_preview(
                 tauri::WebviewUrl::App("preview.html".into()),
             )
             .title("Lume Dock Preview")
+            .position(dip_rect.x as f64, dip_rect.y as f64)
             .inner_size(dip_rect.width as f64, dip_rect.height as f64)
             .decorations(false)
             .transparent(true)
@@ -372,15 +401,17 @@ pub async fn cmd_show_window_preview(
         if let Some(w) = built {
             win_monitor::register_window_hwnd(&w);
             let _ = win_backdrop::apply_rounded_corners(&w);
-            let still_open = shared_build
+            let _ = win_backdrop::apply_excluded_from_peek(&w);
+            let (still_open, already_ready) = shared_build
                 .state
                 .lock()
-                .map(|g| g.preview_open)
-                .unwrap_or(false);
+                .map(|g| (g.preview_open, g.preview_ready))
+                .unwrap_or((false, false));
             if !still_open {
                 set_dock_visible(&w, false);
                 return;
             }
+            let _ = set_click_through(&w, false);
             apply_preview_window_rect(&w, dip_rect, phys_rect);
             let latest_payload = shared_build
                 .state
@@ -389,11 +420,43 @@ pub async fn cmd_show_window_preview(
                 .and_then(|g| g.last_preview_payload.clone())
                 .unwrap_or(payload_build);
             let _ = w.emit("preview:update", latest_payload);
-            set_dock_visible(&w, true);
+            if already_ready {
+                set_dock_visible(&w, true);
+            }
         }
     })
     .await;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_preview_ready(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+) -> Result<bool, String> {
+    let (should_show, rect_pair) = if let Ok(mut g) = shared.state.lock() {
+        g.preview_ready = true;
+        if g.preview_open {
+            (true, g.preview_rect)
+        } else {
+            (false, None)
+        }
+    } else {
+        (false, None)
+    };
+    if should_show {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(w) = app.get_webview_window("preview") {
+                let _ = set_click_through(&w, false);
+                if let Some((dip_r, phys_r)) = rect_pair {
+                    apply_preview_window_rect(&w, dip_r, phys_r);
+                }
+                set_dock_visible(&w, true);
+            }
+        })
+        .await;
+    }
+    Ok(should_show)
 }
 
 #[tauri::command]
@@ -403,7 +466,21 @@ pub async fn cmd_hide_window_preview(
 ) -> Result<(), String> {
     let state_c = shared.state.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
-        hide_preview_window(&app, &state_c);
+        hide_preview_window_animated(&app, &state_c);
+    })
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_preview_close_done(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    anim_gen: u64,
+) -> Result<(), String> {
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        finish_preview_close(&app, &state_c, anim_gen);
     })
     .await;
     Ok(())
@@ -491,7 +568,7 @@ pub async fn cmd_show_calendar_popover(
         let state_c = shared_arc.state.clone();
         let app_c = app.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            hide_calendar_window(&app_c, &state_c, false);
+            hide_calendar_window_animated(&app_c, &state_c, false);
         })
         .await;
         return Ok(false);
@@ -527,11 +604,14 @@ pub async fn cmd_show_calendar_popover(
         width: (request.anchor_width * sf).round().max(24.0) as i32,
         height: (request.anchor_height * sf).round().max(24.0) as i32,
     };
-    let cw_dip = request.width.clamp(280, 420);
-    let ch_dip = request.height.clamp(300, 460);
+    let cw_dip = request.width.clamp(280, 440);
+    let ch_dip = request.height.clamp(300, 480);
     let cw_phys = ((cw_dip as f64) * sf).round() as i32;
     let ch_phys = ((ch_dip as f64) * sf).round() as i32;
-    let gap_phys = (10.0 * sf).round() as i32;
+    // Overlap the transparent 28px dock-facing animation runway 16px onto the clock pill rim so
+    // the card rests 12px away from the Dock while emerging straight out of the oval clock pill
+    // without clipping during the spring slide-and-scale morph.
+    let gap_phys = -(16.0 * sf).round() as i32;
     let phys_rect = crate::state::compute_preview_window_rect(
         work_phys,
         anchor_phys,
@@ -546,24 +626,38 @@ pub async fn cmd_show_calendar_popover(
         width: cw_dip,
         height: ch_dip,
     };
+    let (origin_x_pct, origin_y_pct) =
+        crate::state::compute_calendar_origin_pct(anchor_phys, phys_rect, dock_pos, sf);
 
     hide_preview_window(&app, &shared_arc.state);
     let shown_now = now_ms();
-    let is_ready = if let Ok(mut g) = shared_arc.state.lock() {
+    let mut enriched_payload = request.payload;
+    let (is_ready, anim_gen) = if let Ok(mut g) = shared_arc.state.lock() {
         g.calendar_open = true;
+        g.calendar_anim_gen = g.calendar_anim_gen.wrapping_add(1);
+        let gen = g.calendar_anim_gen;
+        if let Some(obj) = enriched_payload.as_object_mut() {
+            obj.insert("originX".into(), serde_json::json!(origin_x_pct));
+            obj.insert("originY".into(), serde_json::json!(origin_y_pct));
+            obj.insert("anchorWidth".into(), serde_json::json!(request.anchor_width.max(24.0)));
+            obj.insert("anchorHeight".into(), serde_json::json!(request.anchor_height.max(24.0)));
+            obj.insert("animGen".into(), serde_json::json!(gen));
+        }
         g.calendar_shown_ms = shown_now;
         g.calendar_last_blur_ms = 0;
         g.calendar_rect = Some((dip_rect, phys_rect));
-        g.last_calendar_payload = Some(request.payload.clone());
-        g.calendar_ready
+        g.last_calendar_payload = Some(enriched_payload.clone());
+        (g.calendar_ready, gen)
     } else {
-        false
+        (false, 0)
     };
+    let _ = anim_gen;
 
     if let Some(w) = app.get_webview_window("calendar") {
         let app_c = app.clone();
-        let payload_c = request.payload;
+        let payload_c = enriched_payload;
         let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = set_click_through(&w, false);
             apply_preview_window_rect(&w, dip_rect, phys_rect);
             let _ = w.emit("calendar:update", payload_c);
             if is_ready {
@@ -590,7 +684,7 @@ pub async fn cmd_show_calendar_popover(
     }
     let app_build = app.clone();
     let shared_build = shared_arc.clone();
-    let payload_build = request.payload;
+    let payload_build = enriched_payload;
     let _ = tauri::async_runtime::spawn_blocking(move || {
         struct ResetGuard<'a>(&'a AtomicBool);
         impl Drop for ResetGuard<'_> {
@@ -629,7 +723,7 @@ pub async fn cmd_show_calendar_popover(
                     let app_h = app_blur.clone();
                     let state_h = state_blur.clone();
                     std::thread::spawn(move || {
-                        hide_calendar_window(&app_h, &state_h, true);
+                        hide_calendar_window_animated(&app_h, &state_h, true);
                     });
                 }
             });
@@ -642,6 +736,7 @@ pub async fn cmd_show_calendar_popover(
                 set_dock_visible(&w, false);
                 return;
             }
+            let _ = set_click_through(&w, false);
             apply_preview_window_rect(&w, dip_rect, phys_rect);
             let latest_payload = shared_build
                 .state
@@ -674,7 +769,7 @@ pub async fn cmd_show_calendar_popover(
 pub async fn cmd_calendar_ready(
     app: AppHandle,
     shared: State<'_, Arc<SharedApp>>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let (should_show, rect_pair) = if let Ok(mut g) = shared.state.lock() {
         g.calendar_ready = true;
         if g.calendar_open {
@@ -689,6 +784,7 @@ pub async fn cmd_calendar_ready(
     if should_show {
         let _ = tauri::async_runtime::spawn_blocking(move || {
             if let Some(w) = app.get_webview_window("calendar") {
+                let _ = set_click_through(&w, false);
                 if let Some((dip_r, phys_r)) = rect_pair {
                     apply_preview_window_rect(&w, dip_r, phys_r);
                 }
@@ -705,7 +801,7 @@ pub async fn cmd_calendar_ready(
         })
         .await;
     }
-    Ok(())
+    Ok(should_show)
 }
 
 #[tauri::command]
@@ -715,7 +811,21 @@ pub async fn cmd_hide_calendar_popover(
 ) -> Result<(), String> {
     let state_c = shared.state.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
-        hide_calendar_window(&app, &state_c, false);
+        hide_calendar_window_animated(&app, &state_c, false);
+    })
+    .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_calendar_close_done(
+    app: AppHandle,
+    shared: State<'_, Arc<SharedApp>>,
+    anim_gen: u64,
+) -> Result<(), String> {
+    let state_c = shared.state.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        finish_calendar_close(&app, &state_c, anim_gen);
     })
     .await;
     Ok(())

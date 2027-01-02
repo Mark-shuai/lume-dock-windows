@@ -13,7 +13,7 @@
       --muted: rgba(244, 246, 251, 0.64);
       --card-bg: linear-gradient(180deg, rgba(38, 40, 48, 0.94), rgba(24, 26, 32, 0.96));
       --card-border: rgba(255, 255, 255, 0.22);
-      --card-shadow: 0 14px 34px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      --card-shadow: 0 14px 32px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.22);
       --btn-bg: rgba(255, 255, 255, 0.08);
       --btn-border: rgba(255, 255, 255, 0.14);
       --line: rgba(255, 255, 255, 0.12);
@@ -21,13 +21,19 @@
       --dock-grad-start: #38BDF8;
       --dock-grad-end: #A855F7;
       --dock-grad-angle: 135deg;
+      --origin-x: 50%;
+      --origin-y: 100%;
+      --cal-from-x: 0px;
+      --cal-from-y: 26px;
+      --cal-from-sx: 0.36;
+      --cal-from-sy: 0.18;
     }
     :root[data-theme="light"] {
       --ink: #1b2029;
       --muted: rgba(27, 32, 41, 0.60);
       --card-bg: linear-gradient(180deg, rgba(250, 251, 254, 0.96), rgba(235, 239, 246, 0.96));
       --card-border: rgba(0, 0, 0, 0.13);
-      --card-shadow: 0 12px 30px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+      --card-shadow: 0 12px 28px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.92);
       --btn-bg: rgba(15, 23, 42, 0.06);
       --btn-border: rgba(15, 23, 42, 0.12);
       --line: rgba(15, 23, 42, 0.10);
@@ -58,13 +64,23 @@
       font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
       color: var(--ink);
     }
+    /* Directional transparent launch runway so the calendar glides out of and back into the clock pill with zero clipping */
     .cal-shell {
       width: 100%;
       height: 100%;
-      padding: 8px;
+      padding: 12px 14px 28px 14px;
       display: flex;
-      align-items: center;
-      justify-content: center;
+      align-items: stretch;
+      justify-content: stretch;
+    }
+    body[data-dock-position="top"] .cal-shell {
+      padding: 28px 14px 12px 14px;
+    }
+    body[data-dock-position="left"] .cal-shell {
+      padding: 14px 14px 14px 28px;
+    }
+    body[data-dock-position="right"] .cal-shell {
+      padding: 14px 28px 14px 14px;
     }
     .cal-card {
       position: relative;
@@ -80,7 +96,8 @@
       box-shadow: var(--card-shadow);
       backdrop-filter: blur(26px) saturate(168%);
       overflow: hidden;
-      will-change: transform, opacity;
+      transform-origin: var(--origin-x) var(--origin-y);
+      will-change: transform, opacity, border-radius;
     }
     .cal-card::before {
       content: "";
@@ -118,22 +135,93 @@
       position: relative;
       z-index: 1;
     }
+    /* Primed compressed oval pose parked directly over the Dock clock pill before open / after close */
+    .cal-card.is-primed {
+      opacity: 0;
+      border-radius: 999px;
+      transform: translate3d(var(--cal-from-x), var(--cal-from-y), 0) scale(var(--cal-from-sx), var(--cal-from-sy));
+      pointer-events: none;
+    }
+    .cal-card.is-primed > * {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+    }
+    /* macOS Dock-inspired elliptical slide-out & spring bloom */
     .cal-card.is-entering {
-      animation: cal-pop-in 150ms cubic-bezier(.16, 1, .3, 1);
+      animation: cal-genie-in 310ms cubic-bezier(0.22, 1.14, 0.36, 1) both;
     }
-    body[data-dock-position="top"] .cal-card.is-entering {
-      animation-name: cal-pop-in-down;
+    .cal-card.is-entering > * {
+      animation: cal-content-in 240ms cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
     }
-    @keyframes cal-pop-in {
-      from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.975); }
-      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    /* Symmetric reverse pull-back straight into the oval clock pill */
+    .cal-card.is-closing {
+      pointer-events: none;
+      animation: cal-genie-out 215ms cubic-bezier(0.45, 0.02, 0.78, 0.22) forwards;
     }
-    @keyframes cal-pop-in-down {
-      from { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.975); }
-      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    .cal-card.is-closing > * {
+      animation: cal-content-out 105ms ease-in forwards;
+    }
+    @keyframes cal-genie-in {
+      0% {
+        opacity: 0;
+        border-radius: 999px;
+        transform: translate3d(var(--cal-from-x), var(--cal-from-y), 0) scale(var(--cal-from-sx), var(--cal-from-sy));
+      }
+      38% {
+        opacity: 1;
+        border-radius: 34px;
+      }
+      100% {
+        opacity: 1;
+        border-radius: 16px;
+        transform: translate3d(0, 0, 0) scale(1, 1);
+      }
+    }
+    @keyframes cal-genie-out {
+      0% {
+        opacity: 1;
+        border-radius: 16px;
+        transform: translate3d(0, 0, 0) scale(1, 1);
+      }
+      62% {
+        opacity: 0.92;
+        border-radius: 36px;
+      }
+      100% {
+        opacity: 0;
+        border-radius: 999px;
+        transform: translate3d(var(--cal-from-x), var(--cal-from-y), 0) scale(var(--cal-from-sx), var(--cal-from-sy));
+      }
+    }
+    @keyframes cal-content-in {
+      from { opacity: 0; transform: translate3d(0, 6px, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    @keyframes cal-content-out {
+      from { opacity: 1; transform: translate3d(0, 0, 0); }
+      to { opacity: 0; transform: translate3d(0, 4px, 0); }
+    }
+    @keyframes cal-fade-in {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes cal-fade-out {
+      from { opacity: 1; }
+      to { opacity: 0; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .cal-card.is-entering { animation: none; }
+      .cal-card.is-primed {
+        border-radius: 16px;
+        transform: none;
+      }
+      .cal-card.is-primed > * {
+        opacity: 1;
+        transform: none;
+      }
+      .cal-card.is-entering { animation: cal-fade-in 100ms ease both; }
+      .cal-card.is-closing { animation: cal-fade-out 90ms ease forwards; }
+      .cal-card.is-entering > *,
+      .cal-card.is-closing > * { animation: none; }
     }
     .cal-header, .cal-footer {
       display: flex;
@@ -285,8 +373,8 @@
   </style>
 </head>
 <body>
-  <div class="cal-shell">
-    <section class="cal-card" id="calCard" aria-labelledby="calMonthLabel">
+  <div class="cal-shell" id="calShell">
+    <section class="cal-card is-primed" id="calCard" aria-labelledby="calMonthLabel">
       <header class="cal-header">
         <div class="cal-title-wrap">
           <strong id="calMonthLabel">--</strong>

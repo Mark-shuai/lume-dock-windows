@@ -654,6 +654,38 @@ pub fn compute_preview_window_rect(
     }
 }
 
+/// Computes the CSS `transform-origin` percentage (`originX%`, `originY%`) inside the visible
+/// calendar glass card pointing directly at the center of the elliptical Dock clock anchor, so the
+/// calendar emerges out of and collapses symmetrically back into the exact clock pill even when
+/// clamped near screen edges.
+pub fn compute_calendar_origin_pct(
+    anchor: Rect,
+    popup: Rect,
+    position: DockPosition,
+    scale_factor: f64,
+) -> (f64, f64) {
+    let sf = scale_factor.max(0.5);
+    let side_pad = 14.0 * sf;
+    match position {
+        DockPosition::Bottom | DockPosition::Top => {
+            let card_w = (popup.width as f64 - side_pad * 2.0).max(1.0);
+            let anchor_cx = anchor.x as f64 + anchor.width as f64 * 0.5;
+            let rel_x = anchor_cx - (popup.x as f64 + side_pad);
+            let ox = (rel_x / card_w * 100.0).clamp(10.0, 90.0);
+            let oy = if position == DockPosition::Bottom { 100.0 } else { 0.0 };
+            (ox, oy)
+        }
+        DockPosition::Left | DockPosition::Right => {
+            let card_h = (popup.height as f64 - side_pad * 2.0).max(1.0);
+            let anchor_cy = anchor.y as f64 + anchor.height as f64 * 0.5;
+            let rel_y = anchor_cy - (popup.y as f64 + side_pad);
+            let ox = if position == DockPosition::Left { 0.0 } else { 100.0 };
+            let oy = (rel_y / card_h * 100.0).clamp(12.0, 88.0);
+            (ox, oy)
+        }
+    }
+}
+
 /// Determines whether the transparent Dock window should pass mouse events
 /// through (`true`) to underlying Windows apps or capture them (`false`).
 ///
@@ -1026,10 +1058,14 @@ pub struct RuntimeState {
     pub popover_headroom: bool,
     /// True while the standalone `preview` window is visible so auto-hide & smart-dodge pause.
     pub preview_open: bool,
+    pub preview_ready: bool,
+    pub preview_anim_gen: u64,
+    pub preview_rect: Option<(Rect, Rect)>,
     pub last_preview_payload: Option<serde_json::Value>,
     /// True while the standalone zero-drift `calendar` popover window is visible.
     pub calendar_open: bool,
     pub calendar_ready: bool,
+    pub calendar_anim_gen: u64,
     pub calendar_shown_ms: u64,
     pub calendar_last_blur_ms: u64,
     pub calendar_rect: Option<(Rect, Rect)>,
@@ -2014,5 +2050,30 @@ mod lock_tests {
             1000,
             DockPosition::Top,
         ));
+    }
+
+    #[test]
+    fn calendar_origin_pct_tracks_centered_and_edge_clamped_clock_anchors() {
+        let work = Rect { x: 0, y: 0, width: 1920, height: 1040 };
+        // Centered bottom clock pill -> origin at exact 50% 100%
+        let center_anchor = Rect { x: 900, y: 970, width: 120, height: 54 };
+        let center_popup = compute_preview_window_rect(work, center_anchor, 336, 398, DockPosition::Bottom, -16);
+        let (ox, oy) = compute_calendar_origin_pct(center_anchor, center_popup, DockPosition::Bottom, 1.0);
+        assert!((ox - 50.0).abs() < 0.5, "expected ~50%, got {ox}");
+        assert!((oy - 100.0).abs() < 0.01);
+
+        // Right-edge bottom clock pill -> popup clamps left, origin shifts right toward the pill
+        let right_anchor = Rect { x: 1790, y: 970, width: 120, height: 54 };
+        let right_popup = compute_preview_window_rect(work, right_anchor, 336, 398, DockPosition::Bottom, -16);
+        let (rox, roy) = compute_calendar_origin_pct(right_anchor, right_popup, DockPosition::Bottom, 1.0);
+        assert!(rox > 75.0 && rox <= 90.0, "expected right-shifted origin, got {rox}");
+        assert!((roy - 100.0).abs() < 0.01);
+
+        // Top Dock -> origin sits at top edge (0%)
+        let top_anchor = Rect { x: 900, y: 12, width: 120, height: 54 };
+        let top_popup = compute_preview_window_rect(work, top_anchor, 336, 398, DockPosition::Top, -16);
+        let (tox, toy) = compute_calendar_origin_pct(top_anchor, top_popup, DockPosition::Top, 1.0);
+        assert!((tox - 50.0).abs() < 0.5);
+        assert!(toy.abs() < 0.01);
     }
 }

@@ -253,27 +253,71 @@
     let volSendTimer = null;
     let brightnessSendTimer = null;
 
-    function hasOpenStatusFlyout() {
-      return allFlyouts.some(el => el && !el.hidden);
+    let flyoutCloseTimer = null;
+    let flyoutCloseGen = 0;
+
+    function isReducedMotion() {
+      try {
+        return Boolean(globalScope.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+      } catch {
+        return false;
+      }
     }
 
-    function closeAllStatusFlyouts({ restoreWindow = true, keepCalendar = false } = {}) {
-      const wasOpen = hasOpenStatusFlyout();
-      const wasStartExpanded = startMenuExpandedHeight;
-      startMenuExpandedHeight = false;
-      setTrayProxyShowHidden?.(false);
-      getGlassStartMenuCtrl?.()?.resetPowerConfirm?.();
-      stopEyedropperPolling?.();
+    function resolveFlyoutAnchor(targetEl) {
+      if (!targetEl?.id) return null;
+      const selectorMap = {
+        volumePopover: '.dock-item[data-widget-kind="volume"], #soundStatus, #tbSoundBtn',
+        perfPopover: '.dock-item[data-widget-kind="cpu"], .dock-item[data-widget-kind="mem"], .dock-item[data-widget-kind="net"], #sysMonitorStatus, #tbSysMonBtn',
+        weatherPopover: '.dock-item[data-widget-kind="weather"], #weatherStatus, #tbWeatherBtn',
+        dropShelfPopover: '#dropShelfButton, .drop-shelf-item',
+        focusHubPopover: '#focusStatusBtn, #tbFocusBtn',
+        eyedropperPopover: '#screenColorPickerBtn, #tbColorPickerBtn',
+        clipboardPopover: '#tbClipboardBtn',
+        glassStartMenuPopover: '#startMenuButton, .start-menu-dock-item, #tbWinXBtn',
+        calendarPopover: '#dockClockBtn, .dock-item[data-widget-kind="clock"], #systemTime, #tbClockBtn',
+      };
+      const sel = selectorMap[targetEl.id];
+      if (!sel) return null;
+      for (const node of document.querySelectorAll(sel)) {
+        if (!node.isConnected) continue;
+        const r = node.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) return node;
+      }
+      return null;
+    }
+
+    function syncFlyoutAnchorOrigin(targetEl, anchorEl) {
+      if (!targetEl || targetEl === trayProxyPopover) return;
+      const anchor = (anchorEl && anchorEl.isConnected) ? anchorEl : resolveFlyoutAnchor(targetEl);
+      if (!anchor) {
+        targetEl.style.removeProperty('--flyout-origin-x');
+        targetEl.style.removeProperty('--flyout-origin-y');
+        return;
+      }
+      const tr = targetEl.getBoundingClientRect();
+      const ar = anchor.getBoundingClientRect();
+      const w = targetEl.offsetWidth || tr.width || 280;
+      const h = targetEl.offsetHeight || tr.height || 220;
+      if (tr.width > 0 && ar.width > 0) {
+        const ox = Math.max(12, Math.min(88, (((ar.left + ar.width / 2) - tr.left) / Math.max(1, w)) * 100));
+        const oy = Math.max(12, Math.min(88, (((ar.top + ar.height / 2) - tr.top) / Math.max(1, h)) * 100));
+        targetEl.style.setProperty('--flyout-origin-x', `${ox.toFixed(1)}%`);
+        targetEl.style.setProperty('--flyout-origin-y', `${oy.toFixed(1)}%`);
+      }
+    }
+
+    function hasOpenStatusFlyout() {
+      return allFlyouts.some(el => el && !el.hidden && !el.classList.contains('is-closing'));
+    }
+
+    function finalizeCloseStatusFlyouts(wasStartExpanded, restoreWindow) {
       for (const el of allFlyouts) {
-        if (el) el.hidden = true;
+        if (!el) continue;
+        el.classList.remove('is-closing');
+        el.hidden = true;
       }
-      if (!keepCalendar) {
-        void globalScope.dockAPI?.hideCalendarPopover?.();
-      }
-      getV034Ctrl?.()?.hideClipboardPreviewBox?.();
-      clearInterval(perfFlyoutTimer);
-      perfFlyoutTimer = null;
-      if (!wasOpen || !restoreWindow) return;
+      if (!restoreWindow) return;
       if (isTopBarWindow) {
         void globalScope.dockAPI?.setTopBarHeight?.(32);
       } else if (!getLauncher?.()?.isOpen?.() && !settingsPanel?.classList?.contains('is-open')) {
@@ -283,13 +327,61 @@
       }
     }
 
-    async function openStatusFlyout(targetEl, topBarHeightPx) {
+    function closeAllStatusFlyouts({ restoreWindow = true, keepCalendar = false, immediate = false } = {}) {
+      const openEls = allFlyouts.filter(el => el && !el.hidden && !el.classList.contains('is-closing'));
+      const closingEls = allFlyouts.filter(el => el && !el.hidden && el.classList.contains('is-closing'));
+      const wasOpen = openEls.length > 0;
+      const wasStartExpanded = startMenuExpandedHeight;
+      startMenuExpandedHeight = false;
+      setTrayProxyShowHidden?.(false);
+      getGlassStartMenuCtrl?.()?.resetPowerConfirm?.();
+      stopEyedropperPolling?.();
+      if (!keepCalendar) {
+        void globalScope.dockAPI?.hideCalendarPopover?.();
+      }
+      getV034Ctrl?.()?.hideClipboardPreviewBox?.();
+      clearInterval(perfFlyoutTimer);
+      perfFlyoutTimer = null;
+
+      if (!wasOpen && closingEls.length > 0) {
+        if (immediate || !restoreWindow) {
+          clearTimeout(flyoutCloseTimer);
+          flyoutCloseTimer = null;
+          flyoutCloseGen++;
+          finalizeCloseStatusFlyouts(wasStartExpanded, restoreWindow);
+        }
+        return;
+      }
+
+      clearTimeout(flyoutCloseTimer);
+      flyoutCloseTimer = null;
+      const gen = ++flyoutCloseGen;
+
+      if (wasOpen && restoreWindow && !immediate && !isReducedMotion()) {
+        for (const el of openEls) {
+          el.classList.add('is-closing');
+        }
+        flyoutCloseTimer = setTimeout(() => {
+          flyoutCloseTimer = null;
+          if (gen !== flyoutCloseGen) return;
+          finalizeCloseStatusFlyouts(wasStartExpanded, true);
+        }, 185);
+        return;
+      }
+
+      finalizeCloseStatusFlyouts(wasStartExpanded, wasOpen && restoreWindow);
+    }
+
+    async function openStatusFlyout(targetEl, topBarHeightPx, anchorEl = null) {
       if (!targetEl) return false;
-      if (!targetEl.hidden) {
+      if (!targetEl.hidden && !targetEl.classList.contains('is-closing')) {
         closeAllStatusFlyouts();
         return false;
       }
-      closeAllStatusFlyouts({ restoreWindow: false });
+      clearTimeout(flyoutCloseTimer);
+      flyoutCloseTimer = null;
+      flyoutCloseGen++;
+      closeAllStatusFlyouts({ restoreWindow: false, immediate: true });
       statusFlyoutOpenedAt = performance.now();
       if (isTopBarWindow) {
         await globalScope.dockAPI?.setTopBarHeight?.(topBarHeightPx);
@@ -300,7 +392,9 @@
         await globalScope.dockAPI?.setPopoverOpen?.(true);
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
       }
+      targetEl.classList.remove('is-closing');
       targetEl.hidden = false;
+      syncFlyoutAnchorOrigin(targetEl, anchorEl);
       scheduleReportHitRects();
       return true;
     }
@@ -376,8 +470,8 @@
       if (!trayProxyPopover || trayProxyPopover.hidden || isTopBarWindow) return null;
       const settings = getSettings();
       const popRect = trayProxyPopover.getBoundingClientRect();
-      const popW = Math.max(196, Math.ceil(popRect.width || trayProxyPopover.offsetWidth || 244));
-      const popH = Math.max(88, Math.ceil(popRect.height || trayProxyPopover.offsetHeight || 168));
+      const popW = Math.max(196, Math.ceil(trayProxyPopover.offsetWidth || popRect.width || 244));
+      const popH = Math.max(88, Math.ceil(trayProxyPopover.offsetHeight || popRect.height || 168));
       const vw = Math.max(240, globalScope.innerWidth || 0);
       const vh = Math.max(160, globalScope.innerHeight || 0);
       const dockEl = document.querySelector('#dock');
@@ -391,23 +485,19 @@
       const visibleDockTop = Math.max(dockRect.top, anchorRect.top - 14);
       const visibleDockBottom = Math.min(dockRect.bottom, anchorRect.bottom + 14);
       let baseTop = visibleDockTop - popH - 12;
-      let origin = 'bottom center';
       if (pos === 'top') {
         baseTop = visibleDockBottom + 12;
-        origin = 'top center';
       } else if (pos === 'left') {
         baseLeft = Math.min(dockRect.right, anchorRect.right + 14) + 12;
         baseTop = anchorRect.top + anchorRect.height / 2 - popH / 2;
-        origin = 'left center';
       } else if (pos === 'right') {
         baseLeft = Math.max(dockRect.left, anchorRect.left - 14) - popW - 12;
         baseTop = anchorRect.top + anchorRect.height / 2 - popH / 2;
-        origin = 'right center';
       }
       const margin = 10;
       baseLeft = Math.max(margin, Math.min(vw - popW - margin, Math.round(baseLeft)));
       baseTop = Math.max(margin, Math.min(vh - popH - margin, Math.round(baseTop)));
-      return { baseLeft, baseTop, popW, popH, vw, vh, margin, origin };
+      return { baseLeft, baseTop, popW, popH, vw, vh, margin, pos, anchorRect };
     }
 
     function positionTrayProxyPopover() {
@@ -420,14 +510,34 @@
       }
       const geom = computeTrayProxyBasePosition();
       if (!geom) return;
-      const { baseLeft, baseTop, popW, popH, vw, vh, margin, origin } = geom;
+      const { baseLeft, baseTop, popW, popH, vw, vh, margin, pos, anchorRect } = geom;
       const left = Math.max(margin, Math.min(vw - popW - margin, baseLeft + trayProxyCustomOffset.dx));
       const top = Math.max(margin, Math.min(vh - popH - margin, baseTop + trayProxyCustomOffset.dy));
       trayProxyPopover.style.left = `${Math.round(left)}px`;
       trayProxyPopover.style.top = `${Math.round(top)}px`;
       trayProxyPopover.style.right = 'auto';
       trayProxyPopover.style.bottom = 'auto';
-      trayProxyPopover.style.transformOrigin = origin;
+      const anchorCx = anchorRect.left + anchorRect.width / 2;
+      const anchorCy = anchorRect.top + anchorRect.height / 2;
+      const ox = Math.max(10, Math.min(90, ((anchorCx - left) / Math.max(1, popW)) * 100));
+      const oy = Math.max(12, Math.min(88, ((anchorCy - top) / Math.max(1, popH)) * 100));
+      if (pos === 'top') {
+        trayProxyPopover.style.transformOrigin = `${ox.toFixed(1)}% 0%`;
+        trayProxyPopover.style.setProperty('--tray-from-x', '0px');
+        trayProxyPopover.style.setProperty('--tray-from-y', '-12px');
+      } else if (pos === 'left') {
+        trayProxyPopover.style.transformOrigin = `0% ${oy.toFixed(1)}%`;
+        trayProxyPopover.style.setProperty('--tray-from-x', '-12px');
+        trayProxyPopover.style.setProperty('--tray-from-y', '0px');
+      } else if (pos === 'right') {
+        trayProxyPopover.style.transformOrigin = `100% ${oy.toFixed(1)}%`;
+        trayProxyPopover.style.setProperty('--tray-from-x', '12px');
+        trayProxyPopover.style.setProperty('--tray-from-y', '0px');
+      } else {
+        trayProxyPopover.style.transformOrigin = `${ox.toFixed(1)}% 100%`;
+        trayProxyPopover.style.setProperty('--tray-from-x', '0px');
+        trayProxyPopover.style.setProperty('--tray-from-y', '12px');
+      }
       const resetBtn = document.querySelector('#trayProxyResetPos');
       if (resetBtn) resetBtn.hidden = Math.abs(trayProxyCustomOffset.dx) <= 4 && Math.abs(trayProxyCustomOffset.dy) <= 4;
     }
@@ -681,13 +791,15 @@
       const anchor = findCalendarAnchor(anchorEl);
       const rect = anchor.getBoundingClientRect();
       const resolvedTheme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+      const dockPosition = s.dockPosition || 'bottom';
+      const isSide = dockPosition === 'left' || dockPosition === 'right';
       return {
         anchorLeft: Number(rect.left) || 0,
         anchorTop: Number(rect.top) || 0,
         anchorWidth: Math.max(24, Number(rect.width) || 64),
         anchorHeight: Math.max(24, Number(rect.height) || 48),
-        width: 320,
-        height: 372,
+        width: isSide ? 350 : 336,
+        height: isSide ? 384 : 398,
         payload: {
           theme: resolvedTheme,
           glassStyle: s.glassStyle || 'classic',
@@ -696,7 +808,7 @@
           dockGradientStart: s.dockGradientStart || '#38BDF8',
           dockGradientEnd: s.dockGradientEnd || '#A855F7',
           dockGradientAngle: Number.isFinite(Number(s.dockGradientAngle)) ? Number(s.dockGradientAngle) : 135,
-          dockPosition: s.dockPosition || 'bottom',
+          dockPosition,
           lang: typeof activeLocale === 'function' ? activeLocale() : 'zh-CN',
         },
       };
@@ -1276,6 +1388,16 @@
       closeAllStatusFlyouts();
     });
 
+    const syncClockOpenHighlight = (open) => {
+      const active = Boolean(open);
+      for (const el of document.querySelectorAll('#dockClockBtn, .dock-item[data-widget-kind="clock"] .dock-icon')) {
+        el.classList.toggle('is-calendar-open', active);
+      }
+    };
+    const unsubCalendarState = !isTopBarWindow && typeof globalScope.dockAPI?.onCalendarState === 'function'
+      ? globalScope.dockAPI.onCalendarState(syncClockOpenHighlight)
+      : null;
+
     return {
       hasOpenStatusFlyout,
       closeAllStatusFlyouts,
@@ -1297,6 +1419,9 @@
       getPerfHistory: () => perfHistory,
       executePowerAction,
       dispose: () => {
+        if (typeof unsubCalendarState === 'function') unsubCalendarState();
+        clearTimeout(flyoutCloseTimer);
+        flyoutCloseTimer = null;
         clearInterval(perfFlyoutTimer);
         perfFlyoutTimer = null;
         clearTimeout(volSendTimer);

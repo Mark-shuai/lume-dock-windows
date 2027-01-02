@@ -67,6 +67,34 @@
     const folderStackEmpty = document.querySelector('#folderStackEmpty');
     let folderStackState = null;
     let folderStackGeneration = 0;
+    let folderStackCloseTimer = null;
+    let folderStackCloseGen = 0;
+
+    function isReducedMotion() {
+      try {
+        return Boolean(globalScope.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+      } catch {
+        return false;
+      }
+    }
+
+    function syncFolderStackOrigin(itemId) {
+      if (!folderStackPanel || !itemId) return;
+      const article = document.querySelector(`.dock-item[data-id="${CSS.escape(itemId)}"]`);
+      const pr = folderStackPanel.getBoundingClientRect();
+      const ar = article?.getBoundingClientRect?.();
+      const w = folderStackPanel.offsetWidth || pr.width;
+      const h = folderStackPanel.offsetHeight || pr.height;
+      if (ar && ar.width > 0 && w > 0 && h > 0) {
+        const ox = Math.max(10, Math.min(90, (((ar.left + ar.width / 2) - pr.left) / w) * 100));
+        const oy = Math.max(12, Math.min(88, (((ar.top + ar.height / 2) - pr.top) / h) * 100));
+        folderStackPanel.style.setProperty('--popover-origin-x', `${ox.toFixed(1)}%`);
+        folderStackPanel.style.setProperty('--popover-origin-y', `${oy.toFixed(1)}%`);
+      } else {
+        folderStackPanel.style.removeProperty('--popover-origin-x');
+        folderStackPanel.style.removeProperty('--popover-origin-y');
+      }
+    }
 
     function applyFolderStackView() {
       if (!folderStackPanel || !folderStackGrid) return;
@@ -187,17 +215,37 @@
       void hydrateFolderStackIcons(folderStackGeneration);
     }
 
-    function closeFolderStack({ restoreHeight = true } = {}) {
-      if (!folderStackPanel || folderStackPanel.hidden) return;
-      bumpFloatingRevealSeq?.();
-      folderStackGeneration++;
-      folderStackState = null;
-      folderStackPanel.classList.remove('is-preparing');
+    function finalizeCloseFolderStack(restoreHeight) {
+      if (!folderStackPanel) return;
+      folderStackPanel.classList.remove('is-preparing', 'is-closing');
       folderStackPanel.hidden = true;
       folderStackGrid?.replaceChildren();
       if (restoreHeight && !isSettingsWindow && !launcher?.isOpen?.() && !settingsPanel?.classList?.contains('is-open')) {
         globalScope.dockAPI?.setHeight?.(collapsedHeight());
       }
+    }
+
+    function closeFolderStack({ restoreHeight = true, immediate = false } = {}) {
+      if (!folderStackPanel || folderStackPanel.hidden) return;
+      bumpFloatingRevealSeq?.();
+      folderStackGeneration++;
+      const wasClosing = folderStackPanel.classList.contains('is-closing');
+      folderStackState = null;
+      if (wasClosing && !immediate && restoreHeight) return;
+      clearTimeout(folderStackCloseTimer);
+      folderStackCloseTimer = null;
+      const gen = ++folderStackCloseGen;
+      if (Boolean(globalScope.__TAURI__) && restoreHeight && !immediate && !isReducedMotion()) {
+        folderStackPanel.classList.remove('is-preparing');
+        folderStackPanel.classList.add('is-closing');
+        folderStackCloseTimer = setTimeout(() => {
+          folderStackCloseTimer = null;
+          if (gen !== folderStackCloseGen) return;
+          finalizeCloseFolderStack(true);
+        }, 185);
+        return;
+      }
+      finalizeCloseFolderStack(restoreHeight);
     }
 
     async function reloadFolderStack(dirPath, { pushCurrent = false } = {}) {
@@ -217,7 +265,10 @@
 
     function openFolderStack(item, initialResult) {
       if (!folderStackPanel) return;
-      closeGroupPopover?.({ restoreHeight: false });
+      clearTimeout(folderStackCloseTimer);
+      folderStackCloseTimer = null;
+      folderStackCloseGen++;
+      closeGroupPopover?.({ restoreHeight: false, immediate: true });
       launcher?.close?.(false);
       folderStackGeneration++;
       folderStackState = {
@@ -228,10 +279,13 @@
         trail: [],
         sort: initialResult.sort === 'name' ? 'name' : 'recent',
       };
+      folderStackPanel.classList.remove('is-closing');
       folderStackPanel.classList.add('is-preparing');
       folderStackPanel.hidden = false;
       renderFolderStack(initialResult);
+      syncFolderStackOrigin(item.id);
       revealAfterDockResize(folderStackPanel, () => Boolean(folderStackState) && !folderStackPanel.hidden);
+      requestAnimationFrame(() => { if (folderStackState?.itemId === item.id) syncFolderStackOrigin(item.id); });
     }
 
     folderStackGrid?.addEventListener('click', async (event) => {

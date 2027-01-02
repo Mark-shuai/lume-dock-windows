@@ -84,6 +84,16 @@
     let draggingGroupChildId = null;
     let groupHoverOpenTimer = null;
     let groupHoverCloseTimer = null;
+    let groupCloseTimer = null;
+    let groupCloseGen = 0;
+
+    function isReducedMotion() {
+      try {
+        return Boolean(globalScope.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+      } catch {
+        return false;
+      }
+    }
 
     function setPopoverState(next) {
       groupPopoverState = next;
@@ -560,10 +570,10 @@
         modeBtn.title = isSubdock ? '切换回经典网格卡片视图' : '切换为悬浮迷你子坞条 (Sub-Dock)';
       }
       const vertical = settings.dockPosition === 'left' || settings.dockPosition === 'right';
+      const article = groupId && dockRow ? dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`) : null;
+      const artRect = article?.getBoundingClientRect?.();
       if (isSubdock && !vertical && groupId && dockRow && dockShell) {
-        const article = dockRow.querySelector(`.dock-item[data-id="${CSS.escape(groupId)}"]`);
         const shellRect = dockShell.getBoundingClientRect();
-        const artRect = article?.getBoundingClientRect?.();
         if (shellRect.width > 0 && artRect && artRect.width > 0) {
           const centerX = artRect.left - shellRect.left + artRect.width / 2;
           const halfPad = Math.min(200, Math.max(132, shellRect.width * 0.22));
@@ -575,6 +585,18 @@
       } else {
         groupPopover.style.removeProperty('--subdock-x');
       }
+      const pr = groupPopover.getBoundingClientRect();
+      const pw = groupPopover.offsetWidth || pr.width;
+      const ph = groupPopover.offsetHeight || pr.height;
+      if (artRect && artRect.width > 0 && pw > 0 && ph > 0) {
+        const ox = Math.max(10, Math.min(90, (((artRect.left + artRect.width / 2) - pr.left) / pw) * 100));
+        const oy = Math.max(12, Math.min(88, (((artRect.top + artRect.height / 2) - pr.top) / ph) * 100));
+        groupPopover.style.setProperty('--popover-origin-x', `${ox.toFixed(1)}%`);
+        groupPopover.style.setProperty('--popover-origin-y', `${oy.toFixed(1)}%`);
+      } else {
+        groupPopover.style.removeProperty('--popover-origin-x');
+        groupPopover.style.removeProperty('--popover-origin-y');
+      }
     }
 
     function openGroupPopover(groupId, { fromHover = false } = {}) {
@@ -584,10 +606,14 @@
       const group = items.find(entry => entry.id === groupId && entry.type === 'group');
       if (!group) return;
       clearGroupHoverTimers();
+      clearTimeout(groupCloseTimer);
+      groupCloseTimer = null;
+      groupCloseGen++;
       closeWindowPopover();
-      closeFolderStack({ restoreHeight: false });
+      closeFolderStack({ restoreHeight: false, immediate: true });
       launcher?.close?.(false);
       setPopoverState({ groupId, fromHover: Boolean(fromHover) });
+      groupPopover.classList.remove('is-closing');
       applyGroupPopoverMode(groupId);
       groupPopover.classList.add('is-preparing');
       groupPopover.hidden = false;
@@ -596,19 +622,39 @@
       requestAnimationFrame(() => { if (groupPopoverState?.groupId === groupId) applyGroupPopoverMode(groupId); });
     }
 
-    function closeGroupPopover({ restoreHeight = true } = {}) {
-      clearGroupHoverTimers();
-      if (!groupPopover || groupPopover.hidden) return;
+    function finalizeCloseGroupPopover(restoreHeight) {
+      if (!groupPopover) return;
       const launcher = getLauncher();
-      bumpFloatingRevealSeq?.();
-      setPopoverState(null);
-      groupPopover.classList.remove('is-preparing', 'is-subdock');
+      groupPopover.classList.remove('is-preparing', 'is-subdock', 'is-closing');
       groupPopover.style.removeProperty('--subdock-x');
       groupPopover.hidden = true;
       groupPopoverGrid?.replaceChildren();
       if (restoreHeight && !isSettingsWindow && !launcher?.isOpen?.() && !settingsPanel?.classList.contains('is-open') && (!folderStackPanel || folderStackPanel.hidden)) {
         globalScope.dockAPI?.setHeight?.(collapsedHeight());
       }
+    }
+
+    function closeGroupPopover({ restoreHeight = true, immediate = false } = {}) {
+      clearGroupHoverTimers();
+      if (!groupPopover || groupPopover.hidden) return;
+      bumpFloatingRevealSeq?.();
+      const wasClosing = groupPopover.classList.contains('is-closing');
+      setPopoverState(null);
+      if (wasClosing && !immediate && restoreHeight) return;
+      clearTimeout(groupCloseTimer);
+      groupCloseTimer = null;
+      const gen = ++groupCloseGen;
+      if (Boolean(globalScope.__TAURI__) && restoreHeight && !immediate && !isReducedMotion()) {
+        groupPopover.classList.remove('is-preparing');
+        groupPopover.classList.add('is-closing');
+        groupCloseTimer = setTimeout(() => {
+          groupCloseTimer = null;
+          if (gen !== groupCloseGen) return;
+          finalizeCloseGroupPopover(true);
+        }, 185);
+        return;
+      }
+      finalizeCloseGroupPopover(restoreHeight);
     }
 
     async function launchGroupChild(groupId, childId, { forceNew = false } = {}) {
